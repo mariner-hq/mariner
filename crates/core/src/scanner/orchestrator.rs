@@ -489,8 +489,15 @@ impl ScanOrchestratorService {
             // re-scans). A never-completed status (idle, or a crash reset)
             // takes the full catch-up pass.
             if let Some(ref pool) = self.enrichment_pool {
-                let item_tasks: Vec<EnrichmentTask> =
-                    if library.enrichment_status == PipelineStatus::Done {
+                // TV libraries enrich SHOW-first (one `EnrichShowFull` task per
+                // show yields the whole season→episode tree), so they do NOT
+                // enqueue per-episode `Item` tasks for linked episodes. The one
+                // exception is files that never parsed into a show (no
+                // `season_id`): they have no show task to ride on, so they keep
+                // a per-item task tail. Non-TV (movie/music) keeps the full
+                // per-item path.
+                let item_tasks: Vec<EnrichmentTask> = {
+                    let find = if library.enrichment_status == PipelineStatus::Done {
                         media_item::find_enrichable_by_library_id_since(
                             &self.pool,
                             library_id.clone(),
@@ -500,16 +507,23 @@ impl ScanOrchestratorService {
                     } else {
                         media_item::find_enrichable_by_library_id(&self.pool, library_id.clone())
                             .await?
-                    }
-                    .into_iter()
-                    .map(|item| EnrichmentTask::Item {
-                        item_id: item.id,
-                        library_id: library_id.clone(),
-                        path: item.path,
-                        mtime: item.mtime,
-                        generation: 0,
-                    })
-                    .collect();
+                    };
+                    find.into_iter()
+                        // TV: only files that never parsed into a show (no
+                        // `season_id`) — linked episodes ride their Show task.
+                        // Non-TV (movie/music): everything enrichable.
+                        .filter(|item| {
+                            library.r#type != LibraryType::Tv || item.season_id.is_none()
+                        })
+                        .map(|item| EnrichmentTask::Item {
+                            item_id: item.id,
+                            library_id: library_id.clone(),
+                            path: item.path,
+                            mtime: item.mtime,
+                            generation: 0,
+                        })
+                        .collect()
+                };
 
                 // TV libraries: enqueue shows that need enrichment (missing
                 // poster or seasons with NULL name from re-scan), with the
@@ -1061,6 +1075,7 @@ mod tests {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 })
             }
         }
@@ -1179,6 +1194,7 @@ mod tests {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 })
             }
         }
@@ -1525,5 +1541,347 @@ mod tests {
             2,
             "changed file must be re-enqueued and retried"
         );
+    }
+
+    /// Phase 4: a TV library scan enqueues one `Show` task per show and ZERO
+    /// episode `Item` tasks — the item counters and persisted
+    /// `enrichment_total` stay at 0, and the run gates on `pending_shows` (D7).
+    #[tokio::test]
+    async fn tv_scan_enqueues_show_tasks_only_not_episode_items() {
+        use crate::metadata::gateway::Gateway;
+        use crate::metadata::{
+            MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
+        };
+        use crate::services::EnrichmentService;
+        use std::time::Duration;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+
+        // Two shows, one episode each — the TV scan scaffolds 2 shows and must
+        // enqueue 2 Show tasks (never 2 episode Item tasks).
+        let vikings = dir.path().join("Vikings").join("s01");
+        let peaky = dir.path().join("Peaky Blinders").join("s01");
+        fs::create_dir_all(&vikings).expect("create vikings dir");
+        fs::create_dir_all(&peaky).expect("create peaky dir");
+        fs::write(vikings.join("E01.mkv"), b"x").expect("write episode");
+        fs::write(peaky.join("E01.mkv"), b"x").expect("write episode");
+
+        let created = LibraryService::new(pool.clone())
+            .with_write_actor(handle.clone())
+            .create(
+                "TV".into(),
+                LibraryType::Tv,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("create library");
+
+        // Gate the provider's search so the show tasks stay in flight — the
+        // enqueued shape is observable before the pool drains.
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        struct GatedTvProvider {
+            gate: Arc<tokio::sync::Semaphore>,
+        }
+        #[async_trait]
+        impl MatchProvider for GatedTvProvider {
+            fn name(&self) -> &'static str {
+                "gated-tv"
+            }
+            async fn search(
+                &self,
+                _query: &str,
+                _media_type: &LibraryType,
+            ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+                let _permit = self
+                    .gate
+                    .acquire()
+                    .await
+                    .map_err(|_| ProviderError::ProviderFailure("gate closed".into()))?;
+                Ok(vec![ProviderSearchResult {
+                    provider_id: "gated-tv-1".into(),
+                    title: "Some Show".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Tv,
+                }])
+            }
+            async fn fetch_details(
+                &self,
+                _provider_id: &str,
+            ) -> Result<ProviderMetadata, ProviderError> {
+                Ok(ProviderMetadata {
+                    provider_id: "gated-tv-1".into(),
+                    title: "Some Show".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Tv,
+                    runtime: None,
+                    overview: None,
+                    poster_url: None,
+                    provider: "gated-tv".into(),
+                    release_date: None,
+                    vote_average: None,
+                    vote_count: None,
+                    content_rating: None,
+                    genres: vec![],
+                    cast: vec![],
+                    crew: vec![],
+                    seasons: vec![],
+                    artist_credits: vec![],
+                    ..Default::default()
+                })
+            }
+        }
+
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Tv,
+            vec![Arc::new(GatedTvProvider { gate: gate.clone() }) as Arc<dyn MatchProvider>],
+        );
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(2);
+        let enrichment_pool = service.spawn_pool();
+
+        let bus = EventBus::new();
+        let orchestrator = ScanOrchestratorService::new(
+            pool.clone(),
+            ScannerService::with_event_bus(pool.clone(), bus.clone())
+                .with_write_actor(handle.clone()),
+            bus,
+            Some(handle),
+        )
+        .with_enrichment_pool(enrichment_pool.clone());
+
+        orchestrator
+            .run_pipeline(created.library.id.clone(), Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("pipeline should succeed");
+
+        // Two shows were scaffolded from the two episode files.
+        let shows = tv_show::find_by_library_id(&pool, created.library.id.clone())
+            .await
+            .expect("find shows");
+        assert_eq!(shows.len(), 2, "two shows scaffolded");
+
+        // The flip: one Show task per show, ZERO episode Item tasks. The
+        // persisted enrichment_total is the ITEM count — it must be 0 — and
+        // the run is gated on pending_shows (both shows are blocked in search).
+        let lib = library::find_by_id(&pool, created.library.id.clone())
+            .await
+            .expect("find library");
+        assert_eq!(lib.enrichment_status, PipelineStatus::Running);
+        assert_eq!(lib.enrichment_total, 0, "no episode item tasks enqueued");
+        assert_eq!(enrichment_pool.enqueued_total(&created.library.id), 0);
+        assert_eq!(
+            enrichment_pool.pending_shows(&created.library.id),
+            2,
+            "one Show task per scaffolded show"
+        );
+
+        // Release both gated searches; the run must finalize with the item
+        // counters untouched (done(0,0,0)).
+        gate.add_permits(2);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let stored = library::find_by_id(&pool, created.library.id.clone())
+                .await
+                .expect("find");
+            if stored.enrichment_status == PipelineStatus::Done {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("show-only run never finalized");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let stored = library::find_by_id(&pool, created.library.id)
+            .await
+            .expect("find");
+        assert_eq!(stored.enrichment_done, 0);
+        assert_eq!(stored.enrichment_total, 0);
+        assert_eq!(stored.enrichment_failed, 0);
+    }
+
+    /// Phase 4 end-to-end: a TV scan routes through Show tasks, and the
+    /// full show→season→episode tree lands metadata + provider ids on the
+    /// local episodes (the `enrich_show_full` write path) — with the item
+    /// counters untouched (D7).
+    #[tokio::test]
+    async fn tv_scan_show_tasks_write_episode_metadata_end_to_end() {
+        use crate::metadata::gateway::Gateway;
+        use crate::metadata::types::{ProviderEpisode, ProviderRemoteId, ProviderSeason};
+        use crate::metadata::{
+            MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
+        };
+        use crate::models::media_metadata;
+        use crate::models::provider_id::{self, ProviderIdEntity};
+        use crate::services::EnrichmentService;
+        use std::time::Duration;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+
+        let show_dir = dir.path().join("Vikings");
+        let season_dir = show_dir.join("s01");
+        fs::create_dir_all(&season_dir).expect("create dirs");
+        fs::write(season_dir.join("E01.mkv"), b"x").expect("write episode");
+
+        let created = LibraryService::new(pool.clone())
+            .with_write_actor(handle.clone())
+            .create(
+                "TV".into(),
+                LibraryType::Tv,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("create library");
+
+        // A provider that resolves the show and returns a full S1/E1 tree —
+        // the shape `enrich_show_full` needs to write episode metadata.
+        struct FullTvProvider;
+        #[async_trait]
+        impl MatchProvider for FullTvProvider {
+            fn name(&self) -> &'static str {
+                "full-tv"
+            }
+            async fn search(
+                &self,
+                _query: &str,
+                _media_type: &LibraryType,
+            ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+                Ok(vec![ProviderSearchResult {
+                    provider_id: "full-tv-1".into(),
+                    title: "Vikings".into(),
+                    year: Some(2013),
+                    media_type: ProviderMediaType::Tv,
+                }])
+            }
+            async fn fetch_details(
+                &self,
+                _provider_id: &str,
+            ) -> Result<ProviderMetadata, ProviderError> {
+                Ok(ProviderMetadata {
+                    provider_id: "full-tv-1".into(),
+                    title: "Vikings".into(),
+                    year: Some(2013),
+                    media_type: ProviderMediaType::Tv,
+                    overview: Some("Ragnar rises.".into()),
+                    poster_url: Some("https://example.invalid/vikings.jpg".into()),
+                    provider: "full-tv".into(),
+                    seasons: vec![ProviderSeason {
+                        season_number: 1,
+                        name: Some("Season 1".into()),
+                        episodes: vec![ProviderEpisode {
+                            season_number: 1,
+                            episode_number: 1,
+                            name: Some("Rites of Passage".into()),
+                            overview: Some("Ragnar seeks new lands.".into()),
+                            provider_id: Some("full-tv-ep-1".into()),
+                            remote_ids: vec![ProviderRemoteId {
+                                source: "imdb".into(),
+                                id: "tt1234567".into(),
+                            }],
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })
+            }
+        }
+
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Tv,
+            vec![Arc::new(FullTvProvider) as Arc<dyn MatchProvider>],
+        );
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(2);
+        let enrichment_pool = service.spawn_pool();
+
+        let bus = EventBus::new();
+        let orchestrator = ScanOrchestratorService::new(
+            pool.clone(),
+            ScannerService::with_event_bus(pool.clone(), bus.clone())
+                .with_write_actor(handle.clone()),
+            bus,
+            Some(handle),
+        )
+        .with_enrichment_pool(enrichment_pool);
+
+        orchestrator
+            .run_pipeline(created.library.id.clone(), Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("pipeline should succeed");
+
+        // Poll until the episode carries metadata written by the Show task.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let items = loop {
+            let current = media_item::find_by_library_id(&pool, created.library.id.clone())
+                .await
+                .expect("find items");
+            let mut all_written = !current.is_empty();
+            for item in &current {
+                let meta = media_metadata::find_optional_by_media_item_id(&pool, item.id.clone())
+                    .await
+                    .expect("query metadata");
+                if meta.is_none() {
+                    all_written = false;
+                }
+            }
+            if all_written {
+                break current;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("show task never wrote episode metadata");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert_eq!(items.len(), 1, "one episode item");
+
+        // The show row itself was updated with the provider metadata.
+        let shows = tv_show::find_by_library_id(&pool, created.library.id.clone())
+            .await
+            .expect("find shows");
+        assert_eq!(shows.len(), 1);
+        assert_eq!(
+            shows[0].poster_url.as_deref(),
+            Some("https://example.invalid/vikings.jpg")
+        );
+
+        // Provider ids were seeded for the show and the episode.
+        let show_rows = provider_id::find_ids_for_entity(
+            &pool,
+            ProviderIdEntity::Show,
+            &shows[0].id.to_string(),
+        )
+        .await
+        .expect("show ids");
+        assert_eq!(show_rows.len(), 1, "canonical show id seeded");
+        let ep_rows = provider_id::find_ids_for_entity(
+            &pool,
+            ProviderIdEntity::Episode,
+            &items[0].id.to_string(),
+        )
+        .await
+        .expect("episode ids");
+        assert_eq!(
+            ep_rows.len(),
+            2,
+            "canonical episode id + IMDb remote seeded"
+        );
+
+        // The run finalized with item counters untouched (D7).
+        let stored = library::find_by_id(&pool, created.library.id)
+            .await
+            .expect("find");
+        assert_eq!(stored.enrichment_status, PipelineStatus::Done);
+        assert_eq!(stored.enrichment_done, 0);
+        assert_eq!(stored.enrichment_total, 0);
     }
 }

@@ -267,7 +267,7 @@ business-relevant -- `TableName`, column lists, bound values, conflict
 targets, idempotency rules, and error mapping -- and the service/handler
 still calls the repository function. This deliberately relaxes the "no SQL
 outside `models/`" wording above for the **write path only**; reads remain
-unchanged on `SqlitePool`. See `docs/plans/write-actor.md`.
+unchanged on `SqlitePool`. See `docs/plans/archive/write-actor.md`.
 
 ------------------------------------------------------------------------
 
@@ -646,10 +646,15 @@ third-party clients. They must never drift from the real router.
    `paths(...)` list of `ApiDoc` in `crates/api/src/lib.rs`. Any new
    request/response schema MUST appear in `components(schemas(...))`.
    New tag groups MUST appear in `tags(...)` in **user-journey order**
-   (system → auth → users → libraries → items → search → genres → people
-   → shows → music → streaming → subtitles → playback → favorites →
-   collections → smart-playlists → metadata → enrichment → share-tokens
-   → share -- this order is the reading order in the Scalar UI sidebar).
+   (system → auth → sessions → settings → users → libraries → items →
+   search → genres → people → shows → music → streaming → subtitles →
+   playback → favorites → collections → smart-playlists → metadata →
+   enrichment → share-tokens → share → downloads -- this order is the
+   reading order in the Scalar UI sidebar; `sessions`/`settings` sit with
+   auth where the journey reaches them, `downloads` follows share as the
+   last user-facing media feature, and the ops tags -- events, webhooks,
+   admin, backups -- form a deliberate tail after it, never interleaved
+   into the media journey).
 3. **Sub-router convention** -- Every route module exposes `pub fn
    router() -> Router<AppState>` registering its full paths. `routes/mod.rs`
    composes via `Router::merge`. The `#[utoipa::path]` path string and
@@ -675,7 +680,9 @@ third-party clients. They must never drift from the real router.
 The tags list in `ApiDoc` determines the order of groups in the Scalar
 UI sidebar. Do not reorder casually -- the current order follows a
 logical user journey. If a new tag is needed, place it where it fits in
-that journey, not at the end.
+that journey, not at the end (the one exception: ops tags -- events,
+webhooks, admin, backups -- deliberately tail the media journey; see the
+registration checklist above).
 
 ------------------------------------------------------------------------
 
@@ -1672,3 +1679,108 @@ every consumer and made each sibling page re-derive structure (the
 "joined-table workaround"). A discriminated entry encodes the structure
 at the API boundary, so the client switches on `kind` and the server
 walks a show's subtree once.
+
+## ADR-067: Multiprovider IDs & no-waste multi-source enrichment
+
+Mariner records every provider id for every entity in a polymorphic
+`provider_ids` registry and resolves identity through ids (IMDb-first
+bridge + each provider's own id, decision D2) instead of fuzzy names;
+existing `people`/`genres` MAR-024 deferrals are fulfilled additively.
+Enrichment harvests **every relevant provider field for movies, TV
+(shows/seasons/episodes), and music** — not a lossy subset (D8): genres
+(id+name), companies/networks, country/region content ratings, status,
+original language/country, dates, vote counts, translations, artwork,
+trailers/videos (new `media_item_trailers` + `tv_show_trailers` +
+`tv_season_trailers` tables), and remote ids. TV enrichment is
+show-first: one provider fetch yields the full season+episode tree,
+written by a single serial `EnrichShowFull` command, episodes matched
+to local files by `(season_number, episode_number)`,
+NFO/override-preserving, unmapped episodes skipped with a WARN (D3).
+Movies keep the per-item path but the write persists the same breadth
+(incl. trailers) via `EnrichItemFull`/`enrich_item`.
+
+### Decisions
+
+-   **`provider_ids` registry (migration `20260824000001`):** one row per
+    `(entity_type, provider, provider_key)` — `entity_type` is one of
+    `movie/show/season/episode/person/genre/company` and `entity_id` is
+    **polymorphic**, so the table has **no SQL FK** and the column is a bare
+    `String` (`NewProviderId.entity_id` — a deliberate ADR-024/030 exception
+    recorded here: a typed newtype cannot exist for a column that references
+    whatever table `entity_type` names; music artists/albums have **no**
+    registry entity, the CHECK is the source of truth). The write-actor delete
+    handlers are the enforcement point: every delete handler that removes one
+    of those entity kinds issues a follow-up `delete_for_entity` on
+    `provider_ids` (a deliberate exception to a mechanical `ON DELETE
+    CASCADE`, documented in the migration). All writes go through the
+    WriteActor; reads via `crates/core/src/models/provider_id/`.
+-   **Per-field source priority (D1):** match-provider-wins,
+    secondary-fills-nulls-only.
+-   **IMDb-first bridge (D2):** identity is resolved through shared remote
+    ids (TVDb remits IMDb + TheMovieDB.com + EIDR; TMDb remits `imdb_id` +
+    `tvdb_id`), plus each provider's own id. No name matching for identity.
+-   **Show-first pipeline (Phase 4):** a TV-library scan enqueues one
+    `EnrichmentTask::Show` per show needing enrichment and **zero**
+    per-episode `Item` tasks; `EnrichShowFull` writes the show, seasons,
+    episodes (guarded), provider ids, and trailers in one serial command.
+    Progress stays item-honest (D7): show tasks never inflate the item
+    counters; `episodes_written` rides on `BulkEnrichmentProgress` and is
+    surfaced on the scan-row UI. Movie/music libraries keep the per-item
+    path. Admin `enqueue_show` enqueues a **single** `EnrichmentTask::Show`
+    (per-episode `Item` tasks were dropped in review: they re-ran the same
+    provider searches and re-clobbered the rows `EnrichShowFull` just wrote
+    — the command's `episodes_written` reply already carries the accounting).
+-   **TMDb per-season episode fan-out (D9):** serial, gateway-paced, and
+    lenient — a failed `tv/{id}/season/{n}` call is WARNed and the season is
+    kept without episodes (distinguishable from an empty result). It runs
+    unconditionally for every season; the plan's rate-tier gate is a recorded
+    deferral (an episode-less season is already visible via the WARN).
+-   **Manual-resolve records ids (D4):** the manual apply paths route
+    through the **full** write path (`EnrichShowFull` for shows,
+    `EnrichItemFull` for movies), so a manual re-pick via a different
+    provider is additive (no column clobber) and drops nothing (the
+    Request-C parity fix).
+-   **Id-only reconcile (Phase 7, no name matching):** `write_cast` /
+    `write_crew` / `write_genres` / `write_companies` are id-first:
+    collect the entity's provider id + remote ids, reuse an existing row
+    that already claims any of them, seed every observed id, and only then
+    create a new row. People collapse cross-provider via the harvested
+    per-person IMDb id (TVDb `/people/{id}/extended`, TMDb `/person/{id}`
+    — serial, lenient, rate-limit-aware). Genres reconcile per-provider
+    by id only (TMDb and TVDb use different genre numberings; there is no
+    shared genre id — an inherent data limitation), with one recorded
+    exception: when id-first misses, the exact **name** is reused because
+    `genres.name` is `UNIQUE` — unambiguous there in a way person/movie
+    name matching never is (safe exception to the no-name-matching rule).
+    Companies are now first-class (`companies` + `media_x_company` join +
+    provider ids + reconcile + delete cleanup) instead of being silently
+    dropped.
+-   **No-waste contract (D8) applies to movies and music equally** — not
+    just TV: `EnrichItemFull` persists `status`/`tagline`/`budget`/
+    `revenue`/`original_*`/`vote_*`, remote ids, genres, cast/crew, and
+    trailers for movies; music keeps the classic `EnrichItem` (item
+    linkage) but inherits the same extended columns. Show-level cast/crew
+    are a **recorded deferral**: `EnrichShowFull` attaches the show's
+    genres and companies to each matched episode (genre/person browse
+    derives show membership from episode tags, MAR-019), but the show's
+    own `characters[]`/`credits` are not persisted as show-level join rows
+    — no show-level cast/crew tables exist yet (deferred; not silently
+    dropped — the fields are harvested by the mappers and re-derivable).
+-   **No config toggles (D5):** rollback is by merging phases in order
+    (each is additive).
+-   **Phase 6 dropped (2026-08-25):** the legacy dedupe/merge/backfill
+    tooling is redundant — the system boots fresh on the id-first write
+    path with zero legacy data, so duplicates/orphans cannot be created.
+
+### Rationale
+
+A single loose `provider_id` column per table cannot express
+multi-provider provenance or cross-provider identity, and name matching
+cannot prove identity (two unrelated movies can share a name). The
+polymorphic registry + id-only reconcile makes enrichment additive and
+idempotent: every encounter of an id chains to the same row, re-runs and
+manual applies never clobber, and nothing is dropped that a provider
+bothered to return. The no-FK exception is contained and enforced by the
+single-writer architecture (ADR-014 write path; the WriteActor is the
+single-writer exception per ADR-022) rather than spread across the
+schema.

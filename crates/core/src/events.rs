@@ -260,8 +260,19 @@ pub struct BulkEnrichmentProgress {
     pub skipped: u64,
     /// Items that failed enrichment.
     pub failed: u64,
+    /// Episodes written by show-first enrichment (TV libraries) — separate from
+    /// `done`/`total` so a show-driven run reports meaningful progress without
+    /// inflating the per-item counters (D7).
+    pub episodes_written: u64,
     /// Filesystem paths of items that failed (empty when none).
     pub failed_paths: Vec<String>,
+    /// Terminal marker: `true` ONLY on the event published when the run
+    /// finalizes (library `enrichment_status` flipped to done). Regular ticks
+    /// carry `false`. The SSE frontend keys its "is the background run still
+    /// active?" gate off this, because a show-first (TV) run reports
+    /// `done=0/total=0` on every tick — the item counters can't distinguish
+    /// the final event from the first.
+    pub run_complete: bool,
 }
 
 impl BulkEnrichmentProgress {

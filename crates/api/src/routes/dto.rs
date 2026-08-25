@@ -199,16 +199,13 @@ pub struct PaginatedShowsResponse {
 
 impl PaginatedShowsResponse {
     pub fn from_show_list(
-        shows: &[mariner_core::services::ShowWithCount],
+        shows: &[mariner_core::models::tv_show::TvShow],
         total: i64,
         offset: i64,
         limit: i64,
     ) -> Self {
         PaginatedShowsResponse {
-            shows: shows
-                .iter()
-                .map(|s| ShowResponse::from_show(&s.show))
-                .collect(),
+            shows: shows.iter().map(ShowResponse::from_show).collect(),
             total,
             offset,
             limit,

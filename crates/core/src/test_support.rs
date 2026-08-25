@@ -150,9 +150,9 @@ pub fn now_secs() -> i64 {
 // ---------------------------------------------------------------------------
 
 use crate::domain::{
-    ActivityFeedId, AlbumId, ArtistId, DownloadId, GenreId, ItemId, LibraryId, MediaItemCastId,
-    MediaItemCrewId, MediaItemGenreId, MediaMetadataId, PersonId, SeasonId, ShowId, UserId,
-    WebhookConfigId,
+    ActivityFeedId, AlbumId, ArtistId, CompanyId, DownloadId, GenreId, ItemId, LibraryId,
+    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId,
+    PersonId, SeasonId, ShowId, UserId, WebhookConfigId,
 };
 use crate::models::activity_feed::NewActivityFeedEntry;
 use crate::models::download::NewDownload;
@@ -162,15 +162,15 @@ use crate::models::ModelError;
 use crate::models::{
     activity_feed, collection, download, favorite, library, media_item, media_metadata,
     metadata_override, playback_state, session, share_token, smart_playlist, subtitle, tv_season,
-    user, webhook_config, ActivityFeedEntry, Album, Artist, Collection, Download, Genre, Library,
-    LibraryType, LinkToAlbumParams, LinkToSeasonParams, MediaItem, MediaItemCast, MediaItemCrew,
-    MediaItemGenre, MediaMetadata, MetadataOverride, NewAlbum, NewArtist, NewCollection, NewGenre,
-    NewLibrary, NewMediaItem, NewMediaItemCast, NewMediaItemCrew, NewMediaItemGenre,
-    NewMediaMetadata, NewMetadataOverride, NewPerson, NewSession, NewShareToken, NewSubtitle,
-    NewTvSeason, NewTvShow, NewUser, NewWebhookConfig, Person, PlaybackState, Session, ShareScope,
-    ShareToken, SmartPlaylist, Subtitle, SubtitleSource, TvSeason, TvShow, UncreditCastParams,
-    UncreditCrewParams, UpdateMediaMetadata, UpsertPlaybackState, User, UserFavorite,
-    WebhookConfig,
+    user, webhook_config, ActivityFeedEntry, Album, Artist, Collection, Company, Download, Genre,
+    Library, LibraryType, LinkToAlbumParams, LinkToSeasonParams, MediaItem, MediaItemCast,
+    MediaItemCrew, MediaItemGenre, MediaMetadata, MetadataOverride, NewAlbum, NewArtist,
+    NewCollection, NewGenre, NewLibrary, NewMediaItem, NewMediaItemCast, NewMediaItemCrew,
+    NewMediaItemGenre, NewMediaMetadata, NewMetadataOverride, NewPerson, NewSession, NewShareToken,
+    NewSubtitle, NewTvSeason, NewTvShow, NewUser, NewWebhookConfig, Person, PlaybackState, Session,
+    ShareScope, ShareToken, SmartPlaylist, Subtitle, SubtitleSource, TvSeason, TvShow,
+    UncreditCastParams, UncreditCrewParams, UpdateMediaMetadata, UpsertPlaybackState, User,
+    UserFavorite, WebhookConfig,
 };
 use crate::write_actor::{SqlValue, TableName, WritePriority};
 
@@ -493,6 +493,68 @@ pub async fn seed_genre(handle: &crate::write_actor::WriteActorHandle, name: &st
         created_at: now,
         updated_at: now,
     }
+}
+
+/// Seed a company with sensible defaults.
+pub async fn seed_company(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Company {
+    let now = now_secs();
+    let id = CompanyId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::Companies,
+            vec![
+                "id",
+                "name",
+                "provider_id",
+                "slug",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(name),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_company: insert must succeed");
+    Company {
+        id,
+        name: name.to_owned(),
+        provider_id: None,
+        slug: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// Seed a media-item/company join row with sensible defaults.
+pub async fn seed_media_item_company(
+    handle: &crate::write_actor::WriteActorHandle,
+    media_item_id: &ItemId,
+    company_id: &CompanyId,
+) -> MediaItemCompanyId {
+    let now = now_secs();
+    let id = MediaItemCompanyId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::MediaItemCompanies,
+            vec!["id", "media_item_id", "company_id", "created_at"],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(media_item_id.to_string()),
+                SqlValue::text(company_id.to_string()),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_media_item_company: insert must succeed");
+    id
 }
 
 /// Seed a collection owned by a user with sensible defaults.

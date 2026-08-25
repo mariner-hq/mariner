@@ -26,7 +26,10 @@ use crate::models::{tv_season, tv_show, LibraryType, ModelError};
 use crate::models;
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
+use crate::write_actor::{
+    EnrichItemFullResult, EnrichShowFullResult, SqlValue, TableName, WriteActorHandle,
+    WriteCommand, WritePriority,
+};
 use futures_util::FutureExt;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -52,6 +55,9 @@ struct EnrichmentCounters {
     /// to 'done' while shows are running (show tasks are deliberately excluded
     /// from the item-only progress counters).
     pending_shows: AtomicU64,
+    /// Episodes written by show-first runs (D7) — surfaced on the progress
+    /// event so a TV-only run reports meaningful episode progress.
+    episodes_written: AtomicU64,
     /// Whether the current run has been stamped 'running' (via
     /// [`EnrichmentWorkerPool::note_run_started`]) and awaits finalization.
     run_active: AtomicBool,
@@ -70,6 +76,7 @@ impl Default for EnrichmentCounters {
             failed: AtomicU64::new(0),
             generation: AtomicU64::new(0),
             pending_shows: AtomicU64::new(0),
+            episodes_written: AtomicU64::new(0),
             run_active: AtomicBool::new(false),
             failed_paths: Mutex::new(Vec::new()),
         }
@@ -83,6 +90,7 @@ impl EnrichmentCounters {
         self.enriched.store(0, Ordering::Relaxed);
         self.failed.store(0, Ordering::Relaxed);
         self.pending_shows.store(0, Ordering::Relaxed);
+        self.episodes_written.store(0, Ordering::Relaxed);
         self.run_active.store(false, Ordering::Relaxed);
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.failed_paths
@@ -263,6 +271,7 @@ async fn maybe_finalize(
     counters: &Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>>,
     lid: &LibraryId,
     write_actor: &WriteActorHandle,
+    events: &EventBus,
 ) {
     let c = enrichment_counters_for(counters, lid);
     if !c.run_active.load(Ordering::Relaxed) {
@@ -310,6 +319,32 @@ async fn maybe_finalize(
     if let Ok(Err(e)) = rx.await {
         tracing::error!(library_id = %lid, error = %e, "enrichment completion status write failed");
     }
+
+    // Terminal SSE tick: after the 'done' write lands, publish ONE final
+    // progress event carrying `run_complete = true` (and the accumulated
+    // failure paths, matching the item-terminal-event pattern above). This is
+    // the frontend's "the run is really over" signal — a show-first (TV) run
+    // reports `done=0/total=0` on every tick, so without this marker the UI
+    // could never tell the last tick from the first and would treat the run as
+    // active forever.
+    let failed_paths = c
+        .failed_paths
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    events
+        .publish(&BulkEnrichmentProgress {
+            library_id: lid.clone(),
+            done: c.total_processed.load(Ordering::Relaxed),
+            total: c.enqueued_total.load(Ordering::Relaxed),
+            enriched: c.enriched.load(Ordering::Relaxed),
+            skipped: 0,
+            failed: c.failed.load(Ordering::Relaxed),
+            episodes_written: c.episodes_written.load(Ordering::Relaxed),
+            failed_paths,
+            run_complete: true,
+        })
+        .await;
 }
 
 /// Decrement the in-flight show counter (floored at 0). Called by the worker
@@ -439,6 +474,16 @@ impl EnrichmentWorkerPool {
     pub fn enqueued_total(&self, library_id: &LibraryId) -> u64 {
         enrichment_counters_for(&self.counters, library_id)
             .enqueued_total
+            .load(Ordering::Relaxed)
+    }
+
+    /// Show tasks still in flight for this library (see `pending_shows` on
+    /// [`EnrichmentCounters`]). Read accessor for tests and observability —
+    /// show tasks are excluded from the item counters, so this is the only
+    /// count of a show-first run's outstanding work.
+    pub fn pending_shows(&self, library_id: &LibraryId) -> u64 {
+        enrichment_counters_for(&self.counters, library_id)
+            .pending_shows
             .load(Ordering::Relaxed)
     }
 
@@ -668,7 +713,7 @@ impl EnrichmentService {
                             EnrichmentTask::Item { item_id, path, .. } => {
                                 let enrich_result = tokio::time::timeout(
                                     svc.per_item_timeout,
-                                    svc.enrich_item(item_id.clone(), None),
+                                    svc.enrich_item_or_full(item_id.clone()),
                                 )
                                 .await;
 
@@ -688,14 +733,68 @@ impl EnrichmentService {
                                 }
                             }
                             EnrichmentTask::Show { show_id, .. } => {
-                                if let Err(e) = svc.enrich_show(show_id.clone()).await {
-                                    tracing::warn!(
-                                        show_id = %show_id,
-                                        error = %e,
-                                        "show enrichment failed"
-                                    );
+                                // Phase 3: the show arm drives the no-waste
+                                // full-harvest path (show + seasons + episodes +
+                                // provider ids + trailers) from one resolution.
+                                // A generous timeout keeps a wedged provider
+                                // from holding the worker (and the run's
+                                // `pending_shows` finalize gate) forever — a
+                                // show fan-out may legitimately take several
+                                // per-item budgets (per-season + per-person
+                                // calls).
+                                let timed = tokio::time::timeout(
+                                    svc.per_item_timeout.saturating_mul(4),
+                                    svc.enrich_show_full(show_id.clone()),
+                                )
+                                .await;
+                                match timed {
+                                    Ok(Ok(res)) => {
+                                        // Surface episodes written on the
+                                        // progress event (D7) — a TV-only run
+                                        // has zeros in the item counters, so
+                                        // the episode count is its real signal.
+                                        let c = enrichment_counters_for(&counters, &lid2);
+                                        c.episodes_written
+                                            .fetch_add(res.episodes_written, Ordering::Relaxed);
+                                    }
+                                    Ok(Err(e)) => {
+                                        tracing::warn!(
+                                            show_id = %show_id,
+                                            error = %e,
+                                            "show enrichment failed"
+                                        );
+                                    }
+                                    Err(_elapsed) => {
+                                        tracing::warn!(
+                                            show_id = %show_id,
+                                            timeout_s = svc.per_item_timeout.as_secs() * 4,
+                                            "show enrichment timed out"
+                                        );
+                                    }
                                 }
                             }
+                        }
+
+                        // Show tasks publish their own progress tick so a
+                        // TV-only run (zero item tasks) reports live episode
+                        // progress (D7): `episodes_written` is its real signal.
+                        // `done`/`total` stay on the item counters so show
+                        // tasks never inflate the per-item ratio.
+                        if matches!(task, EnrichmentTask::Show { .. }) {
+                            let c = enrichment_counters_for(&counters, &lid2);
+                            events
+                                .publish(&BulkEnrichmentProgress {
+                                    library_id: lid2.clone(),
+                                    done: c.total_processed.load(Ordering::Relaxed),
+                                    total: c.enqueued_total.load(Ordering::Relaxed),
+                                    enriched: c.enriched.load(Ordering::Relaxed),
+                                    skipped: 0,
+                                    failed: c.failed.load(Ordering::Relaxed),
+                                    episodes_written: c.episodes_written.load(Ordering::Relaxed),
+                                    failed_paths: Vec::new(),
+                                    run_complete: false,
+                                })
+                                .await;
                         }
 
                         // Only item tasks feed the progress counters. Show
@@ -732,7 +831,11 @@ impl EnrichmentService {
                                         enriched: c.enriched.load(Ordering::Relaxed),
                                         skipped: 0,
                                         failed: c.failed.load(Ordering::Relaxed),
+                                        episodes_written: c
+                                            .episodes_written
+                                            .load(Ordering::Relaxed),
                                         failed_paths: paths,
+                                        run_complete: false,
                                     })
                                     .await;
                             }
@@ -747,7 +850,7 @@ impl EnrichmentService {
                             }
                             EnrichmentTask::Item { .. } => {}
                         }
-                        maybe_finalize(&counters, &lid2, &write_actor).await;
+                        maybe_finalize(&counters, &lid2, &write_actor, &events).await;
                     })
                     .catch_unwind()
                     .await;
@@ -769,7 +872,7 @@ impl EnrichmentService {
                                     panic = %msg,
                                     "enrichment pool worker: task panicked — continuing"
                                 );
-                                maybe_finalize(&counters, &lid, &write_actor).await;
+                                maybe_finalize(&counters, &lid, &write_actor, &events).await;
                             }
                             EnrichmentTask::Show { show_id, .. } => {
                                 tracing::error!(
@@ -782,7 +885,7 @@ impl EnrichmentService {
                                 // `shows_done` never becomes true, and the run
                                 // sticks at 'running' until a restart.
                                 note_show_finished_for(&counters, &lid);
-                                maybe_finalize(&counters, &lid, &write_actor).await;
+                                maybe_finalize(&counters, &lid, &write_actor, &events).await;
                             }
                         }
                     }
@@ -797,13 +900,14 @@ impl EnrichmentService {
     /// enrichment through the worker pool.
     ///
     /// This is the admin's "enrich this TV show" flow (the health page action
-    /// and `POST /shows/{id}/enrich`). It builds a **batch**: one
-    /// [`EnrichmentTask::Show`] (show-level + season metadata, first-class) plus
-    /// one [`EnrichmentTask::Item`] per present episode that lacks metadata, has
-    /// a bare fallback title, or is flagged `needs_review`. The batch is routed
-    /// through the same [`enqueue`](EnrichmentWorkerPool::enqueue) path as scan
-    /// batches — never a direct channel send — so `pending_shows`/item counter
-    /// accounting stays symmetric.
+    /// and `POST /shows/{id}/enrich`). It enqueues a **single**
+    /// [`EnrichmentTask::Show`] — `EnrichShowFull` writes the whole
+    /// show → season → episode tree (NFO/override-preserving) in one pass, so
+    /// per-episode `Item` tasks would only re-run the same provider searches
+    /// and re-clobber the rows it just wrote. Progress rides on
+    /// `episodes_written` (D7). The task is routed through the same
+    /// [`enqueue`](EnrichmentWorkerPool::enqueue) path as scan batches — never
+    /// a direct channel send — so `pending_shows` accounting stays symmetric.
     ///
     /// Run lifecycle: if no enrichment run is already active for the show's
     /// library (i.e. this is a standalone admin trigger rather than an append to
@@ -827,26 +931,11 @@ impl EnrichmentService {
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
         let library_id = show.library_id;
 
-        // Episodes of the show still needing enrichment (missing / fallback /
-        // needs_review). Present only — missing_since rows are excluded.
-        let episodes = media_item::find_enrichable_by_show_id(&self.pool, show_id.clone()).await?;
-
-        // The batch: show (+ its seasons) first, then every incomplete episode.
-        let mut tasks: Vec<EnrichmentTask> = Vec::with_capacity(episodes.len() + 1);
-        tasks.push(EnrichmentTask::Show {
+        // A single Show task — `EnrichShowFull` covers every present episode.
+        let tasks: Vec<EnrichmentTask> = vec![EnrichmentTask::Show {
             show_id: show.id.clone(),
             library_id: library_id.clone(),
-        });
-        for ep in &episodes {
-            tasks.push(EnrichmentTask::Item {
-                item_id: ep.id.clone(),
-                library_id: library_id.clone(),
-                path: ep.path.clone(),
-                mtime: ep.mtime,
-                // `enqueue` re-stamps the current generation on Item tasks.
-                generation: 0,
-            });
-        }
+        }];
 
         // Start a tracked run for a standalone admin trigger; if a run is
         // already active (an in-flight scan), just append — do not reset its
@@ -857,8 +946,9 @@ impl EnrichmentService {
         let _start_guard = start_lock.lock().await;
         if !pool.active(&library_id) {
             pool.note_run_started(&library_id);
-            self.write_enrichment_running(&library_id, episodes.len() as i64)
-                .await;
+            // Show-only run: the persisted item total stays 0 (show tasks ride
+            // on `pending_shows`); finalization writes done(0,0,0).
+            self.write_enrichment_running(&library_id, 0).await;
 
             // Enqueue after starting the run. If enqueue fails (worker channel
             // closed), nothing was queued — revert the run so the library isn't
@@ -871,52 +961,21 @@ impl EnrichmentService {
             tracing::info!(
                 %library_id,
                 show_id = %show.id,
-                episodes = episodes.len(),
-                "admin: enqueued show + {} episodes for enrichment (started run)",
-                episodes.len()
+                "admin: enqueued show enrichment (started run)"
             );
             Ok(())
         } else {
-            // Appending to an active run. Re-align the persisted `running`
-            // total to the pool's in-memory item counter so `maybe_finalize`'s
-            // idempotency guard (`WHERE enrichment_total = ?`) matches when the
-            // run finalizes — the originating stamp only carried this batch's
-            // item count, which understates the combined run. Update only the
-            // total here, not done/failed, so an appended-to scan's progress
-            // isn't backtracked to 0.
+            // Appending to an active run. The persisted `running` total is the
+            // item count, which this show-only batch does not change — leave it
+            // untouched so `maybe_finalize`'s idempotency guard still matches.
             pool.enqueue(tasks).await?;
-            self.write_enrichment_total(&library_id, pool.enqueued_total(&library_id) as i64)
-                .await;
             tracing::info!(
                 %library_id,
                 show_id = %show.id,
-                episodes = episodes.len(),
-                "admin: enqueued show + {} episodes for enrichment (appended to active run)",
-                episodes.len()
+                "admin: enqueued show enrichment (appended to active run)"
             );
             Ok(())
         }
-    }
-
-    /// Update only the persisted `enrichment_total` for an active run (used
-    /// when a batch appends to an in-flight run), leaving `enrichment_done` /
-    /// `enrichment_failed` untouched so progress already reported by a scan is
-    /// not regressed. Fire-and-forget; the finalize write overwrites all four
-    /// with their true values.
-    async fn write_enrichment_total(&self, library_id: &LibraryId, item_total: i64) {
-        let (tx, rx) = oneshot::channel();
-        let Ok(_) = self.write_actor.send_low(WriteCommand::GenericUpdate {
-            table: TableName::Libraries,
-            set_columns: vec!["enrichment_status", "enrichment_total"],
-            set_values: vec![SqlValue::text("running"), SqlValue::integer(item_total)],
-            filter_columns: vec!["id"],
-            filter_values: vec![SqlValue::text(library_id.as_str())],
-            reply: tx,
-        }) else {
-            tracing::error!(%library_id, "failed to update enrichment total (show flow)");
-            return;
-        };
-        let _ = rx.await;
     }
 
     /// Stamp the library's enrichment pipeline as `running` with an enqueue-
@@ -1082,6 +1141,22 @@ impl EnrichmentService {
         Ok(())
     }
 
+    /// Route one scan-driven item to the right write path (ADR-067 D8):
+    /// movies take the no-waste `enrich_item_full` (provider ids + trailers +
+    /// extended columns); music and lone TV episodes keep the classic
+    /// `enrich_item` (item linkage, same extended columns).
+    pub async fn enrich_item_or_full(&self, item_id: ItemId) -> Result<(), EnrichmentError> {
+        let item = media_item::find_with_library_by_id(&self.pool, item_id.clone()).await?;
+        let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
+            EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
+        })?;
+        if library_type == LibraryType::Movie {
+            self.enrich_item_full(item_id).await.map(|_| ())
+        } else {
+            self.enrich_item(item_id, None).await
+        }
+    }
+
     /// Best-effort: write a bare filename-title `media_metadata` row so a
     /// failed item shows its file name instead of a bare id. Never masks the
     /// original enrichment error — failures here are only logged. Uses the
@@ -1172,6 +1247,29 @@ impl EnrichmentService {
             .map_err(EnrichmentError::Gateway)
     }
 
+    /// Await the result of a sent `EnrichItem`/`EnrichItemFull` write command,
+    /// mapping write errors / disconnects into [`EnrichmentError`]. Generic over
+    /// the reply payload (u64 for `EnrichItem`, counts for `EnrichItemFull`).
+    async fn await_enrich_reply<T>(
+        send: Result<(), crate::write_actor::WriteError>,
+        rx: oneshot::Receiver<Result<T, crate::write_actor::WriteError>>,
+    ) -> Result<(), EnrichmentError> {
+        send.map_err(|e| {
+            EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
+                "write actor not available: {e}"
+            )))
+        })?;
+        match rx.await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
+                e.to_string(),
+            ))),
+            Err(_) => Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
+                "write actor disconnected".into(),
+            ))),
+        }
+    }
+
     /// Apply a provider entry (fetched by its provider id) to an item — the
     /// health page's manual-resolve confirm step. The admin explicitly picked
     /// this entry, so `needs_review` is always cleared.
@@ -1205,38 +1303,38 @@ impl EnrichmentService {
             .await
             .map_err(EnrichmentError::Gateway)?;
 
-        // Same write path as `enrich_item` — metadata + genres/cast/crew +
-        // TV/music linkage in one atomic command — but never flagged for review.
-        let (tx, rx) = oneshot::channel();
-        self.write_actor
-            .send_low(WriteCommand::EnrichItem {
-                item_id: item_id.clone(),
-                library_id: item.library_id,
-                metadata: metadata.clone(),
-                parsed,
-                library_type,
-                needs_review: false,
-                reply: tx,
-            })
-            .map_err(|e| {
-                EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
-                    "write actor not available: {e}"
-                )))
-            })?;
-
-        match rx.await {
-            Ok(Ok(_)) => {}
-            Ok(Err(e)) => {
-                return Err(EnrichmentError::Repository(ModelError::DatabaseError(
-                    e.to_string(),
-                )));
+        // Movies route through `EnrichItemFull` — the no-waste path that also
+        // seeds provider ids + persists the full field set + trailers. TV/music
+        // keep the classic `EnrichItem` (they need item linkage). Both are
+        // awaited the same way and yield `()`.
+        let outcome: Result<(), EnrichmentError> = match library_type {
+            LibraryType::Movie => {
+                let (tx, rx) = oneshot::channel();
+                let send = self.write_actor.send_low(WriteCommand::EnrichItemFull {
+                    item_id: item_id.clone(),
+                    library_id: item.library_id,
+                    metadata: metadata.clone(),
+                    library_type: LibraryType::Movie,
+                    needs_review: false,
+                    reply: tx,
+                });
+                Self::await_enrich_reply(send, rx).await
             }
-            Err(_) => {
-                return Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
-                    "write actor disconnected".into(),
-                )));
+            _ => {
+                let (tx, rx) = oneshot::channel();
+                let send = self.write_actor.send_low(WriteCommand::EnrichItem {
+                    item_id: item_id.clone(),
+                    library_id: item.library_id,
+                    metadata: metadata.clone(),
+                    parsed,
+                    library_type,
+                    needs_review: false,
+                    reply: tx,
+                });
+                Self::await_enrich_reply(send, rx).await
             }
-        }
+        };
+        outcome?;
 
         self.events
             .publish(&ItemMetadataUpdated {
@@ -1251,18 +1349,22 @@ impl EnrichmentService {
     /// Apply a provider entry (fetched by its provider id) to a whole TV show —
     /// the health page's manual-resolve confirm step for an unresolved show.
     /// The admin explicitly picked this entry, so there is no `needs_review` to
-    /// clear (shows carry none). Show-level details are fetched through
-    /// `LibraryType::Tv` and written through the same atomic `EnrichShow`
-    /// command `enrich_show` uses.
+    /// clear (shows carry none). Routes through the FULL write path
+    /// ([`WriteCommand::EnrichShowFull`]) — the same one scans use — so a manual
+    /// re-pick via a *different* provider records that provider's ids in the
+    /// `provider_ids` registry, persists the full show/season/episode tree +
+    /// cast + trailers, and never clobbers the earlier provider's registry rows
+    /// (the Request-C parity fix).
     pub async fn apply_provider_metadata_for_show(
         &self,
         show_id: ShowId,
         provider: &str,
         provider_id: &str,
-    ) -> Result<(), EnrichmentError> {
-        // Validate the show exists before any provider call, mirroring the
-        // item path.
-        tv_show::find_by_id(&self.pool, show_id.clone()).await?;
+    ) -> Result<crate::write_actor::EnrichShowFullResult, EnrichmentError> {
+        // Validate the show exists and get its library id, mirroring the item
+        // path.
+        let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
+        let library_id = show.library_id;
 
         let metadata = self
             .gateway
@@ -1273,8 +1375,9 @@ impl EnrichmentService {
         // Send write command to the WriteActor — all writes atomic.
         let (tx, rx) = oneshot::channel();
         self.write_actor
-            .send_low(WriteCommand::EnrichShow {
-                show_id,
+            .send_low(WriteCommand::EnrichShowFull {
+                show_id: show_id.clone(),
+                library_id,
                 metadata,
                 reply: tx,
             })
@@ -1285,7 +1388,7 @@ impl EnrichmentService {
             })?;
 
         match rx.await {
-            Ok(Ok(_)) => Ok(()),
+            Ok(Ok(res)) => Ok(res),
             Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
                 e.to_string(),
             ))),
@@ -1359,6 +1462,148 @@ impl EnrichmentService {
         }
     }
 
+    /// Enrich a TV show AND its full season → episode subtree in one pass
+    /// (ADI-001 / ADR-067 no-waste path — Phase 3). Resolves the show's metadata
+    /// (via its stored canonical provider id when present, else a title search),
+    /// then sends one [`WriteCommand::EnrichShowFull`] that updates the show,
+    /// seasons, episodes (NFO/override-preserving), records provider ids, and
+    /// persists trailers.
+    ///
+    /// Returns the write counts so callers can report progress without
+    /// inflating the per-item ratio (D7).
+    pub async fn enrich_show_full(
+        &self,
+        show_id: ShowId,
+    ) -> Result<EnrichShowFullResult, EnrichmentError> {
+        let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
+        let library_id = show.library_id.clone();
+
+        // Resolve metadata: prefer the show's already-stored canonical provider
+        // id (full-harvest fetch_details path); fall back to a title search for
+        // shows that have never been resolved (mirrors `enrich_show`).
+        let metadata = if let (Some(provider), Some(pid)) = (&show.provider, &show.provider_id) {
+            self.gateway
+                .fetch_provider_details(provider, pid, &LibraryType::Tv)
+                .await
+                .map_err(EnrichmentError::Gateway)?
+        } else {
+            let parsed = ParsedFilename {
+                title: show.title.clone(),
+                year: show.year,
+                season: None,
+                episodes: vec![],
+                album_hint: None,
+                artist_hint: None,
+                track_number: None,
+            };
+            let (metadata, _needs_review) = self
+                .gateway
+                .resolve(&parsed, &LibraryType::Tv)
+                .await
+                .map_err(EnrichmentError::Gateway)?;
+            metadata
+        };
+
+        // Send write command to the WriteActor — all writes atomic.
+        let (tx, rx) = oneshot::channel();
+        self.write_actor
+            .send_low(WriteCommand::EnrichShowFull {
+                show_id,
+                library_id,
+                metadata,
+                reply: tx,
+            })
+            .map_err(|e| {
+                EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
+                    "write actor not available: {e}"
+                )))
+            })?;
+
+        match rx.await {
+            Ok(Ok(res)) => Ok(res),
+            Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
+                e.to_string(),
+            ))),
+            Err(_) => Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
+                "write actor disconnected".into(),
+            ))),
+        }
+    }
+
+    /// Enrich a single media item (movie/music, or a lone episode) with the
+    /// full no-waste metadata set (ADR-067 D8): `status`/`tagline`/`budget`/
+    /// `revenue`/`vote_*`/`original_*` on `media_metadata`, remote ids
+    /// → `provider_ids`, and trailers → `media_item_trailers`. Returns the
+    /// item-write count. Scan-driven movie libraries route through this (the
+    /// movie half of the no-waste contract), while music and lone TV episodes
+    /// keep the classic [`Self::enrich_item`].
+    pub async fn enrich_item_full(
+        &self,
+        item_id: ItemId,
+    ) -> Result<EnrichItemFullResult, EnrichmentError> {
+        let item = media_item::find_with_library_by_id(&self.pool, item_id.clone()).await?;
+        let library_id = item.library_id;
+        let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
+            EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
+        })?;
+
+        let parsed = match filename_parser::parse_filename(Path::new(&item.path), &library_type) {
+            Some(parsed) => parsed,
+            None => {
+                // Same presentation fallback as `enrich_item`: surface a
+                // human-readable title so the item never shows a bare id.
+                let stem = Path::new(&item.path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_owned())
+                    .unwrap_or_else(|| item.path.clone());
+                self.note_fallback_title(item_id.clone(), stem).await;
+                return Err(EnrichmentError::UnparseableFilename(item.path.clone()));
+            }
+        };
+
+        let (metadata, needs_review) = {
+            let this = self.clone();
+            let path = item.path.clone();
+            let parsed = parsed.clone();
+            let lt = library_type;
+            self.queue
+                .run(move || {
+                    let this = this.clone();
+                    let path = path.clone();
+                    let parsed = parsed.clone();
+                    async move { this.resolve_metadata_by_path(&path, &parsed, &lt).await }
+                })
+                .await?
+        };
+
+        let (tx, rx) = oneshot::channel();
+        self.write_actor
+            .send_low(WriteCommand::EnrichItemFull {
+                item_id,
+                library_id,
+                metadata,
+                library_type,
+                needs_review,
+                reply: tx,
+            })
+            .map_err(|e| {
+                EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
+                    "write actor not available: {e}"
+                )))
+            })?;
+
+        match rx.await {
+            Ok(Ok(res)) => Ok(res),
+            Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
+                e.to_string(),
+            ))),
+            Err(_) => Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
+                "write actor disconnected".into(),
+            ))),
+        }
+    }
+
     /// Enrich all items in a library that lack metadata (or are flagged `needs_review`).
     ///
     /// Synchronous convenience for tests and benchmarks. Production scans use
@@ -1419,8 +1664,10 @@ impl EnrichmentService {
             let item_path = item.path.clone();
 
             // Per-item timeout: configurable via [enrichment] per_item_timeout_seconds.
+            // Movies route through the no-waste `enrich_item_full` (D8).
             let result =
-                tokio::time::timeout(self.per_item_timeout, self.enrich_item(item_id, None)).await;
+                tokio::time::timeout(self.per_item_timeout, self.enrich_item_or_full(item_id))
+                    .await;
 
             match result {
                 Ok(Ok(())) => report.items_enriched += 1,
@@ -1468,7 +1715,11 @@ impl EnrichmentService {
                         enriched: report.items_enriched as u64,
                         skipped: report.items_skipped as u64,
                         failed: report.items_failed as u64,
+                        episodes_written: 0,
                         failed_paths: Vec::new(),
+                        // The loop's last tick is the run's terminal event
+                        // (the direct-enrich path has no pool finalize step).
+                        run_complete: i + 1 == total,
                     })
                     .await;
             }
@@ -1783,8 +2034,8 @@ mod tests {
             .expect("find genres");
         assert!(!genres.is_empty(), "should have genres");
         let genre_names: Vec<&str> = genres.iter().map(|g| g.name.as_str()).collect();
-        assert!(genre_names.contains(&"action"));
-        assert!(genre_names.contains(&"adventure"));
+        assert!(genre_names.contains(&"Action"));
+        assert!(genre_names.contains(&"Adventure"));
 
         // Verify cast.
         let cast = person::find_cast_for_item(&pool, item.id.clone())
@@ -1797,6 +2048,181 @@ mod tests {
             .await
             .expect("find crew");
         assert!(!crew.is_empty(), "should have crew");
+    }
+
+    #[tokio::test]
+    async fn enrich_item_full_persists_movie_no_waste_fields() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+
+        let (_lib, item) = setup_library_with_item(
+            &handle,
+            LibraryType::Movie,
+            &dir,
+            "No Waste Movie (2022).mkv",
+        )
+        .await;
+
+        // Pre-seed a needs_review=1 row — `enrich_item_full` must overwrite it
+        // AND clear the flag (fresh provider data never needs review).
+        let t = test_support::now_secs();
+        test_support::insert_media_metadata(
+            &handle,
+            &media_metadata::NewMediaMetadata::builder()
+                .media_item_id(item.id.clone())
+                .title("Old Flagged Title".to_owned())
+                .provider(Some("stub".to_owned()))
+                .needs_review(true)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .unwrap(),
+        )
+        .await
+        .expect("pre-seed needs-review metadata");
+
+        // A movie record carrying the full no-waste surface: extended columns,
+        // remote ids, casts, and a trailer.
+        let movie = crate::metadata::ProviderMetadata {
+            provider_id: "stub-movie-nowaste".into(),
+            title: "No Waste Movie".into(),
+            year: Some(2022),
+            media_type: ProviderMediaType::Movie,
+            runtime: Some(110),
+            overview: Some("A film that wastes nothing.".into()),
+            poster_url: Some("https://example.com/poster.jpg".into()),
+            provider: "stub".into(),
+            release_date: Some("2022-06-10".into()),
+            vote_average: Some(7.5),
+            vote_count: Some(42),
+            content_rating: Some("PG-13".into()),
+            remote_ids: vec![crate::metadata::ProviderRemoteId {
+                source: "imdb".into(),
+                id: "tt9999999".into(),
+            }],
+            status: Some("Released".into()),
+            tagline: Some("Leave nothing behind.".into()),
+            genres: vec![crate::metadata::ProviderGenre {
+                provider_id: Some("28".into()),
+                name: "Action".into(),
+                remote_ids: vec![],
+            }],
+            cast: vec![crate::metadata::ProviderCastMember {
+                provider_id: Some("42".into()),
+                name: "Al Pacino".into(),
+                character: Some("The Lead".into()),
+                order: Some(0),
+                image_url: None,
+                remote_ids: vec![],
+            }],
+            crew: vec![],
+            companies: vec![crate::metadata::ProviderCompany {
+                name: "Legendary Pictures".into(),
+                provider_id: Some("c-7".into()),
+                slug: Some("legendary".into()),
+            }],
+            trailers: vec![crate::metadata::ProviderTrailer {
+                name: Some("Trailer".into()),
+                url: Some("https://www.youtube.com/watch?v=abc".into()),
+                kind: Some("Trailer".into()),
+                is_official: Some(true),
+                provider_id: Some("vid-1".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let stub: Arc<dyn MatchProvider> = Arc::new(StubProvider::with_custom_data(vec![movie]));
+        let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![stub]);
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
+
+        let result = service
+            .enrich_item_full(item.id.clone())
+            .await
+            .expect("enrich_item_full should succeed");
+        assert_eq!(result.items_written, 1);
+
+        // Extended movie columns persisted on media_metadata (query the new
+        // column directly — the core `MediaMetadata` model doesn't carry it yet).
+        let meta = media_metadata::find_by_media_item_id(&pool, item.id.clone())
+            .await
+            .expect("metadata row");
+        assert_eq!(meta.title, "No Waste Movie");
+        assert!(
+            !meta.needs_review,
+            "re-enrichment must clear the needs-review flag"
+        );
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM media_metadata WHERE media_item_id = ?1")
+                .bind(item.id.clone())
+                .fetch_one(&pool)
+                .await
+                .expect("status column");
+        assert_eq!(status.as_deref(), Some("Released"));
+
+        // Remote int/side-capture → provider_ids.
+        let ids = crate::models::provider_id::find_ids_for_entity(
+            &pool,
+            crate::models::provider_id::ProviderIdEntity::Movie,
+            &item.id.to_string(),
+        )
+        .await
+        .expect("provider ids");
+        assert!(
+            ids.iter()
+                .any(|r| r.provider == "stub" && r.provider_key == "stub-movie-nowaste"),
+            "canonical provider id recorded"
+        );
+        assert!(
+            ids.iter().any(|r| r.provider == "imdb"),
+            "imdb remote id recorded"
+        );
+
+        // Trailer persisted into media_item_trailers.
+        let trailers: Vec<(String,)> =
+            sqlx::query_as("SELECT url FROM media_item_trailers WHERE media_item_id = ?1")
+                .bind(item.id.clone())
+                .fetch_all(&pool)
+                .await
+                .expect("trailers");
+        assert_eq!(trailers.len(), 1);
+        assert_eq!(trailers[0].0, "https://www.youtube.com/watch?v=abc");
+
+        // Genres + cast written like the classic path.
+        let genres = genre::find_genres_for_item(&pool, item.id.clone())
+            .await
+            .expect("genres");
+        assert!(!genres.is_empty());
+
+        // Company persisted first-class (companies are no longer dropped).
+        let companies = crate::models::company::find_companies_for_item(&pool, item.id.clone())
+            .await
+            .expect("companies");
+        assert_eq!(companies.len(), 1);
+        assert_eq!(companies[0].name, "Legendary Pictures");
+        assert_eq!(companies[0].provider_id.as_deref(), Some("c-7"));
+        let company_ids = crate::models::provider_id::find_ids_for_entity(
+            &pool,
+            crate::models::provider_id::ProviderIdEntity::Company,
+            &companies[0].id.to_string(),
+        )
+        .await
+        .expect("company provider ids");
+        assert!(
+            company_ids
+                .iter()
+                .any(|r| r.provider == "stub" && r.provider_key == "c-7"),
+            "company provider id recorded"
+        );
+
+        let cast = person::find_cast_for_item(&pool, item.id)
+            .await
+            .expect("cast");
+        assert!(!cast.is_empty());
     }
 
     #[tokio::test]
@@ -1852,15 +2278,18 @@ mod tests {
                         character: Some("Hero".into()),
                         order: Some(3),
                         image_url: Some("https://img.example/actor.jpg".into()),
+                        remote_ids: vec![],
                     }],
                     crew: vec![ProviderCrewMember {
                         provider_id: Some("director-1".into()),
                         name: "Director One".into(),
                         job: "Director".into(),
                         image_url: Some("https://img.example/director.jpg".into()),
+                        remote_ids: vec![],
                     }],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 })
             }
         }
@@ -1902,6 +2331,194 @@ mod tests {
             Some("https://img.example/director.jpg"),
             "crew headshot_url must round-trip"
         );
+    }
+
+    /// A provider that returns a single movie with one cast member + a genre,
+    /// all carrying the given person/genre provider ids and person remote ids.
+    struct ScriptedProvider {
+        title: &'static str,
+        provider: &'static str,
+        movie_key: &'static str,
+        person_key: &'static str,
+        person_name: &'static str,
+        person_remotes: Vec<crate::metadata::ProviderRemoteId>,
+    }
+    #[async_trait::async_trait]
+    impl MatchProvider for ScriptedProvider {
+        fn name(&self) -> &'static str {
+            self.provider
+        }
+        async fn search(
+            &self,
+            _query: &str,
+            _media_type: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Ok(vec![ProviderSearchResult {
+                provider_id: self.movie_key.into(),
+                title: self.title.into(),
+                year: Some(2021),
+                media_type: ProviderMediaType::Movie,
+            }])
+        }
+        async fn fetch_details(
+            &self,
+            _provider_id: &str,
+        ) -> Result<ProviderMetadata, ProviderError> {
+            Ok(ProviderMetadata {
+                provider_id: self.movie_key.into(),
+                title: self.title.into(),
+                year: Some(2021),
+                media_type: ProviderMediaType::Movie,
+                provider: self.provider.into(),
+                cast: vec![ProviderCastMember {
+                    provider_id: Some(self.person_key.into()),
+                    name: self.person_name.into(),
+                    character: Some("Lead".into()),
+                    order: Some(0),
+                    image_url: None,
+                    remote_ids: self.person_remotes.clone(),
+                }],
+                genres: vec![crate::metadata::ProviderGenre {
+                    provider_id: Some("g".into()),
+                    name: "Drama".into(),
+                    remote_ids: vec![],
+                }],
+                ..Default::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn reconcile_people_by_shared_imdb_id_collapses_across_providers() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+
+        // Movie from provider A: "Al Pacino" with tmdb-own id + imdb tt1.
+        let (lib, item_a) =
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Movie A (2021).mkv").await;
+        // A SECOND movie in the SAME library (avoids a duplicate library name),
+        // enriched by a DIFFERENT provider: a different spelling "Al Pacino Jr.",
+        // a different provider person id, but the SAME imdb tt1.
+        let item_b = {
+            let t = test_support::now_secs();
+            let path_str = dir.path().join("Movie B (2022).mkv");
+            std::fs::write(&path_str, b"test content").expect("write");
+            let meta = std::fs::metadata(&path_str).expect("meta");
+            media_item::insert(
+                &handle,
+                &models::NewMediaItem::builder()
+                    .library_id(lib.id.clone())
+                    .path(path_str.to_string_lossy().to_string())
+                    .size(meta.len() as i64)
+                    .mtime(
+                        meta.modified()
+                            .unwrap()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_secs() as i64,
+                    )
+                    .season_id(None)
+                    .episode_number(None)
+                    .album_id(None)
+                    .track_number(None)
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .unwrap(),
+            )
+            .await
+            .expect("insert item B")
+            .id
+        };
+
+        let prov_a = Arc::new(ScriptedProvider {
+            title: "Movie A",
+            provider: "provA",
+            movie_key: "movie-a",
+            person_key: "pa-123",
+            person_name: "Al Pacino",
+            person_remotes: vec![crate::metadata::ProviderRemoteId {
+                source: "imdb".into(),
+                id: "tt11111".into(),
+            }],
+        }) as Arc<dyn MatchProvider>;
+        let prov_b = Arc::new(ScriptedProvider {
+            title: "Movie B",
+            provider: "provB",
+            movie_key: "movie-b",
+            person_key: "pb-456",
+            person_name: "Al Pacino Jr.",
+            person_remotes: vec![crate::metadata::ProviderRemoteId {
+                source: "imdb".into(),
+                id: "tt11111".into(),
+            }],
+        }) as Arc<dyn MatchProvider>;
+
+        // Force Movie A through provA and Movie B through provB by using two
+        // single-provider gateways.
+        let gateway_a =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![prov_a.clone()]);
+        let service_a = EnrichmentService::new_for_test(
+            pool.clone(),
+            gateway_a,
+            EventBus::new(),
+            handle.clone(),
+        )
+        .await;
+        service_a
+            .enrich_item(item_a.id.clone(), None)
+            .await
+            .expect("enrich A via provA");
+
+        let gateway_b = Gateway::new().with_match_providers(LibraryType::Movie, vec![prov_b]);
+        let service_b = EnrichmentService::new_for_test(
+            pool.clone(),
+            gateway_b,
+            EventBus::new(),
+            handle.clone(),
+        )
+        .await;
+        service_b
+            .enrich_item(item_b.clone(), None)
+            .await
+            .expect("enrich B via provB");
+
+        // Both cast credits must point at the SAME single person row, even
+        // though the names differ — reconciled by the shared imdb tt11111.
+        let cast_a = person::find_cast_for_item(&pool, item_a.id.clone())
+            .await
+            .expect("cast A");
+        let cast_b = person::find_cast_for_item(&pool, item_b.clone())
+            .await
+            .expect("cast B");
+        assert_eq!(cast_a.len(), 1);
+        assert_eq!(cast_b.len(), 1);
+        assert_eq!(
+            cast_a[0].person_id, cast_b[0].person_id,
+            "cross-provider IMDb id must collapse the two spellings to one person"
+        );
+
+        // The registry holds BOTH providers' person ids for the same row.
+        let pa = crate::models::provider_id::find_entity_ids_by_key(
+            &pool,
+            crate::models::provider_id::ProviderIdEntity::Person,
+            "provA",
+            "pa-123",
+        )
+        .await
+        .expect("pa row");
+        let pb = crate::models::provider_id::find_entity_ids_by_key(
+            &pool,
+            crate::models::provider_id::ProviderIdEntity::Person,
+            "provB",
+            "pb-456",
+        )
+        .await
+        .expect("pb row");
+        assert_eq!(pa, vec![cast_a[0].person_id.to_string()]);
+        assert_eq!(pb, vec![cast_b[0].person_id.to_string()]);
     }
 
     #[tokio::test]
@@ -2021,6 +2638,7 @@ mod tests {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 })
             }
         }
@@ -2105,6 +2723,7 @@ mod tests {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 })
             }
         }
@@ -2291,6 +2910,7 @@ mod tests {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 })
             }
         }
@@ -2665,6 +3285,7 @@ mod tests {
             crew: vec![],
             seasons: vec![],
             artist_credits: vec![],
+            ..Default::default()
         }
     }
 
@@ -3280,10 +3901,12 @@ mod tests {
         .await
         .expect("insert season");
 
-        // Capture progress events as (done, total) pairs.
-        let captured: Arc<Mutex<Vec<(u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
+        // Capture progress events as (library_id, done, total) triples — the
+        // show task now publishes its own tick (D7), and the two libraries in
+        // this test have different item totals (2 vs 0).
+        let captured: Arc<Mutex<Vec<(String, u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
         struct ProgressCapture {
-            events: Arc<Mutex<Vec<(u64, u64)>>>,
+            events: Arc<Mutex<Vec<(String, u64, u64)>>>,
         }
         #[async_trait::async_trait]
         impl EventSubscriber for ProgressCapture {
@@ -3295,7 +3918,10 @@ mod tests {
                     .as_any()
                     .downcast_ref::<crate::events::BulkEnrichmentProgress>()
                 {
-                    self.events.lock().unwrap().push((e.done, e.total));
+                    self.events
+                        .lock()
+                        .unwrap()
+                        .push((e.library_id.to_string(), e.done, e.total));
                 }
             }
         }
@@ -3341,7 +3967,7 @@ mod tests {
         loop {
             let done = {
                 let events = captured.lock().unwrap();
-                events.iter().map(|(done, _)| *done).fold(0, u64::max)
+                events.iter().map(|(_, done, _)| *done).fold(0, u64::max)
             };
             let show_enriched = tv_show::find_by_id(&pool, show.id.clone())
                 .await
@@ -3358,20 +3984,39 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
-        // Every event must report the item-only total — never 3 — and done
-        // must never exceed the item count.
+        // The movie library's events must report the item-only total — never 3
+        // — and done must never exceed the item count. The show task's own
+        // tick reports the TV library's item counters, which stay at 0 (D7).
         let events = captured.lock().unwrap();
         assert!(!events.is_empty(), "expected at least one progress event");
-        for (done, total) in events.iter() {
-            assert_eq!(
-                *total, 2,
-                "progress total should be the item count (2), got {total}; events: {events:?}"
-            );
-            assert!(
-                *done <= 2,
-                "done should never exceed the item count, got {done}"
-            );
+        let movie_lid = movie_lib.id.to_string();
+        let tv_lid = tv_lib.id.to_string();
+        for (lid, done, total) in events.iter() {
+            if lid == &movie_lid {
+                assert_eq!(
+                    *total, 2,
+                    "progress total should be the item count (2), got {total}; events: {events:?}"
+                );
+                assert!(
+                    *done <= 2,
+                    "done should never exceed the item count, got {done}"
+                );
+            } else {
+                assert_eq!(
+                    lid, &tv_lid,
+                    "unexpected library in progress events: {lid}; events: {events:?}"
+                );
+                assert_eq!(
+                    *total, 0,
+                    "show-only library keeps its item total at 0, got {total}"
+                );
+                assert_eq!(*done, 0, "show tasks never bump the item done counter");
+            }
         }
+        assert!(
+            events.iter().any(|(lid, _, _)| lid == &tv_lid),
+            "show task should publish its own progress tick (D7)"
+        );
     }
 
     /// Verifies that when two libraries share the same pool, progress
@@ -3655,8 +4300,10 @@ mod tests {
                 name: Some("Season 1".into()),
                 poster_url: None,
                 overview: None,
+                ..Default::default()
             }],
             artist_credits: vec![],
+            ..Default::default()
         }]));
         let gateway = Gateway::new().with_match_providers(LibraryType::Tv, vec![stub]);
         let service =
@@ -3681,6 +4328,658 @@ mod tests {
             .await
             .expect("seasons");
         assert!(seasons.iter().any(|s| s.name.is_some()));
+    }
+
+    #[tokio::test]
+    async fn manual_apply_via_second_provider_is_additive_and_records_ids() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+
+        let show = test_support::insert_tv_show(
+            &db.handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "HIMYM".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        let season = test_support::insert_tv_season(
+            &db.handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+        let _ = season;
+
+        // Use ScriptedProvider (configurable `name()`) so the two providers are
+        // genuinely different provider names in the registry.
+        let prov_a = Arc::new(ScriptedProvider {
+            title: "HIMYM",
+            provider: "provA",
+            movie_key: "tvdb-tv-101",
+            person_key: "p-1",
+            person_name: "Actor A",
+            person_remotes: vec![crate::metadata::ProviderRemoteId {
+                source: "imdb".into(),
+                id: "tt0460649".into(),
+            }],
+        }) as Arc<dyn MatchProvider>;
+        let prov_b = Arc::new(ScriptedProvider {
+            title: "HIMYM",
+            provider: "provB",
+            movie_key: "tmdb-tv-201",
+            person_key: "p-2",
+            person_name: "Actor B",
+            person_remotes: vec![crate::metadata::ProviderRemoteId {
+                source: "imdb".into(),
+                id: "tt0460649".into(),
+            }],
+        }) as Arc<dyn MatchProvider>;
+
+        // Step 1: enrich the show via provA (the scan path).
+        let gateway_a = Gateway::new().with_match_providers(LibraryType::Tv, vec![prov_a.clone()]);
+        let service_a = EnrichmentService::new_for_test(
+            pool.clone(),
+            gateway_a,
+            EventBus::new(),
+            handle.clone(),
+        )
+        .await;
+        service_a
+            .enrich_show_full(show.id.clone())
+            .await
+            .expect("enrich via provA");
+
+        // Step 2: admin manually re-applies via provB (a DIFFERENT provider).
+        let gateway_b = Gateway::new().with_match_providers(LibraryType::Tv, vec![prov_b]);
+        let service_b = EnrichmentService::new_for_test(
+            pool.clone(),
+            gateway_b,
+            EventBus::new(),
+            handle.clone(),
+        )
+        .await;
+        service_b
+            .apply_provider_metadata_for_show(show.id.clone(), "provB", "tmdb-tv-201")
+            .await
+            .expect("apply via provB");
+
+        // The registry holds BOTH providers' show ids for the SAME show row —
+        // the manual apply is additive, it does not clobber or drop the earlier
+        // provider's id (Request-C fix). Provider source names are normalized
+        // to lowercase at the registry boundary (H1), so "provA"→"prova".
+        let ids = crate::models::provider_id::find_ids_for_entity(
+            &pool,
+            crate::models::provider_id::ProviderIdEntity::Show,
+            &show.id.to_string(),
+        )
+        .await
+        .expect("show ids");
+        assert!(
+            ids.iter()
+                .any(|r| r.provider == "prova" && r.provider_key == "tvdb-tv-101"),
+            "provA id kept: {ids:?}"
+        );
+        assert!(
+            ids.iter()
+                .any(|r| r.provider == "provb" && r.provider_key == "tmdb-tv-201"),
+            "provB id recorded: {ids:?}"
+        );
+    }
+
+    /// Insert an episode media-item linked to a season (helper for the
+    /// Phase-3 show-full test). The season's row carries the season number;
+    /// the episode only needs a position within it.
+    async fn insert_episode_item(
+        handle: &WriteActorHandle,
+        library_id: &LibraryId,
+        season_id: &crate::domain::SeasonId,
+        episode_number: i64,
+        path: &str,
+    ) -> ItemId {
+        let t = test_support::now_secs();
+        media_item::insert(
+            handle,
+            &models::NewMediaItem::builder()
+                .library_id(library_id.clone())
+                .path(path.to_owned())
+                .size(1024)
+                .mtime(t)
+                .season_id(Some(season_id.clone()))
+                .episode_number(Some(episode_number))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .unwrap(),
+        )
+        .await
+        .expect("insert episode item")
+        .id
+    }
+
+    #[tokio::test]
+    async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+
+        // Pre-create the show (no metadata yet) + two seasons.
+        let show = test_support::insert_tv_show(
+            &db.handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Full Test Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        let s1 = test_support::insert_tv_season(
+            &db.handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season 1");
+        let _s2 = test_support::insert_tv_season(
+            &db.handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 2,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season 2");
+        let s2 = _s2;
+
+        // Local episode files: S1E1 & S1E2 (matched by provider), S2E1
+        // (matched), S2E3 (NO provider episode — must be skipped, D3).
+        let ep_1a = insert_episode_item(&handle, &lib.id, &s1.id, 1, "/episodes/s1e1.mkv").await;
+        let ep_1b = insert_episode_item(&handle, &lib.id, &s1.id, 2, "/episodes/s1e2.mkv").await;
+        let ep_2a = insert_episode_item(&handle, &lib.id, &s2.id, 1, "/episodes/s2e1.mkv").await;
+        let _ep_2x = insert_episode_item(&handle, &lib.id, &s2.id, 3, "/episodes/s2e3.mkv").await;
+
+        // Pre-seed a VERIFIED metadata row for S1E1 — the full path must not
+        // clobber it (no-clobber guarantee).
+        test_support::insert_media_metadata(
+            &handle,
+            &media_metadata::NewMediaMetadata::builder()
+                .media_item_id(ep_1a.clone())
+                .title("My Override Title".to_owned())
+                .provider(Some("user".to_owned()))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .unwrap(),
+        )
+        .await
+        .expect("pre-seed verified metadata");
+
+        // Pre-seed a FLAGGED (needs_review) row for S1E2 — the guarded write
+        // may overwrite it, and doing so must clear the flag: definitive
+        // show-tree metadata never needs review.
+        test_support::insert_media_metadata(
+            &handle,
+            &media_metadata::NewMediaMetadata::builder()
+                .media_item_id(ep_1b.clone())
+                .title("Old Flagged Title".to_owned())
+                .provider(Some("stub".to_owned()))
+                .needs_review(true)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .unwrap(),
+        )
+        .await
+        .expect("pre-seed needs-review metadata");
+
+        // The stub provider resolves the show and its seasons+episodes.
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
+        let result = service
+            .enrich_show_full(show.id.clone())
+            .await
+            .expect("enrich_show_full should succeed");
+
+        assert_eq!(result.shows_updated, 1);
+        assert_eq!(result.seasons_updated, 2, "both seasons updated");
+        assert_eq!(
+            result.episodes_written, 2,
+            "S1E2 + S2E1 written; S1E1 clobber-guarded; S2E3 unmapped"
+        );
+
+        // Show got its canonical provider id + provider recorded.
+        let updated = tv_show::find_by_id(&pool, show.id.clone())
+            .await
+            .expect("find show");
+        assert_eq!(updated.provider.as_deref(), Some("stub"));
+        assert_eq!(updated.provider_id.as_deref(), Some("stub-tv-full"));
+        assert!(updated.poster_url.is_some());
+
+        // Season 1 got a name from the provider.
+        let seasons = tv_season::find_by_show_id(&pool, show.id.clone())
+            .await
+            .expect("find seasons");
+        assert!(
+            seasons
+                .iter()
+                .any(|s| s.name.as_deref() == Some("Season 1")),
+            "season 1 should get its provider name"
+        );
+
+        // S1E1 kept the user's verified row — untouched.
+        let s1e1 = media_metadata::find_optional_by_media_item_id(&pool, ep_1a.clone())
+            .await
+            .expect("query S1E1 metadata")
+            .expect("S1E1 metadata should exist");
+        assert_eq!(s1e1.title, "My Override Title");
+        assert_eq!(s1e1.provider.as_deref(), Some("user"));
+
+        // S1E2 and S2E1 now have provider metadata rows.
+        let s1e2 = media_metadata::find_optional_by_media_item_id(&pool, ep_1b.clone())
+            .await
+            .expect("query S1E2 metadata")
+            .expect("S1E2 metadata should be written");
+        assert_eq!(s1e2.title, "The Sequel");
+        assert!(
+            !s1e2.needs_review,
+            "overwriting a flagged row must clear needs_review"
+        );
+        let s2e1 = media_metadata::find_optional_by_media_item_id(&pool, ep_2a.clone())
+            .await
+            .expect("query S2E1 metadata")
+            .expect("S2E1 metadata should be written");
+        assert_eq!(s2e1.title, "Arcade");
+
+        // Provider ids recorded for the show and every matched episode.
+        let show_ids = crate::models::provider_id::find_ids_for_entity(
+            &pool,
+            crate::models::provider_id::ProviderIdEntity::Show,
+            &show.id.to_string(),
+        )
+        .await
+        .expect("show provider ids");
+        assert!(
+            show_ids
+                .iter()
+                .any(|r| r.provider == "stub" && r.provider_key == "stub-tv-full"),
+            "show should have a canonical provider-id row"
+        );
+
+        for (item, key) in [
+            (ep_1a.clone(), "stub-ep-101"),
+            (ep_1b.clone(), "stub-ep-102"),
+            (ep_2a.clone(), "stub-ep-201"),
+        ] {
+            let rows = crate::models::provider_id::find_ids_for_entity(
+                &pool,
+                crate::models::provider_id::ProviderIdEntity::Episode,
+                &item.to_string(),
+            )
+            .await
+            .expect("episode provider ids");
+            assert!(
+                rows.iter()
+                    .any(|r| r.provider == "stub" && r.provider_key == key),
+                "episode {item} should carry provider-id row {key}"
+            );
+        }
+
+        // Show-level trailer persisted into tv_show_trailers.
+        let trailers: Vec<(String, String)> =
+            sqlx::query_as("SELECT name, url FROM tv_show_trailers WHERE show_id = ?1")
+                .bind(show.id.clone())
+                .fetch_all(&pool)
+                .await
+                .expect("query show trailers");
+        assert_eq!(trailers.len(), 1, "one show trailer persisted");
+        assert_eq!(trailers[0].0, "Official Trailer");
+        assert_eq!(trailers[0].1, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+
+        // Season-1 trailer persisted into tv_season_trailers (seasons are
+        // first-class, same trailer capture as shows).
+        let season_trailers: Vec<(String, String)> =
+            sqlx::query_as("SELECT name, url FROM tv_season_trailers WHERE season_id = ?1")
+                .bind(s1.id.clone())
+                .fetch_all(&pool)
+                .await
+                .expect("query season trailers");
+        assert_eq!(season_trailers.len(), 1, "one season-1 trailer persisted");
+        assert_eq!(season_trailers[0].0, "Season 1 Trailer");
+        assert_eq!(
+            season_trailers[0].1,
+            "https://www.youtube.com/watch?v=season1"
+        );
+
+        // Season provider id recorded (seasons are first-class in the registry).
+        let season_ids = crate::models::provider_id::find_ids_for_entity(
+            &pool,
+            crate::models::provider_id::ProviderIdEntity::Season,
+            &s1.id.to_string(),
+        )
+        .await
+        .expect("season provider ids");
+        assert!(
+            season_ids
+                .iter()
+                .any(|r| r.provider == "stub" && r.provider_key == "stub-season-1"),
+            "season 1 should carry its canonical provider-id row"
+        );
+
+        // Show-level genres + companies attach to EVERY matched episode (the
+        // MAR-019 convention: join tables live at the media_item_id level, so
+        // show tags duplicate across episodes and genre/person browse derives
+        // show membership from the episode tags).
+        let genre_rows: Vec<(String,)> = sqlx::query_as("SELECT id FROM genres WHERE name = ?1")
+            .bind("Drama")
+            .fetch_all(&pool)
+            .await
+            .expect("query genre");
+        assert_eq!(genre_rows.len(), 1, "genre reconciled exactly once");
+        let genre_id = genre_rows[0].0.clone();
+
+        let company_rows: Vec<(String,)> =
+            sqlx::query_as("SELECT id FROM companies WHERE name = ?1")
+                .bind("Test Studios")
+                .fetch_all(&pool)
+                .await
+                .expect("query company");
+        assert_eq!(company_rows.len(), 1, "company reconciled exactly once");
+        let company_id = company_rows[0].0.clone();
+
+        for (item, label) in [
+            (ep_1a.clone(), "S1E1"),
+            (ep_1b.clone(), "S1E2"),
+            (ep_2a.clone(), "S2E1"),
+        ] {
+            let genre_tags: Vec<(String,)> =
+                sqlx::query_as("SELECT genre_id FROM media_item_genres WHERE media_item_id = ?1")
+                    .bind(item.to_string())
+                    .fetch_all(&pool)
+                    .await
+                    .expect("query episode genre tags");
+            assert_eq!(
+                genre_tags.len(),
+                1,
+                "{label}: show genre must attach to the episode"
+            );
+            assert_eq!(genre_tags[0].0, genre_id);
+
+            let company_tags: Vec<(String,)> = sqlx::query_as(
+                "SELECT company_id FROM media_item_companies WHERE media_item_id = ?1",
+            )
+            .bind(item.to_string())
+            .fetch_all(&pool)
+            .await
+            .expect("query episode company tags");
+            assert_eq!(
+                company_tags.len(),
+                1,
+                "{label}: show company must attach to the episode"
+            );
+            assert_eq!(company_tags[0].0, company_id);
+        }
+
+        // The genre + company also carry provider-id rows (identity recorded
+        // in the registry, ADI-001).
+        let genre_ids = crate::models::provider_id::find_ids_for_entity(
+            &pool,
+            crate::models::provider_id::ProviderIdEntity::Genre,
+            &genre_id,
+        )
+        .await
+        .expect("genre provider ids");
+        assert!(
+            genre_ids
+                .iter()
+                .any(|r| r.provider == "stub" && r.provider_key == "18"),
+            "genre should carry its provider-id row"
+        );
+
+        let company_ids = crate::models::provider_id::find_ids_for_entity(
+            &pool,
+            crate::models::provider_id::ProviderIdEntity::Company,
+            &company_id,
+        )
+        .await
+        .expect("company provider ids");
+        assert!(
+            company_ids
+                .iter()
+                .any(|r| r.provider == "stub" && r.provider_key == "999"),
+            "company should carry its provider-id row"
+        );
+    }
+
+    #[tokio::test]
+    async fn two_shows_in_one_library_with_same_episode_numbers_never_cross_write() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+
+        // Two shows in ONE library, both with an S1E1 file — the C1 scenario:
+        // an episode match scoped only by (library_id, season_number,
+        // episode_number) would write show A's metadata + provider-id rows onto
+        // show B's file (and vice versa), poisoning the identity registry.
+        let show_a = test_support::insert_tv_show(
+            &handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Alpha".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show A");
+        let show_b = test_support::insert_tv_show(
+            &handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Beta".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show B");
+        let s1_a = test_support::insert_tv_season(
+            &handle,
+            &tv_season::NewTvSeason {
+                show_id: show_a.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("season A");
+        let s1_b = test_support::insert_tv_season(
+            &handle,
+            &tv_season::NewTvSeason {
+                show_id: show_b.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("season B");
+        let ep_a =
+            insert_episode_item(&handle, &lib.id, &s1_a.id, 1, "/shows/alpha/s1e1.mkv").await;
+        let ep_b = insert_episode_item(&handle, &lib.id, &s1_b.id, 1, "/shows/beta/s1e1.mkv").await;
+
+        // A stub provider with two DISTINCT TV records — each its own show, own
+        // S1E1, own provider ids + IMDb ids. The titles match the seeded shows
+        // so resolution picks the right record per show.
+        let alpha = ProviderMetadata {
+            provider_id: "alpha-tv".into(),
+            title: "Alpha".into(),
+            year: Some(2021),
+            media_type: ProviderMediaType::Tv,
+            provider: "stub".into(),
+            seasons: vec![ProviderSeason {
+                season_number: 1,
+                provider_id: Some("alpha-season-1".into()),
+                name: Some("Season 1".into()),
+                episodes: vec![crate::metadata::ProviderEpisode {
+                    season_number: 1,
+                    episode_number: 1,
+                    name: Some("Alpha Pilot".into()),
+                    provider_id: Some("alpha-ep-1".into()),
+                    remote_ids: vec![crate::metadata::ProviderRemoteId {
+                        source: "imdb".into(),
+                        id: "tt1111111".into(),
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let beta = ProviderMetadata {
+            provider_id: "beta-tv".into(),
+            title: "Beta".into(),
+            year: Some(2022),
+            media_type: ProviderMediaType::Tv,
+            provider: "stub".into(),
+            seasons: vec![ProviderSeason {
+                season_number: 1,
+                provider_id: Some("beta-season-1".into()),
+                name: Some("Season 1".into()),
+                episodes: vec![crate::metadata::ProviderEpisode {
+                    season_number: 1,
+                    episode_number: 1,
+                    name: Some("Beta Pilot".into()),
+                    provider_id: Some("beta-ep-1".into()),
+                    remote_ids: vec![crate::metadata::ProviderRemoteId {
+                        source: "imdb".into(),
+                        id: "tt2222222".into(),
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let stub = StubProvider::with_custom_data(vec![alpha, beta]);
+        let gateway = Gateway::new().with_match_providers(LibraryType::Tv, vec![Arc::new(stub)]);
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
+
+        service
+            .enrich_show_full(show_a.id.clone())
+            .await
+            .expect("enrich Alpha");
+        service
+            .enrich_show_full(show_b.id.clone())
+            .await
+            .expect("enrich Beta");
+
+        // Alpha's S1E1 file carries ALPHA's episode metadata, Beta's carries
+        // BETA's — no cross-write.
+        let md_a = media_metadata::find_optional_by_media_item_id(&pool, ep_a.clone())
+            .await
+            .expect("query md A")
+            .expect("md A written");
+        assert_eq!(
+            md_a.title, "Alpha Pilot",
+            "show A's file must carry show A's episode metadata"
+        );
+        let md_b = media_metadata::find_optional_by_media_item_id(&pool, ep_b.clone())
+            .await
+            .expect("query md B")
+            .expect("md B written");
+        assert_eq!(
+            md_b.title, "Beta Pilot",
+            "show B's file must carry show B's episode metadata"
+        );
+
+        // Registry bindings are scoped to the right rows: each show's episode
+        // ids (own key + IMDb remote) land ONLY on its own file's item id.
+        use crate::models::provider_id::ProviderIdEntity;
+        let ids_a = crate::models::provider_id::find_ids_for_entity(
+            &pool,
+            ProviderIdEntity::Episode,
+            &ep_a.to_string(),
+        )
+        .await
+        .expect("ids A");
+        assert!(
+            ids_a.iter().any(|r| r.provider_key == "alpha-ep-1"),
+            "ep A must carry alpha-ep-1"
+        );
+        assert!(
+            !ids_a.iter().any(|r| r.provider_key == "beta-ep-1"),
+            "ep A must NOT carry beta-ep-1 (cross-show write)"
+        );
+        assert!(ids_a
+            .iter()
+            .any(|r| r.provider == "imdb" && r.provider_key == "tt1111111"));
+        assert!(
+            !ids_a.iter().any(|r| r.provider_key == "tt2222222"),
+            "ep A must NOT carry Beta's IMDb id"
+        );
+
+        let ids_b = crate::models::provider_id::find_ids_for_entity(
+            &pool,
+            ProviderIdEntity::Episode,
+            &ep_b.to_string(),
+        )
+        .await
+        .expect("ids B");
+        assert!(
+            ids_b.iter().any(|r| r.provider_key == "beta-ep-1"),
+            "ep B must carry beta-ep-1"
+        );
+        assert!(
+            !ids_b.iter().any(|r| r.provider_key == "alpha-ep-1"),
+            "ep B must NOT carry alpha-ep-1 (cross-show write)"
+        );
+        assert!(ids_b
+            .iter()
+            .any(|r| r.provider == "imdb" && r.provider_key == "tt2222222"));
+        assert!(
+            !ids_b.iter().any(|r| r.provider_key == "tt1111111"),
+            "ep B must NOT carry Alpha's IMDb id"
+        );
     }
     // ------------------------------------------------------------------
 
@@ -3873,10 +5172,37 @@ mod tests {
             LibraryType::Tv,
             vec![Arc::new(GatedProvider { gate: gate.clone() }) as Arc<dyn MatchProvider>],
         );
-        let service =
-            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
-                .await
-                .with_max_concurrent(1);
+
+        // Capture the run's terminal tick: `run_complete=true` is the SSE
+        // frontend's "the run is really over" signal (a show-first run
+        // reports done=0/total=0 on every tick, so the item counters can't
+        // mark the end).
+        let captured: Arc<Mutex<Vec<(bool, u64)>>> = Arc::new(Mutex::new(Vec::new()));
+        struct TerminalCapture {
+            events: Arc<Mutex<Vec<(bool, u64)>>>,
+        }
+        #[async_trait::async_trait]
+        impl EventSubscriber for TerminalCapture {
+            fn interested_in(&self, _event: &dyn DomainEvent) -> bool {
+                true
+            }
+            async fn handle(&self, event: &dyn DomainEvent) {
+                if let Some(e) = event.as_any().downcast_ref::<BulkEnrichmentProgress>() {
+                    self.events
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((e.run_complete, e.episodes_written));
+                }
+            }
+        }
+        let mut bus = EventBus::new();
+        bus.subscribe(TerminalCapture {
+            events: Arc::clone(&captured),
+        });
+
+        let service = EnrichmentService::new_for_test(pool.clone(), gateway, bus, handle.clone())
+            .await
+            .with_max_concurrent(1);
         let worker_pool = service.spawn_pool();
 
         worker_pool.note_run_started(&lib.id);
@@ -3930,6 +5256,19 @@ mod tests {
         assert_eq!(stored.enrichment_total, 0);
         assert_eq!(stored.enrichment_failed, 0);
         assert!(!worker_pool.active(&lib.id));
+
+        // The run published its terminal tick: last event has run_complete
+        // true, so the frontend's show-first gate can flip to done.
+        let events = captured.lock().unwrap();
+        assert!(
+            events.iter().any(|(complete, _)| *complete),
+            "finalize must publish a run_complete=true tick, captured: {events:?}"
+        );
+        assert_eq!(
+            events.last(),
+            Some(&(true, 0)),
+            "last tick must be the terminal one (no episodes in the gated run)"
+        );
     }
 
     /// A panicked **final item** task must still finalize the run: the Item
@@ -4145,12 +5484,14 @@ mod tests {
         assert_eq!(stored.enrichment_status, PipelineStatus::Done);
     }
 
-    /// A standalone admin trigger (no scan run in flight) enqueues the show's
-    /// missing episodes too, starts its own tracked run (`running` stamp + busy
-    /// gate), and finalizes to `done` once both the show and its episodes are
-    /// processed. Verifies the `enqueue_show` batch = 1 show + N items path.
+    /// A standalone admin trigger (no scan run in flight) enqueues a single
+    /// `Show` task, starts its own tracked run (`running` stamp + busy gate),
+    /// and finalizes to `done` once the show — and every present episode via
+    /// `EnrichShowFull` — is processed. Verifies the D4 shape: one Show task,
+    /// zero per-episode Item tasks (episodes ride the show write; progress
+    /// rides `episodes_written`, D7).
     #[tokio::test]
-    async fn enqueue_show_with_episodes_starts_and_finalizes_a_standalone_run() {
+    async fn enqueue_show_starts_and_finalizes_a_standalone_run() {
         use std::time::Duration;
 
         let db = test_support::test_db().await;
@@ -4233,12 +5574,12 @@ mod tests {
         assert_eq!(enrichable.len(), 1, "one present un-enriched episode");
         assert_eq!(enrichable[0].id, episode.id);
 
-        // Standalone trigger: enqueue_show builds the show + episode batch and
+        // Standalone trigger: enqueue_show enqueues a single Show task and
         // starts its own tracked run.
         service
             .enqueue_show(show.id.clone())
             .await
-            .expect("enqueue show with episodes");
+            .expect("enqueue show");
         assert!(
             worker_pool.active(&lib.id),
             "enqueue_show should have started a tracked run"
@@ -4268,8 +5609,8 @@ mod tests {
         assert_eq!(stored.enrichment_status, PipelineStatus::Done);
         assert!(!worker_pool.active(&lib.id), "run should be finalized");
 
-        // The Show task enriched the show (poster set); the Item task enriched
-        // the episode (metadata row written, no longer flagged/fallback).
+        // The single Show task enriched the show (poster set) AND its episode
+        // (guarded `EnrichShowFull` write — no longer flagged/fallback).
         let enriched_show = tv_show::find_by_id(&pool, show.id)
             .await
             .expect("find show");
@@ -4279,7 +5620,7 @@ mod tests {
         );
         let ep_metadata = crate::models::media_metadata::find_by_media_item_id(&pool, episode.id)
             .await
-            .expect("Item task should have written episode metadata");
+            .expect("Show task should have written episode metadata");
         assert!(
             !ep_metadata.needs_review && ep_metadata.provider.as_deref() != Some("fallback"),
             "episode should be successfully enriched (not flagged/fallback)"
@@ -4291,6 +5632,12 @@ mod tests {
     /// exactly one starts the run and the other appends, and the run finalizes
     /// `done` only once BOTH shows' episodes are enriched (not prematurely
     /// after the first).
+    /// Two concurrent standalone admin triggers on the SAME library must not
+    /// clobber each other's run accounting: the per-library start lock ensures
+    /// exactly one starts the run and the other appends, and the run finalizes
+    /// `done` only once BOTH shows' episodes are enriched (not prematurely
+    /// after the first). Each trigger enqueues a single Show task (D4), and
+    /// `pending_shows` gates finalization on both.
     #[tokio::test]
     async fn concurrent_enqueue_show_on_same_library_does_not_clobber_run() {
         use std::time::Duration;
@@ -4302,6 +5649,41 @@ mod tests {
 
         let lib =
             test_support::seed_library(&handle, "concurrent-enrich", LibraryType::Tv, "").await;
+
+        // A second stub TV record so BOTH shows resolve (the default stub only
+        // knows "Full Test Show" — an unresolvable show would fail its Show
+        // task and leave its episode un-enriched, which is not what this test
+        // exercises).
+        let second_record = ProviderMetadata {
+            provider_id: "stub-tv-full-2".into(),
+            title: "Second Full Show".into(),
+            year: Some(2022),
+            media_type: ProviderMediaType::Tv,
+            overview: Some("A second full test show.".into()),
+            poster_url: Some("https://example.com/posters/tv-full-2.jpg".into()),
+            provider: "stub".into(),
+            seasons: vec![crate::metadata::types::ProviderSeason {
+                season_number: 1,
+                name: Some("Season 1".into()),
+                episodes: vec![crate::metadata::types::ProviderEpisode {
+                    season_number: 1,
+                    episode_number: 1,
+                    name: Some("Second Pilot".into()),
+                    provider_id: Some("stub-ep-201".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let stub: Arc<dyn MatchProvider> =
+            Arc::new(StubProvider::with_custom_data(vec![second_record]));
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Tv, vec![stub_provider(), stub]);
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
+        let worker_pool = service.spawn_pool();
 
         async fn seed_show_with_episode(
             handle: &WriteActorHandle,
@@ -4369,13 +5751,10 @@ mod tests {
             (show.id, episode.id)
         }
 
-        // Two distinct shows that both match the stub provider (or fall back), so
-        // each has exactly one present un-enriched episode.
+        // Two distinct shows that both match the stub provider, so each has
+        // exactly one present un-enriched episode.
         let (show_a, ep_a) = seed_show_with_episode(&handle, &dir, &lib, "Full Test Show").await;
-        let (show_b, ep_b) = seed_show_with_episode(&handle, &dir, &lib, "Second Show").await;
-
-        let service = enrichment_service(pool.clone(), handle.clone()).await;
-        let worker_pool = service.spawn_pool();
+        let (show_b, ep_b) = seed_show_with_episode(&handle, &dir, &lib, "Second Full Show").await;
 
         // Fire both standalone triggers concurrently.
         let (a, b) = tokio::join!(service.enqueue_show(show_a), service.enqueue_show(show_b),);

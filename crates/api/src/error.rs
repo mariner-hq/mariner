@@ -355,6 +355,7 @@ impl IntoResponse for ApiError {
                 | ModelError::ArtistNotFound(_)
                 | ModelError::AlbumNotFound(_)
                 | ModelError::GenreNotFound(_)
+                | ModelError::CompanyNotFound(_)
                 | ModelError::PersonNotFound(_)
                 | ModelError::UserNotFound(_)
                 | ModelError::UserFavoriteNotFound(_)

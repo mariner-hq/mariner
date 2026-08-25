@@ -150,6 +150,70 @@ async fn delete_show_succeeds_when_no_seasons() {
 }
 
 #[tokio::test]
+async fn delete_show_clears_its_trailers() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let t = now();
+    let lib_id = seed_library(&db.handle).await;
+
+    let show = test_support::insert_tv_show(
+        &db.handle,
+        &NewTvShow {
+            library_id: lib_id,
+            title: "Trailered Show".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert show");
+
+    // Insert a show-level trailer row (the FK is RESTRICT, so deleting the show
+    // must clear it first — exercised below).
+    db.handle
+        .insert(
+            WritePriority::Low,
+            TableName::TvShowTrailers,
+            vec![
+                "id",
+                "show_id",
+                "provider",
+                "provider_key",
+                "name",
+                "url",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(crate::domain::TrailerId::new().to_string()),
+                SqlValue::text(show.id.to_string()),
+                SqlValue::text("tmdb"),
+                SqlValue::text("vid-123"),
+                SqlValue::text("Official Trailer"),
+                SqlValue::text("https://example.com/trailer.mp4"),
+                SqlValue::integer(t),
+                SqlValue::integer(t),
+            ],
+        )
+        .await
+        .expect("insert show trailer");
+
+    delete(&db.handle, show.id.clone())
+        .await
+        .expect("delete should succeed even with a trailer row");
+
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM tv_show_trailers WHERE show_id = ?1")
+            .bind(show.id)
+            .fetch_one(&pool)
+            .await
+            .expect("count trailers");
+    assert_eq!(remaining, 0, "show trailers cleared on delete");
+}
+
+#[tokio::test]
 async fn delete_nonexistent_show_is_noop() {
     let db = test_support::test_db().await;
     delete(&db.handle, ShowId::new())
@@ -516,4 +580,89 @@ async fn find_missing_metadata_rolls_up_season_and_episode_incompleteness() {
         .await
         .expect("count_missing_metadata");
     assert_eq!(count as usize, ids.len());
+}
+
+/// H3 regression: after a completed enrichment run, a NEWLY ADDED episode file
+/// re-queues its show — `find_shows_needing_enrichment[_since]` must react to
+/// episode metadata gaps (not just a missing poster / NULL season name), and
+/// the `_since` variant must bound on the new episode's row timestamps.
+#[tokio::test]
+async fn new_episode_after_enrichment_requeues_the_show_for_rescan() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib_id = seed_library(&db.handle).await;
+
+    // A fully-enriched show: poster + named season + verified episode metadata.
+    let (show, season) = seed_show_with_enriched_season(&db.handle, &lib_id, "Rescan Show").await;
+    let t0 = now();
+    let ep1 = insert_episode(&db.handle, &lib_id, &season.id, "/tv/rescan/s01e01.mkv").await;
+    test_support::seed_media_metadata(&db.handle, &ep1.id, "Rescan Show — S1E1").await;
+
+    // Not picked by either predicate — enrichment is complete.
+    let need = find_shows_needing_enrichment(&pool, lib_id.clone())
+        .await
+        .expect("find_shows_needing_enrichment");
+    assert!(
+        !need.iter().any(|s| s.id == show.id),
+        "enriched show must not be re-queued"
+    );
+    let need_since = find_shows_needing_enrichment_since(&pool, lib_id.clone(), t0)
+        .await
+        .expect("find_shows_needing_enrichment_since");
+    assert!(
+        !need_since.iter().any(|s| s.id == show.id),
+        "enriched show must not be re-queued by the _since variant"
+    );
+
+    // A NEW episode file lands on disk (e.g. an unparseable name that the
+    // orchestrator links to the season without any metadata row). The shared
+    // `insert_episode` helper hard-codes episode_number=1, so insert S1E2
+    // directly (the UNIQUE(season_id, episode_number) constraint forbids a
+    // duplicate position).
+    let t2 = now();
+    let ep2 = media_item::insert(
+        &db.handle,
+        &media_item::NewMediaItem::builder()
+            .library_id(lib_id.clone())
+            .path("/tv/rescan/s01e02.mkv".to_owned())
+            .size(1_000_000)
+            .mtime(t2)
+            .season_id(Some(season.id.clone()))
+            .episode_number(Some(2))
+            .album_id(None)
+            .track_number(None)
+            .created_at(t2)
+            .updated_at(t2)
+            .build()
+            .expect("valid NewMediaItem"),
+    )
+    .await
+    .expect("insert second episode");
+
+    // The plain predicate re-queues the show via the episode-metadata EXISTS.
+    let need = find_shows_needing_enrichment(&pool, lib_id.clone())
+        .await
+        .expect("find_shows_needing_enrichment");
+    assert!(
+        need.iter().any(|s| s.id == show.id),
+        "a new unenriched episode must re-queue its show on rescan"
+    );
+
+    // The `_since` variant picks it up only when the new episode's rows are
+    // within the window.
+    let ep2_created = ep2.created_at;
+    let need_since = find_shows_needing_enrichment_since(&pool, lib_id.clone(), ep2_created)
+        .await
+        .expect("find_shows_needing_enrichment_since");
+    assert!(
+        need_since.iter().any(|s| s.id == show.id),
+        "new episode inside the since window must re-queue the show"
+    );
+    let need_since = find_shows_needing_enrichment_since(&pool, lib_id.clone(), ep2_created + 1)
+        .await
+        .expect("find_shows_needing_enrichment_since");
+    assert!(
+        !need_since.iter().any(|s| s.id == show.id),
+        "nothing changed inside the window — show must not be re-queued"
+    );
 }

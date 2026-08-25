@@ -106,6 +106,10 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Person
 
 /// Find persons by exact names (case-sensitive, used after normalize_name).
 /// Returns only the persons that exist — missing names are silently omitted.
+///
+/// Retained for tests / diagnostics; the write path reconciles people by
+/// provider id (Phase 7), not by name.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_names(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     names: &[String],
@@ -379,5 +383,11 @@ pub async fn delete(write_actor: &WriteActorHandle, id: PersonId) -> Result<(), 
         )
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    crate::models::provider_id::delete_for_entity(
+        write_actor,
+        crate::models::provider_id::ProviderIdEntity::Person,
+        &crate::models::provider_id::person_ref(&id),
+    )
+    .await?;
     Ok(())
 }

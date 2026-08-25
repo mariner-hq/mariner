@@ -5,6 +5,7 @@ import { TableCell, TableRow } from "@/components/ui/Table";
 import { useStartScan, useScanProgress } from "@/hooks/use-scan";
 import {
   isBackgroundProcessing,
+  isShowFirstRun,
   phasesElapsed,
   type ScanProgressState,
 } from "@/hooks/scan-state";
@@ -132,8 +133,12 @@ function ScanStatusCell({
   const probeTotal = ticker?.probeTotal ?? library.probe_total;
   const { enrichElapsed, probeElapsed, trickplayElapsed } = phasesElapsed(ticker ?? {});
 
-  // Don't show misleading "0 processed" before the first SSE tick.
-  const hasLiveEnrichment = ticker?.enrichTotal !== undefined;
+  // Don't show misleading "0 processed" before the first SSE tick. A
+  // show-first (TV) run reports the episodes-written count instead of item
+  // counters (D7).
+  const enrichEpisodesWritten = ticker?.enrichEpisodesWritten;
+  const showFirstRun = isShowFirstRun(ticker ?? {});
+  const hasLiveEnrichment = ticker?.enrichTotal !== undefined || showFirstRun;
   const hasLiveProbe = ticker?.probeTotal !== undefined;
 
   const enrichRunning = library.enrichment_status === "running";
@@ -156,7 +161,9 @@ function ScanStatusCell({
             <span className="inline-flex items-center gap-1">
               <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" aria-hidden="true" />
               {hasLiveEnrichment
-                ? strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)
+                ? showFirstRun
+                  ? strings.scan.bgEpisodes(enrichEpisodesWritten ?? 0, enrichElapsed)
+                  : strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)
                 : strings.scan.enriching}
             </span>
           )}

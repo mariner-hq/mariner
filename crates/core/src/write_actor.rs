@@ -2,21 +2,22 @@
 //! goes through exactly one serial writer; nothing else ever opens a write
 //! transaction.
 //!
-//! See `docs/plans/write-actor.md` for the full design rationale.
+//! See `docs/plans/archive/write-actor.md` for the full design rationale.
 
 use crate::domain::{
-    AlbumId, ArtistId, GenreId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId,
-    MediaItemCrewId, MediaItemGenreId, MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId,
-    PersonId, SeasonId, ShowId,
+    AlbumId, ArtistId, CompanyId, GenreId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId,
+    MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId, MediaSubtitleTrackId,
+    MediaTechnicalInfoId, PersonId, ProviderIdRowId, SeasonId, ShowId, TrailerId,
 };
 use crate::filename_parser::ParsedFilename;
-use crate::metadata::{ProviderCastMember, ProviderCrewMember, ProviderGenre, ProviderMetadata};
+use crate::metadata::{
+    ProviderCastMember, ProviderCompany, ProviderCrewMember, ProviderEpisode, ProviderGenre,
+    ProviderMetadata, ProviderRemoteId, ProviderTrailer,
+};
 use crate::models::{
     album::{self, NewAlbum},
     artist::{self, Artist},
-    genre::{self},
     media_item::NewMediaItem,
-    person::{self},
     tv_season::{self, TvSeason},
     tv_show::{self, TvShow},
     LibraryType, ModelError,
@@ -28,6 +29,19 @@ use sqlx::ConnectOptions;
 use sqlx::SqliteConnection;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
+
+/// A person descriptor distilled for id-reconciliation in the write path:
+/// `(name, provider_id, image_url, remote_ids)`.
+type PersonMember<'a> = (
+    &'a str,
+    Option<&'a str>,
+    Option<&'a str>,
+    &'a [ProviderRemoteId],
+);
+/// A genre descriptor distilled for id-reconciliation: `(name, provider_id, remote_ids)`.
+type GenreMember<'a> = (&'a str, Option<&'a str>, &'a [ProviderRemoteId]);
+/// A company descriptor distilled for id-reconciliation: `(name, provider_id, slug)`.
+type CompanyMember<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -250,6 +264,30 @@ pub enum WriteCommand {
         metadata: ProviderMetadata,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+    /// Enrich a TV show AND its full season → episode subtree from one resolved
+    /// `ProviderMetadata` (which now carries episodes in `ProviderSeason`). Fills
+    /// show/season/episode metadata (NFO/override-preserving), records provider
+    /// ids, and persists trailers. Returns episode/season/show write counts.
+    EnrichShowFull {
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: ProviderMetadata,
+        reply: oneshot::Sender<Result<EnrichShowFullResult, WriteError>>,
+    },
+    /// Enrich a single media item (movie/music, or a lone episode) with the
+    /// extended metadata + provider ids + trailers.
+    EnrichItemFull {
+        item_id: ItemId,
+        library_id: LibraryId,
+        metadata: ProviderMetadata,
+        /// Registry entity type for this item ('movie' | 'episode'), resolved
+        /// by the service so the actor doesn't re-query the library type.
+        library_type: LibraryType,
+        /// Whether the match was auto-resolved from ambiguous search results
+        /// (manual applies pass `false`).
+        needs_review: bool,
+        reply: oneshot::Sender<Result<EnrichItemFullResult, WriteError>>,
+    },
     ProbeItem {
         item_id: ItemId,
         library_id: LibraryId,
@@ -374,6 +412,12 @@ pub enum TableName {
     AppSettings,
     Backups,
     ScanSchedules,
+    ProviderIds,
+    MediaItemTrailers,
+    TvShowTrailers,
+    TvSeasonTrailers,
+    Companies,
+    MediaItemCompanies,
 }
 
 impl TableName {
@@ -408,6 +452,12 @@ impl TableName {
             TableName::AppSettings => "app_settings",
             TableName::Backups => "backups",
             TableName::ScanSchedules => "scan_schedules",
+            TableName::ProviderIds => "provider_ids",
+            TableName::MediaItemTrailers => "media_item_trailers",
+            TableName::TvShowTrailers => "tv_show_trailers",
+            TableName::TvSeasonTrailers => "tv_season_trailers",
+            TableName::Companies => "companies",
+            TableName::MediaItemCompanies => "media_item_companies",
         }
     }
 }
@@ -446,6 +496,12 @@ impl SqlValue {
             None => SqlValue::Null,
         }
     }
+    pub fn opt_real(f: Option<f64>) -> Self {
+        match f {
+            Some(v) => SqlValue::Real(v),
+            None => SqlValue::Null,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -456,19 +512,49 @@ impl SqlValue {
 /// `(normalized_title, season_number) → SeasonId` map.
 type ScaffoldMap = std::collections::HashMap<(String, i64), SeasonId>;
 
+/// Counts returned by `EnrichShowFull` — used to report progress without
+/// inflating the per-item ratio (decision D7).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnrichShowFullResult {
+    pub shows_updated: u64,
+    pub seasons_updated: u64,
+    pub episodes_written: u64,
+}
+
+/// Counts returned by `EnrichItemFull`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnrichItemFullResult {
+    pub items_written: u64,
+}
+
 /// Result of a single `WriteCommand` execution: either a row-count (the
-/// common case) or a typed `ScaffoldTvHierarchy` map.
+/// common case) or a typed result (scaffold map / enrich counts).
 enum CommandOutcome {
     Rows(u64),
     Scaffold(ScaffoldMap),
+    EnrichShow(EnrichShowFullResult),
+    EnrichItem(EnrichItemFullResult),
 }
 
 /// Type-erased reply channel for a `WriteCommand`. Commands that return a
-/// typed value (currently only `ScaffoldTvHierarchy`) carry a different reply
-/// payload than the common `Result<u64, WriteError>`.
+/// typed value carry a different reply payload than the common
+/// `Result<u64, WriteError>`.
 enum ReplyChannel {
     Rows(oneshot::Sender<Result<u64, WriteError>>),
     Scaffold(oneshot::Sender<Result<ScaffoldMap, WriteError>>),
+    EnrichShow(oneshot::Sender<Result<EnrichShowFullResult, WriteError>>),
+    EnrichItem(oneshot::Sender<Result<EnrichItemFullResult, WriteError>>),
+}
+
+/// `Some(s)` when `s` is non-empty, else `None` — NFO-derived metadata carries
+/// an empty `provider_id`/`provider`, and an empty string must never be stored
+/// (or seeded into the `provider_ids` registry) as if it were a real id.
+fn non_empty(value: &str) -> Option<&str> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 /// The single-writer actor.
@@ -639,6 +725,8 @@ impl WriteActor {
                     match r {
                         Ok(CommandOutcome::Rows(rows)) => Self::reply_ok(cmd, rows),
                         Ok(CommandOutcome::Scaffold(map)) => Self::reply_scaffold_ok(cmd, map),
+                        Ok(CommandOutcome::EnrichShow(res)) => Self::reply_enrich_show_ok(cmd, res),
+                        Ok(CommandOutcome::EnrichItem(res)) => Self::reply_enrich_item_ok(cmd, res),
                         Err(e) => Self::reply_err(cmd, e),
                     }
                 }
@@ -697,6 +785,25 @@ impl WriteActor {
                 .execute_enrich_show(show_id.clone(), metadata)
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::EnrichShowFull {
+                show_id,
+                library_id,
+                metadata,
+                ..
+            } => self
+                .execute_enrich_show_full(show_id.clone(), library_id.clone(), metadata)
+                .await
+                .map(CommandOutcome::EnrichShow),
+            WriteCommand::EnrichItemFull {
+                item_id,
+                metadata,
+                library_type,
+                needs_review,
+                ..
+            } => self
+                .execute_enrich_item_full(item_id.clone(), metadata, library_type, *needs_review)
+                .await
+                .map(CommandOutcome::EnrichItem),
             WriteCommand::ProbeItem {
                 item_id, probed, ..
             } => self
@@ -815,15 +922,20 @@ impl WriteActor {
         library_type: &LibraryType,
         needs_review: bool,
     ) -> Result<(), WriteError> {
-        // 1. Upsert media_metadata.
+        // 1. Upsert media_metadata — the classic item path (music + lone TV
+        //    episodes; movies route through `EnrichItemFull` on scan).
+        //    No-waste D8: writes the same extended NULLABLE columns as the full
+        //    path so music inherits them too.
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
         sqlx::query(
             "INSERT INTO media_metadata \
                  (id, media_item_id, title, year, runtime, overview, poster_url, \
                   provider_id, provider, release_date, vote_average, vote_count, \
-                  content_rating, needs_review, created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
+                  content_rating, needs_review, air_date, still_url, tagline, budget, \
+                  revenue, status, original_language, original_country, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                         ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24) \
                  ON CONFLICT(media_item_id) DO UPDATE SET \
                  title = excluded.title, \
                  year = excluded.year, \
@@ -837,7 +949,10 @@ impl WriteActor {
                  vote_count = excluded.vote_count, \
                  content_rating = excluded.content_rating, \
                  needs_review = excluded.needs_review, \
-                 updated_at = excluded.updated_at",
+                 air_date = excluded.air_date, still_url = excluded.still_url, \
+                 tagline = excluded.tagline, budget = excluded.budget, revenue = excluded.revenue, \
+                 status = excluded.status, original_language = excluded.original_language, \
+                 original_country = excluded.original_country, updated_at = excluded.updated_at",
         )
         .bind(MediaMetadataId::new())
         .bind(item_id.clone())
@@ -846,13 +961,24 @@ impl WriteActor {
         .bind(metadata.runtime)
         .bind(&metadata.overview)
         .bind(&metadata.poster_url)
-        .bind(Some(&metadata.provider_id))
-        .bind(Some(&metadata.provider))
+        // NFO-derived metadata carries an empty provider id/name — store NULL.
+        .bind(non_empty(metadata.provider_id.as_str()))
+        .bind(non_empty(metadata.provider.as_str()))
         .bind(&metadata.release_date)
         .bind(metadata.vote_average)
         .bind(metadata.vote_count)
         .bind(metadata.content_rating.as_deref())
         .bind(needs_review)
+        .bind(crate::util::iso_date_to_epoch(
+            metadata.release_date.as_deref(),
+        )) // air_date ≈ release date.
+        .bind(metadata.poster_url.as_deref()) // still_url ≈ backdrop/poster.
+        .bind(metadata.tagline.as_deref())
+        .bind(metadata.budget)
+        .bind(metadata.revenue)
+        .bind(metadata.status.as_deref())
+        .bind(metadata.original_language.as_deref())
+        .bind(metadata.original_country.as_deref())
         .bind(now)
         .bind(now)
         .execute(&mut self.conn)
@@ -870,9 +996,41 @@ impl WriteActor {
             _ => {}
         }
 
-        self.write_genres(item_id.clone(), &metadata.genres).await?;
-        self.write_cast(item_id.clone(), &metadata.cast).await?;
-        self.write_crew(item_id, &metadata.crew).await?;
+        // No-waste D8: trailers + provider ids are persisted on the classic
+        // path too (music has no registry entity — its ids are skipped; lone
+        // TV episodes seed 'episode' rows).
+        self.insert_trailers(
+            TableName::MediaItemTrailers,
+            "media_item_id",
+            item_id.as_str(),
+            &metadata.provider,
+            &metadata.trailers,
+        )
+        .await?;
+        let entity_type = match library_type {
+            LibraryType::Movie => Some("movie"),
+            LibraryType::Tv => Some("episode"),
+            _ => None,
+        };
+        if let Some(entity_type) = entity_type {
+            self.insert_entity_provider_ids(
+                entity_type,
+                item_id.as_str(),
+                &metadata.provider,
+                non_empty(metadata.provider_id.as_str()),
+                &metadata.remote_ids,
+            )
+            .await?;
+        }
+
+        self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
+            .await?;
+        self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
+            .await?;
+        self.write_cast(item_id.clone(), &metadata.provider, &metadata.cast)
+            .await?;
+        self.write_crew(item_id, &metadata.provider, &metadata.crew)
+            .await?;
 
         Ok(())
     }
@@ -890,8 +1048,11 @@ impl WriteActor {
                  updated_at = ?8 WHERE id = ?1",
         )
         .bind(&show_id)
-        .bind(Some(metadata.provider_id.as_str()))
-        .bind(Some(metadata.provider.as_str()))
+        // NFO-derived metadata carries an empty provider id/name — store NULL
+        // (same guard the item paths use; an empty string must never be stored
+        // as if it were a real id).
+        .bind(non_empty(metadata.provider_id.as_str()))
+        .bind(non_empty(metadata.provider.as_str()))
         .bind(metadata.poster_url.as_deref())
         .bind(metadata.overview.as_deref())
         .bind(metadata.year)
@@ -929,6 +1090,553 @@ impl WriteActor {
             }
         }
 
+        Ok(())
+    }
+
+    /// Enrich a TV show AND its full season → episode subtree (phase-3 path).
+    ///
+    /// In ONE write-actor transaction (the caller batches commands in a txn):
+    ///   * updates `tv_shows` with the extended fields,
+    ///   * upserts each season's provider ids + returns a season count,
+    ///   * matches each embedded episode to a local present file by
+    ///     `(season_number, episode_number)` and upserts `media_metadata`
+    ///     (NFO/override-preserving: only when absent/fallback/needs_review),
+    ///   * records provider ids for the show + each written episode,
+    ///   * persists trailers into `media_item_trailers`.
+    ///
+    /// The write-SQL lives here inside `write_actor.rs` (the grep guard allows
+    /// writes only in this file / `activity_feed`).
+    async fn execute_enrich_show_full(
+        &mut self,
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: &ProviderMetadata,
+    ) -> Result<EnrichShowFullResult, WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        let mut result = EnrichShowFullResult::default();
+
+        // 1. Show row (extended columns + provider id + provider).
+        self.execute_generic_update(
+            TableName::TvShows,
+            &[
+                "provider_id",
+                "provider",
+                "poster_url",
+                "overview",
+                "year",
+                "content_rating",
+                "updated_at",
+                "status",
+                "original_language",
+                "original_country",
+                "first_aired",
+                "last_aired",
+                "next_aired",
+                "average_runtime",
+                "slug",
+                "score",
+                "original_network",
+            ],
+            &[
+                // NFO-origin metadata carries an empty provider id/name — the
+                // `non_empty` guard stores NULL instead of an empty-string id
+                // (mirrors the item paths; an empty key must never seed the
+                // registry).
+                SqlValue::opt_text(non_empty(metadata.provider_id.as_str())),
+                SqlValue::opt_text(non_empty(metadata.provider.as_str())),
+                SqlValue::opt_text(metadata.poster_url.as_deref()),
+                SqlValue::opt_text(metadata.overview.as_deref()),
+                SqlValue::opt_integer(metadata.year),
+                SqlValue::opt_text(metadata.content_rating.as_deref()),
+                SqlValue::integer(now),
+                SqlValue::opt_text(metadata.status.as_deref()),
+                SqlValue::opt_text(metadata.original_language.as_deref()),
+                SqlValue::opt_text(metadata.original_country.as_deref()),
+                SqlValue::opt_integer(crate::util::iso_date_to_epoch(
+                    metadata.first_aired.as_deref(),
+                )),
+                SqlValue::opt_integer(crate::util::iso_date_to_epoch(
+                    metadata.last_aired.as_deref(),
+                )),
+                SqlValue::opt_integer(crate::util::iso_date_to_epoch(
+                    metadata.next_aired.as_deref(),
+                )),
+                SqlValue::opt_integer(metadata.average_runtime),
+                SqlValue::opt_text(metadata.slug.as_deref()),
+                SqlValue::opt_real(metadata.score),
+                SqlValue::opt_text(metadata.networks.first().map(|n| n.name.as_str())),
+            ],
+            &["id"],
+            &[SqlValue::text(show_id.as_str())],
+        )
+        .await?;
+        result.shows_updated = 1;
+
+        // 2. Seasons: update name/poster/overview/year/air_date + record ids.
+        let by_number: std::collections::HashMap<i64, TvSeason> =
+            tv_season::find_by_show_id(&mut self.conn, show_id.clone())
+                .await?
+                .into_iter()
+                .map(|s| (s.season_number, s))
+                .collect();
+        for s in &metadata.seasons {
+            if let Some(season) = by_number.get(&s.season_number) {
+                self.execute_generic_update(
+                    TableName::TvSeasons,
+                    &[
+                        "poster_url",
+                        "overview",
+                        "name",
+                        "year",
+                        "air_date",
+                        "updated_at",
+                    ],
+                    &[
+                        SqlValue::opt_text(s.poster_url.as_deref()),
+                        SqlValue::opt_text(s.overview.as_deref()),
+                        SqlValue::opt_text(s.name.as_deref()),
+                        SqlValue::opt_integer(s.year),
+                        SqlValue::opt_integer(crate::util::iso_date_to_epoch(
+                            s.air_date.as_deref(),
+                        )),
+                        SqlValue::integer(now),
+                    ],
+                    &["id"],
+                    &[SqlValue::text(season.id.as_str())],
+                )
+                .await?;
+                result.seasons_updated += 1;
+
+                // Record the season's provider ids (seasons are first-class:
+                // same registry capture as shows and episodes).
+                self.insert_entity_provider_ids(
+                    "season",
+                    season.id.as_str(),
+                    &metadata.provider,
+                    s.provider_id.as_deref(),
+                    &s.remote_ids,
+                )
+                .await?;
+
+                // Persist the season's own trailers (seasons are first-class).
+                self.insert_trailers(
+                    TableName::TvSeasonTrailers,
+                    "season_id",
+                    season.id.as_str(),
+                    &metadata.provider,
+                    &s.trailers,
+                )
+                .await?;
+            }
+        }
+
+        // 3. Show provider ids (remote + primary). Direct inserts inside the
+        //    actor (can't re-enter via the repo's write-actor handle).
+        self.insert_entity_provider_ids(
+            "show",
+            show_id.as_str(),
+            &metadata.provider,
+            // `non_empty` guard: an empty provider id must not seed an
+            // empty-key registry row (mirrors the item paths).
+            non_empty(metadata.provider_id.as_str()),
+            &metadata.remote_ids,
+        )
+        .await?;
+
+        // 4. Episodes: match (season_number, episode_number) → media_items row
+        //    in THIS show, then upsert media_metadata ONLY when
+        //    absent/fallback/needs_review (NFO + overrides preserved).
+        //
+        //    One batched lookup per show, scoped by `ts.show_id`: two shows in
+        //    one library can both have an S1E1, and an unscoped match would
+        //    write one show's episode metadata + provider-id rows onto the
+        //    other's files. The batch is served by tv_seasons(show_id) + the
+        //    (season_id, episode_number) index, so it is O(episodes) — not
+        //    O(library items) per episode.
+        let local_episodes: std::collections::HashMap<(i64, i64), ItemId> = sqlx::query_as(
+            "SELECT ts.season_number, mi.episode_number, mi.id \
+             FROM media_items mi JOIN tv_seasons ts ON ts.id = mi.season_id \
+             WHERE ts.show_id = ?1 AND mi.library_id = ?2 AND mi.missing_since IS NULL",
+        )
+        .bind(show_id.clone())
+        .bind(library_id.clone())
+        .fetch_all(&mut self.conn)
+        .await?
+        .into_iter()
+        .map(|(s, e, id): (i64, i64, String)| {
+            let item_id = ItemId::parse_str(&id).map_err(WriteError::Repository)?;
+            Ok::<_, WriteError>(((s, e), item_id))
+        })
+        .collect::<Result<_, WriteError>>()?;
+
+        for s in &metadata.seasons {
+            for ep in &s.episodes {
+                let Some(item_id) = local_episodes.get(&(ep.season_number, ep.episode_number))
+                else {
+                    // D3: no local file for this provider episode — skip with a
+                    // WARN so a provider/library mismatch is visible instead of
+                    // a silent gap in the episode grid.
+                    tracing::warn!(
+                        season = ep.season_number,
+                        episode = ep.episode_number,
+                        "enrich_show_full: no local episode file for provider episode — skipped (D3)"
+                    );
+                    continue;
+                };
+                let item_id = item_id.clone();
+                if Self::upsert_episode_metadata_guarded(
+                    &mut self.conn,
+                    item_id.as_str(),
+                    &metadata.provider,
+                    ep,
+                )
+                .await?
+                {
+                    result.episodes_written += 1;
+                }
+
+                // Record episode provider ids (provider_id + any remote ids).
+                self.insert_entity_provider_ids(
+                    "episode",
+                    item_id.as_str(),
+                    &metadata.provider,
+                    ep.provider_id.as_deref(),
+                    &ep.remote_ids,
+                )
+                .await?;
+
+                // Show-level genres + companies attach to every episode
+                // (MAR-019 convention: join tables live at the media_item_id
+                // level, so a show's tags are duplicated across its episodes —
+                // that is how genre/person browse derives show membership).
+                // The show's own `characters[]`/`credits` cast+crew are a
+                // recorded deferral (ADR-067): no show-level cast/crew join
+                // tables exist yet, so the mappers' harvest is not persisted
+                // (re-derivable from the episode tags; not silently dropped).
+                self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
+                    .await?;
+                self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
+                    .await?;
+            }
+        }
+
+        // 5. Show-level trailers → `tv_show_trailers` (multi-value, keyed by
+        //    show). `media_item_trailers` is per-media-item (movies + episode
+        //    files); a show-level trailer has no natural item key, so it gets
+        //    its own table keyed by `tv_shows.id`.
+        self.insert_trailers(
+            TableName::TvShowTrailers,
+            "show_id",
+            show_id.as_str(),
+            &metadata.provider,
+            &metadata.trailers,
+        )
+        .await?;
+
+        Ok(result)
+    }
+
+    /// Upsert a single episode's `media_metadata` row, but ONLY when the
+    /// existing row is absent / `provider='fallback'` / `needs_review=1` — never
+    /// clobber a verified/NFO row or a user override. Returns `true` when a row
+    /// was written, `false` when the existing row was preserved.
+    ///
+    /// One statement: fresh insert when no row exists; on conflict the `WHERE`
+    /// guard preserves verified/NFO rows (update skipped, `rows_affected() ==
+    /// 0`). The existing row's id is never replaced (overrides keep pointing at
+    /// it), and `needs_review` is cleared on write — definitive show-tree data
+    /// never needs review.
+    async fn upsert_episode_metadata_guarded(
+        conn: &mut SqliteConnection,
+        item_id: &str,
+        provider: &str,
+        ep: &ProviderEpisode,
+    ) -> Result<bool, WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        let r = sqlx::query(
+            "INSERT INTO media_metadata \
+                 (id, media_item_id, title, year, runtime, overview, poster_url, provider, \
+                  air_date, still_url, vote_average, vote_count, absolute_number, \
+                  finale_type, production_code, episode_type, needs_review, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) \
+             ON CONFLICT(media_item_id) DO UPDATE SET \
+                 title=excluded.title, year=excluded.year, runtime=excluded.runtime, \
+                 overview=excluded.overview, poster_url=excluded.poster_url, \
+                 provider=excluded.provider, needs_review=excluded.needs_review, \
+                 air_date=excluded.air_date, \
+                 still_url=excluded.still_url, vote_average=excluded.vote_average, \
+                 vote_count=excluded.vote_count, absolute_number=excluded.absolute_number, \
+                 finale_type=excluded.finale_type, production_code=excluded.production_code, \
+                 episode_type=excluded.episode_type, updated_at=excluded.updated_at \
+                 WHERE needs_review = 1 OR provider = 'fallback'",
+        )
+        .bind(MediaMetadataId::new())
+        .bind(item_id)
+        .bind(ep.name.as_deref().unwrap_or(""))
+        .bind(ep.year)
+        .bind(ep.runtime)
+        .bind(ep.overview.as_deref())
+        .bind(ep.still_url.as_deref())
+        .bind(provider)
+        .bind(crate::util::iso_date_to_epoch(ep.air_date.as_deref()))
+        .bind(ep.still_url.as_deref())
+        .bind(ep.vote_average)
+        .bind(ep.vote_count)
+        .bind(ep.absolute_number)
+        .bind(ep.finale_type.as_deref())
+        .bind(ep.production_code.as_deref())
+        // `episode_type` is the provider's raw label (TMDb `episode_type`,
+        // falling back to TVDb `finale_type`) — NULL when neither supplies one
+        // (never fabricate a value the provider didn't return).
+        .bind(ep.episode_type.as_deref().or(ep.finale_type.as_deref()))
+        .bind(false)
+        .bind(now)
+        .bind(now)
+        .execute(conn)
+        .await?;
+        Ok(r.rows_affected() > 0)
+    }
+
+    /// Enrich a single movie/music/episode item with the FULL provider metadata
+    /// set (the no-waste path — ADR-067 D8): upsert `media_metadata` with the
+    /// extended fields, record provider ids, and persist trailers.
+    ///
+    /// Runs inside the actor's single-connection transaction like every other
+    /// handler — all writes stay in `write_actor.rs` (verify.sh grep guard).
+    async fn execute_enrich_item_full(
+        &mut self,
+        item_id: ItemId,
+        metadata: &ProviderMetadata,
+        library_type: &LibraryType,
+        needs_review: bool,
+    ) -> Result<EnrichItemFullResult, WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        let mut result = EnrichItemFullResult::default();
+
+        // Registry entity type from the library type (resolved by the service):
+        // the provider_ids CHECK allows 'movie' | 'episode' (a lone TV episode);
+        // music has no registry entity, so its provider ids are skipped.
+        let entity_type: Option<&'static str> = match library_type {
+            LibraryType::Movie => Some("movie"),
+            LibraryType::Tv => Some("episode"),
+            _ => None,
+        };
+
+        // 1. Upsert `media_metadata` for the item, merging provider values over
+        //    the existing row's nullable extended fields. `ON CONFLICT` on the
+        //    standard columns preserves identity; `metadata_overrides` (user
+        //    edits) are a separate table and are never touched here. The
+        //    `DO UPDATE ... WHERE` guard (M7) mirrors `upsert_episode_metadata_guarded`:
+        //    a row is only refreshed when it is absent (plain INSERT), flagged
+        //    `needs_review`, or a `fallback` title — never clobber a verified row.
+        sqlx::query(
+            "INSERT INTO media_metadata \
+                 (id, media_item_id, title, year, runtime, overview, poster_url, \
+                  provider_id, provider, release_date, vote_average, vote_count, \
+                  content_rating, needs_review, air_date, still_url, tagline, budget, \
+                  revenue, status, original_language, original_country, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24) \
+             ON CONFLICT(media_item_id) DO UPDATE SET \
+                 title = excluded.title, year = excluded.year, runtime = excluded.runtime, \
+                 overview = excluded.overview, poster_url = excluded.poster_url, \
+                 provider_id = excluded.provider_id, provider = excluded.provider, \
+                 release_date = excluded.release_date, vote_average = excluded.vote_average, \
+                 vote_count = excluded.vote_count, content_rating = excluded.content_rating, \
+                 needs_review = excluded.needs_review, \
+                 air_date = excluded.air_date, still_url = excluded.still_url, \
+                 tagline = excluded.tagline, budget = excluded.budget, revenue = excluded.revenue, \
+                 status = excluded.status, original_language = excluded.original_language, \
+                 original_country = excluded.original_country, updated_at = excluded.updated_at \
+                 WHERE needs_review = 1 OR provider = 'fallback'",
+        )
+        .bind(MediaMetadataId::new())
+        .bind(item_id.clone())
+        .bind(&metadata.title)
+        .bind(metadata.year)
+        .bind(metadata.runtime)
+        .bind(metadata.overview.as_deref())
+        .bind(metadata.poster_url.as_deref())
+        // NFO-derived metadata carries an empty provider id/name — store NULL
+        // rather than a misleading "".
+        .bind(non_empty(metadata.provider_id.as_str()))
+        .bind(non_empty(metadata.provider.as_str()))
+        .bind(metadata.release_date.as_deref())
+        .bind(metadata.vote_average)
+        .bind(metadata.vote_count)
+        .bind(metadata.content_rating.as_deref())
+        .bind(needs_review)
+        .bind(crate::util::iso_date_to_epoch(
+            metadata.release_date.as_deref(),
+        )) // air_date ≈ release date.
+        .bind(metadata.poster_url.as_deref()) // still_url ≈ backdrop/poster for movies.
+        .bind(metadata.tagline.as_deref())
+        .bind(metadata.budget)
+        .bind(metadata.revenue)
+        .bind(metadata.status.as_deref())
+        .bind(metadata.original_language.as_deref())
+        .bind(metadata.original_country.as_deref())
+        .bind(now)
+        .bind(now)
+        .execute(&mut self.conn)
+        .await?;
+        result.items_written = 1;
+
+        // 2. Record provider ids (primary + any cross-provider remote ids).
+        //    Music items have no registry entity (provider_ids CHECK), so they
+        //    skip this step entirely. NFO metadata has no provider id — nothing
+        //    to seed.
+        if let Some(entity_type) = entity_type {
+            self.insert_entity_provider_ids(
+                entity_type,
+                item_id.as_str(),
+                &metadata.provider,
+                non_empty(metadata.provider_id.as_str()),
+                &metadata.remote_ids,
+            )
+            .await?;
+        }
+
+        // 3. Trailers are first-class for movies/shows — persist them.
+        self.insert_trailers(
+            TableName::MediaItemTrailers,
+            "media_item_id",
+            item_id.as_str(),
+            &metadata.provider,
+            &metadata.trailers,
+        )
+        .await?;
+
+        // 4. Genre / cast / crew joins — same enrichment writes as the classic
+        //    item path so `EnrichItemFull` is a drop-in superset (no data left
+        //    behind when movie libraries route through it).
+        self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
+            .await?;
+        self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
+            .await?;
+        self.write_cast(item_id.clone(), &metadata.provider, &metadata.cast)
+            .await?;
+        self.write_crew(item_id, &metadata.provider, &metadata.crew)
+            .await?;
+
+        Ok(result)
+    }
+
+    /// Insert an entity's own provider id + remote ids into `provider_ids`.
+    /// `entity_type` must be one of the registry CHECK values ('movie' | 'show'
+    /// | 'season' | 'episode' | 'person' | 'genre' | 'company'). Direct actor
+    /// writes — can't re-enter via the repo's write-actor handle.
+    async fn insert_entity_provider_ids(
+        &mut self,
+        entity_type: &str,
+        entity_id: &str,
+        provider: &str,
+        provider_key: Option<&str>,
+        remote_ids: &[ProviderRemoteId],
+    ) -> Result<(), WriteError> {
+        // Collect every (provider, key) pair — the entity's own canonical key
+        // plus each remote id — and write them in ONE multi-row upsert. This
+        // runs per show/season/episode/person on the single serial writer, so
+        // the per-row form would cost one statement + one clock read per id.
+        let mut rows: Vec<(&str, &str)> = Vec::with_capacity(remote_ids.len() + 1);
+        if let Some(key) = provider_key {
+            rows.push((provider, key));
+        }
+        for r in remote_ids {
+            rows.push((r.source.as_str(), r.id.as_str()));
+        }
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "INSERT INTO provider_ids \
+             (id, entity_type, entity_id, provider, provider_key, created_at, updated_at) ",
+        );
+        qb.push_values(rows.iter(), |mut b, (provider, key)| {
+            b.push_bind(ProviderIdRowId::new().to_string())
+                .push_bind(entity_type)
+                .push_bind(entity_id)
+                // Provider SOURCE names are normalized to lowercase at the
+                // registry boundary (TVDb "IMDB" vs TMDb "imdb" — D2); keys
+                // are NOT normalized (EIDR ids are case-significant).
+                .push_bind(provider.to_ascii_lowercase())
+                .push_bind(key)
+                .push_bind(now)
+                .push_bind(now);
+        });
+        qb.push(
+            " ON CONFLICT(entity_type, provider, provider_key) \
+             DO UPDATE SET updated_at = excluded.updated_at",
+        );
+        qb.build().execute(&mut self.conn).await?;
+        Ok(())
+    }
+
+    /// Upsert provider-returned trailers into one of the three trailer tables
+    /// (`media_item_trailers` / `tv_show_trailers` / `tv_season_trailers`) —
+    /// they share one column shape; only the owner key column differs. All
+    /// entries go in ONE multi-row upsert (conflict on
+    /// `(owner, provider, provider_key)`), so a show's whole trailer set is a
+    /// single statement on the serial writer rather than one per trailer (M3).
+    /// `runtime` has no storage column (dropped).
+    async fn insert_trailers(
+        &mut self,
+        table: TableName,
+        owner_column: &str,
+        owner_id: &str,
+        provider: &str,
+        trailers: &[ProviderTrailer],
+    ) -> Result<(), WriteError> {
+        // Skip entries without any key (a trailer must have a provider id or a
+        // resolvable URL to be addressable).
+        let entries: Vec<&ProviderTrailer> = trailers
+            .iter()
+            .filter(|t| t.provider_id.is_some() || t.url.as_deref().is_some_and(|u| !u.is_empty()))
+            .collect();
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "INSERT INTO {} \
+             (id, {owner_column}, provider, provider_key, name, url, site, kind, \
+              is_official, language, published_at, created_at, updated_at) ",
+            table.as_str(),
+        ));
+        qb.push_values(entries.iter(), |mut b, t| {
+            let key = t
+                .provider_id
+                .as_deref()
+                .unwrap_or(t.url.as_deref().unwrap_or(""));
+            b.push_bind(TrailerId::new().to_string())
+                .push_bind(owner_id)
+                .push_bind(provider)
+                .push_bind(key)
+                .push_bind(t.name.as_deref())
+                .push_bind(t.url.as_deref())
+                .push_bind(t.site.as_deref())
+                .push_bind(t.kind.as_deref())
+                .push_bind(t.is_official.map(i64::from))
+                .push_bind(t.language.as_deref())
+                .push_bind(t.published_at)
+                .push_bind(now)
+                .push_bind(now);
+        });
+        qb.push(format!(
+            " ON CONFLICT({owner_column}, provider, provider_key) \
+             DO UPDATE SET name = excluded.name, url = excluded.url, \
+                 site = excluded.site, kind = excluded.kind, \
+                 is_official = excluded.is_official, language = excluded.language, \
+                 published_at = excluded.published_at, updated_at = excluded.updated_at"
+        ));
+        qb.build().execute(&mut self.conn).await?;
         Ok(())
     }
 
@@ -1184,14 +1892,28 @@ impl WriteActor {
     /// media items, in FK order. Mirrors `library::delete_cascade`.
     async fn execute_delete_library(&mut self, library_id: &LibraryId) -> Result<(), WriteError> {
         let statements = [
+            // provider_ids has no SQL FK (polymorphic entity_id, ADI-001/ADR-067):
+            // delete its rows for every item/show/season in the library here.
+            "DELETE FROM provider_ids WHERE entity_id IN \
+                 (SELECT id FROM media_items WHERE library_id = ?1) \
+                 OR entity_id IN (SELECT id FROM tv_shows WHERE library_id = ?1) \
+                 OR entity_id IN (SELECT id FROM tv_seasons \
+                    WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1))",
             "DELETE FROM share_tokens WHERE library_id = ?1 \
                  OR item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
             "DELETE FROM metadata_overrides \
                  WHERE media_item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
+            "DELETE FROM media_item_trailers \
+                 WHERE media_item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
             "DELETE FROM media_metadata \
                  WHERE media_item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
             "DELETE FROM media_items WHERE library_id = ?1",
+            "DELETE FROM tv_season_trailers \
+                 WHERE season_id IN (SELECT ts.id FROM tv_seasons ts \
+                    JOIN tv_shows s ON s.id = ts.show_id WHERE s.library_id = ?1)",
             "DELETE FROM tv_seasons \
+                 WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1)",
+            "DELETE FROM tv_show_trailers \
                  WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1)",
             "DELETE FROM tv_shows WHERE library_id = ?1",
             "DELETE FROM libraries WHERE id = ?1",
@@ -1219,8 +1941,12 @@ impl WriteActor {
     /// removes server-owned caches.
     async fn execute_delete_item(&mut self, item_id: &ItemId) -> Result<(), WriteError> {
         let statements = [
+            // provider_ids is polymorphic (no FK): an item is a movie or an
+            // episode, so clear both entity types (ADI-001/ADR-067).
+            "DELETE FROM provider_ids WHERE entity_type IN ('movie','episode') AND entity_id = ?1",
             "DELETE FROM share_tokens WHERE item_id = ?1",
             "DELETE FROM metadata_overrides WHERE media_item_id = ?1",
+            "DELETE FROM media_item_trailers WHERE media_item_id = ?1",
             "DELETE FROM media_metadata WHERE media_item_id = ?1",
             "DELETE FROM media_items WHERE id = ?1",
         ];
@@ -1758,15 +2484,23 @@ impl WriteActor {
         Ok(())
     }
 
+    /// Write a movie/episode's genre tags, reconciling each genre to a `genres`
+    /// row **by provider id** (id-first, then new) and recording observed genre
+    /// provider ids in `provider_ids`. TMDb/TVDb use different genre numberings
+    /// so cross-provider id-changing is rare — but same-provider id-reuse and
+    /// per-provider id provenance still apply.
     async fn write_genres(
         &mut self,
         item_id: ItemId,
+        provider: &str,
         genres: &[ProviderGenre],
     ) -> Result<(), WriteError> {
-        sqlx::query("DELETE FROM media_item_genres WHERE media_item_id = ?1")
-            .bind(item_id.clone())
-            .execute(&mut self.conn)
-            .await?;
+        self.execute_generic_delete(
+            TableName::GenreTags,
+            &["media_item_id"],
+            &[SqlValue::text(item_id.as_str())],
+        )
+        .await?;
 
         if genres.is_empty() {
             return Ok(());
@@ -1775,27 +2509,361 @@ impl WriteActor {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        // Normalize + dedupe names, then batch-resolve existing genres.
-        let names: Vec<String> = genres
+        let members: Vec<GenreMember<'_>> = genres
             .iter()
-            .map(|g| crate::services::enrichment::normalize_name(&g.name))
-            .collect::<std::collections::HashSet<_>>()
-            .into_iter()
+            .map(|g| (g.name.as_str(), g.provider_id.as_deref(), &g.remote_ids[..]))
             .collect();
+        let genre_ids = self.reconcile_genres(provider, &members).await?;
 
-        let existing = genre::find_by_names(&mut self.conn, &names).await?;
-        let mut id_by_name: std::collections::HashMap<String, GenreId> =
-            existing.into_iter().map(|g| (g.name, g.id)).collect();
+        // Tag the item in a single multi-row statement.
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "INSERT OR IGNORE INTO media_item_genres \
+                 (id, media_item_id, genre_id, created_at) ",
+        );
+        qb.push_values(genre_ids.iter(), |mut b, genre_id| {
+            b.push_bind(MediaItemGenreId::new())
+                .push_bind(item_id.clone())
+                .push_bind(genre_id.clone())
+                .push_bind(now);
+        });
+        qb.build().execute(&mut self.conn).await?;
 
-        // Insert any missing genres in a single multi-row statement.
-        let mut new_rows: Vec<(GenreId, String)> = Vec::new();
-        for name in &names {
-            if id_by_name.contains_key(name) {
-                continue;
+        Ok(())
+    }
+
+    /// Write a movie/episode's cast credits, reconciling each person to a
+    /// `people` row **by provider id** (id-first, then new) and recording every
+    /// observed person id in `provider_ids`. Re-runs of the same provider or a
+    /// different provider carrying the same IMDb id reuse the same person row.
+    async fn write_cast(
+        &mut self,
+        item_id: ItemId,
+        provider: &str,
+        cast: &[ProviderCastMember],
+    ) -> Result<(), WriteError> {
+        self.execute_generic_delete(
+            TableName::MediaItemCast,
+            &["media_item_id"],
+            &[SqlValue::text(item_id.as_str())],
+        )
+        .await?;
+
+        if cast.is_empty() {
+            return Ok(());
+        }
+
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        // Reconcile each cast member to a person id (id-first, then new),
+        // preserving member order so billing_order stays correct.
+        let members: Vec<PersonMember<'_>> = cast
+            .iter()
+            .map(|c| {
+                (
+                    c.name.as_str(),
+                    c.provider_id.as_deref(),
+                    c.image_url.as_deref(),
+                    &c.remote_ids[..],
+                )
+            })
+            .collect();
+        let person_ids = self.reconcile_people(provider, &members).await?;
+
+        // Tag the item in a single multi-row statement, preserving billing order.
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "INSERT OR IGNORE INTO media_item_cast \
+                 (id, media_item_id, person_id, character_name, billing_order, created_at) ",
+        );
+        qb.push_values(
+            cast.iter().zip(&person_ids),
+            |mut b, (member, person_id)| {
+                b.push_bind(MediaItemCastId::new())
+                    .push_bind(item_id.clone())
+                    .push_bind(person_id.clone())
+                    .push_bind(member.character.clone())
+                    .push_bind(member.order)
+                    .push_bind(now);
+            },
+        );
+        qb.build().execute(&mut self.conn).await?;
+
+        Ok(())
+    }
+
+    /// Write a movie/episode's crew credits, reconciling each person to a
+    /// `people` row **by provider id** (id-first, then new) and recording every
+    /// observed person id in `provider_ids`. See [`Self::reconcile_people`].
+    async fn write_crew(
+        &mut self,
+        item_id: ItemId,
+        provider: &str,
+        crew: &[ProviderCrewMember],
+    ) -> Result<(), WriteError> {
+        self.execute_generic_delete(
+            TableName::MediaItemCrew,
+            &["media_item_id"],
+            &[SqlValue::text(item_id.as_str())],
+        )
+        .await?;
+
+        if crew.is_empty() {
+            return Ok(());
+        }
+
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        let members: Vec<PersonMember<'_>> = crew
+            .iter()
+            .map(|c| {
+                (
+                    c.name.as_str(),
+                    c.provider_id.as_deref(),
+                    c.image_url.as_deref(),
+                    &c.remote_ids[..],
+                )
+            })
+            .collect();
+        let person_ids = self.reconcile_people(provider, &members).await?;
+
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "INSERT OR IGNORE INTO media_item_crew \
+                 (id, media_item_id, person_id, job, created_at) ",
+        );
+        qb.push_values(
+            crew.iter().zip(&person_ids),
+            |mut b, (member, person_id)| {
+                b.push_bind(MediaItemCrewId::new())
+                    .push_bind(item_id.clone())
+                    .push_bind(person_id.clone())
+                    .push_bind(member.job.clone())
+                    .push_bind(now);
+            },
+        );
+        qb.build().execute(&mut self.conn).await?;
+
+        Ok(())
+    }
+
+    // ── Provider-id reconcile helpers (id-first, no name matching) ────────
+
+    /// Reconcile a batch of people (distilled to [`PersonMember`]) to
+    /// `people` row ids **by provider id**, then new. For each
+    /// distinct person: ask the `provider_ids` registry (own provider id + any
+    /// remote ids, e.g. the shared IMDb id) whether an existing `people` row
+    /// already claims any of them; reuse that row — a human appearing under two
+    /// spellings from two providers sharing an IMDb id collapses to one row.
+    /// Only when no id matches do we insert a NEW person, and afterwards every
+    /// observed id is seeded into the registry under the resolved row. Returns
+    /// one `PersonId` per input element, in order.
+    async fn reconcile_people(
+        &mut self,
+        provider: &str,
+        members: &[PersonMember<'_>],
+    ) -> Result<Vec<PersonId>, WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        // One batched registry lookup for the whole batch — instead of a
+        // per-member OR-chain query — covering every candidate id across all
+        // members, mapped back by (provider, key). Provider sources are
+        // lowercased to match the insert-side normalization (H1).
+        let mut all_candidates: Vec<(String, String)> = Vec::new();
+        for (_, pid, _, remote_ids) in members {
+            if let Some(p) = pid {
+                all_candidates.push((provider.to_ascii_lowercase(), (*p).to_owned()));
             }
-            let id = GenreId::new();
-            id_by_name.insert(name.clone(), id.clone());
-            new_rows.push((id, name.clone()));
+            for r in *remote_ids {
+                all_candidates.push((r.source.to_ascii_lowercase(), r.id.clone()));
+            }
+        }
+        let claimed = crate::models::provider_id::find_entity_ids_with_keys_on(
+            &mut self.conn,
+            crate::models::provider_id::ProviderIdEntity::Person,
+            &all_candidates,
+        )
+        .await?;
+
+        let mut person_ids: Vec<PersonId> = Vec::with_capacity(members.len());
+        let mut id_by_key: std::collections::HashMap<String, PersonId> =
+            std::collections::HashMap::new();
+        let mut new_rows: Vec<(PersonId, String, Option<String>, Option<String>)> = Vec::new();
+
+        for (i, (name, pid, image, remote_ids)) in members.iter().enumerate() {
+            let key: String = match pid {
+                Some(p) => (*p).to_owned(),
+                // Unkeyed member: the batch-relative index keeps the lookup key
+                // unique within THIS batch, but it is not stable across runs —
+                // two same-name cast members with no id each get their own row.
+                None => format!("anon-{i}"),
+            };
+            let resolved = if let Some(existing) = id_by_key.get(&key) {
+                existing.clone()
+            } else {
+                let mut candidates: Vec<(String, String)> = Vec::new();
+                if let Some(p) = pid {
+                    candidates.push((provider.to_ascii_lowercase(), (*p).to_owned()));
+                }
+                for r in *remote_ids {
+                    candidates.push((r.source.to_ascii_lowercase(), r.id.clone()));
+                }
+                // Reuse the first row that already claims any of the candidate
+                // ids (deterministic — the batched lookup is ORDER BY entity_id).
+                let existing_id = candidates
+                    .iter()
+                    .find_map(|(p, k)| claimed.get(&(p.clone(), k.clone())).cloned());
+                let resolved = match existing_id {
+                    Some(id) => PersonId::parse_str(&id)?,
+                    None => {
+                        let new = PersonId::new();
+                        new_rows.push((
+                            new.clone(),
+                            (*name).to_owned(),
+                            pid.map(str::to_owned),
+                            image.map(str::to_owned),
+                        ));
+                        new
+                    }
+                };
+                self.insert_entity_provider_ids(
+                    "person",
+                    resolved.as_str(),
+                    provider,
+                    *pid,
+                    remote_ids,
+                )
+                .await?;
+                id_by_key.insert(key, resolved.clone());
+                resolved
+            };
+            person_ids.push(resolved);
+        }
+
+        if !new_rows.is_empty() {
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT INTO people \
+                     (id, name, provider_id, headshot_url, created_at, updated_at) ",
+            );
+            qb.push_values(
+                new_rows.iter(),
+                |mut b, (id, name, provider_id, headshot_url)| {
+                    b.push_bind(id.clone())
+                        .push_bind(name.clone())
+                        .push_bind(provider_id.clone())
+                        .push_bind(headshot_url.clone())
+                        .push_bind(now)
+                        .push_bind(now);
+                },
+            );
+            qb.build().execute(&mut self.conn).await?;
+        }
+
+        Ok(person_ids)
+    }
+
+    /// Reconcile a batch of genres to `genres` rows by provider id (see
+    /// [`Self::reconcile_people`]), falling back to the DB-enforced unique genre
+    /// **name** only when the id doesn't match. Unlike people/movies — where two
+    /// entities can legitimately share a name — the `genres.name` column is
+    /// UNIQUE, so reusing by exact name is safe and correct there.
+    async fn reconcile_genres(
+        &mut self,
+        provider: &str,
+        genres: &[GenreMember<'_>],
+    ) -> Result<Vec<GenreId>, WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        // One batched registry lookup for the whole batch (see
+        // [`Self::reconcile_people`]).
+        let mut all_candidates: Vec<(String, String)> = Vec::new();
+        for (_, gid, remote_ids) in genres {
+            if let Some(g) = gid {
+                all_candidates.push((provider.to_ascii_lowercase(), (*g).to_owned()));
+            }
+            for r in *remote_ids {
+                all_candidates.push((r.source.to_ascii_lowercase(), r.id.clone()));
+            }
+        }
+        let claimed = crate::models::provider_id::find_entity_ids_with_keys_on(
+            &mut self.conn,
+            crate::models::provider_id::ProviderIdEntity::Genre,
+            &all_candidates,
+        )
+        .await?;
+
+        let mut genre_ids: Vec<GenreId> = Vec::with_capacity(genres.len());
+        let mut id_by_key: std::collections::HashMap<String, GenreId> =
+            std::collections::HashMap::new();
+        let mut id_by_name: std::collections::HashMap<String, GenreId> =
+            std::collections::HashMap::new();
+        let mut new_rows: Vec<(GenreId, String)> = Vec::new();
+
+        for (name, gid, remote_ids) in genres {
+            let key: String = match gid {
+                Some(g) => (*g).to_owned(),
+                None => (*name).to_owned(),
+            };
+            let resolved = if let Some(existing) = id_by_key.get(&key) {
+                existing.clone()
+            } else {
+                let mut candidates: Vec<(String, String)> = Vec::new();
+                if let Some(g) = gid {
+                    candidates.push((provider.to_ascii_lowercase(), (*g).to_owned()));
+                }
+                for r in *remote_ids {
+                    candidates.push((r.source.to_ascii_lowercase(), r.id.clone()));
+                }
+                let existing_id = candidates
+                    .iter()
+                    .find_map(|(p, k)| claimed.get(&(p.clone(), k.clone())).cloned());
+                let resolved = match existing_id {
+                    Some(id) => GenreId::parse_str(&id)?,
+                    None => {
+                        // Id-first missed: reuse the exact name (the column is
+                        // UNIQUE, so this is unambiguous) — either one seen
+                        // earlier in this batch or already in the DB.
+                        let by_name = match id_by_name.get(*name) {
+                            Some(g) => Some(g.clone()),
+                            None => {
+                                let existing = sqlx::query_scalar::<_, String>(
+                                    "SELECT id FROM genres WHERE name = ?1",
+                                )
+                                .bind(*name)
+                                .fetch_optional(&mut self.conn)
+                                .await?
+                                .map(|id| GenreId::parse_str(&id).map_err(WriteError::Repository))
+                                .transpose()?;
+                                existing
+                            }
+                        };
+                        match by_name {
+                            Some(genre_id) => {
+                                id_by_name.insert((*name).to_owned(), genre_id.clone());
+                                genre_id
+                            }
+                            None => {
+                                let new = GenreId::new();
+                                id_by_name.insert((*name).to_owned(), new.clone());
+                                new_rows.push((new.clone(), (*name).to_owned()));
+                                new
+                            }
+                        }
+                    }
+                };
+                self.insert_entity_provider_ids(
+                    "genre",
+                    resolved.as_str(),
+                    provider,
+                    *gid,
+                    remote_ids,
+                )
+                .await?;
+                id_by_key.insert(key, resolved.clone());
+                resolved
+            };
+            genre_ids.push(resolved);
         }
 
         if !new_rows.is_empty() {
@@ -1811,220 +2879,145 @@ impl WriteActor {
             qb.build().execute(&mut self.conn).await?;
         }
 
-        // Tag the item in a single multi-row statement.
-        let ordered_ids: Vec<GenreId> = names
+        Ok(genre_ids)
+    }
+
+    /// Reconcile a batch of companies to `companies` rows by provider id
+    /// (id-first, then new), seeding `provider_ids`. Returns one `CompanyId` per
+    /// input element in order.
+    async fn reconcile_companies(
+        &mut self,
+        provider: &str,
+        companies: &[CompanyMember<'_>],
+    ) -> Result<Vec<CompanyId>, WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        // One batched registry lookup for the whole batch (see
+        // [`Self::reconcile_people`]). Companies have no cross-provider id, so
+        // the only candidate is the provider's own company id; a provider that
+        // omits it gets a fresh row per run (deliberate — `companies.name` is
+        // NOT unique, so name reuse could merge two different companies).
+        let mut all_candidates: Vec<(String, String)> = Vec::new();
+        for (_, cid, _) in companies {
+            if let Some(c) = cid {
+                all_candidates.push((provider.to_ascii_lowercase(), (*c).to_owned()));
+            }
+        }
+        let claimed = crate::models::provider_id::find_entity_ids_with_keys_on(
+            &mut self.conn,
+            crate::models::provider_id::ProviderIdEntity::Company,
+            &all_candidates,
+        )
+        .await?;
+
+        let mut company_ids: Vec<CompanyId> = Vec::with_capacity(companies.len());
+        let mut id_by_key: std::collections::HashMap<String, CompanyId> =
+            std::collections::HashMap::new();
+        let mut new_rows: Vec<(CompanyId, String, Option<String>, Option<String>)> = Vec::new();
+
+        for (name, cid, slug) in companies {
+            let key: String = match cid {
+                Some(c) => (*c).to_owned(),
+                None => (*name).to_owned(),
+            };
+            let resolved = if let Some(existing) = id_by_key.get(&key) {
+                existing.clone()
+            } else {
+                let candidates: Vec<(String, String)> = match cid {
+                    Some(c) => vec![(provider.to_ascii_lowercase(), (*c).to_owned())],
+                    None => vec![],
+                };
+                let existing_id = candidates
+                    .iter()
+                    .find_map(|(p, k)| claimed.get(&(p.clone(), k.clone())).cloned());
+                let resolved = match existing_id {
+                    Some(id) => CompanyId::parse_str(&id)?,
+                    None => {
+                        let new = CompanyId::new();
+                        new_rows.push((
+                            new.clone(),
+                            (*name).to_owned(),
+                            cid.map(|c| (*c).to_owned()),
+                            slug.map(|s| (*s).to_owned()),
+                        ));
+                        new
+                    }
+                };
+                let company_key: Option<&str> = match cid {
+                    Some(c) => Some(*c),
+                    None => None,
+                };
+                self.insert_entity_provider_ids(
+                    "company",
+                    resolved.as_str(),
+                    provider,
+                    company_key,
+                    &[],
+                )
+                .await?;
+                id_by_key.insert(key, resolved.clone());
+                resolved
+            };
+            company_ids.push(resolved);
+        }
+
+        if !new_rows.is_empty() {
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT INTO companies \
+                     (id, name, provider_id, slug, created_at, updated_at) ",
+            );
+            qb.push_values(new_rows.iter(), |mut b, (id, name, cid, slug)| {
+                b.push_bind(id.clone())
+                    .push_bind(name.clone())
+                    .push_bind(cid.clone())
+                    .push_bind(slug.clone())
+                    .push_bind(now)
+                    .push_bind(now);
+            });
+            qb.build().execute(&mut self.conn).await?;
+        }
+
+        Ok(company_ids)
+    }
+
+    /// Write a movie/episode's production companies, reconciling each to a
+    /// `companies` row by provider id and recording the provider id in
+    /// `provider_ids`. Seed first-class company storage instead of dropping it.
+    async fn write_companies(
+        &mut self,
+        item_id: ItemId,
+        provider: &str,
+        companies: &[ProviderCompany],
+    ) -> Result<(), WriteError> {
+        self.execute_generic_delete(
+            TableName::MediaItemCompanies,
+            &["media_item_id"],
+            &[SqlValue::text(item_id.as_str())],
+        )
+        .await?;
+
+        if companies.is_empty() {
+            return Ok(());
+        }
+
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        let members: Vec<CompanyMember<'_>> = companies
             .iter()
-            .map(|n| id_by_name.get(n.as_str()).cloned())
-            .collect::<Option<_>>()
-            .ok_or_else(|| WriteError::InvalidCommand("genre id missing after insert".into()))?;
+            .map(|c| (c.name.as_str(), c.provider_id.as_deref(), c.slug.as_deref()))
+            .collect();
+        let company_ids = self.reconcile_companies(provider, &members).await?;
 
         let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "INSERT OR IGNORE INTO media_item_genres (id, media_item_id, genre_id, created_at) ",
+            "INSERT OR IGNORE INTO media_item_companies \
+                 (id, media_item_id, company_id, created_at) ",
         );
-        qb.push_values(ordered_ids.iter(), |mut b, genre_id| {
-            b.push_bind(MediaItemGenreId::new())
+        qb.push_values(company_ids.iter(), |mut b, company_id| {
+            b.push_bind(MediaItemCompanyId::new())
                 .push_bind(item_id.clone())
-                .push_bind(genre_id.clone())
-                .push_bind(now);
-        });
-        qb.build().execute(&mut self.conn).await?;
-
-        Ok(())
-    }
-
-    async fn write_cast(
-        &mut self,
-        item_id: ItemId,
-        cast: &[ProviderCastMember],
-    ) -> Result<(), WriteError> {
-        sqlx::query("DELETE FROM media_item_cast WHERE media_item_id = ?1")
-            .bind(item_id.clone())
-            .execute(&mut self.conn)
-            .await?;
-
-        if cast.is_empty() {
-            return Ok(());
-        }
-
-        let now = crate::util::now_secs()
-            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
-
-        // Normalize + dedupe person names, remembering the first member's
-        // provider_id + headshot_url for any newly-inserted person. The
-        // normalized names are kept in original member order so the credit
-        // pass below never re-normalizes.
-        let mut names: Vec<String> = Vec::new();
-        let mut normalized: Vec<String> = Vec::with_capacity(cast.len());
-        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut first_by_name: std::collections::HashMap<String, (Option<String>, Option<String>)> =
-            std::collections::HashMap::new();
-        for member in cast {
-            let name = crate::services::enrichment::normalize_name(&member.name);
-            if seen.insert(name.clone()) {
-                first_by_name.insert(
-                    name.clone(),
-                    (member.provider_id.clone(), member.image_url.clone()),
-                );
-                names.push(name.clone());
-            }
-            normalized.push(name);
-        }
-
-        let existing = person::find_by_names(&mut self.conn, &names).await?;
-        let mut id_by_name: std::collections::HashMap<String, PersonId> =
-            existing.into_iter().map(|p| (p.name, p.id)).collect();
-
-        // Insert missing persons in a single multi-row statement.
-        let mut new_rows: Vec<(PersonId, String, Option<String>, Option<String>)> = Vec::new();
-        for name in &names {
-            if id_by_name.contains_key(name) {
-                continue;
-            }
-            let id = PersonId::new();
-            let (provider_id, headshot_url) = first_by_name
-                .get(name.as_str())
-                .cloned()
-                .unwrap_or((None, None));
-            id_by_name.insert(name.clone(), id.clone());
-            new_rows.push((id, name.clone(), provider_id, headshot_url));
-        }
-
-        if !new_rows.is_empty() {
-            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-                "INSERT INTO people (id, name, provider_id, headshot_url, created_at, updated_at) ",
-            );
-            qb.push_values(
-                new_rows.iter(),
-                |mut b, (id, name, provider_id, headshot_url)| {
-                    b.push_bind(id.clone())
-                        .push_bind(name.clone())
-                        .push_bind(provider_id.clone())
-                        .push_bind(headshot_url.clone())
-                        .push_bind(now)
-                        .push_bind(now);
-                },
-            );
-            qb.build().execute(&mut self.conn).await?;
-        }
-
-        // Resolve person ids in original member order (preserving billing).
-        let mut credits: Vec<(PersonId, Option<String>, Option<i64>)> =
-            Vec::with_capacity(cast.len());
-        for (member, name) in cast.iter().zip(&normalized) {
-            let person_id = id_by_name.get(name).cloned().ok_or_else(|| {
-                WriteError::InvalidCommand(format!("person id missing for {name}"))
-            })?;
-            credits.push((person_id, member.character.clone(), member.order));
-        }
-
-        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "INSERT OR IGNORE INTO media_item_cast (id, media_item_id, person_id, character_name, billing_order, created_at) ",
-        );
-        qb.push_values(credits.iter(), |mut b, (person_id, character, order)| {
-            b.push_bind(MediaItemCastId::new())
-                .push_bind(item_id.clone())
-                .push_bind(person_id.clone())
-                .push_bind(character.clone())
-                .push_bind(*order)
-                .push_bind(now);
-        });
-        qb.build().execute(&mut self.conn).await?;
-
-        Ok(())
-    }
-
-    async fn write_crew(
-        &mut self,
-        item_id: ItemId,
-        crew: &[ProviderCrewMember],
-    ) -> Result<(), WriteError> {
-        sqlx::query("DELETE FROM media_item_crew WHERE media_item_id = ?1")
-            .bind(item_id.clone())
-            .execute(&mut self.conn)
-            .await?;
-
-        if crew.is_empty() {
-            return Ok(());
-        }
-
-        let now = crate::util::now_secs()
-            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
-
-        // Normalize + dedupe person names, remembering the first member's
-        // provider_id + headshot_url for any newly-inserted person. The
-        // normalized names are kept in original member order so the credit
-        // pass below never re-normalizes.
-        let mut names: Vec<String> = Vec::new();
-        let mut normalized: Vec<String> = Vec::with_capacity(crew.len());
-        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut first_by_name: std::collections::HashMap<String, (Option<String>, Option<String>)> =
-            std::collections::HashMap::new();
-        for member in crew {
-            let name = crate::services::enrichment::normalize_name(&member.name);
-            if seen.insert(name.clone()) {
-                first_by_name.insert(
-                    name.clone(),
-                    (member.provider_id.clone(), member.image_url.clone()),
-                );
-                names.push(name.clone());
-            }
-            normalized.push(name);
-        }
-
-        let existing = person::find_by_names(&mut self.conn, &names).await?;
-        let mut id_by_name: std::collections::HashMap<String, PersonId> =
-            existing.into_iter().map(|p| (p.name, p.id)).collect();
-
-        // Insert missing persons in a single multi-row statement.
-        let mut new_rows: Vec<(PersonId, String, Option<String>, Option<String>)> = Vec::new();
-        for name in &names {
-            if id_by_name.contains_key(name) {
-                continue;
-            }
-            let id = PersonId::new();
-            let (provider_id, headshot_url) = first_by_name
-                .get(name.as_str())
-                .cloned()
-                .unwrap_or((None, None));
-            id_by_name.insert(name.clone(), id.clone());
-            new_rows.push((id, name.clone(), provider_id, headshot_url));
-        }
-
-        if !new_rows.is_empty() {
-            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-                "INSERT INTO people (id, name, provider_id, headshot_url, created_at, updated_at) ",
-            );
-            qb.push_values(
-                new_rows.iter(),
-                |mut b, (id, name, provider_id, headshot_url)| {
-                    b.push_bind(id.clone())
-                        .push_bind(name.clone())
-                        .push_bind(provider_id.clone())
-                        .push_bind(headshot_url.clone())
-                        .push_bind(now)
-                        .push_bind(now);
-                },
-            );
-            qb.build().execute(&mut self.conn).await?;
-        }
-
-        // Resolve person ids in original member order.
-        let mut credits: Vec<(PersonId, String)> = Vec::with_capacity(crew.len());
-        for (member, name) in crew.iter().zip(&normalized) {
-            let person_id = id_by_name.get(name).cloned().ok_or_else(|| {
-                WriteError::InvalidCommand(format!("person id missing for {name}"))
-            })?;
-            credits.push((person_id, member.job.clone()));
-        }
-
-        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "INSERT OR IGNORE INTO media_item_crew (id, media_item_id, person_id, job, created_at) ",
-        );
-        qb.push_values(credits.iter(), |mut b, (person_id, job)| {
-            b.push_bind(MediaItemCrewId::new())
-                .push_bind(item_id.clone())
-                .push_bind(person_id.clone())
-                .push_bind(job.clone())
+                .push_bind(company_id.clone())
                 .push_bind(now);
         });
         qb.build().execute(&mut self.conn).await?;
@@ -2042,6 +3035,27 @@ impl WriteActor {
             ReplyChannel::Scaffold(_) => {
                 unreachable!("ScaffoldTvHierarchy uses reply_scaffold_ok")
             }
+            ReplyChannel::EnrichShow(_) | ReplyChannel::EnrichItem(_) => {
+                unreachable!("enrich commands use reply_enrich_*_ok")
+            }
+        }
+    }
+
+    fn reply_enrich_show_ok(cmd: WriteCommand, res: EnrichShowFullResult) {
+        match Self::extract_reply(cmd) {
+            ReplyChannel::EnrichShow(tx) => {
+                let _ = tx.send(Ok(res));
+            }
+            _ => unreachable!("EnrichShowFull routed to ReplyChannel::EnrichShow"),
+        }
+    }
+
+    fn reply_enrich_item_ok(cmd: WriteCommand, res: EnrichItemFullResult) {
+        match Self::extract_reply(cmd) {
+            ReplyChannel::EnrichItem(tx) => {
+                let _ = tx.send(Ok(res));
+            }
+            _ => unreachable!("EnrichItemFull routed to ReplyChannel::EnrichItem"),
         }
     }
 
@@ -2051,6 +3065,9 @@ impl WriteActor {
                 let _ = tx.send(Ok(map));
             }
             ReplyChannel::Rows(_) => unreachable!("rows command uses reply_ok"),
+            ReplyChannel::EnrichShow(_) | ReplyChannel::EnrichItem(_) => {
+                unreachable!("enrich commands use reply_enrich_*_ok")
+            }
         }
     }
 
@@ -2060,6 +3077,12 @@ impl WriteActor {
                 let _ = tx.send(Err(err));
             }
             ReplyChannel::Scaffold(tx) => {
+                let _ = tx.send(Err(err));
+            }
+            ReplyChannel::EnrichShow(tx) => {
+                let _ = tx.send(Err(err));
+            }
+            ReplyChannel::EnrichItem(tx) => {
                 let _ = tx.send(Err(err));
             }
         }
@@ -2073,12 +3096,20 @@ impl WriteActor {
             ReplyChannel::Scaffold(tx) => {
                 let _ = tx.send(Err(WriteError::ActorPanicked));
             }
+            ReplyChannel::EnrichShow(tx) => {
+                let _ = tx.send(Err(WriteError::ActorPanicked));
+            }
+            ReplyChannel::EnrichItem(tx) => {
+                let _ = tx.send(Err(WriteError::ActorPanicked));
+            }
         }
     }
 
     fn extract_reply(cmd: WriteCommand) -> ReplyChannel {
         match cmd {
             WriteCommand::ScaffoldTvHierarchy { reply, .. } => ReplyChannel::Scaffold(reply),
+            WriteCommand::EnrichShowFull { reply, .. } => ReplyChannel::EnrichShow(reply),
+            WriteCommand::EnrichItemFull { reply, .. } => ReplyChannel::EnrichItem(reply),
             WriteCommand::EnrichItem { reply, .. }
             | WriteCommand::EnrichShow { reply, .. }
             | WriteCommand::ProbeItem { reply, .. }

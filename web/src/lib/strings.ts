@@ -1110,6 +1110,13 @@ export const strings = {
       if (done >= total) return `Seek previews · ${done} processed · ✓ Complete${tail}`;
       return `Seek previews · ${done} processed · Generating…${tail}`;
     },
+    /** Live line for show-first (TV) runs: a TV library enqueues one Show task
+     *  per show and zero episode Item tasks, so the item counters stay 0 and
+     *  `episodes_written` is the run's real signal (D7). */
+    bgEpisodes: (done: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
+      return `Metadata · ${done} episodes written${tail}`;
+    },
     /** Generic "enrichment is running" line for show-only runs, where the
      *  item counter string ("0 processed · Fetching posters…") would be
      *  misleading because `enrichment_total` is 0 (show tasks ride on the

@@ -208,6 +208,37 @@ describe("AdminLibrariesPage", () => {
     expect(screen.queryByText(strings.scan.bgMetadata(0, 0, 0))).not.toBeInTheDocument();
   });
 
+  it("shows the episodes-written line for a show-first (TV) run once the ticker reports it", async () => {
+    // A TV library enqueues zero episode Item tasks (enrichment_total stays
+    // 0); the per-show tick's episodes_written is the run's live signal (D7).
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          enrichment_status: "running",
+          enrichment_done: 0,
+          enrichment_total: 0,
+          enrichment_failed: 0,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+
+    // Before the first tick: generic label.
+    expect(await screen.findByText(strings.scan.enriching)).toBeInTheDocument();
+
+    // A per-show progress tick surfaces the episode count, not "0 processed".
+    emitScan("enrichment.progress", {
+      library_id: "lib-1",
+      done: 0,
+      total: 0,
+      failed: 0,
+      episodes_written: 3,
+    });
+    expect(await screen.findByText(strings.scan.bgEpisodes(3))).toBeInTheDocument();
+    expect(screen.queryByText(strings.scan.bgMetadata(0, 0, 0))).not.toBeInTheDocument();
+  });
+
   it("renders enrichment and probe lines additively when both pools run", async () => {
     listGetMock.mockResolvedValue(
       apiOk([

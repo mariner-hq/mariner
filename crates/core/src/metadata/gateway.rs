@@ -233,8 +233,11 @@ impl Gateway {
 
             // Pre-alpha: log the exact query at info so operator logs show
             // what was sent to each provider without running at debug level.
+            // The field is truncated so a hostile/typo'd query can't balloon
+            // the log line (M14).
+            let log_query = crate::util::truncate_chars(query, 200);
             tracing::info!(
-                query = %query,
+                query = %log_query,
                 provider = mp.name(),
                 media_type = ?library_type,
                 "metadata provider search"
@@ -444,6 +447,7 @@ mod tests {
                 crew: vec![],
                 seasons: vec![],
                 artist_credits: vec![],
+                ..Default::default()
             })
         }
     }
@@ -495,6 +499,7 @@ mod tests {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 })
             }
         }
@@ -783,6 +788,7 @@ mod tests {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 })
             }
         }
@@ -929,6 +935,7 @@ mod tests {
                 crew: vec![],
                 seasons: vec![],
                 artist_credits: vec![],
+                ..Default::default()
             })
         }
     }

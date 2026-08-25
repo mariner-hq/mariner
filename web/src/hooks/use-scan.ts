@@ -54,15 +54,20 @@ export function useScanProgress(libraryId: string): ScanProgressState | undefine
     // server has (or is about to write) status='done' with the terminal
     // counters — the card must flip from the API, never from the ticker.
     // scan.completed does the same for last_scan_at / walk completion.
+    // `run_complete` is the precise terminal marker; the done>=total fallback
+    // covers probe (and item runs whose final tick predates the marker).
     const finalPoolEvent =
       (payload.event === "enrichment.progress" ||
         payload.event === "probe.batch_progress") &&
-      typeof payload.done === "number" &&
-      typeof payload.total === "number" &&
-      payload.done >= payload.total;
+      (payload.run_complete === true ||
+        (typeof payload.done === "number" &&
+          typeof payload.total === "number" &&
+          payload.done >= payload.total));
     if (finalPoolEvent || payload.event === "scan.completed") {
+      // `libraryKeys.detail` is a prefix of `libraryKeys.all`, so the single
+      // `all` invalidation reaches every library-scoped query — a separate
+      // detail invalidation here would double-fire for nothing (N12).
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: libraryKeys.detail(libraryId) });
     }
   });
 
@@ -146,9 +151,17 @@ export function useScansProgress(
     pendingWrites.current.set(libraryId, next);
     scheduleFlush();
     if (payload.event === "scan.completed") {
+      // `libraryKeys.all` covers `libraryKeys.detail` (prefix) — one
+      // invalidation, not two (N12).
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: libraryKeys.detail(libraryId) });
       void queryClient.invalidateQueries({ queryKey: homeKeys.latestAdditions });
+    }
+    // A terminal enrichment tick (run_complete) means the run's final
+    // counters just landed — heal any stale library status the same way the
+    // admin card does, so a TV (show-first) run can flip to done without
+    // relying on the item counters (which stay 0/0).
+    if (payload.event === "enrichment.progress" && payload.run_complete === true) {
+      void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
     }
   });
 

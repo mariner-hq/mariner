@@ -128,6 +128,8 @@ fn log_bulk_enrichment_progress(e: &BulkEnrichmentProgress) {
             enriched = e.enriched,
             skipped = e.skipped,
             failed = e.failed,
+            episodes_written = e.episodes_written,
+            run_complete = e.run_complete,
             "bulk enrichment finished"
         );
     } else {
@@ -139,6 +141,7 @@ fn log_bulk_enrichment_progress(e: &BulkEnrichmentProgress) {
             enriched = e.enriched,
             skipped = e.skipped,
             failed = e.failed,
+            episodes_written = e.episodes_written,
             "enrichment progress"
         );
     }
@@ -384,7 +387,9 @@ mod tests {
             enriched: 1,
             skipped: 0,
             failed: 0,
+            episodes_written: 0,
             failed_paths: vec![],
+            run_complete: false,
         })
         .await;
         assert!(
@@ -400,7 +405,9 @@ mod tests {
             enriched: 4,
             skipped: 0,
             failed: 1,
+            episodes_written: 0,
             failed_paths: vec![],
+            run_complete: true,
         })
         .await;
         let out = cap.output();
@@ -424,7 +431,9 @@ mod tests {
                 enriched: 1,
                 skipped: 0,
                 failed: 0,
+                episodes_written: 0,
                 failed_paths: vec![],
+                run_complete: false,
             })
             .await;
 

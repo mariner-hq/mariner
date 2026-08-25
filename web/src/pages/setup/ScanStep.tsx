@@ -2,7 +2,11 @@ import { AlertCircle, Check, HelpCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Progress } from "@/components/ui/Progress";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { type AggregateScanProgress, phasesElapsed } from "@/hooks/scan-state";
+import {
+  isShowFirstRun,
+  type AggregateScanProgress,
+  phasesElapsed,
+} from "@/hooks/scan-state";
 import { strings } from "@/lib/strings";
 
 export function ScanStep({
@@ -25,6 +29,7 @@ export function ScanStep({
   const enrichDone = state.enrichDone ?? 0;
   const enrichTotal = state.enrichTotal ?? 0;
   const enrichFailed = state.enrichFailed ?? 0;
+  const enrichEpisodesWritten = state.enrichEpisodesWritten;
   const enrichFailedPaths = state.enrichmentFailedPaths ?? [];
   const probeDone = state.probeDone ?? 0;
   const probeTotal = state.probeTotal ?? 0;
@@ -70,6 +75,20 @@ export function ScanStep({
             <p className="flex items-center gap-1.5">
               {enrichDone >= enrichTotal ? <Check className="h-3 w-3 text-accent-sea-glass" /> : <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />}
               {strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)}
+            </p>
+          )}
+          {/* Show-first (TV) run: zero item tasks, so the episodes-written
+              count is the enrichment signal (D7). The terminal marker
+              (enrichRunComplete → aggregate phase 'complete') flips the
+              spinner to a check once the run is really over. */}
+          {isShowFirstRun(state) && (
+            <p className="flex items-center gap-1.5">
+              {phase === "complete" ? (
+                <Check className="h-3 w-3 text-accent-sea-glass" />
+              ) : (
+                <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
+              )}
+              {strings.scan.bgEpisodes(enrichEpisodesWritten ?? 0, enrichElapsed)}
             </p>
           )}
           {probeTotal > 0 && (

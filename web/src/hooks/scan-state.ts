@@ -21,6 +21,15 @@ export interface ScanProgressState {
   enrichDone?: number;
   enrichTotal?: number;
   enrichFailed?: number;
+  /** Episodes written by a show-first (TV) enrichment run (D7). A TV library
+   *  enqueues one Show task per show and zero episode Item tasks, so
+   *  `enrichTotal` stays 0 — this count is the run's real signal. */
+  enrichEpisodesWritten?: number;
+  /** Terminal marker: `true` once the enrichment run published its final
+   *  event (`run_complete` on `enrichment.progress`). A show-first (TV) run
+   *  reports `done=0/total=0` on every tick, so without this flag the UI
+   *  could not tell the last tick from the first. */
+  enrichRunComplete?: boolean;
   /** Wall-clock pipeline duration in seconds (complete phase). */
   durationSecs?: number;
   /** Epoch-ms when each background phase first reported activity — used to
@@ -100,10 +109,31 @@ function num(value: unknown): number | undefined {
   return typeof value === "number" ? value : undefined;
 }
 
+/** Parse an SSE payload field into a string array (or undefined when absent).
+ *  Junk entries are dropped rather than trusted — `payload` is untyped JSON
+ *  from the server, so a non-array or non-string entry must not flow through. */
+function parseStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((entry): entry is string => typeof entry === "string");
+}
+
+/** True when the state describes a show-first (TV) enrichment run — zero item
+ *  tasks (`enrichTotal` 0) with an episodes-written signal present (D7).
+ *  Shared by the library card, scan row, and setup wizard so the enrichment
+ *  line renders identically everywhere. */
+export function isShowFirstRun(state: {
+  enrichTotal?: number;
+  enrichEpisodesWritten?: number;
+}): boolean {
+  return (state.enrichTotal ?? 0) === 0 && state.enrichEpisodesWritten !== undefined;
+}
+
 /** Whether any background pools are still processing items for this library. */
 export function isBackgroundProcessing(state: {
   enrichDone?: number;
   enrichTotal?: number;
+  enrichEpisodesWritten?: number;
+  enrichRunComplete?: boolean;
   probeDone?: number;
   probeTotal?: number;
   trickplayDone?: number;
@@ -113,13 +143,18 @@ export function isBackgroundProcessing(state: {
 }): boolean {
   const enrichActive =
     (state.enrichTotal ?? 0) > 0 && (state.enrichDone ?? 0) < (state.enrichTotal ?? 0);
+  // Show-first (TV) run: zero item tasks, so `enrichTotal` stays 0 and the
+  // episodes-written count is the run's only signal (D7). A reported count
+  // means the run is active — until its final event (enrichRunComplete).
+  const showFirstActive =
+    isShowFirstRun(state) && state.enrichRunComplete !== true;
   const probeActive =
     (state.probeTotal ?? 0) > 0 && (state.probeDone ?? 0) < (state.probeTotal ?? 0);
   const trickplayQueued = state.trickplayQueued ?? 0;
   const trickplayTotal = Math.max(state.trickplayTotal ?? 0, trickplayQueued);
   const trickplayActive =
     trickplayTotal > 0 && (state.trickplayDone ?? 0) < trickplayTotal;
-  return enrichActive || probeActive || trickplayActive;
+  return enrichActive || showFirstActive || probeActive || trickplayActive;
 }
 
 /** Reduce one SSE payload into the scan progress state. */
@@ -159,9 +194,9 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
         enrichDone: num(payload.done),
         enrichTotal: num(payload.total),
         enrichFailed: num(payload.failed),
-        enrichmentFailedPaths: Array.isArray(payload.failed_paths)
-          ? (payload.failed_paths as string[])
-          : undefined,
+        enrichEpisodesWritten: num(payload.episodes_written),
+        enrichRunComplete: payload.run_complete === true,
+        enrichmentFailedPaths: parseStringArray(payload.failed_paths),
       };
     case "trickplay.batch_progress":
       return {
@@ -243,6 +278,7 @@ export function aggregateScanProgress(states: readonly ScanProgressState[]): Agg
     enrichDone: sumValues(states, (state) => state.enrichDone),
     enrichTotal: sumValues(states, (state) => state.enrichTotal),
     enrichFailed: sumValues(states, (state) => state.enrichFailed),
+    enrichEpisodesWritten: sumValues(states, (state) => state.enrichEpisodesWritten),
     itemsAdded: sumValues(states, (state) => state.itemsAdded),
     itemsEnriched: sumValues(states, (state) => state.itemsEnriched),
     issues: sumValues(states, (state) => state.issues),

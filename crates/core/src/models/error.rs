@@ -48,6 +48,10 @@ pub enum ModelError {
     #[error("genre not found: {0}")]
     GenreNotFound(String),
 
+    /// A company with the given identifier was not found.
+    #[error("company not found: {0}")]
+    CompanyNotFound(String),
+
     /// A person with the given identifier was not found.
     #[error("person not found: {0}")]
     PersonNotFound(String),

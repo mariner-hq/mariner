@@ -527,6 +527,36 @@ async fn delete_library_removes_items_and_dependents() {
     .await
     .expect("tag genre");
 
+    // A media-item trailer — RESTRICT on media_items, cleared by the delete
+    // handler before the item itself is removed (otherwise the FK blocks it).
+    db.handle
+        .insert(
+            crate::write_actor::WritePriority::Low,
+            crate::write_actor::TableName::MediaItemTrailers,
+            vec![
+                "id",
+                "media_item_id",
+                "provider",
+                "provider_key",
+                "name",
+                "url",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                crate::write_actor::SqlValue::text(crate::domain::TrailerId::new().to_string()),
+                crate::write_actor::SqlValue::text(item_id.to_string()),
+                crate::write_actor::SqlValue::text("tmdb"),
+                crate::write_actor::SqlValue::text("vid-1"),
+                crate::write_actor::SqlValue::text("Trailer"),
+                crate::write_actor::SqlValue::text("https://example.com/t.mp4"),
+                crate::write_actor::SqlValue::integer(t),
+                crate::write_actor::SqlValue::integer(t),
+            ],
+        )
+        .await
+        .expect("insert media-item trailer");
+
     delete_cascade(&db.handle, lib.id.clone())
         .await
         .expect("cascade delete should succeed");
@@ -584,6 +614,12 @@ async fn delete_library_removes_items_and_dependents() {
         .await
         .expect("count genre tags");
     assert_eq!(genre_tag_rows.0, 0, "media_item_genres should cascade away");
+
+    let trailer_rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_item_trailers")
+        .fetch_one(&db.pool)
+        .await
+        .expect("count media-item trailers");
+    assert_eq!(trailer_rows.0, 0, "media_item_trailers should be cleared");
 }
 
 #[tokio::test]
