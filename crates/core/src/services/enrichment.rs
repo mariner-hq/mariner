@@ -4779,6 +4779,124 @@ mod tests {
         );
     }
 
+    /// Providers routinely omit episode names (TVDb returns null `name` for
+    /// many non-English series). The guarded upsert must keep the metadata row
+    /// (art/overview/air-date ride on it) with an EMPTY title — the canonical
+    /// "unnamed" marker — so the client renders its own localized
+    /// "Episode N" fallback from `episode_number`. The read path must tolerate
+    /// the empty title (it never 422s browse like the original bug did).
+    #[tokio::test]
+    async fn unnamed_provider_episodes_store_empty_title_marker() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+
+        let show = test_support::insert_tv_show(
+            &db.handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Unnamed Episodes Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        let season = test_support::insert_tv_season(
+            &db.handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+
+        // Two local files: S1E3 has NO provider name; S1E4 does.
+        let ep_3 = insert_episode_item(&handle, &lib.id, &season.id, 3, "/episodes/s1e3.mkv").await;
+        let ep_4 = insert_episode_item(&handle, &lib.id, &season.id, 4, "/episodes/s1e4.mkv").await;
+
+        let record = ProviderMetadata {
+            provider_id: "stub-tv-unnamed".into(),
+            title: "Unnamed Episodes Show".into(),
+            year: Some(2020),
+            media_type: ProviderMediaType::Tv,
+            overview: Some("A show whose episodes have no names.".into()),
+            poster_url: Some("https://example.com/posters/unnamed.jpg".into()),
+            provider: "stub".into(),
+            seasons: vec![crate::metadata::ProviderSeason {
+                season_number: 1,
+                episode_count: Some(2),
+                provider_id: Some("stub-season-1".into()),
+                name: Some("Season 1".into()),
+                poster_url: None,
+                overview: None,
+                episodes: vec![
+                    crate::metadata::ProviderEpisode {
+                        season_number: 1,
+                        episode_number: 3,
+                        name: None, // the TVDb-shaped gap
+                        provider_id: Some("stub-ep-103".into()),
+                        still_url: Some("https://example.com/stills/s1e3.jpg".into()),
+                        overview: Some("Still has an overview.".into()),
+                        ..Default::default()
+                    },
+                    crate::metadata::ProviderEpisode {
+                        season_number: 1,
+                        episode_number: 4,
+                        name: Some("Named Episode".into()),
+                        provider_id: Some("stub-ep-104".into()),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let stub: Arc<dyn MatchProvider> = Arc::new(StubProvider::with_custom_data(vec![record]));
+        let gateway = Gateway::new().with_match_providers(LibraryType::Tv, vec![stub]);
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle).await;
+
+        let result = service
+            .enrich_show_full(show.id.clone())
+            .await
+            .expect("enrich_show_full should succeed");
+        assert_eq!(result.episodes_written, 2);
+
+        // The unnamed episode keeps its row (art/overview ride on it) with the
+        // empty "unnamed" marker — never a hardcoded English display string.
+        let m3 = media_metadata::find_optional_by_media_item_id(&pool, ep_3.clone())
+            .await
+            .expect("query S1E3 metadata")
+            .expect("S1E3 metadata should be written");
+        assert_eq!(m3.title, "");
+        assert_eq!(m3.overview.as_deref(), Some("Still has an overview."));
+
+        // The read path tolerates the empty title — effective metadata builds
+        // and the episode is browseable (this was the original 422).
+        let effective = crate::models::metadata_override::effective_metadata_batch(
+            &pool,
+            std::slice::from_ref(&ep_3),
+        )
+        .await
+        .expect("effective metadata must build for an unnamed episode");
+        assert_eq!(effective.get(&ep_3).map(|m| m.title.as_str()), Some(""));
+
+        let m4 = media_metadata::find_optional_by_media_item_id(&pool, ep_4)
+            .await
+            .expect("query S1E4 metadata")
+            .expect("S1E4 metadata should be written");
+        assert_eq!(m4.title, "Named Episode");
+    }
+
     #[tokio::test]
     async fn two_shows_in_one_library_with_same_episode_numbers_never_cross_write() {
         let db = test_support::test_db().await;

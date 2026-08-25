@@ -6,6 +6,7 @@ import { MissingArtwork } from "@/components/media/MissingArtwork";
 import { Progress } from "@/components/ui/Progress";
 import { useSetPosterHover } from "@/components/media/PosterHoverProvider";
 import { itemPosterAspect } from "@/lib/constants";
+import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -25,6 +26,9 @@ export interface PosterCardData {
   /** TV/music markers driving the poster aspect (episodes/albums). */
   season_id?: string | null;
   album_id?: string | null;
+  /** Episode number — drives the localized "Episode N" fallback for
+   *  unnamed episodes (empty-title marker). */
+  episode_number?: number | null;
 }
 
 export interface PosterCardProps {
@@ -62,13 +66,14 @@ export function PosterCard({
   const setHoveredSrc = useSetPosterHover();
   const posterAspect = aspect ?? itemPosterAspect(item);
   const metaText = meta ?? (item.year ? String(item.year) : undefined);
+  const displayTitle = itemDisplayTitle(item);
   // The whole-card button navigates to the detail page; the hover play button
   // starts playback — they must not share an accessible name.
-  const openLabel = strings.itemActions.openDetails(item.title ?? item.id);
-  const playLabel = strings.itemActions.playTitle(item.title ?? item.id);
+  const openLabel = strings.itemActions.openDetails(displayTitle ?? item.id);
+  const playLabel = strings.itemActions.playTitle(displayTitle ?? item.id);
 
   const art = (
-    <ArtImage src={item.poster_url} alt={item.title ?? item.id} fallback={placeholder} className="h-full w-full object-cover" />
+    <ArtImage src={item.poster_url} alt={displayTitle ?? item.id} fallback={placeholder} className="h-full w-full object-cover" />
   );
 
   return (
@@ -117,8 +122,8 @@ export function PosterCard({
               <Play className="h-6 w-6 fill-current" />
             </button>
           )}
-          {item.title && (
-            <p className="line-clamp-1 px-4 text-center text-sm font-medium text-on-surface">{item.title}</p>
+          {displayTitle && (
+            <p className="line-clamp-1 px-4 text-center text-sm font-medium text-on-surface">{displayTitle}</p>
           )}
           {item.overview && (
             <p className="line-clamp-2 px-4 text-center text-label-md text-on-surface-variant">{item.overview}</p>
@@ -147,7 +152,7 @@ export function PosterCard({
             )}
             {menuContent && (
               <DropdownMenu
-                label={strings.itemActions.moreActions(item.title ?? item.id)}
+                label={strings.itemActions.moreActions(displayTitle ?? item.id)}
                 trigger={
                   <span className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-container/50 text-on-surface backdrop-blur-md transition-colors hover:text-accent-sea-glass">
                     <MoreHorizontal className="h-4 w-4" />
@@ -167,7 +172,7 @@ export function PosterCard({
         )}
       </div>
 
-      <h3 className="truncate text-body-md font-medium text-on-surface">{item.title}</h3>
+      <h3 className="truncate text-body-md font-medium text-on-surface">{displayTitle}</h3>
       {metaText && <p className="mt-0.5 text-label-md text-on-surface-variant">{metaText}</p>}
     </div>
   );

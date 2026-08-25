@@ -7,12 +7,16 @@ import { Button } from "@/components/ui/Button";
 import { usePeopleList } from "@/hooks/use-people";
 import { strings } from "@/lib/strings";
 
-/** All people (cast + crew) in the library, each with their credit count —
- *  browsing by person (the "People" nav destination). */
+/** All people (cast + crew) in the library, ordered by credit count
+ *  (descending) with paginated loading — browsing by person (the "People"
+ *  nav destination). */
 export function PeopleListPage() {
   const navigate = useNavigate();
   const {
-    data: people = [],
+    items: people = [],
+    total,
+    hasMore,
+    loadMore,
     isLoading,
     isError,
     refetch,
@@ -51,7 +55,7 @@ export function PeopleListPage() {
     <div className="pb-8">
       <header className="px-4 pt-6 md:px-6">
         <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{strings.peopleList.title}</h1>
-        <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.peopleList.count(people.length)}</p>
+        <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.peopleList.count(total)}</p>
       </header>
       <div className="mt-8 grid grid-cols-2 gap-x-4 gap-y-8 px-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 md:px-6">
         {people.map((person) => (
@@ -62,6 +66,13 @@ export function PeopleListPage() {
           />
         ))}
       </div>
+      {hasMore && (
+        <div className="mt-8 flex justify-center">
+          <Button variant="outline" onClick={loadMore}>
+            {strings.library.loadMore}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -526,6 +526,48 @@ async fn genre_multi_value_returns_each_item_once() {
     assert_eq!(items[0].id, item.id);
 }
 
+/// Stored genre names keep the provider's original case ("Action"), while
+/// rule values are lowercased at create time ("action"). Evaluation must
+/// compare case-insensitively — regression test for the LOWER() fetch-side
+/// normalization.
+#[tokio::test]
+async fn genre_rule_matches_provider_case_names() {
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle).await;
+    let pool = db.pool.clone();
+    let t = now_secs();
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+    let item = seed_item(&db.handle, lib.id.clone(), "/movies/die-hard.mkv", t).await;
+    seed_metadata(
+        &db.handle,
+        &pool,
+        item.id.clone(),
+        "Die Hard",
+        Some(1988),
+        None,
+    )
+    .await;
+    // Provider-shaped stored name: original case.
+    tag_genre(&db.handle, &pool, item.id.clone(), "Action").await;
+
+    // Create-time normalization lowercases the rule value.
+    let rules = [genre_in(&["action"])];
+    let (items, total) = evaluate(
+        &pool,
+        &rules,
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
+
+    assert_eq!(
+        total, 1,
+        "lowercased rule must match the original-case stored name"
+    );
+    assert_eq!(items[0].id, item.id);
+}
+
 #[tokio::test]
 async fn genre_not_in_excludes_matching_items() {
     let db = test_db().await;

@@ -8,6 +8,7 @@ import { PlayerTopBar } from "@/features/player/components/PlayerTopBar";
 import { ResumeDialog } from "@/features/player/components/ResumeDialog";
 import { SettingsPanel } from "@/features/player/components/SettingsPanel";
 import { NEXT_UP_COUNTDOWN, usePlayer } from "@/features/player/hooks/use-player";
+import { itemDisplayTitle } from "@/lib/item-title";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { AudioTrackOption } from "@/features/player/lib/settings-options";
@@ -175,7 +176,7 @@ export const PlayerShell = memo(function PlayerShell() {
 
       {/* Top bar */}
       <PlayerTopBar
-        title={item?.title ?? ""}
+        title={item ? (itemDisplayTitle(item) ?? "") : ""}
         episodeLabel={episodeLabel}
         chromeVisible={derived.showChrome}
         onBack={onBack}
@@ -229,7 +230,7 @@ export const PlayerShell = memo(function PlayerShell() {
       )}
       {state.nextUpVisible && nextUp && (
         <NextUpCard
-          title={nextUp.title ?? ""}
+          title={itemDisplayTitle(nextUp) ?? ""}
           episodeLabel={nextUpEpisodeLabel}
           durationMinutes={nextUpDurationMinutes}
           backdropUrl={nextUp.poster_url ?? null}

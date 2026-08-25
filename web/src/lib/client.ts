@@ -334,8 +334,8 @@ export const client = {
         api.GET("/api/v1/people/{id}", { params: { path: { id } }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/people", { ...init }),
+      get: (query: paths["/api/v1/people"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/people", { params: { query }, ...init }),
     },
   },
   playback: {

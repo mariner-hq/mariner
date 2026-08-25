@@ -46,8 +46,8 @@ function renderPeoplePage() {
 }
 
 describe("PeopleListPage", () => {
-  it("renders the title, count, and every person with their credits", async () => {
-    peopleMock.mockResolvedValue(apiOk(PEOPLE));
+  it("renders the title, total count, and every person with their credits", async () => {
+    peopleMock.mockResolvedValue(apiOk({ people: PEOPLE, total: PEOPLE.length, offset: 0, limit: 24 }));
 
     renderPeoplePage();
 
@@ -59,7 +59,7 @@ describe("PeopleListPage", () => {
   });
 
   it("navigates to a person's page on click", async () => {
-    peopleMock.mockResolvedValue(apiOk(PEOPLE));
+    peopleMock.mockResolvedValue(apiOk({ people: PEOPLE, total: PEOPLE.length, offset: 0, limit: 24 }));
 
     renderPeoplePage();
 
@@ -68,7 +68,7 @@ describe("PeopleListPage", () => {
   });
 
   it("shows the empty state when there are no people", async () => {
-    peopleMock.mockResolvedValue(apiOk([]));
+    peopleMock.mockResolvedValue(apiOk({ people: [], total: 0, offset: 0, limit: 24 }));
 
     renderPeoplePage();
 
@@ -83,5 +83,33 @@ describe("PeopleListPage", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent(strings.error.generic);
     expect(screen.getByRole("button", { name: strings.error.retry })).toBeInTheDocument();
+  });
+
+  it("loads the next page of people when more exist", async () => {
+    const page1 = Array.from({ length: 24 }, (_, i) => makePerson({ id: `p-${i}`, name: `Person ${i}` }));
+    const page2 = [makePerson({ id: "p-last", name: "Last Person", credit_count: 1 })];
+    peopleMock
+      .mockResolvedValueOnce(apiOk({ people: page1, total: 25, offset: 0, limit: 24 }))
+      .mockResolvedValueOnce(apiOk({ people: page2, total: 25, offset: 24, limit: 24 }));
+
+    renderPeoplePage();
+
+    const loadMore = await screen.findByRole("button", { name: strings.library.loadMore });
+    fireEvent.click(loadMore);
+
+    await vi.waitFor(() => {
+      expect(screen.getByText("Last Person")).toBeInTheDocument();
+    });
+    // The header count reflects the total, not the loaded page size.
+    expect(screen.getByText(strings.peopleList.count(25))).toBeInTheDocument();
+  });
+
+  it("hides the Load more button when the list fits one page", async () => {
+    peopleMock.mockResolvedValue(apiOk({ people: PEOPLE, total: PEOPLE.length, offset: 0, limit: 24 }));
+
+    renderPeoplePage();
+
+    await screen.findByRole("heading", { name: strings.peopleList.title });
+    expect(screen.queryByRole("button", { name: strings.library.loadMore })).not.toBeInTheDocument();
   });
 });

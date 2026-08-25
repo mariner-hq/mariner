@@ -165,15 +165,14 @@ impl EffectiveMetadataBuilder {
         self
     }
 
-    /// Build the effective metadata, rejecting a missing `media_item_id` and an
-    /// empty `title`.
+    /// Build the effective metadata, rejecting a missing `media_item_id` and a
+    /// missing `title`. An EMPTY title is legal — it is the canonical
+    /// "unnamed" marker for episodes whose provider omitted a name; the DTO
+    /// maps it to a null `title` and the UI renders the localized fallback.
     pub fn build(self) -> Result<EffectiveMetadata, ModelError> {
         let title = self
             .title
             .ok_or(ModelError::InvalidModel("missing required field: title"))?;
-        if title.trim().is_empty() {
-            return Err(ModelError::InvalidModel("field 'title' must not be empty"));
-        }
         Ok(EffectiveMetadata {
             media_item_id: self.media_item_id.ok_or(ModelError::InvalidModel(
                 "missing required field: media_item_id",

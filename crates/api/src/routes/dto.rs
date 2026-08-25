@@ -426,6 +426,35 @@ impl PersonResponse {
     }
 }
 
+/// A paginated people list — the people page's browse surface.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PaginatedPeopleResponse {
+    /// The people on this page, ordered by credit count (descending), then name.
+    #[schema(required)]
+    pub people: Vec<PersonResponse>,
+    /// Total number of people across all pages.
+    #[schema(required)]
+    pub total: i64,
+    /// Number of people skipped.
+    #[schema(required)]
+    pub offset: i64,
+    /// Maximum people on this page.
+    #[schema(required)]
+    pub limit: i64,
+}
+
+impl PaginatedPeopleResponse {
+    /// Build a paginated people response from service-level results.
+    pub fn from_result(people: Vec<PersonResponse>, total: i64, offset: i64, limit: i64) -> Self {
+        PaginatedPeopleResponse {
+            people,
+            total,
+            offset,
+            limit,
+        }
+    }
+}
+
 impl LibraryResponse {
     /// Build a `LibraryResponse` from a domain library and its item count.
     ///
@@ -514,7 +543,10 @@ impl ItemResponse {
             track_number: item.track_number,
             created_at: item.created_at,
             updated_at: item.updated_at,
-            title: meta.map(|m| m.title.clone()),
+            // The empty title is the canonical "unnamed" marker for episodes
+            // whose provider omitted a name — surface it as null so the client
+            // renders its own localized fallback from `episode_number`.
+            title: meta.and_then(|m| (!m.title.is_empty()).then(|| m.title.clone())),
             year: meta.and_then(|m| m.year),
             runtime: meta.and_then(|m| m.runtime),
             overview: meta.and_then(|m| m.overview.clone()),

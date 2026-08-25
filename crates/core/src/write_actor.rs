@@ -1356,6 +1356,14 @@ impl WriteActor {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
+        // Providers routinely ship unnamed episodes for non-English series
+        // (TVDb `name` is null for many Arabic/Asian shows). The empty title
+        // is the canonical "unnamed" marker: the DTO maps it to a null
+        // `title` and the UI renders the localized "Episode N" label from
+        // `episode_number` — never bake an English display string into the DB
+        // (stored titles are content, not chrome; a hardcoded "Episode N"
+        // would not follow the UI's locale).
+
         let r = sqlx::query(
             "INSERT INTO media_metadata \
                  (id, media_item_id, title, year, runtime, overview, poster_url, provider, \

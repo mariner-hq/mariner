@@ -58,6 +58,18 @@ pub trait FieldEnricher: Send + Sync {
     /// Human-readable name of this provider (e.g. "Wikipedia").
     fn name(&self) -> &'static str;
 
+    /// Whether this enricher has work to do for the given metadata.
+    ///
+    /// The gateway skips pacing and calling entirely when this returns
+    /// `false` — a rate-limited enricher must not tax items it would skip
+    /// anyway (e.g. Wikipedia when the match provider already supplied an
+    /// overview), because its pace would serialize the whole enrichment
+    /// pipeline at the enricher's rate. Must mirror the conditions under
+    /// which [`enrich`](Self::enrich) does real work.
+    fn needs_enrichment(&self, _metadata: &ProviderMetadata, _library_type: &LibraryType) -> bool {
+        true
+    }
+
     /// Enrich the given `metadata` in-place with additional data.
     async fn enrich(
         &self,
