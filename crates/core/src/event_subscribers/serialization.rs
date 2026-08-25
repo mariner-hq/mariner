@@ -135,7 +135,9 @@ mod tests {
                 enriched: 1,
                 skipped: 0,
                 failed: 0,
+                episodes_written: 0,
                 failed_paths: vec![],
+                run_complete: false,
             }),
             Box::new(ProbeBatchProgress {
                 library_id: LibraryId::new(),

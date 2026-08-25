@@ -269,8 +269,12 @@ async fn search_metadata(
             },
         ));
     }
+    // Cap the query length before it reaches the provider gateway — an
+    // unbounded admin input must not become an unbounded provider request or
+    // log line (M14).
+    let query = mariner_core::util::truncate_chars(&req.query, 200);
     let candidates = service
-        .search_provider_for_item(ItemId::parse_str(&item_id)?, &req.provider, &req.query)
+        .search_provider_for_item(ItemId::parse_str(&item_id)?, &req.provider, query)
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
     Ok(Json(
@@ -376,8 +380,10 @@ async fn search_show_metadata(
             },
         ));
     }
+    // Cap the query length before it reaches the provider gateway (M14).
+    let query = mariner_core::util::truncate_chars(&req.query, 200);
     let candidates = service
-        .search_provider_for_show(ShowId::parse_str(&show_id)?, &req.provider, &req.query)
+        .search_provider_for_show(ShowId::parse_str(&show_id)?, &req.provider, query)
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
     Ok(Json(

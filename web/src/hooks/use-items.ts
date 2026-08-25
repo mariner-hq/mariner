@@ -102,7 +102,11 @@ export function useRelatedItems(item: ItemResponse | undefined) {
   const isMusic = item?.album_id != null;
   const genreId = item?.genres[0]?.id ?? "";
   const query = useQuery({
-    queryKey: genreKeys.items(genreId, RELATED_GENRE_FETCH),
+    // Shared with the genre browse page's first page (`useGenreItems` keys
+    // `["genres", id, "items", 24, offset]`): the explicit trailing 0 makes
+    // this the SAME cache entry, so "more like this" never double-fetches the
+    // identical payload the browse grid already holds (L16).
+    queryKey: [...genreKeys.items(genreId, RELATED_GENRE_FETCH), 0],
     queryFn: async () => assertOk(await client.genres.items.get(genreId, { limit: RELATED_GENRE_FETCH })),
     enabled: genreId.length > 0 && !isEpisode,
   });
@@ -330,36 +334,3 @@ export function useLibraryContent(libraryId: string, sort: SortMode) {
 
 /** Entry id for navigation — show id for shows, item id otherwise. */
 export { entryId };
-
-/** Shows for a TV library — paginated, server-sorted.
- *  Uses `GET /libraries/{id}/shows?sort=&limit=&offset=`. The shows endpoint
- *  returns plain show summaries; `episode_count` is no longer on
- *  `ShowResponse`, so any count is derived at the call site. */
-export function useShowsForLibrary(libraryId: string, sort: SortMode = "recent") {
-  const query = usePaginatedQuery<components["schemas"]["ShowResponse"]>({
-    queryKey: libraryKeys.shows(libraryId, sort),
-    enabled: libraryId.length > 0,
-    pageSize: ITEMS_PER_PAGE,
-    queryFn: async (offset) => {
-      const page = assertOk(
-        await client.libraries.shows.get(libraryId, {
-          sort: API_SORT[sort],
-          limit: ITEMS_PER_PAGE,
-          offset,
-        }),
-      );
-      return { items: page.shows, total: page.total, offset: page.offset };
-    },
-  });
-
-  return {
-    entries: query.items,
-    total: query.total,
-    hasMore: query.hasMore,
-    loadMore: query.loadMore,
-    isLoading: query.isLoading || query.isPlaceholderData,
-    isError: query.isError,
-    refetch: query.refetch,
-    view: "shows" as const,
-  };
-}

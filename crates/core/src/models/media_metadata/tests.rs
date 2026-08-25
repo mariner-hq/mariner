@@ -517,6 +517,7 @@ async fn upsert_creates_new_row() {
         crew: vec![],
         seasons: vec![],
         artist_credits: vec![],
+        ..Default::default()
     };
 
     let result = test_support::upsert_media_metadata(
@@ -586,6 +587,7 @@ async fn upsert_replaces_existing_provider_row() {
                 crew: vec![],
                 seasons: vec![],
                 artist_credits: vec![],
+                ..Default::default()
             },
         },
     )
@@ -623,6 +625,7 @@ async fn upsert_replaces_existing_provider_row() {
                 crew: vec![],
                 seasons: vec![],
                 artist_credits: vec![],
+                ..Default::default()
             },
         },
     )
@@ -687,6 +690,7 @@ async fn upsert_writes_and_replaces_content_rating() {
                 crew: vec![],
                 seasons: vec![],
                 artist_credits: vec![],
+                ..Default::default()
             },
         },
     )
@@ -720,6 +724,7 @@ async fn upsert_writes_and_replaces_content_rating() {
                 crew: vec![],
                 seasons: vec![],
                 artist_credits: vec![],
+                ..Default::default()
             },
         },
     )
@@ -754,6 +759,7 @@ async fn upsert_writes_and_replaces_content_rating() {
                 crew: vec![],
                 seasons: vec![],
                 artist_credits: vec![],
+                ..Default::default()
             },
         },
     )
@@ -797,6 +803,7 @@ async fn upsert_does_not_touch_existing_overrides() {
                 crew: vec![],
                 seasons: vec![],
                 artist_credits: vec![],
+                ..Default::default()
             },
         },
     )
@@ -843,6 +850,7 @@ async fn upsert_does_not_touch_existing_overrides() {
                 crew: vec![],
                 seasons: vec![],
                 artist_credits: vec![],
+                ..Default::default()
             },
         },
     )

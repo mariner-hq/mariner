@@ -16,10 +16,6 @@ export const libraryKeys = {
   detail: (id: string) => ["libraries", id] as const,
   /** Items of one library, keyed by sort mode. */
   items: (id: string, sort: string) => ["libraries", id, "items", sort] as const,
-  /** Shows of a TV library, keyed by sort mode — the library page's TV grid.
-   *  Kept under the `libraries` prefix so scan-completion invalidations
-   *  (`libraryKeys.all` / `libraryKeys.detail`) reach it. */
-  shows: (id: string, sort: string) => ["libraries", id, "shows", sort] as const,
   /** Media folders detected for first-run/import flows. Keyed by the
    *  optional probe path (the library form passes the typed folder so
    *  suggestions follow it); the setup wizard uses the unkeyed default. */

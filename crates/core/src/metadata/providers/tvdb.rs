@@ -39,8 +39,9 @@ use crate::metadata::error::ProviderError;
 use crate::metadata::http_client::{build_http_client, HttpClient};
 use crate::metadata::traits::{MatchProvider, RateLimit};
 use crate::metadata::types::{
-    ProviderCastMember, ProviderGenre, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
-    ProviderSeason,
+    ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderEpisode, ProviderGenre,
+    ProviderMediaType, ProviderMetadata, ProviderRemoteId, ProviderSearchResult, ProviderSeason,
+    ProviderTrailer,
 };
 use crate::models::LibraryType;
 
@@ -125,6 +126,8 @@ struct TvdbSearchResult {
 struct TvdbContentRating {
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    country: Option<String>,
 }
 
 /// A genre entry from the extended movie/series records.
@@ -172,6 +175,27 @@ struct TvdbSeason {
     image: Option<String>,
 }
 
+/// Extended season detail from `GET /seasons/{id}/extended`.
+///
+/// Season-level trailers are NOT in the series-extended `seasons[]` array
+/// (those are base records); they require this per-season call.
+#[derive(Debug, Deserialize)]
+struct TvdbSeasonExtendedDetail {
+    #[serde(default)]
+    trailers: Vec<TvdbTrailer>,
+}
+
+/// Extended person detail from `GET /people/{id}/extended`.
+///
+/// The series/movie-extended `characters[]` array only carries `peopleId`
+/// (TVDb's own people id); the IMDb bridge lives on this per-person record's
+/// `remoteIds[]` (e.g. `sourceName: "IMDB"`, `id: "tt0000111"`).
+#[derive(Debug, Deserialize)]
+struct TvdbPeopleExtendedDetail {
+    #[serde(rename = "remoteIds", default)]
+    remote_ids: Vec<TvdbRemoteId>,
+}
+
 /// Movie detail from `GET /movies/{id}/extended` (extended record).
 #[derive(Debug, Deserialize)]
 struct TvdbMovieExtendedDetail {
@@ -196,6 +220,8 @@ struct TvdbMovieExtendedDetail {
 }
 
 /// Series detail from `GET /series/{id}/extended` (extended record).
+///
+/// Episodes are only populated when the request includes `?meta=episodes`.
 #[derive(Debug, Deserialize)]
 struct TvdbSeriesExtendedDetail {
     #[serde(default)]
@@ -222,6 +248,99 @@ struct TvdbSeriesExtendedDetail {
     characters: Vec<TvdbCharacter>,
     #[serde(default)]
     seasons: Vec<TvdbSeason>,
+    #[serde(rename = "episodes", default)]
+    episodes: Vec<TvdbEpisode>,
+    #[serde(rename = "remoteIds", default)]
+    remote_ids: Vec<TvdbRemoteId>,
+    #[serde(default)]
+    slug: Option<String>,
+    #[serde(rename = "lastAired", default)]
+    last_aired: Option<String>,
+    #[serde(rename = "nextAired", default)]
+    next_aired: Option<String>,
+    #[serde(rename = "originalCountry", default)]
+    original_country: Option<String>,
+    #[serde(rename = "originalLanguage", default)]
+    original_language: Option<String>,
+    #[serde(rename = "originalNetwork", default)]
+    original_network: Option<TvdbCompany>,
+    #[serde(default)]
+    companies: Vec<TvdbCompany>,
+    #[serde(default)]
+    status: Option<TvdbStatus>,
+    #[serde(default)]
+    trailers: Vec<TvdbTrailer>,
+}
+
+/// An episode from `GET /series/{id}/extended?meta=episodes`.
+#[derive(Debug, Deserialize)]
+struct TvdbEpisode {
+    id: i64,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    overview: Option<String>,
+    /// Air date (ISO 8601).
+    #[serde(default)]
+    aired: Option<String>,
+    #[serde(default)]
+    runtime: Option<i32>,
+    #[serde(default)]
+    image: Option<String>,
+    #[serde(rename = "imageType", default)]
+    image_type: Option<i64>,
+    #[serde(rename = "isMovie", default)]
+    is_movie: Option<i64>,
+    #[serde(rename = "seasonNumber", default)]
+    season_number: Option<i64>,
+    /// Position within the season.
+    #[serde(default)]
+    number: Option<i64>,
+    #[serde(rename = "absoluteNumber", default)]
+    absolute_number: Option<i64>,
+    #[serde(rename = "finaleType", default)]
+    finale_type: Option<String>,
+}
+
+/// A remote / cross-provider id from `remoteIds` (sourceName + id).
+#[derive(Debug, Deserialize)]
+struct TvdbRemoteId {
+    #[serde(rename = "sourceName", default)]
+    source_name: Option<String>,
+    id: String,
+}
+
+/// A company (network / studio / production company).
+#[derive(Debug, Deserialize)]
+struct TvdbCompany {
+    #[serde(default)]
+    id: Option<i64>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    slug: Option<String>,
+}
+
+/// A status record: `{ id, name }`.
+#[derive(Debug, Deserialize)]
+struct TvdbStatus {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// A trailer record.
+#[derive(Debug, Deserialize)]
+struct TvdbTrailer {
+    #[serde(default)]
+    id: Option<i64>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default)]
+    runtime: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -256,6 +375,12 @@ pub struct TvdbProvider {
     /// The current bearer token, wrapped in a `Mutex` for interior mutability
     /// so that automatic token refresh works through `&self` methods.
     token: Mutex<Option<String>>,
+    /// Per-process person-id → remote-ids cache. The IMDb bridge lives on a
+    /// dedicated `GET /people/{id}/extended` call per distinct cast member, and
+    /// a franchise's shared cast would otherwise be re-fetched for every
+    /// enriched item. Successes only — a failed fetch is retried next time
+    /// (lenient).
+    person_ids_cache: std::sync::Mutex<std::collections::HashMap<i64, Vec<ProviderRemoteId>>>,
     /// Override API base URL — used in tests with a mock server.
     #[cfg(test)]
     base_url: Option<String>,
@@ -307,6 +432,7 @@ impl TvdbProvider {
             client,
             api_key,
             token: Mutex::new(None),
+            person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             #[cfg(test)]
             base_url: None,
         })
@@ -319,6 +445,7 @@ impl TvdbProvider {
             client: config.client,
             api_key: config.api_key,
             token: Mutex::new(Some(config.token)),
+            person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             #[cfg(test)]
             base_url: None,
         }
@@ -331,6 +458,7 @@ impl TvdbProvider {
             client: config.client,
             api_key: config.api_key,
             token: Mutex::new(Some(config.token)),
+            person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             base_url: Some(config.base_url),
         }
     }
@@ -441,6 +569,65 @@ impl TvdbProvider {
         }
 
         Self::check_response(response, status, path).await
+    }
+
+    /// Harvest the cross-provider `remote_ids` (e.g. the IMDb id) for each
+    /// distinct person id seen in a details fetch.
+    ///
+    /// The series/movie `characters[]` only carries TVDb's own `peopleId`; the
+    /// IMDb bridge lives on `GET /people/{id}/extended`. One serial, lenient
+    /// call per distinct person id (deduped within the call so repeated cast
+    /// credits don't multiply the HTTP fan-out), cached per person so a
+    /// franchise's shared cast is fetched once per process, not once per
+    /// enriched item. On any error the person simply yields no `remote_ids`
+    /// rather than failing the whole fetch.
+    async fn people_remote_ids(
+        &self,
+        people_ids: impl IntoIterator<Item = i64>,
+    ) -> std::collections::HashMap<i64, Vec<ProviderRemoteId>> {
+        let mut ids_by_person: std::collections::HashMap<i64, Vec<ProviderRemoteId>> =
+            std::collections::HashMap::new();
+        let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
+
+        for id in people_ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            // Cache hit: reuse the harvested ids and skip the HTTP call.
+            if let Some(cached) = self
+                .person_ids_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&id)
+                .cloned()
+            {
+                ids_by_person.insert(id, cached);
+                continue;
+            }
+            if let Ok(detail) = self
+                .get_json::<TvdbPeopleExtendedDetail>(&format!("people/{id}/extended"), &[])
+                .await
+            {
+                let ids: Vec<ProviderRemoteId> = detail
+                    .remote_ids
+                    .into_iter()
+                    .filter_map(|r| {
+                        r.source_name.map(|source_name| ProviderRemoteId {
+                            source: source_name,
+                            id: r.id,
+                        })
+                    })
+                    .collect();
+                self.person_ids_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(id, ids.clone());
+                ids_by_person.insert(id, ids);
+            }
+            // A failed/unmocked person endpoint is just left out — empty ids,
+            // retried on the next item (lenient).
+        }
+        ids_by_person
     }
 
     /// Send a GET request without token refresh (used for the retry).
@@ -606,18 +793,35 @@ impl MatchProvider for TvdbProvider {
                     .map(|g| ProviderGenre {
                         provider_id: Some(g.id.to_string()),
                         name: g.name,
+                        remote_ids: vec![],
                     })
                     .collect();
+
+                // Collect every distinct TVDb people id so the lenient,
+                // per-person `remoteIds` harvest is fetched exactly once each.
+                let people_ids: std::collections::HashSet<i64> = detail
+                    .characters
+                    .iter()
+                    .filter_map(|c| c.people_id)
+                    .collect();
+                let people_remote_ids = self.people_remote_ids(people_ids).await;
 
                 let cast: Vec<ProviderCastMember> = detail
                     .characters
                     .into_iter()
-                    .map(|c| ProviderCastMember {
-                        provider_id: c.people_id.map(|id| id.to_string()),
-                        name: c.person_name.unwrap_or_default(),
-                        character: c.name,
-                        order: c.sort,
-                        image_url: c.image,
+                    .map(|c| {
+                        let person_ids = c
+                            .people_id
+                            .and_then(|id| people_remote_ids.get(&id).cloned())
+                            .unwrap_or_default();
+                        ProviderCastMember {
+                            provider_id: c.people_id.map(|id| id.to_string()),
+                            name: c.person_name.unwrap_or_default(),
+                            character: c.name,
+                            order: c.sort,
+                            image_url: c.image,
+                            remote_ids: person_ids,
+                        }
                     })
                     .collect();
 
@@ -639,11 +843,18 @@ impl MatchProvider for TvdbProvider {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 })
             }
             ProviderMediaType::Tv => {
+                // Request the extended record WITH episodes: `meta=episodes` is
+                // what makes TVDb embed `episodes[]` (verified in the Phase-0
+                // spike). Without it, episodes would be silently dropped.
                 let detail: TvdbSeriesExtendedDetail = self
-                    .get_json(&format!("series/{tvdb_id}/extended"), &[])
+                    .get_json(
+                        &format!("series/{tvdb_id}/extended"),
+                        &[("meta", "episodes")],
+                    )
                     .await
                     .map_err(|e| match e {
                         ProviderError::NotFound(_) => {
@@ -660,31 +871,172 @@ impl MatchProvider for TvdbProvider {
                     .map(|g| ProviderGenre {
                         provider_id: Some(g.id.to_string()),
                         name: g.name,
+                        remote_ids: vec![],
                     })
                     .collect();
+
+                // Collect every distinct TVDb people id so the lenient,
+                // per-person `remoteIds` harvest is fetched exactly once each.
+                let people_ids: std::collections::HashSet<i64> = detail
+                    .characters
+                    .iter()
+                    .filter_map(|c| c.people_id)
+                    .collect();
+                let people_remote_ids = self.people_remote_ids(people_ids).await;
 
                 let cast: Vec<ProviderCastMember> = detail
                     .characters
                     .into_iter()
-                    .map(|c| ProviderCastMember {
-                        provider_id: c.people_id.map(|id| id.to_string()),
-                        name: c.person_name.unwrap_or_default(),
-                        character: c.name,
-                        order: c.sort,
-                        image_url: c.image,
+                    .map(|c| {
+                        let person_ids = c
+                            .people_id
+                            .and_then(|id| people_remote_ids.get(&id).cloned())
+                            .unwrap_or_default();
+                        ProviderCastMember {
+                            provider_id: c.people_id.map(|id| id.to_string()),
+                            name: c.person_name.unwrap_or_default(),
+                            character: c.name,
+                            order: c.sort,
+                            image_url: c.image,
+                            remote_ids: person_ids,
+                        }
                     })
                     .collect();
 
-                let seasons: Vec<ProviderSeason> = detail
-                    .seasons
+                // Group the embedded episodes (keyed by season id) so each
+                // season carries its episodes. Specials (season 0) episodes are
+                // grouped under key 0 and backfilled when the series' season
+                // list includes a "Specials" season — a deliberate asymmetry
+                // with the TMDb mapper, which skips the extra `season/0` call
+                // entirely: TVDb ships specials inside the one `meta=episodes`
+                // payload, so keeping them costs nothing and lets S00 files
+                // match their metadata.
+                let mut episodes_by_show: std::collections::HashMap<i64, Vec<ProviderEpisode>> =
+                    std::collections::HashMap::new();
+                for ep in detail.episodes {
+                    let sn = ep.season_number.unwrap_or_default();
+                    episodes_by_show
+                        .entry(sn)
+                        .or_default()
+                        .push(ProviderEpisode {
+                            season_number: sn,
+                            episode_number: ep.number.unwrap_or_default(),
+                            name: ep.name,
+                            overview: ep.overview,
+                            air_date: ep.aired,
+                            still_url: ep.image,
+                            runtime: ep.runtime.map(|r| r as i64),
+                            vote_average: None,
+                            vote_count: None,
+                            provider_id: Some(ep.id.to_string()),
+                            remote_ids: vec![],
+                            absolute_number: ep.absolute_number,
+                            year: None,
+                            finale_type: ep.finale_type,
+                            episode_type: None,
+                            is_movie: ep.is_movie.map(|v| v != 0),
+                            production_code: None,
+                            image_type: ep.image_type,
+                        });
+                }
+
+                let seasons: Vec<ProviderSeason> = {
+                    let mut seasons: Vec<ProviderSeason> = Vec::new();
+                    for s in detail.seasons {
+                        let mut provider_season = ProviderSeason {
+                            season_number: s.number,
+                            episode_count: Some(
+                                episodes_by_show
+                                    .get(&s.number)
+                                    .map(|v| v.len() as i64)
+                                    .unwrap_or(0),
+                            ),
+                            provider_id: Some(s.id.to_string()),
+                            name: s.name,
+                            poster_url: s.image,
+                            overview: None,
+                            episodes: episodes_by_show.remove(&s.number).unwrap_or_default(),
+                            ..Default::default()
+                        };
+                        // Season trailers live on the per-season extended record
+                        // (`SeasonBaseRecord` in the series response carries none)
+                        // — one `seasons/{id}/extended` call per season, serial
+                        // and lenient (a bad season must not fail the whole show).
+                        if let Ok(season_detail) = self
+                            .get_json::<TvdbSeasonExtendedDetail>(
+                                &format!("seasons/{}/extended", s.id),
+                                &[],
+                            )
+                            .await
+                        {
+                            provider_season.trailers = season_detail
+                                .trailers
+                                .into_iter()
+                                .map(|t| ProviderTrailer {
+                                    name: t.name,
+                                    url: t.url,
+                                    language: t.language,
+                                    runtime: t.runtime,
+                                    kind: Some("Trailer".to_owned()),
+                                    is_official: None,
+                                    provider_id: t.id.map(|id| id.to_string()),
+                                    site: None,
+                                    published_at: None,
+                                })
+                                .collect();
+                        }
+                        seasons.push(provider_season);
+                    }
+                    seasons
+                };
+
+                let remote_ids: Vec<ProviderRemoteId> = detail
+                    .remote_ids
                     .into_iter()
-                    .map(|s| ProviderSeason {
-                        season_number: s.number,
-                        episode_count: None,
-                        provider_id: Some(s.id.to_string()),
-                        name: s.name,
-                        poster_url: s.image,
-                        overview: None,
+                    .filter_map(|r| {
+                        r.source_name.map(|source_name| ProviderRemoteId {
+                            source: source_name,
+                            id: r.id,
+                        })
+                    })
+                    .collect();
+
+                let companies: Vec<ProviderCompany> = detail
+                    .companies
+                    .into_iter()
+                    .filter_map(|c| {
+                        c.name.map(|name| ProviderCompany {
+                            name,
+                            provider_id: c.id.map(|id| id.to_string()),
+                            slug: c.slug,
+                        })
+                    })
+                    .collect();
+
+                let content_ratings: Vec<ProviderContentRating> = detail
+                    .content_ratings
+                    .iter()
+                    .filter_map(|c| {
+                        c.name.as_ref().map(|rating| ProviderContentRating {
+                            rating: rating.clone(),
+                            country: c.country.clone(),
+                        })
+                    })
+                    .collect();
+
+                let trailers: Vec<ProviderTrailer> = detail
+                    .trailers
+                    .into_iter()
+                    .map(|t| ProviderTrailer {
+                        name: t.name,
+                        url: t.url,
+                        language: t.language,
+                        runtime: t.runtime,
+                        kind: Some("Trailer".to_owned()),
+                        is_official: None,
+                        provider_id: t.id.map(|id| id.to_string()),
+                        site: None,
+                        published_at: None,
                     })
                     .collect();
 
@@ -697,7 +1049,7 @@ impl MatchProvider for TvdbProvider {
                     overview: detail.overview,
                     poster_url: detail.image,
                     provider: "tvdb".to_string(),
-                    release_date: detail.first_aired,
+                    release_date: detail.first_aired.as_deref().map(str::to_owned),
                     vote_average: detail.score,
                     vote_count: None,
                     content_rating: Self::pick_content_rating(&detail.content_ratings),
@@ -706,6 +1058,31 @@ impl MatchProvider for TvdbProvider {
                     crew: vec![],
                     seasons,
                     artist_credits: vec![],
+                    remote_ids,
+                    companies,
+                    content_ratings,
+                    networks: detail
+                        .original_network
+                        .and_then(|n| {
+                            n.name.map(|name| ProviderCompany {
+                                name,
+                                provider_id: n.id.map(|id| id.to_string()),
+                                slug: n.slug,
+                            })
+                        })
+                        .into_iter()
+                        .collect(),
+                    status: detail.status.and_then(|s| s.name),
+                    original_language: detail.original_language,
+                    original_country: detail.original_country,
+                    first_aired: detail.first_aired.as_deref().map(str::to_owned),
+                    last_aired: detail.last_aired,
+                    next_aired: detail.next_aired,
+                    average_runtime: detail.average_runtime.map(|r| r as i64),
+                    slug: detail.slug,
+                    score: detail.score,
+                    trailers,
+                    ..Default::default()
                 })
             }
             // Safety net — unreachable in practice (provider_id prefix parsing
@@ -815,8 +1192,22 @@ mod tests {
                 "averageRuntime": 47,
                 "image": "https://artworks.thetvdb.com/series-poster.jpg",
                 "score": 8.9,
+                "slug": "example_title",
                 "contentRatings": [
                     {"id": 246, "name": "TV-MA", "country": "USA", "contentType": "series"}
+                ],
+                "remoteIds": [
+                    {"id": "tt0903747", "type": 2, "sourceName": "IMDB"},
+                    {"id": "1396", "type": 12, "sourceName": "TheMovieDB.com"}
+                ],
+                "seasons": [
+                    {"id": 1, "number": 1, "name": "Season 1", "image": "https://artworks.thetvdb.com/s1.jpg"}
+                ],
+                "episodes": [
+                    {"id": 101, "name": "Pilot", "overview": "A teacher turns to crime.",
+                     "aired": "2008-01-20", "runtime": 58, "image": "https://artworks.thetvdb.com/e101.jpg",
+                     "imageType": 11, "seasonNumber": 1, "number": 1, "absoluteNumber": 1,
+                     "finaleType": null}
                 ]
             },
             "status": "success"
@@ -853,6 +1244,7 @@ mod tests {
             client,
             api_key: "test-api-key".into(),
             token: Mutex::new(None),
+            person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             base_url: Some(base),
         };
         (server, provider)
@@ -1162,8 +1554,28 @@ mod tests {
 
         Mock::given(method("GET"))
             .and(path("/v4/series/67890/extended"))
+            .and(query_param("meta", "episodes"))
             .and(header("Authorization", "Bearer test-bearer-token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(series_detail_body()))
+            .mount(&server)
+            .await;
+
+        // Season trailers are on the per-season extended record, not the
+        // series response — one `seasons/{id}/extended` call per season.
+        Mock::given(method("GET"))
+            .and(path("/v4/seasons/1/extended"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {
+                    "id": 1,
+                    "number": 1,
+                    "trailers": [
+                        {"id": 5555, "name": "Season 1 Trailer",
+                         "url": "https://www.youtube.com/watch?v=breakingbad",
+                         "language": "eng", "runtime": 120}
+                    ]
+                }
+            })))
             .mount(&server)
             .await;
 
@@ -1181,6 +1593,49 @@ mod tests {
         assert_eq!(meta.release_date.as_deref(), Some("2008-01-20"));
         assert!((meta.vote_average.unwrap() - 8.9).abs() < 0.01);
         assert_eq!(meta.provider, "tvdb");
+        assert_eq!(meta.slug.as_deref(), Some("example_title"));
+
+        // remoteIds (IMDB + TheMovieDB.com) must be captured for the registry.
+        assert_eq!(
+            meta.remote_ids,
+            vec![
+                crate::metadata::ProviderRemoteId {
+                    source: "IMDB".to_owned(),
+                    id: "tt0903747".to_owned(),
+                },
+                crate::metadata::ProviderRemoteId {
+                    source: "TheMovieDB.com".to_owned(),
+                    id: "1396".to_owned(),
+                },
+            ]
+        );
+
+        // Episodes must ride along with their season (one season, one episode).
+        assert_eq!(meta.seasons.len(), 1);
+        assert_eq!(meta.seasons[0].episodes.len(), 1);
+        let ep = &meta.seasons[0].episodes[0];
+        assert_eq!(ep.season_number, 1);
+        assert_eq!(ep.episode_number, 1);
+        assert_eq!(ep.name.as_deref(), Some("Pilot"));
+        assert_eq!(ep.air_date.as_deref(), Some("2008-01-20"));
+        assert_eq!(ep.absolute_number, Some(1));
+        assert_eq!(ep.provider_id.as_deref(), Some("101"));
+
+        // Season-1 trailer from the per-season extended fan-out (seasons are
+        // first-class).
+        assert_eq!(meta.seasons[0].trailers.len(), 1);
+        assert_eq!(
+            meta.seasons[0].trailers[0].name.as_deref(),
+            Some("Season 1 Trailer")
+        );
+        assert_eq!(
+            meta.seasons[0].trailers[0].url.as_deref(),
+            Some("https://www.youtube.com/watch?v=breakingbad")
+        );
+        assert_eq!(
+            meta.seasons[0].trailers[0].provider_id.as_deref(),
+            Some("5555")
+        );
     }
 
     #[tokio::test]
@@ -1218,6 +1673,71 @@ mod tests {
             matches!(&err, ProviderError::NotFound(msg) if msg == "not-a-tvdb-id"),
             "expected NotFound, got {err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn tvdb_fetch_details_tv_harvests_people_remote_ids() {
+        let (server, provider) = mock_setup().await;
+
+        // Series with two cast members; one has a duplicate peopleId to prove
+        // the dedupe (one `/people/{id}/extended` call per distinct person).
+        Mock::given(method("GET"))
+            .and(path("/v4/series/67890/extended"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {
+                    "name": "Example Title",
+                    "year": "2008",
+                    "genres": [
+                        {"id": 18, "name": "Drama"}
+                    ],
+                    "characters": [
+                        {"peopleId": 10, "personName": "Bryan Cranston", "name": "Walter White"},
+                        {"peopleId": 11, "personName": "Aaron Paul", "name": "Jesse Pinkman"},
+                        {"peopleId": 10, "personName": "Bryan Cranston", "name": "Walter White"}
+                    ]
+                },
+                "status": "success"
+            })))
+            .mount(&server)
+            .await;
+
+        // Person-extended records carry the cross-provider remoteIds (IMDb).
+        Mock::given(method("GET"))
+            .and(path("/v4/people/10/extended"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {
+                    "remoteIds": [
+                        {"id": "tt0903747", "type": 2, "sourceName": "IMDB"}
+                    ]
+                },
+                "status": "success"
+            })))
+            .mount(&server)
+            .await;
+
+        // Person 11 is NOT mocked → the lenient path leaves its ids empty.
+
+        let meta = provider
+            .fetch_details("tvdb-tv-67890")
+            .await
+            .expect("fetch_details should succeed");
+
+        // Same person appears twice (id 10) — both carry the IMDb id.
+        assert_eq!(meta.cast.len(), 3);
+        assert_eq!(
+            meta.cast[0].remote_ids,
+            vec![crate::metadata::ProviderRemoteId {
+                source: "IMDB".to_owned(),
+                id: "tt0903747".to_owned(),
+            }]
+        );
+        assert_eq!(meta.cast[2].remote_ids, meta.cast[0].remote_ids);
+        // Unmocked person → empty remote_ids, not an error.
+        assert!(meta.cast[1].remote_ids.is_empty());
+        // Genre construction is unchanged (no cross-provider ids).
+        assert_eq!(meta.genres.len(), 1);
+        assert!(meta.genres[0].remote_ids.is_empty());
     }
 
     // -- token refresh tests ------------------------------------------------

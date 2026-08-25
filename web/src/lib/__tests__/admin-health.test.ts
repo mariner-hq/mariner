@@ -28,11 +28,11 @@ describe("mergeGroups", () => {
     });
   });
 
-  it("dedups by id, keeping the first occurrence, and still sums counts", () => {
+  it("dedups by id, keeping the first occurrence, and does not double-count", () => {
     const a = group(1, [{ id: "dup", title: "First", media_type: "movie" }]);
     const b = group(1, [{ id: "dup", title: "Second", media_type: "movie" }]);
     const result = mergeGroups(a, b);
-    expect(result.count).toBe(2);
+    expect(result.count).toBe(1);
     expect(result.items).toHaveLength(1);
     expect(result.items[0].title).toBe("First");
   });

@@ -20,12 +20,11 @@ import {
   useSeason,
   useSeasonItems,
   useShow,
-  useShowsForLibrary,
   useTechnicalInfo,
   useToggleFavorite,
 } from "@/hooks/use-items";
 import { apiOk } from "@/test/api";
-import { itemKeys, libraryKeys } from "@/lib/query-keys";
+import { itemKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
 import type { SortMode } from "@/lib/constants";
 
@@ -52,7 +51,6 @@ const seasonItemsMock = mocks("shows.seasons.items.get");
 const showsListMock = mocks("shows.list.get");
 const technicalInfoMock = mocks("items.technical_info.get");
 const genreItemsMock = mocks("genres.items.get");
-const showsForLibraryMock = mocks("libraries.shows.get");
 const searchGetMock = mocks("search.list.get");
 
 type ItemResponse = components["schemas"]["ItemResponse"];
@@ -84,7 +82,6 @@ beforeEach(() => {
   showsListMock.mockReset();
   technicalInfoMock.mockReset();
   genreItemsMock.mockReset();
-  showsForLibraryMock.mockReset();
   searchGetMock.mockReset();
 });
 
@@ -315,32 +312,6 @@ describe("useToggleFavorite", () => {
     // The mutation rejects → onError rolls the cache back to the snapshot.
     await vi.waitFor(() => expect(result.current.isError).toBe(true));
     expect(queryClient.getQueryData<ItemResponse>(itemKeys.detail("item-1"))?.favorited).toBe(false);
-  });
-});
-
-describe("useShowsForLibrary", () => {
-  it("refetches when library keys are invalidated (scan-completion contract)", async () => {
-    const shows = [
-      { id: "show-1", library_id: "lib-tv", title: "Example Title", created_at: 1, updated_at: 1 },
-    ];
-    showsForLibraryMock.mockResolvedValue(apiOk({ shows, total: 1, offset: 0, limit: ITEMS_PER_PAGE }));
-
-    const { queryClient, wrapper } = sharedClient();
-    const { result } = renderHook(() => useShowsForLibrary("lib-tv", "recent"), { wrapper });
-    await vi.waitFor(() => expect(result.current.entries).toHaveLength(1));
-    const callsAfterFirstFetch = showsForLibraryMock.mock.calls.length;
-
-    // What scan completion does (use-scan invalidates libraryKeys.all). The
-    // shows grid must live under the `libraries` prefix so it refetches — a
-    // key on a different root silently goes stale after a scan.
-    await act(async () => {
-      await queryClient.invalidateQueries({ queryKey: libraryKeys.all });
-    });
-
-    await vi.waitFor(() => {
-      expect(showsForLibraryMock.mock.calls.length).toBeGreaterThan(callsAfterFirstFetch);
-    });
-    expect(showsForLibraryMock).toHaveBeenCalledWith("lib-tv", { sort: "added", limit: ITEMS_PER_PAGE, offset: 0 });
   });
 });
 

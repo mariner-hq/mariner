@@ -55,6 +55,7 @@ impl StubProvider {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 },
                 ProviderMetadata {
                     provider_id: "stub-movie-matrix".into(),
@@ -78,6 +79,7 @@ impl StubProvider {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 },
                 ProviderMetadata {
                     provider_id: "stub-tv-matrix".into(),
@@ -101,6 +103,7 @@ impl StubProvider {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 },
                 // Full enrichment record for testing the enrichment pipeline.
                 ProviderMetadata {
@@ -120,10 +123,12 @@ impl StubProvider {
                         crate::metadata::ProviderGenre {
                             provider_id: Some("28".into()),
                             name: "Action".into(),
+                            remote_ids: vec![],
                         },
                         crate::metadata::ProviderGenre {
                             provider_id: Some("12".into()),
                             name: "Adventure".into(),
+                            remote_ids: vec![],
                         },
                     ],
                     cast: vec![crate::metadata::ProviderCastMember {
@@ -132,15 +137,18 @@ impl StubProvider {
                         character: Some("Hero".into()),
                         order: Some(0),
                         image_url: None,
+                        remote_ids: vec![],
                     }],
                     crew: vec![crate::metadata::ProviderCrewMember {
                         provider_id: Some("201".into()),
                         name: "John Director".into(),
                         job: "Director".into(),
                         image_url: None,
+                        remote_ids: vec![],
                     }],
                     seasons: vec![],
                     artist_credits: vec![],
+                    ..Default::default()
                 },
                 // Full TV enrichment record.
                 ProviderMetadata {
@@ -159,6 +167,12 @@ impl StubProvider {
                     genres: vec![crate::metadata::ProviderGenre {
                         provider_id: Some("18".into()),
                         name: "Drama".into(),
+                        remote_ids: vec![],
+                    }],
+                    companies: vec![crate::metadata::ProviderCompany {
+                        name: "Test Studios".into(),
+                        provider_id: Some("999".into()),
+                        slug: Some("test-studios".into()),
                     }],
                     cast: vec![],
                     crew: vec![],
@@ -170,6 +184,41 @@ impl StubProvider {
                             name: Some("Season 1".into()),
                             poster_url: None,
                             overview: None,
+                            episodes: vec![
+                                crate::metadata::ProviderEpisode {
+                                    season_number: 1,
+                                    episode_number: 1,
+                                    name: Some("Pilot".into()),
+                                    overview: Some("The story begins.".into()),
+                                    air_date: Some("2021-05-10".into()),
+                                    still_url: Some("https://example.com/stills/s1e1.jpg".into()),
+                                    provider_id: Some("stub-ep-101".into()),
+                                    ..Default::default()
+                                },
+                                crate::metadata::ProviderEpisode {
+                                    season_number: 1,
+                                    episode_number: 2,
+                                    name: Some("The Sequel".into()),
+                                    provider_id: Some("stub-ep-102".into()),
+                                    ..Default::default()
+                                },
+                                crate::metadata::ProviderEpisode {
+                                    season_number: 1,
+                                    episode_number: 3,
+                                    name: Some("Payoff".into()),
+                                    provider_id: Some("stub-ep-103".into()),
+                                    ..Default::default()
+                                },
+                            ],
+                            trailers: vec![crate::metadata::ProviderTrailer {
+                                name: Some("Season 1 Trailer".into()),
+                                url: Some("https://www.youtube.com/watch?v=season1".into()),
+                                kind: Some("Trailer".into()),
+                                is_official: Some(true),
+                                provider_id: Some("stub-season-trailer-1".into()),
+                                ..Default::default()
+                            }],
+                            ..Default::default()
                         },
                         crate::metadata::ProviderSeason {
                             season_number: 2,
@@ -178,9 +227,35 @@ impl StubProvider {
                             name: None,
                             poster_url: None,
                             overview: None,
+                            episodes: vec![
+                                crate::metadata::ProviderEpisode {
+                                    season_number: 2,
+                                    episode_number: 1,
+                                    name: Some("Arcade".into()),
+                                    provider_id: Some("stub-ep-201".into()),
+                                    ..Default::default()
+                                },
+                                crate::metadata::ProviderEpisode {
+                                    season_number: 2,
+                                    episode_number: 2,
+                                    name: Some("Boss Fight".into()),
+                                    provider_id: Some("stub-ep-202".into()),
+                                    ..Default::default()
+                                },
+                            ],
+                            ..Default::default()
                         },
                     ],
                     artist_credits: vec![],
+                    trailers: vec![crate::metadata::ProviderTrailer {
+                        name: Some("Official Trailer".into()),
+                        url: Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ".into()),
+                        kind: Some("Trailer".into()),
+                        is_official: Some(true),
+                        provider_id: Some("stub-trailer-1".into()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
                 },
             ],
         }

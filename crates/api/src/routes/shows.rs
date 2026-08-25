@@ -45,8 +45,7 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/seasons/:id/items", get(get_season_items))
 }
 
-/// List shows — optionally filtered to one library — ordered by title, each
-/// with its episode count.
+/// List shows — optionally filtered to one library — ordered by title.
 #[utoipa::path(
     get,
     path = "/api/v1/shows",
@@ -55,7 +54,7 @@ pub fn router() -> Router<crate::AppState> {
         ("limit" = Option<i64>, Query, description = "Maximum shows to return (1-100). Absent = every matching show"),
     ),
     responses(
-        (status = 200, description = "List of shows with episode counts", body = Vec<ShowResponse>),
+        (status = 200, description = "List of shows", body = Vec<ShowResponse>),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "shows"
@@ -95,14 +94,11 @@ pub async fn list_shows(
             allowed.as_deref(),
         )
         .await?;
-    let result = shows
-        .iter()
-        .map(|s| ShowResponse::from_show(&s.show))
-        .collect();
+    let result = shows.iter().map(ShowResponse::from_show).collect();
     Ok(Json(result))
 }
 
-/// Get a show with its seasons and episode count.
+/// Get a show with its seasons.
 #[utoipa::path(
     get,
     path = "/api/v1/shows/{id}",
@@ -120,17 +116,8 @@ pub async fn get_show(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<ShowDetailResponse>, ApiError> {
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
     let detail = service
-        .get_show(
-            ShowId::parse_str(&id)?,
-            restriction.as_ref(),
-            Some((&auth.id(), auth.is_admin())),
-        )
+        .get_show(ShowId::parse_str(&id)?, Some((&auth.id(), auth.is_admin())))
         .await?;
     Ok(Json(ShowDetailResponse::from_detail(&detail)))
 }
@@ -153,17 +140,8 @@ pub async fn get_show_seasons(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<SeasonResponse>>, ApiError> {
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
     let detail = service
-        .get_show(
-            ShowId::parse_str(&id)?,
-            restriction.as_ref(),
-            Some((&auth.id(), auth.is_admin())),
-        )
+        .get_show(ShowId::parse_str(&id)?, Some((&auth.id(), auth.is_admin())))
         .await?;
     let result = detail
         .seasons

@@ -101,6 +101,17 @@ pub async fn find_by_show_id_and_season_number(
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: SeasonId) -> Result<(), ModelError> {
+    // `tv_season_trailers.season_id` is FK-RESTRICT on tv_seasons — clear
+    // trailers before removing the season row.
+    write_actor
+        .delete(
+            WritePriority::High,
+            TableName::TvSeasonTrailers,
+            vec!["season_id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     write_actor
         .delete(
             WritePriority::High,
@@ -110,5 +121,11 @@ pub async fn delete(write_actor: &WriteActorHandle, id: SeasonId) -> Result<(), 
         )
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    crate::models::provider_id::delete_for_entity(
+        write_actor,
+        crate::models::provider_id::ProviderIdEntity::Season,
+        &crate::models::provider_id::season_ref(&id),
+    )
+    .await?;
     Ok(())
 }

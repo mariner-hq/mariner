@@ -89,7 +89,7 @@ pub use settings::{
     SettingsSnapshot,
 };
 pub use share::ShareService;
-pub use show::{ShowDetail, ShowService, ShowWithCount};
+pub use show::{ShowDetail, ShowService};
 pub use smart_playlist::SmartPlaylistService;
 pub use stream::{ByteRange, ParseRangeResult, StreamError, StreamMetadata, StreamService};
 pub use subtitle::{ServedSubtitle, SubtitleService, SubtitleServiceError};

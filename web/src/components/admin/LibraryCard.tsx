@@ -10,6 +10,7 @@ import {
 } from "@/hooks/use-scan";
 import {
   isBackgroundProcessing,
+  isShowFirstRun,
   type ScanProgressState,
   phasesElapsed,
 } from "@/hooks/scan-state";
@@ -136,8 +137,11 @@ function ScanStatusSection({
   // The API's persisted counters are the enqueue snapshot (done=0) while a
   // run is in flight — rendering them before the first SSE progress tick
   // would show a misleading "0 processed". Only render live numbers once the
-  // ticker has actually reported them.
-  const hasLiveEnrichment = ticker?.enrichTotal !== undefined;
+  // ticker has actually reported them. A show-first (TV) run reports the
+  // episodes-written count instead of item counters (D7).
+  const enrichEpisodesWritten = ticker?.enrichEpisodesWritten;
+  const showFirstRun = isShowFirstRun(ticker ?? {});
+  const hasLiveEnrichment = ticker?.enrichTotal !== undefined || showFirstRun;
   const hasLiveProbe = ticker?.probeTotal !== undefined;
 
   // Live elapsed per phase — honest timings, so the long tail (trickplay
@@ -150,7 +154,9 @@ function ScanStatusSection({
       <p className="flex items-center gap-1.5">
         <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
         {hasLiveEnrichment
-          ? strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)
+          ? showFirstRun
+            ? strings.scan.bgEpisodes(enrichEpisodesWritten ?? 0, enrichElapsed)
+            : strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)
           : strings.scan.enriching}
       </p>
     ) : null;

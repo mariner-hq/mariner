@@ -733,23 +733,30 @@ pub async fn count_genre_browse_entries_batch(
         return Ok(std::collections::HashMap::new());
     }
 
+    // Two-branch count (L7): the item branch counts one row per movie/music
+    // item (`season_id IS NULL`); the show branch counts one per DISTINCT show
+    // (episodes collapse via `COUNT(DISTINCT ts.show_id)`). Both branches
+    // filter `genre_id` through `idx_media_item_genres_genre_id` — no
+    // per-row string keys and no `COUNT(DISTINCT)` over a synthetic key.
     let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT genre_id, COUNT(DISTINCT browse_key) AS \"count\" FROM ( \
-             SELECT mig.genre_id, \
-                 CASE WHEN mi.season_id IS NOT NULL \
-                     THEN 's:' || ts.show_id \
-                     ELSE 'i:' || mi.id \
-                 END AS browse_key \
+        "SELECT genre_id, SUM(cnt) AS \"count\" FROM ( \
+             SELECT mig.genre_id, COUNT(*) AS cnt \
              FROM media_item_genres mig \
              JOIN media_items mi ON mi.id = mig.media_item_id \
-             LEFT JOIN tv_seasons ts ON ts.id = mi.season_id \
-         ) WHERE genre_id IN (",
+             WHERE mi.season_id IS NULL AND mig.genre_id IN (",
     );
-    let mut separated = builder.separated(", ");
-    for id in genre_ids {
-        separated.push_bind(id);
-    }
-    separated.push_unseparated(") GROUP BY genre_id");
+    push_genre_ids(&mut builder, genre_ids);
+    builder.push(
+        ") GROUP BY mig.genre_id \
+         UNION ALL \
+         SELECT mig.genre_id, COUNT(DISTINCT ts.show_id) AS cnt \
+         FROM media_item_genres mig \
+         JOIN media_items mi ON mi.id = mig.media_item_id \
+         JOIN tv_seasons ts ON ts.id = mi.season_id \
+         WHERE mig.genre_id IN (",
+    );
+    push_genre_ids(&mut builder, genre_ids);
+    builder.push(") GROUP BY mig.genre_id) GROUP BY genre_id");
 
     #[derive(sqlx::FromRow)]
     struct Row {
@@ -765,6 +772,22 @@ pub async fn count_genre_browse_entries_batch(
     Ok(rows.into_iter().map(|r| (r.genre_id, r.count)).collect())
 }
 
+/// Push a `?`-parameterized IN-list of genre ids into a query builder.
+fn push_genre_ids(builder: &mut QueryBuilder<Sqlite>, genre_ids: &[GenreId]) {
+    let mut separated = builder.separated(", ");
+    for id in genre_ids {
+        separated.push_bind(id);
+    }
+}
+
+/// Push a `?`-parameterized IN-list of allowed rating strings.
+fn push_allowed_ratings(builder: &mut QueryBuilder<Sqlite>, restriction: &ContentRestriction) {
+    let mut separated = builder.separated(", ");
+    for rating in restriction.allowed_ratings {
+        separated.push_bind(*rating);
+    }
+}
+
 /// Count the browse entries tagged with a single genre — see
 /// [`count_genre_browse_entries_batch`].
 ///
@@ -776,51 +799,44 @@ pub async fn count_genre_browse_entries(
     genre_id: GenreId,
     restriction: Option<&ContentRestriction>,
 ) -> Result<i64, ModelError> {
-    let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT COUNT(DISTINCT browse_key) FROM ( \
-             SELECT CASE WHEN mi.season_id IS NOT NULL \
-                     THEN 's:' || ts.show_id \
-                     ELSE 'i:' || mi.id \
-                 END AS browse_key \
-             FROM media_item_genres mig \
-             JOIN media_items mi ON mi.id = mig.media_item_id \
-             LEFT JOIN tv_seasons ts ON ts.id = mi.season_id \
-             LEFT JOIN tv_shows show ON show.id = ts.show_id ",
-    );
-    // Restrict each branch on its own rating column, mirroring `genre_matches`
+    // Two-branch count (L7), mirroring `count_genre_browse_entries_batch`:
+    // one per movie/music item, plus one per distinct TV show. `restriction`
+    // filters each branch on its own rating column, mirroring `genre_matches`
     // exactly so the detail count matches the genre-items list it heads: the
     // item branch (movies/music, `season_id IS NULL`) filters its own
     // `media_metadata.content_rating`; the show branch filters the show's
     // `show.content_rating`. A show is hidden only when ITS rating is above the
     // max, never because a single genre-tagged episode carries a harsher
-    // rating (the list shows the whole show). The JOINs are no-ops when
-    // unrestricted, so the unrestricted query is unchanged in shape.
-    push_content_rating_join(&mut builder, restriction, "mi.id");
-    builder.push(" WHERE mig.genre_id = ");
+    // rating (the list shows the whole show).
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT SUM(cnt) FROM ( \
+             SELECT COUNT(*) AS cnt \
+             FROM media_item_genres mig \
+             JOIN media_items mi ON mi.id = mig.media_item_id \
+             LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+             WHERE mig.genre_id = ",
+    );
+    builder.push_bind(genre_id.clone());
+    builder.push(" AND mi.season_id IS NULL");
+    if let Some(restriction) = restriction {
+        builder.push(" AND (mm.content_rating IS NULL OR UPPER(mm.content_rating) IN (");
+        push_allowed_ratings(&mut builder, restriction);
+        builder.push("))");
+    }
+    builder.push(
+        " UNION ALL \
+         SELECT COUNT(DISTINCT ts.show_id) AS cnt \
+         FROM media_item_genres mig \
+         JOIN media_items mi ON mi.id = mig.media_item_id \
+         JOIN tv_seasons ts ON ts.id = mi.season_id \
+         JOIN tv_shows show ON show.id = ts.show_id \
+         WHERE mig.genre_id = ",
+    );
     builder.push_bind(genre_id);
     if let Some(restriction) = restriction {
-        builder.push(
-            " AND (\
-            (mi.season_id IS NULL AND (mm.content_rating IS NULL OR UPPER(mm.content_rating) IN (",
-        );
-        {
-            let mut separated = builder.separated(", ");
-            for rating in restriction.allowed_ratings {
-                separated.push_bind(*rating);
-            }
-        }
-        builder.push(")))\
-            OR (mi.season_id IS NOT NULL AND (show.content_rating IS NULL OR UPPER(show.content_rating) IN (");
-        {
-            let mut separated = builder.separated(", ");
-            for rating in restriction.allowed_ratings {
-                separated.push_bind(*rating);
-            }
-        }
-        builder.push(
-            ")))\
-        )",
-        );
+        builder.push(" AND (show.content_rating IS NULL OR UPPER(show.content_rating) IN (");
+        push_allowed_ratings(&mut builder, restriction);
+        builder.push("))");
     }
     builder.push(")");
 
@@ -1560,6 +1576,12 @@ pub async fn find_episodes_by_show_ids(
 /// only present episodes of the given show are considered. Mirrors
 /// [`find_enrichable_by_library_id`](Self::find_enrichable_by_library_id) but
 /// adds `needs_review` so an admin re-enrich also retries flagged episodes.
+/// Find a show's present episodes that still need enrichment: no metadata
+/// row, a bare fallback title, or a `needs_review` flag. Used by tests (the
+/// admin show flow now enqueues a single Show task, so the production caller
+/// is gone).
+// Used by tests via the test-utils feature.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn find_enrichable_by_show_id(
     pool: &SqlitePool,
     show_id: ShowId,
@@ -1717,37 +1739,6 @@ pub async fn count_by_show_id(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
-}
-
-/// Batch-count episodes per show — one query instead of N.
-///
-/// Returns a map from show_id → count. Shows with zero episodes are omitted
-/// from the result.
-pub async fn counts_by_show_ids(
-    pool: &SqlitePool,
-    show_ids: &[ShowId],
-) -> Result<std::collections::HashMap<ShowId, i64>, ModelError> {
-    if show_ids.is_empty() {
-        return Ok(std::collections::HashMap::new());
-    }
-
-    let mut builder = QueryBuilder::new(
-        "SELECT ts.show_id, COUNT(*) FROM media_items mi \
-         JOIN tv_seasons ts ON ts.id = mi.season_id WHERE ts.show_id IN (",
-    );
-    let mut separated = builder.separated(", ");
-    for id in show_ids {
-        separated.push_bind(id.clone());
-    }
-    separated.push_unseparated(") GROUP BY ts.show_id");
-
-    let rows: Vec<(ShowId, i64)> = builder
-        .build_query_as()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    Ok(rows.into_iter().collect())
 }
 
 /// Find all tracks of an album, paginated and ordered by track number — the

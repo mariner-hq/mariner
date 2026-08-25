@@ -1776,10 +1776,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List shows — optionally filtered to one library — ordered by title, each
-         *     with its episode count.
-         */
+        /** List shows — optionally filtered to one library — ordered by title. */
         get: operations["list_shows"];
         put?: never;
         post?: never;
@@ -1796,7 +1793,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a show with its seasons and episode count. */
+        /** Get a show with its seasons. */
         get: operations["get_show"];
         put?: never;
         post?: never;
@@ -8397,7 +8394,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description List of shows with episode counts */
+            /** @description List of shows */
             200: {
                 headers: {
                     [name: string]: unknown;

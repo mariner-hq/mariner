@@ -151,6 +151,11 @@ id_type!(ItemId, "A media item's unique identifier.");
 id_type!(UserId, "A user's unique identifier.");
 id_type!(CollectionId, "A collection's unique identifier.");
 id_type!(GenreId, "A genre's unique identifier.");
+id_type!(CompanyId, "A company's unique identifier.");
+id_type!(
+    ProviderIdRowId,
+    "A provider-id registry row's unique identifier (ADI-001/ADR-067)."
+);
 id_type!(PersonId, "A person's unique identifier.");
 id_type!(ShowId, "A TV show's unique identifier.");
 id_type!(SeasonId, "A TV season's unique identifier.");
@@ -172,6 +177,10 @@ id_type!(
     "A media-item/genre join row's unique identifier."
 );
 id_type!(
+    MediaItemCompanyId,
+    "A media-item/company join row's unique identifier."
+);
+id_type!(
     MediaItemCastId,
     "A media-item cast credit row's unique identifier."
 );
@@ -182,6 +191,10 @@ id_type!(
 id_type!(
     MediaTechnicalInfoId,
     "A media technical info row's unique identifier."
+);
+id_type!(
+    TrailerId,
+    "A media-item trailer/video link row's unique identifier."
 );
 id_type!(
     MediaAudioTrackId,

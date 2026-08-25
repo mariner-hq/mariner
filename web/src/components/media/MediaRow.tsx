@@ -11,6 +11,12 @@ type ItemResponse = components["schemas"]["ItemResponse"];
  *  show — home's recently-added row features shows, never episodes). */
 export type MediaRowItem = ItemResponse | LibraryItemResponse;
 
+/** Narrow a row item to the tagged browse entry — the `kind` discriminator
+ *  (`ItemResponse` never carries `kind`), never field sniffing (ADR-066). */
+function isLibraryEntry(item: MediaRowItem): item is LibraryItemResponse {
+  return "kind" in item;
+}
+
 export interface MediaRowProps {
   title: string;
   items: MediaRowItem[];
@@ -29,14 +35,17 @@ export interface MediaRowProps {
 /** Horizontal scroll strip with edge fade (design-system.md §5/§11). */
 export function MediaRow({ title, items, progress, onSelect, onPlay, variant = "poster", className }: MediaRowProps) {
   // The wide (continue-watching) variant is file-level only — every item is a
-  // playable media item, never a whole-show tag.
+  // playable media item, never a whole-show tag. Narrow through the guard so
+  // a stray tagged entry is dropped instead of type-asserted into an
+  // `ItemResponse` (ADR-066).
   if (variant === "wide") {
+    const playable = items.filter((item): item is ItemResponse => !isLibraryEntry(item));
     return (
       <section className={cn("space-y-3", className)}>
         <h2 className="text-headline-md font-headline-md text-on-surface">{title}</h2>
         <div className="relative">
           <div className="scrollbar-hidden -mx-1 flex snap-x gap-4 overflow-x-auto px-1 pb-2">
-            {(items as ItemResponse[]).map((item) => (
+            {playable.map((item) => (
               <div key={item.id} className="w-72 shrink-0 snap-start sm:w-96">
                 <ContinueWatchingCard
                   item={item}
@@ -62,7 +71,7 @@ export function MediaRow({ title, items, progress, onSelect, onPlay, variant = "
           {items.map((item) => {
             // Normalize a tagged entry (movie/music → its own item, tv → the
             // show) or a raw playable item onto the poster-card surface.
-            const isTagged = "kind" in item;
+            const isTagged = isLibraryEntry(item);
             const card: PosterCardData = isTagged ? entryPosterCard(item) : item;
             const id = isTagged ? entryId(item) : item.id;
             const isShow = isTagged && isTvEntry(item);

@@ -229,8 +229,10 @@ pub async fn find_by_library_id_paginated(
 }
 
 /// Find TV shows in a library whose metadata is missing — either the show
-/// itself has no poster, or any of its seasons have a NULL name (new seasons
-/// added via re-scan that haven't been enriched yet).
+/// itself has no poster, any of its seasons have a NULL name (new seasons
+/// added via re-scan that haven't been enriched yet), or any present episode
+/// lacks a real metadata row (absent / bare `fallback` — a newly added or
+/// previously-failed episode must not wait for a manual trigger).
 pub async fn find_shows_needing_enrichment(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -243,7 +245,15 @@ pub async fn find_shows_needing_enrichment(
              WHERE s.library_id = ?1 \
                AND (s.poster_url IS NULL \
                     OR EXISTS (SELECT 1 FROM tv_seasons \
-                               WHERE show_id = s.id AND name IS NULL))",
+                               WHERE show_id = s.id AND name IS NULL) \
+                    OR EXISTS (SELECT 1 FROM tv_seasons ts2 \
+                               JOIN media_items mi2 ON mi2.season_id = ts2.id \
+                               LEFT JOIN media_metadata mm2 ON mm2.media_item_id = mi2.id \
+                               WHERE ts2.show_id = s.id \
+                                 AND mi2.library_id = s.library_id \
+                                 AND mi2.missing_since IS NULL \
+                                 AND (mm2.media_item_id IS NULL \
+                                      OR mm2.provider = 'fallback')))",
     )
     .bind(library_id)
     .fetch_all(pool)
@@ -266,6 +276,8 @@ pub async fn find_shows_needing_enrichment(
 ///   previously-failed show retried because it changed.
 /// - `EXISTS (… ts.name IS NULL AND ts.updated_at >= since)` — a new season
 ///   added this scan.
+/// - `EXISTS (… episode metadata missing AND mi2.updated_at >= since)` — a new
+///   or changed episode added this scan whose file was never enriched.
 ///
 /// Permanent poster failures are therefore not replayed on unchanged re-scans;
 /// new seasons on existing shows are. See docs/plans/scan-pipeline-status.md
@@ -286,7 +298,16 @@ pub async fn find_shows_needing_enrichment_since(
                     OR EXISTS (SELECT 1 FROM tv_seasons ts \
                                WHERE ts.show_id = s.id \
                                  AND ts.name IS NULL \
-                                 AND ts.updated_at >= ?2)\
+                                 AND ts.updated_at >= ?2) \
+                    OR EXISTS (SELECT 1 FROM tv_seasons ts2 \
+                               JOIN media_items mi2 ON mi2.season_id = ts2.id \
+                               LEFT JOIN media_metadata mm2 ON mm2.media_item_id = mi2.id \
+                               WHERE ts2.show_id = s.id \
+                                 AND mi2.library_id = s.library_id \
+                                 AND mi2.missing_since IS NULL \
+                                 AND (mm2.media_item_id IS NULL \
+                                      OR mm2.provider = 'fallback') \
+                                 AND (mi2.created_at >= ?2 OR mi2.updated_at >= ?2)) \
                )",
     )
     .bind(library_id)
@@ -303,6 +324,17 @@ pub async fn find_shows_needing_enrichment_since(
 // Used by the mariner crate's tests via the test-utils feature.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), ModelError> {
+    // `tv_show_trailers.show_id` is FK-RESTRICT on tv_shows — clear trailers
+    // before removing the show row (mirrors the media-item trailer cleanup).
+    write_actor
+        .delete(
+            WritePriority::High,
+            TableName::TvShowTrailers,
+            vec!["show_id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     write_actor
         .delete(
             WritePriority::High,
@@ -312,6 +344,12 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), Mo
         )
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    crate::models::provider_id::delete_for_entity(
+        write_actor,
+        crate::models::provider_id::ProviderIdEntity::Show,
+        &crate::models::provider_id::show_ref(&id),
+    )
+    .await?;
     Ok(())
 }
 

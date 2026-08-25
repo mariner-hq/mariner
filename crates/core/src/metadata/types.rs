@@ -64,9 +64,10 @@ pub struct ProviderSearchResult {
 }
 
 /// The media type classification for a provider result.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ProviderMediaType {
     /// Feature film / movie.
+    #[default]
     Movie,
     /// Television series / episode.
     Tv,
@@ -113,7 +114,7 @@ impl FromStr for ProviderMediaType {
 // ---------------------------------------------------------------------------
 
 /// Full metadata for a specific media item, independent of which provider produced it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProviderMetadata {
     /// Provider-specific identifier for the item.
     pub provider_id: String,
@@ -152,6 +153,45 @@ pub struct ProviderMetadata {
     pub seasons: Vec<ProviderSeason>,
     /// Music artist credits (empty vec for movies/TV).
     pub artist_credits: Vec<ProviderArtistCredit>,
+
+    // ---- extended fields (ADI-001 / ADR-067 — no-waste contract, §plan 5.0) ----
+    /// Cross-provider ids (e.g. imdb/eidr/tvdb/TheMovieDB.com) — the key to the
+    /// multiprovider `provider_ids` registry.
+    pub remote_ids: Vec<ProviderRemoteId>,
+    /// Production companies / studios.
+    pub companies: Vec<ProviderCompany>,
+    /// Country / region-scoped content ratings.
+    pub content_ratings: Vec<ProviderContentRating>,
+    /// Broadcast / streaming networks (TV).
+    pub networks: Vec<ProviderCompany>,
+    /// Show/movie status (e.g. "Ended", "Returning Series", "Released", "In Production").
+    pub status: Option<String>,
+    /// Original language (BCP 47-ish code, e.g. "en").
+    pub original_language: Option<String>,
+    /// Country of origin (e.g. "usa", "US").
+    pub original_country: Option<String>,
+    /// First air / release date (ISO). Alias of `release_date` for TV.
+    pub first_aired: Option<String>,
+    /// Last air date (ISO) — TV only.
+    pub last_aired: Option<String>,
+    /// Next air date (ISO) — TV only.
+    pub next_aired: Option<String>,
+    /// Average runtime in minutes (TVDb `averageRuntime` / TMDb `episode_run_time[0]`).
+    pub average_runtime: Option<i64>,
+    /// Provider slug / canonic label.
+    pub slug: Option<String>,
+    /// Provider popularity/score signal (TVDb `score` / TMDb `popularity`).
+    pub score: Option<f64>,
+    /// Tagline (primarily movies).
+    pub tagline: Option<String>,
+    /// Movie budget (movie only).
+    pub budget: Option<i64>,
+    /// Movie revenue (movie only).
+    pub revenue: Option<i64>,
+    /// Trailer / video links (movies and shows).
+    pub trailers: Vec<ProviderTrailer>,
+    /// Artwork / image variants (posters, backdrops, banners).
+    pub images: Vec<ProviderImage>,
 }
 
 // ---------------------------------------------------------------------------
@@ -165,6 +205,9 @@ pub struct ProviderGenre {
     pub provider_id: Option<String>,
     /// Human-readable genre name.
     pub name: String,
+    /// Cross-provider ids for this genre, when the provider returns them
+    /// (rare — TMDb and TVDb use different genre numberings, so usually empty).
+    pub remote_ids: Vec<ProviderRemoteId>,
 }
 
 /// A cast member credit returned by a provider.
@@ -180,6 +223,10 @@ pub struct ProviderCastMember {
     pub order: Option<i64>,
     /// Headshot/profile image URL.
     pub image_url: Option<String>,
+    /// Cross-provider ids for this person (the IMDb bridge — e.g. from TVDb
+    /// `/people/{id}/extended` or TMDB `/person/{id}`). Used to reconcile the
+    /// same human across providers.
+    pub remote_ids: Vec<ProviderRemoteId>,
 }
 
 /// A crew member credit returned by a provider.
@@ -193,10 +240,12 @@ pub struct ProviderCrewMember {
     pub job: String,
     /// Headshot/profile image URL.
     pub image_url: Option<String>,
+    /// Cross-provider ids for this person (the IMDb bridge). See [`ProviderCastMember::remote_ids`].
+    pub remote_ids: Vec<ProviderRemoteId>,
 }
 
 /// A TV season returned by a provider's series details.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProviderSeason {
     /// Season number (1-based).
     pub season_number: i64,
@@ -210,6 +259,158 @@ pub struct ProviderSeason {
     pub poster_url: Option<String>,
     /// Season overview / synopsis, if the provider supplies one.
     pub overview: Option<String>,
+    /// Season air date (ISO) — TMDb `season.air_date`.
+    pub air_date: Option<String>,
+    /// Season year — TVDb `season.year`.
+    pub year: Option<i64>,
+    /// This season's episodes (populated for TV shows when the provider returns them).
+    pub episodes: Vec<ProviderEpisode>,
+    /// Cross-provider ids for the season (rarely present; keep when returned).
+    pub remote_ids: Vec<ProviderRemoteId>,
+    /// Season-level trailers/videos (TVDb `SeasonExtendedRecord.trailers`, TMDb
+    /// `tv/{id}/season/{n}?append_to_response=videos`). Seasons are first-class:
+    /// they get the same trailer capture as shows and episodes.
+    pub trailers: Vec<ProviderTrailer>,
+}
+
+/// A remote / cross-provider id (TVDb `remoteIds`, TMDb `external_ids`).
+/// This is the bridge the multiprovider `provider_ids` registry is built on:
+/// the same IMDb (`tt…`) or TVDb/TMDb id seen from multiple providers proves
+/// the entities are one and the same.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ProviderRemoteId {
+    /// The id source, e.g. "imdb", "eidr", "tvdb", "tmdb", "TheMovieDB.com".
+    /// TVDb calls this `sourceName`.
+    pub source: String,
+    /// The remote id string, e.g. "tt0903747", "1399", "10.5240/C1B5-…".
+    pub id: String,
+}
+
+/// A single TV episode within a season.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ProviderEpisode {
+    /// Season number the episode belongs to.
+    pub season_number: i64,
+    /// The episode's position within its season.
+    pub episode_number: i64,
+    /// Episode title.
+    pub name: Option<String>,
+    /// Episode synopsis.
+    pub overview: Option<String>,
+    /// Air date (ISO).
+    pub air_date: Option<String>,
+    /// Still / screenshot URL.
+    pub still_url: Option<String>,
+    /// Runtime in minutes.
+    pub runtime: Option<i64>,
+    /// Vote average (TMDb).
+    pub vote_average: Option<f64>,
+    /// Vote count (TMDb).
+    pub vote_count: Option<i64>,
+    /// Provider's episode id (TVDb episode id / TMDb episode id).
+    pub provider_id: Option<String>,
+    /// Cross-provider ids for the episode when the provider returns them.
+    pub remote_ids: Vec<ProviderRemoteId>,
+    /// Absolute season-agnostic episode number (TVDb `absoluteNumber`); 0/None when absent.
+    pub absolute_number: Option<i64>,
+    /// Broadcast year (TVDb `year`).
+    pub year: Option<i64>,
+    /// Finale marker (TVDb `finaleType`): "season" | "midseason" | "series" | None.
+    pub finale_type: Option<String>,
+    /// Provider's raw episode-type label (TMDb `episode_type`: "standard" |
+    /// "finale" | "season_finale" | "series_premiere" | …). Kept distinct
+    /// from [`Self::finale_type`] (TVDb's marker) so provider values aren't
+    /// conflated.
+    pub episode_type: Option<String>,
+    /// Whether this row is a standalone movie-like entry (TVDb `isMovie`);
+    /// TMDb `episode_type` ("standard" | "finale" | …).
+    pub is_movie: Option<bool>,
+    /// Production code (TMDb `production_code`).
+    pub production_code: Option<String>,
+    /// Image type discriminant (TVDb `imageType`).
+    pub image_type: Option<i64>,
+}
+
+/// A country / region-scoped content rating (TVDb `contentRatings`, TMDb `content_ratings.results`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderContentRating {
+    /// The rating string (e.g. "TV-MA", "16").
+    pub rating: String,
+    /// Country code (e.g. "usa", "US").
+    pub country: Option<String>,
+}
+
+/// A production company / network / studio.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderCompany {
+    /// Company name.
+    pub name: String,
+    /// Provider's company id, if present.
+    pub provider_id: Option<String>,
+    /// Slug, if present.
+    pub slug: Option<String>,
+}
+
+/// A trailer or video link (TMDb `videos.results[]`, TVDb `trailers[]`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ProviderTrailer {
+    /// Display name (TMDb `name`).
+    pub name: Option<String>,
+    /// URL for the trailer (resolved from TMDb `key`+`site`, or TVDb `url`).
+    pub url: Option<String>,
+    /// Language tag / code, if known.
+    pub language: Option<String>,
+    /// Runtime in minutes, if reported.
+    pub runtime: Option<i64>,
+    /// Video kind: "Trailer" | "Clip" | "Behind the Scenes" | ….
+    pub kind: Option<String>,
+    /// Whether the provider flagged it as official.
+    pub is_official: Option<bool>,
+    /// Provider's video id.
+    pub provider_id: Option<String>,
+    /// The hosting site (e.g. "YouTube", "Vimeo") — persisted for display
+    /// (the resolved `url` is the watchable link).
+    pub site: Option<String>,
+    /// Publication timestamp (epoch seconds, UTC) when the provider reports it
+    /// (TMDb `videos.results[].published_at`).
+    pub published_at: Option<i64>,
+}
+
+/// An artwork / image variant (poster, backdrop, banner, still).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderImage {
+    /// Absolute image URL.
+    pub url: String,
+    /// Image kind ("poster" | "backdrop" | "banner" | …).
+    pub image_type: Option<String>,
+    /// Width in pixels, if the provider reports it.
+    pub width: Option<i64>,
+    /// Height in pixels, if the provider reports it.
+    pub height: Option<i64>,
+    /// Language of the artwork, if scoped.
+    pub language: Option<String>,
+}
+
+/// A tag / tag-option (TVDb `tags[]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderTag {
+    /// The tag option name.
+    pub name: Option<String>,
+    /// The parent tag name.
+    pub tag_name: Option<String>,
+    /// Human help text, if any.
+    pub help_text: Option<String>,
+}
+
+/// A season-type enum (TVDb `seasonTypes[]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderSeasonType {
+    /// The season type name ("Aired Order", "DVD Order", …).
+    pub name: Option<String>,
+    /// The machine type code.
+    pub r#type: Option<String>,
+    /// An alternate human name, if any.
+    pub alternate_name: Option<String>,
 }
 
 /// A music artist credit from a provider (e.g. MusicBrainz artist-credits).
@@ -282,10 +483,12 @@ mod tests {
         let a = ProviderGenre {
             provider_id: Some("28".into()),
             name: "Action".into(),
+            remote_ids: vec![],
         };
         let b = ProviderGenre {
             provider_id: Some("28".into()),
             name: "Action".into(),
+            remote_ids: vec![],
         };
         assert_eq!(a, b);
     }
@@ -298,6 +501,7 @@ mod tests {
             character: Some("Hero".into()),
             order: Some(0),
             image_url: None,
+            remote_ids: vec![],
         };
         let b = a.clone();
         assert_eq!(a, b);
@@ -310,6 +514,7 @@ mod tests {
             name: "Director Name".into(),
             job: "Director".into(),
             image_url: None,
+            remote_ids: vec![],
         };
         let b = a.clone();
         assert_eq!(a, b);
@@ -324,6 +529,7 @@ mod tests {
             name: None,
             poster_url: None,
             overview: None,
+            ..Default::default()
         };
         assert_eq!(s.season_number, 1);
         assert_eq!(s.episode_count, None);
@@ -359,6 +565,7 @@ mod tests {
             crew: vec![],
             seasons: vec![],
             artist_credits: vec![],
+            ..Default::default()
         };
         assert!(meta.genres.is_empty());
         assert!(meta.cast.is_empty());

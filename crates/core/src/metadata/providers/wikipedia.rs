@@ -286,6 +286,7 @@ mod tests {
             crew: vec![],
             seasons: vec![],
             artist_credits: vec![],
+            ..Default::default()
         };
         // Should return Ok without modifying the overview
         let result = e.enrich(&mut meta, &LibraryType::Movie).await;
@@ -377,6 +378,7 @@ mod tests {
             crew: vec![],
             seasons: vec![],
             artist_credits: vec![],
+            ..Default::default()
         };
 
         enricher
@@ -411,6 +413,7 @@ mod tests {
             crew: vec![],
             seasons: vec![],
             artist_credits: vec![],
+            ..Default::default()
         };
 
         enricher
@@ -448,6 +451,7 @@ mod tests {
             crew: vec![],
             seasons: vec![],
             artist_credits: vec![],
+            ..Default::default()
         };
 
         // Should NOT panic or error — enrichers are best-effort.

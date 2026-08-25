@@ -261,6 +261,49 @@ describe("scanReducer", () => {
     expect(state.enrichmentFailedPaths).toBeUndefined();
   });
 
+  it("captures episodes_written from a show-first (TV) run and leaves item counters at 0", () => {
+    // D7: a TV library enqueues zero episode Item tasks, so a progress tick
+    // carries done=0/total=0 with the episodes-written count as the signal.
+    const state = scanReducer(INITIAL_SCAN_STATE, {
+      event: "enrichment.progress",
+      done: 0,
+      total: 0,
+      failed: 0,
+      episodes_written: 7,
+    });
+    expect(state.enrichTotal).toBe(0);
+    expect(state.enrichEpisodesWritten).toBe(7);
+    expect(state.enrichRunComplete).toBe(false);
+  });
+
+  it("captures the run_complete terminal marker from a final enrichment tick", () => {
+    // The finalize path publishes ONE terminal tick (run_complete=true) so a
+    // show-first run can flip from active to done without item counters.
+    const state = scanReducer(INITIAL_SCAN_STATE, {
+      event: "enrichment.progress",
+      done: 0,
+      total: 0,
+      failed: 0,
+      episodes_written: 7,
+      run_complete: true,
+    });
+    expect(state.enrichRunComplete).toBe(true);
+    // A later scan resets the marker along with every other counter.
+    const restarted = scanReducer(state, { event: "scan.started" });
+    expect(restarted.enrichRunComplete).toBeUndefined();
+    expect(restarted.enrichEpisodesWritten).toBeUndefined();
+  });
+
+  it("leaves enrichEpisodesWritten undefined when the payload omits it", () => {
+    const state = scanReducer(INITIAL_SCAN_STATE, {
+      event: "enrichment.progress",
+      done: 3,
+      total: 17,
+      failed: 0,
+    });
+    expect(state.enrichEpisodesWritten).toBeUndefined();
+  });
+
   it("latches each phase's start timestamp on its first event (Part 3 elapsed)", () => {
     // First probe event captures the start; a later one must NOT move it.
     const firstProbe = scanReducer(INITIAL_SCAN_STATE, {
@@ -373,6 +416,42 @@ describe("isBackgroundProcessing", () => {
         trickplayTotal: 14,
       }),
     ).toBe(false);
+  });
+
+  it("is true for a show-first (TV) run that has reported episodes written", () => {
+    // A TV library enqueues one Show task per show and zero episode Item
+    // tasks, so enrichTotal stays 0 — the episodes-written count is the run's
+    // only signal (D7). A reported count means the run is still active.
+    expect(
+      isBackgroundProcessing({
+        phase: "complete",
+        enrichTotal: 0,
+        enrichDone: 0,
+        enrichEpisodesWritten: 12,
+      }),
+    ).toBe(true);
+  });
+
+  it("is false for a show-first run once its terminal tick arrives", () => {
+    // `run_complete` is the terminal marker: without it, the show-first gate
+    // above would treat the run as active forever (the item counters stay
+    // 0/0, so done>=total can never flip it).
+    expect(
+      isBackgroundProcessing({
+        phase: "complete",
+        enrichTotal: 0,
+        enrichDone: 0,
+        enrichEpisodesWritten: 12,
+        enrichRunComplete: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("is false before a show-first run has reported any episodes", () => {
+    // No episodes written yet (or an all-already-fresh re-scan that enqueued
+    // zero work): the library row's status is the API authority, not the
+    // ticker.
+    expect(isBackgroundProcessing({ phase: "complete", enrichTotal: 0 })).toBe(false);
   });
 });
 

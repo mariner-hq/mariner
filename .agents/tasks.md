@@ -7,6 +7,8 @@
 
 ## Active
 
+- ADI-001: Multi-provider metadata enrichment + multi-provider IDs (`docs/plans/metadata-provider-and-id-architecture.md`, ADR-067) — Phases 0–5 + 7 implemented (Phase 6 dropped: zero legacy data). Working-tree only, uncommitted on `feat/library-item-dto`; awaiting per-phase review + merge. DoD docs (ADR-067, `architecture.md`, `context.md`) updated; commit them with the code (D10: the plan file itself stays uncommitted).
+
 ## Backlog
  
 - MAR-049: Server-authoritative party mode (shared playback sessions, with watch-together ready-check start gate)

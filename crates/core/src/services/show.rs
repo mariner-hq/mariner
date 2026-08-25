@@ -18,24 +18,13 @@ use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 
-/// A TV show paired with its episode count.
-#[derive(Debug, Clone)]
-pub struct ShowWithCount {
-    /// The show row.
-    pub show: TvShow,
-    /// Number of linked episodes across all seasons of the show.
-    pub episode_count: i64,
-}
-
-/// A show with its seasons and episode count — the show-detail shape.
+/// A show with its seasons — the show-detail shape.
 #[derive(Debug, Clone)]
 pub struct ShowDetail {
     /// The show row.
     pub show: TvShow,
     /// Seasons of the show, ordered by season number.
     pub seasons: Vec<TvSeason>,
-    /// Number of linked episodes across all seasons.
-    pub episode_count: i64,
 }
 
 /// Show capability: the show/season browse path.
@@ -50,10 +39,9 @@ impl ShowService {
         Self { pool }
     }
 
-    /// List shows — optionally filtered to one library — ordered by title,
-    /// each with its episode count. `limit` caps the result before the
-    /// episode-count batch so truncated rows are never counted or counted-
-    /// then-dropped (related-shows rows on detail pages).
+    /// List shows — optionally filtered to one library — ordered by title.
+    /// `limit` caps the result before any further processing so truncated rows
+    /// are never counted (related-shows rows on detail pages).
     /// `allowed` restricts the cross-library listing to the viewer's granted
     /// libraries (MAR-033) — `None` (admins) is unrestricted.
     pub async fn list_shows(
@@ -61,7 +49,7 @@ impl ShowService {
         library_id: Option<LibraryId>,
         limit: Option<i64>,
         allowed: Option<&[LibraryId]>,
-    ) -> Result<Vec<ShowWithCount>, ServiceError> {
+    ) -> Result<Vec<TvShow>, ServiceError> {
         let shows = match library_id {
             Some(lib) => tv_show::find_by_library_id(&self.pool, lib).await?,
             None => {
@@ -82,23 +70,13 @@ impl ShowService {
                 }
             }
         };
-        let shows = match limit {
-            Some(limit) if (limit as usize) < shows.len() => shows[..limit as usize].to_vec(),
-            _ => shows,
-        };
-        let ids: Vec<ShowId> = shows.iter().map(|s| s.id.clone()).collect();
-        let counts = media_item::counts_by_show_ids(&self.pool, &ids).await?;
-
-        Ok(shows
-            .into_iter()
-            .map(|show| ShowWithCount {
-                episode_count: counts.get(&show.id).copied().unwrap_or(0),
-                show,
-            })
-            .collect())
+        match limit {
+            Some(limit) if (limit as usize) < shows.len() => Ok(shows[..limit as usize].to_vec()),
+            _ => Ok(shows),
+        }
     }
 
-    /// List shows for a library, paginated and sorted, each with its episode count.
+    /// List shows for a library, paginated and sorted.
     ///
     /// `restriction` excludes shows whose content rating exceeds the user's
     /// maximum at the query layer, so the `/libraries/{id}/shows` surface
@@ -110,7 +88,7 @@ impl ShowService {
         offset: i64,
         limit: i64,
         restriction: Option<&crate::parental::ContentRestriction>,
-    ) -> Result<(Vec<ShowWithCount>, i64), ServiceError> {
+    ) -> Result<(Vec<TvShow>, i64), ServiceError> {
         let (shows, total) = tv_show::find_by_library_id_paginated(
             &self.pool,
             library_id,
@@ -120,32 +98,18 @@ impl ShowService {
             restriction,
         )
         .await?;
-        let ids: Vec<ShowId> = shows.iter().map(|s| s.id.clone()).collect();
-        let counts = media_item::counts_by_show_ids(&self.pool, &ids).await?;
 
-        Ok((
-            shows
-                .into_iter()
-                .map(|show| ShowWithCount {
-                    episode_count: counts.get(&show.id).copied().unwrap_or(0),
-                    show,
-                })
-                .collect(),
-            total,
-        ))
+        Ok((shows, total))
     }
 
-    /// Fetch a show with its seasons (ordered by season number) and episode
-    /// count.
+    /// Fetch a show with its seasons (ordered by season number).
     ///
     /// Returns `ModelError::TvShowNotFound` for a nonexistent show.
-    /// `restriction` makes the episode count reflect the items the user can
-    /// actually see. `viewer`/`is_admin` enforce the MAR-033 grants model: an
+    /// `viewer`/`is_admin` enforce the MAR-033 grants model: an
     /// ungranted standard user gets the same 404 as a missing show.
     pub async fn get_show(
         &self,
         id: ShowId,
-        restriction: Option<&ContentRestriction>,
         viewer: Option<(&UserId, bool)>,
     ) -> Result<ShowDetail, ServiceError> {
         let show = tv_show::find_by_id(&self.pool, id.clone()).await?;
@@ -154,13 +118,8 @@ impl ShowService {
                 return Err(ModelError::TvShowNotFound(id.to_string()).into());
             }
         }
-        let seasons = tv_season::find_by_show_id(&self.pool, id.clone()).await?;
-        let episode_count = media_item::count_by_show_id(&self.pool, id, restriction).await?;
-        Ok(ShowDetail {
-            show,
-            seasons,
-            episode_count,
-        })
+        let seasons = tv_season::find_by_show_id(&self.pool, id).await?;
+        Ok(ShowDetail { show, seasons })
     }
 
     /// Fetch a season with its parent show.

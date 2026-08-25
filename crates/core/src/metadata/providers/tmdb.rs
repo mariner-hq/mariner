@@ -39,8 +39,9 @@ use crate::metadata::error::ProviderError;
 use crate::metadata::http_client::{build_http_client, HttpClient};
 use crate::metadata::traits::{MatchProvider, RateLimit};
 use crate::metadata::types::{
-    ProviderCastMember, ProviderCrewMember, ProviderGenre, ProviderMediaType, ProviderMetadata,
-    ProviderSearchResult, ProviderSeason,
+    ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderCrewMember,
+    ProviderEpisode, ProviderGenre, ProviderMediaType, ProviderMetadata, ProviderRemoteId,
+    ProviderSearchResult, ProviderSeason, ProviderTrailer,
 };
 use crate::models::LibraryType;
 
@@ -121,6 +122,26 @@ struct TmdbMovieDetail {
     genres: Vec<TmdbGenre>,
     #[serde(default)]
     credits: Option<TmdbCredits>,
+    #[serde(default)]
+    tagline: Option<String>,
+    #[serde(default)]
+    budget: Option<i64>,
+    #[serde(default)]
+    revenue: Option<i64>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(rename = "original_language", default)]
+    original_language: Option<String>,
+    #[serde(rename = "origin_country", default)]
+    origin_country: Vec<String>,
+    #[serde(rename = "production_companies", default)]
+    production_companies: Vec<TmdbCompany>,
+    #[serde(rename = "external_ids", default)]
+    external_ids: Option<TmdbExternalIds>,
+    #[serde(default)]
+    videos: Option<TmdbVideos>,
+    #[serde(rename = "content_ratings", default)]
+    content_ratings: Option<TmdbContentRatingsResponse>,
 }
 
 /// Response for `/3/tv/{series_id}`.
@@ -132,6 +153,8 @@ struct TmdbTvDetail {
     name: Option<String>,
     #[serde(default)]
     first_air_date: Option<String>,
+    #[serde(default)]
+    last_air_date: Option<String>,
     #[serde(default)]
     poster_path: Option<String>,
     #[serde(default)]
@@ -149,6 +172,67 @@ struct TmdbTvDetail {
     seasons: Vec<TmdbSeason>,
     #[serde(default)]
     credits: Option<TmdbCredits>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(rename = "original_language", default)]
+    original_language: Option<String>,
+    #[serde(rename = "origin_country", default)]
+    origin_country: Vec<String>,
+    #[serde(rename = "production_companies", default)]
+    production_companies: Vec<TmdbCompany>,
+    #[serde(default)]
+    networks: Vec<TmdbCompany>,
+    #[serde(rename = "external_ids", default)]
+    external_ids: Option<TmdbExternalIds>,
+    #[serde(default)]
+    videos: Option<TmdbVideos>,
+    #[serde(rename = "content_ratings", default)]
+    content_ratings: Option<TmdbContentRatingsResponse>,
+}
+
+/// `external_ids` block from movie/tv details (via `append_to_response`).
+#[derive(Debug, Deserialize)]
+struct TmdbExternalIds {
+    #[serde(rename = "imdb_id", default)]
+    imdb_id: Option<String>,
+    #[serde(rename = "tvdb_id", default)]
+    tvdb_id: Option<i64>,
+    #[serde(rename = "wikidata_id", default)]
+    wikidata_id: Option<String>,
+}
+
+/// `videos.results[]` (via `append_to_response`) — trailers / clips / BTS.
+#[derive(Debug, Deserialize)]
+struct TmdbVideos {
+    #[serde(default)]
+    results: Vec<TmdbVideo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbVideo {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    site: Option<String>,
+    #[serde(default)]
+    r#type: Option<String>,
+    #[serde(default)]
+    official: Option<bool>,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
+}
+
+/// A production company / network.
+#[derive(Debug, Deserialize)]
+struct TmdbCompany {
+    #[serde(default)]
+    id: Option<i64>,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 /// Response for `/3/movie/{movie_id}/release_dates`.
@@ -232,6 +316,16 @@ struct TmdbCredits {
     crew: Vec<TmdbCrewMember>,
 }
 
+/// A person from `GET /person/{id}`.
+///
+/// TMDb's own person id is a stable bridge within TMDb, but the cross-provider
+/// IMDb bridge lives on this record's `imdb_id` field (e.g. "tt0000111").
+#[derive(Debug, Deserialize)]
+struct TmdbPersonDetail {
+    #[serde(rename = "imdb_id", default)]
+    imdb_id: Option<String>,
+}
+
 /// A TV season from `/3/tv/{id}` (seasons array in the series details response).
 #[derive(Debug, Deserialize)]
 struct TmdbSeason {
@@ -245,6 +339,54 @@ struct TmdbSeason {
     poster_path: Option<String>,
     #[serde(default)]
     overview: Option<String>,
+    #[serde(default)]
+    air_date: Option<String>,
+}
+
+/// A TV episode from `/3/tv/{id}/season/{n}` (`episodes[]`).
+///
+/// TMDb has NO single-call endpoint that returns every episode of a series
+/// (`append_to_response=episodes` is silently ignored), so the per-episode
+/// harvest requires a per-season detail request. Source:
+/// <https://developer.themoviedb.org/reference/tv-season-details>
+#[derive(Debug, Deserialize)]
+struct TmdbEpisode {
+    id: i64,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    overview: Option<String>,
+    #[serde(rename = "air_date", default)]
+    air_date: Option<String>,
+    #[serde(rename = "still_path", default)]
+    still_path: Option<String>,
+    #[serde(rename = "episode_number")]
+    episode_number: i64,
+    /// This season's number (also on the parent detail; present per episode too).
+    #[serde(rename = "season_number", default)]
+    season_number: Option<i64>,
+    #[serde(default)]
+    runtime: Option<i32>,
+    #[serde(rename = "vote_average", default)]
+    vote_average: Option<f64>,
+    #[serde(rename = "vote_count", default)]
+    vote_count: Option<i32>,
+    #[serde(rename = "episode_type", default)]
+    episode_type: Option<String>,
+    #[serde(rename = "production_code", default)]
+    production_code: Option<String>,
+}
+
+/// Top-level response for `/3/tv/{id}/season/{n}`. Only the pieces needed to
+/// populate [`ProviderSeason::episodes`] and [`ProviderSeason::trailers`] are
+/// captured (the season number itself comes from the series `seasons[]` array).
+#[derive(Debug, Deserialize)]
+struct TmdbSeasonDetail {
+    #[serde(default)]
+    episodes: Vec<TmdbEpisode>,
+    /// `append_to_response=videos` — season-level trailers/clips.
+    #[serde(default)]
+    videos: Option<TmdbVideos>,
 }
 
 /// TMDb error response body.
@@ -280,6 +422,11 @@ pub struct TmdbProvider {
     /// Language tag for metadata (BCP 47, e.g. "en-US", "fr-FR").
     /// Passed as the `language` query parameter to TMDb API calls.
     language: String,
+    /// Per-process person-id → remote-ids cache. The IMDb bridge lives on a
+    /// dedicated `GET /person/{id}` call per distinct cast/crew member, and a
+    /// franchise's shared cast would otherwise be re-fetched for every enriched
+    /// item. Successes only — a failed fetch is retried next time (lenient).
+    person_ids_cache: std::sync::Mutex<std::collections::HashMap<i64, Vec<ProviderRemoteId>>>,
 }
 
 /// Configuration for constructing a [`TmdbProvider`] pointed at a mock server.
@@ -291,6 +438,58 @@ pub struct MockBaseConfig {
     pub client: HttpClient,
     pub base_url: String,
     pub language: String,
+}
+
+/// Build the provider-id registry keys from a TMDb `external_ids` block.
+/// The IMDb id is the cross-provider bridge (used by TVDb too); TMDb's own
+/// `tvdb_id` proves the direct TVDb↔TMDb link for shows; wikidata is a bonus.
+fn remote_ids_from_external(e: &TmdbExternalIds) -> Vec<ProviderRemoteId> {
+    let mut ids = Vec::new();
+    if let Some(imdb) = &e.imdb_id {
+        ids.push(ProviderRemoteId {
+            source: "imdb".to_owned(),
+            id: imdb.clone(),
+        });
+    }
+    if let Some(tvdb) = e.tvdb_id {
+        ids.push(ProviderRemoteId {
+            source: "tvdb".to_owned(),
+            id: tvdb.to_string(),
+        });
+    }
+    if let Some(wikidata) = &e.wikidata_id {
+        ids.push(ProviderRemoteId {
+            source: "wikidata".to_owned(),
+            id: wikidata.clone(),
+        });
+    }
+    ids
+}
+
+/// Resolve a TMDb video `key`+`site` into a watchable URL (YouTube / Vimeo)
+/// so trailers survive the multi-value `videos.results[]` array.
+fn video_url(site: Option<&str>, key: &str) -> String {
+    match site {
+        Some("Vimeo") => format!("https://vimeo.com/{key}"),
+        _ => format!("https://www.youtube.com/watch?v={key}"),
+    }
+}
+
+/// Map a TMDb video object to a [`ProviderTrailer`], keeping the `site` and
+/// `published_at` the API returns (both have dedicated storage columns).
+fn trailer_from_video(vid: &TmdbVideo) -> Option<ProviderTrailer> {
+    let key = vid.key.as_ref()?;
+    Some(ProviderTrailer {
+        name: vid.name.clone(),
+        url: Some(video_url(vid.site.as_deref(), key)),
+        language: None,
+        runtime: None,
+        kind: vid.r#type.clone(),
+        is_official: vid.official,
+        provider_id: vid.id.clone(),
+        site: vid.site.clone(),
+        published_at: crate::util::iso_date_to_epoch(vid.published_at.as_deref()),
+    })
 }
 
 impl TmdbProvider {
@@ -313,6 +512,7 @@ impl TmdbProvider {
             access_token,
             base_url: TMDB_API_BASE.to_string(),
             language: language.unwrap_or_else(|| "en-US".to_string()),
+            person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -326,6 +526,7 @@ impl TmdbProvider {
             access_token,
             base_url: TMDB_API_BASE.to_string(),
             language: language.unwrap_or_else(|| "en-US".to_string()),
+            person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -340,6 +541,7 @@ impl TmdbProvider {
             access_token: config.access_token,
             base_url: config.base_url,
             language: config.language,
+            person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -509,6 +711,65 @@ impl TmdbProvider {
             ProviderError::ProviderFailure(format!("failed to parse TMDb response: {e}"))
         })
     }
+
+    /// Harvest the cross-provider `remote_ids` (the IMDb id) for each distinct
+    /// person id seen in a credits block.
+    ///
+    /// TMDb credits only carry TMDb's own person `id`; the IMDb bridge lives on
+    /// `GET /person/{id}`. One serial, lenient call per distinct person id
+    /// (deduped within the call so repeated cast credits don't multiply the
+    /// HTTP fan-out), cached per person so a franchise's shared cast is fetched
+    /// once per process, not once per enriched item. On any error the person
+    /// simply yields no `remote_ids` rather than failing the whole fetch.
+    async fn people_remote_ids(
+        &self,
+        person_ids: impl IntoIterator<Item = i64>,
+        language: &str,
+    ) -> std::collections::HashMap<i64, Vec<ProviderRemoteId>> {
+        let mut ids_by_person: std::collections::HashMap<i64, Vec<ProviderRemoteId>> =
+            std::collections::HashMap::new();
+        let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
+
+        for id in person_ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            // Cache hit: reuse the harvested ids (or the empty-ids entry) and
+            // skip the HTTP call entirely.
+            if let Some(cached) = self
+                .person_ids_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&id)
+                .cloned()
+            {
+                ids_by_person.insert(id, cached);
+                continue;
+            }
+            if let Ok(detail) = self
+                .get_json::<TmdbPersonDetail>(&format!("person/{id}"), &[("language", language)])
+                .await
+            {
+                let ids = detail
+                    .imdb_id
+                    .map(|imdb_id| {
+                        vec![ProviderRemoteId {
+                            source: "imdb".to_owned(),
+                            id: imdb_id,
+                        }]
+                    })
+                    .unwrap_or_default();
+                self.person_ids_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(id, ids.clone());
+                ids_by_person.insert(id, ids);
+            }
+            // A failed/unmocked person endpoint is just left out — empty ids,
+            // retried on the next item (lenient).
+        }
+        ids_by_person
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -599,7 +860,13 @@ impl MatchProvider for TmdbProvider {
                 let details_path = format!("movie/{tmdb_id}");
                 let rating_path = format!("movie/{tmdb_id}/release_dates");
                 let lang = self.language.as_str();
-                let movie_params = &[("language", lang), ("append_to_response", "credits")];
+                let movie_params = &[
+                    ("language", lang),
+                    (
+                        "append_to_response",
+                        "credits,external_ids,videos,content_ratings",
+                    ),
+                ];
                 let (detail, content_rating): (
                     Result<TmdbMovieDetail, ProviderError>,
                     Option<String>,
@@ -625,10 +892,21 @@ impl MatchProvider for TmdbProvider {
                     .map(|g| ProviderGenre {
                         provider_id: Some(g.id.to_string()),
                         name: g.name,
+                        remote_ids: vec![],
                     })
                     .collect();
 
                 let (cast, crew) = if let Some(credits) = detail.credits {
+                    // Collect every distinct TMDb person id across cast + crew so
+                    // the lenient per-person IMDb harvest is fetched once each.
+                    let person_ids: std::collections::HashSet<i64> = credits
+                        .cast
+                        .iter()
+                        .map(|c| c.id)
+                        .chain(credits.crew.iter().map(|c| c.id))
+                        .collect();
+                    let people_remote_ids = self.people_remote_ids(person_ids, lang).await;
+
                     let cast: Vec<ProviderCastMember> = credits
                         .cast
                         .into_iter()
@@ -638,6 +916,7 @@ impl MatchProvider for TmdbProvider {
                             character: c.character,
                             order: c.order,
                             image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+                            remote_ids: people_remote_ids.get(&c.id).cloned().unwrap_or_default(),
                         })
                         .collect();
                     let crew: Vec<ProviderCrewMember> = credits
@@ -648,12 +927,58 @@ impl MatchProvider for TmdbProvider {
                             name: c.name,
                             job: c.job,
                             image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+                            remote_ids: people_remote_ids.get(&c.id).cloned().unwrap_or_default(),
                         })
                         .collect();
                     (cast, crew)
                 } else {
                     (vec![], vec![])
                 };
+
+                let remote_ids: Vec<ProviderRemoteId> = detail
+                    .external_ids
+                    .as_ref()
+                    .map(remote_ids_from_external)
+                    .unwrap_or_default();
+
+                let companies: Vec<ProviderCompany> = detail
+                    .production_companies
+                    .iter()
+                    .filter_map(|c| {
+                        c.name.as_ref().map(|name| ProviderCompany {
+                            name: name.clone(),
+                            provider_id: c.id.map(|id| id.to_string()),
+                            slug: None,
+                        })
+                    })
+                    .collect();
+
+                let content_ratings: Vec<ProviderContentRating> = match &detail.content_ratings {
+                    Some(resp) if !resp.results.is_empty() => resp
+                        .results
+                        .iter()
+                        .filter_map(|r| {
+                            r.rating.clone().map(|rating| ProviderContentRating {
+                                rating,
+                                country: r.iso_3166_1.clone(),
+                            })
+                        })
+                        .collect(),
+                    _ => content_rating
+                        .clone()
+                        .into_iter()
+                        .map(|rating| ProviderContentRating {
+                            rating,
+                            country: Some("US".to_owned()),
+                        })
+                        .collect(),
+                };
+
+                let trailers: Vec<ProviderTrailer> = detail
+                    .videos
+                    .as_ref()
+                    .map(|v| v.results.iter().filter_map(trailer_from_video).collect())
+                    .unwrap_or_default();
 
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
@@ -673,6 +998,17 @@ impl MatchProvider for TmdbProvider {
                     crew,
                     seasons: vec![],
                     artist_credits: vec![],
+                    remote_ids,
+                    companies,
+                    content_ratings,
+                    status: detail.status,
+                    original_language: detail.original_language,
+                    original_country: detail.origin_country.first().cloned(),
+                    tagline: detail.tagline,
+                    budget: detail.budget,
+                    revenue: detail.revenue,
+                    trailers,
+                    ..Default::default()
                 })
             }
             ProviderMediaType::Tv => {
@@ -682,7 +1018,13 @@ impl MatchProvider for TmdbProvider {
                 let details_path = format!("tv/{tmdb_id}");
                 let rating_path = format!("tv/{tmdb_id}/content_ratings");
                 let lang = self.language.as_str();
-                let tv_params = &[("language", lang), ("append_to_response", "credits")];
+                let tv_params = &[
+                    ("language", lang),
+                    (
+                        "append_to_response",
+                        "credits,external_ids,videos,content_ratings",
+                    ),
+                ];
                 let (detail, content_rating): (
                     Result<TmdbTvDetail, ProviderError>,
                     Option<String>,
@@ -711,23 +1053,104 @@ impl MatchProvider for TmdbProvider {
                     .map(|g| ProviderGenre {
                         provider_id: Some(g.id.to_string()),
                         name: g.name,
+                        remote_ids: vec![],
                     })
                     .collect();
 
-                let seasons: Vec<ProviderSeason> = detail
-                    .seasons
-                    .into_iter()
-                    .map(|s| ProviderSeason {
-                        season_number: s.season_number,
-                        episode_count: s.episode_count,
-                        provider_id: Some(s.id.to_string()),
-                        name: s.name,
-                        poster_url: Self::poster_url(s.poster_path.as_deref()),
-                        overview: s.overview,
-                    })
-                    .collect();
+                let seasons: Vec<ProviderSeason> = {
+                    let mut seasons: Vec<ProviderSeason> = Vec::new();
+                    for s in detail.seasons {
+                        // Skip the "Specials" season (0) for episode backfill,
+                        // matching the TVDb mapper — but keep the season's own
+                        // metadata surfaced in the list.
+                        let mut provider_season = ProviderSeason {
+                            season_number: s.season_number,
+                            episode_count: s.episode_count,
+                            provider_id: Some(s.id.to_string()),
+                            name: s.name,
+                            poster_url: Self::poster_url(s.poster_path.as_deref()),
+                            overview: s.overview,
+                            air_date: s.air_date,
+                            ..Default::default()
+                        };
+                        if s.season_number != 0 {
+                            // TMDb has NO all-episodes endpoint (D9): one
+                            // `tv/{id}/season/{n}` call per season, serial
+                            // within the gateway-paced details fetch. Failures
+                            // are WARNed so an episode-less season is
+                            // distinguishable from a failed one (the D9
+                            // rate-tier gate is a documented deferral —
+                            // ADR-067).
+                            let path = format!("tv/{tmdb_id}/season/{}", s.season_number);
+                            match self
+                                .get_json::<TmdbSeasonDetail>(
+                                    &path,
+                                    &[("language", lang), ("append_to_response", "videos")],
+                                )
+                                .await
+                            {
+                                Ok(season_detail) => {
+                                    provider_season.episodes = season_detail
+                                        .episodes
+                                        .into_iter()
+                                        .map(|e| ProviderEpisode {
+                                            season_number: e
+                                                .season_number
+                                                .unwrap_or(s.season_number),
+                                            episode_number: e.episode_number,
+                                            name: e.name,
+                                            overview: e.overview,
+                                            air_date: e.air_date,
+                                            still_url: e
+                                                .still_path
+                                                .map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+                                            runtime: e.runtime.map(|r| r as i64),
+                                            vote_average: e.vote_average,
+                                            vote_count: e.vote_count.map(|c| c as i64),
+                                            provider_id: Some(e.id.to_string()),
+                                            episode_type: e.episode_type,
+                                            production_code: e.production_code,
+                                            ..Default::default()
+                                        })
+                                        .collect();
+                                    // Season-level trailers/videos (same shape as the
+                                    // show/movie `videos` harvesting).
+                                    provider_season.trailers = season_detail
+                                        .videos
+                                        .as_ref()
+                                        .map(|v| {
+                                            v.results
+                                                .iter()
+                                                .filter_map(trailer_from_video)
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                }
+                                Err(e) => {
+                                    tracing::warn!(
+                                        season = s.season_number,
+                                        error = %e,
+                                        "tmdb: per-season episode fetch failed — season kept without episodes"
+                                    );
+                                }
+                            }
+                        }
+                        seasons.push(provider_season);
+                    }
+                    seasons
+                };
 
                 let (cast, crew) = if let Some(credits) = detail.credits {
+                    // Collect every distinct TMDb person id across cast + crew so
+                    // the lenient per-person IMDb harvest is fetched once each.
+                    let person_ids: std::collections::HashSet<i64> = credits
+                        .cast
+                        .iter()
+                        .map(|c| c.id)
+                        .chain(credits.crew.iter().map(|c| c.id))
+                        .collect();
+                    let people_remote_ids = self.people_remote_ids(person_ids, lang).await;
+
                     let cast: Vec<ProviderCastMember> = credits
                         .cast
                         .into_iter()
@@ -737,6 +1160,7 @@ impl MatchProvider for TmdbProvider {
                             character: c.character,
                             order: c.order,
                             image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+                            remote_ids: people_remote_ids.get(&c.id).cloned().unwrap_or_default(),
                         })
                         .collect();
                     let crew: Vec<ProviderCrewMember> = credits
@@ -747,12 +1171,70 @@ impl MatchProvider for TmdbProvider {
                             name: c.name,
                             job: c.job,
                             image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+                            remote_ids: people_remote_ids.get(&c.id).cloned().unwrap_or_default(),
                         })
                         .collect();
                     (cast, crew)
                 } else {
                     (vec![], vec![])
                 };
+
+                let remote_ids: Vec<ProviderRemoteId> = detail
+                    .external_ids
+                    .as_ref()
+                    .map(remote_ids_from_external)
+                    .unwrap_or_default();
+
+                let companies: Vec<ProviderCompany> = detail
+                    .production_companies
+                    .iter()
+                    .filter_map(|c| {
+                        c.name.as_ref().map(|name| ProviderCompany {
+                            name: name.clone(),
+                            provider_id: c.id.map(|id| id.to_string()),
+                            slug: None,
+                        })
+                    })
+                    .collect();
+
+                let networks: Vec<ProviderCompany> = detail
+                    .networks
+                    .iter()
+                    .filter_map(|n| {
+                        n.name.as_ref().map(|name| ProviderCompany {
+                            name: name.clone(),
+                            provider_id: n.id.map(|id| id.to_string()),
+                            slug: None,
+                        })
+                    })
+                    .collect();
+
+                let content_ratings: Vec<ProviderContentRating> = match &detail.content_ratings {
+                    Some(resp) if !resp.results.is_empty() => resp
+                        .results
+                        .iter()
+                        .filter_map(|r| {
+                            r.rating.clone().map(|rating| ProviderContentRating {
+                                rating,
+                                country: r.iso_3166_1.clone(),
+                            })
+                        })
+                        .collect(),
+                    _ => content_rating
+                        .clone()
+                        .into_iter()
+                        .map(|rating| ProviderContentRating {
+                            rating,
+                            country: Some("US".to_owned()),
+                        })
+                        .collect(),
+                };
+
+                let trailers: Vec<ProviderTrailer> = detail
+                    .videos
+                    .as_ref()
+                    .map(|v| v.results.iter().filter_map(trailer_from_video).collect())
+                    .unwrap_or_default();
 
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
@@ -763,7 +1245,7 @@ impl MatchProvider for TmdbProvider {
                     overview: detail.overview,
                     poster_url: Self::poster_url(detail.poster_path.as_deref()),
                     provider: "tmdb".to_string(),
-                    release_date: detail.first_air_date,
+                    release_date: detail.first_air_date.as_deref().map(str::to_owned),
                     vote_average: detail.vote_average,
                     vote_count: detail.vote_count.map(|c| c as i64),
                     content_rating,
@@ -772,6 +1254,18 @@ impl MatchProvider for TmdbProvider {
                     crew,
                     seasons,
                     artist_credits: vec![],
+                    remote_ids,
+                    companies,
+                    content_ratings,
+                    networks,
+                    status: detail.status,
+                    original_language: detail.original_language,
+                    original_country: detail.origin_country.first().cloned(),
+                    first_aired: detail.first_air_date,
+                    last_aired: detail.last_air_date,
+                    average_runtime: detail.episode_run_time.first().copied().map(|r| r as i64),
+                    trailers,
+                    ..Default::default()
                 })
             }
             // Safety net — unreachable in practice (provider_id prefix parsing
@@ -861,6 +1355,9 @@ mod tests {
             "adult": false,
             "backdrop_path": "/8ZTVqvKDQ8emSGUEMjsS4yHAwrp.jpg",
             "budget": 160000000,
+            "revenue": 829895144,
+            "status": "Released",
+            "tagline": "Your mind is the scene of the crime.",
             "genres": [
                 {"id": 28, "name": "Action"},
                 {"id": 878, "name": "Science Fiction"},
@@ -868,15 +1365,24 @@ mod tests {
             ],
             "id": 27205,
             "original_language": "en",
+            "origin_country": ["US"],
             "original_title": "Example Title",
             "overview": "Cobb, a skilled thief who commits corporate espionage by infiltrating the subconscious of his targets is offered a chance to regain his old life.",
             "popularity": 85.312,
             "poster_path": "/oYuLEt3zVCKq57qu2F8dT7NIa6f.jpg",
+            "production_companies": [{"id": 923, "name": "Legendary Pictures"}],
             "release_date": "2010-07-15",
             "runtime": 148,
             "title": "Example Title",
             "vote_average": 8.4,
-            "vote_count": 35947
+            "vote_count": 35947,
+            "external_ids": {"imdb_id": "tt1375666", "wikidata_id": "Q25188"},
+            "videos": {
+                "results": [
+                    {"name": "Example Title Trailer", "key": "YoHD9XEInc0", "site": "YouTube",
+                     "type": "Trailer", "official": true, "id": "vid-1"}
+                ]
+            }
         })
     }
 
@@ -896,6 +1402,26 @@ mod tests {
             "overview": "A high school chemistry teacher diagnosed with inoperable cancer turns to manufacturing and selling methamphetamine.",
             "popularity": 298.884,
             "poster_path": "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg",
+            "seasons": [
+                {
+                    "air_date": "2008-01-20",
+                    "episode_count": 7,
+                    "id": 3572,
+                    "name": "Season 1",
+                    "overview": "Walter White's transformation begins.",
+                    "poster_path": "/1BP4xYv9ZG4ZVHkL7ocOziBbSYH.jpg",
+                    "season_number": 1
+                },
+                {
+                    "air_date": "2008-01-20",
+                    "episode_count": 2,
+                    "id": 999999,
+                    "name": "Specials",
+                    "overview": "Special features.",
+                    "poster_path": null,
+                    "season_number": 0
+                }
+            ],
             "status": "Ended",
             "type": "Scripted",
             "vote_average": 8.9,
@@ -943,6 +1469,60 @@ mod tests {
                     "rating": "TV-MA"
                 }
             ]
+        })
+    }
+
+    fn example_title_season1_body() -> serde_json::Value {
+        serde_json::json!({
+            "_id": "5256c89f19c2956eff4f188f",
+            "air_date": "2008-01-20",
+            "episodes": [
+                {
+                    "air_date": "2008-01-20",
+                    "episode_number": 1,
+                    "id": 62085,
+                    "name": "Pilot",
+                    "overview": "Diagnosed with terminal cancer, quality-of-life turns.",
+                    "production_code": "101",
+                    "runtime": 58,
+                    "season_number": 1,
+                    "show_id": 1396,
+                    "still_path": "/b5Hu0M0BvWblZfMfYgYR8keUuI.jpg",
+                    "vote_average": 8.1,
+                    "vote_count": 2799,
+                    "episode_type": "series_premiere"
+                },
+                {
+                    "air_date": "2008-01-27",
+                    "episode_number": 2,
+                    "id": 62086,
+                    "name": "Cat's in the Bag...",
+                    "overview": "A deadly encounter leaves Walt and Jesse...",
+                    "production_code": "102",
+                    "runtime": 48,
+                    "season_number": 1,
+                    "show_id": 1396,
+                    "still_path": "/duoDJAA8mOoqvO9bdmCy7vXQYCu.jpg",
+                    "vote_average": 8.2,
+                    "vote_count": 2702,
+                    "episode_type": "standard"
+                }
+            ],
+            "name": "Season 1",
+            "overview": "Walter White's transformation begins.",
+            "season_number": 1,
+            "videos": {
+                "results": [
+                    {
+                        "id": "season-video-1",
+                        "key": "SeasonOneTrailerKey",
+                        "name": "Season 1 Trailer",
+                        "official": true,
+                        "site": "YouTube",
+                        "type": "Trailer"
+                    }
+                ]
+            }
         })
     }
 
@@ -1205,6 +1785,36 @@ mod tests {
         let poster = meta.poster_url.expect("poster_url should be present");
         assert!(poster.starts_with("https://image.tmdb.org/t/p/original"));
         assert!(poster.contains("oYuLEt3zVCKq57qu2F8dT7NIa6f"));
+
+        // No-waste harvest: external_ids → remote_ids, companies, tagline, budget.
+        assert_eq!(
+            meta.remote_ids,
+            vec![
+                crate::metadata::ProviderRemoteId {
+                    source: "imdb".to_owned(),
+                    id: "tt1375666".to_owned(),
+                },
+                crate::metadata::ProviderRemoteId {
+                    source: "wikidata".to_owned(),
+                    id: "Q25188".to_owned(),
+                },
+            ]
+        );
+        assert_eq!(meta.companies.len(), 1);
+        assert_eq!(meta.companies[0].name, "Legendary Pictures");
+        assert_eq!(
+            meta.tagline.as_deref(),
+            Some("Your mind is the scene of the crime.")
+        );
+        assert_eq!(meta.budget, Some(160000000));
+        assert_eq!(meta.status.as_deref(), Some("Released"));
+        // Videos → trailers, with the YouTube URL resolved from key+site.
+        assert_eq!(meta.trailers.len(), 1);
+        assert_eq!(
+            meta.trailers[0].url.as_deref(),
+            Some("https://www.youtube.com/watch?v=YoHD9XEInc0")
+        );
+        assert_eq!(meta.trailers[0].kind.as_deref(), Some("Trailer"));
     }
 
     #[tokio::test]
@@ -1227,6 +1837,15 @@ mod tests {
             .mount(&server)
             .await;
 
+        // D9: per-season episode fan-out — `tv/{id}/season/1` returns episodes.
+        Mock::given(method("GET"))
+            .and(path("/3/tv/1396/season/1"))
+            .and(query_param("language", "en-US"))
+            .and(header("Authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(example_title_season1_body()))
+            .mount(&server)
+            .await;
+
         let meta = provider
             .fetch_details("tmdb-tv-1396")
             .await
@@ -1244,6 +1863,53 @@ mod tests {
         assert!((meta.vote_average.unwrap() - 8.9).abs() < 0.01);
         assert_eq!(meta.vote_count, Some(11536));
         assert_eq!(meta.provider, "tmdb");
+
+        // D9: season 1 carries its two episodes; the Specials season (0) is
+        // surfaced with metadata but its episodes are not backfilled (parity
+        // with the TVDb mapper), and season ids are kept per provider.
+        assert_eq!(meta.seasons.len(), 2, "season 1 + specials surfaced");
+        let s1 = meta
+            .seasons
+            .iter()
+            .find(|s| s.season_number == 1)
+            .expect("season 1 present");
+        assert_eq!(s1.provider_id.as_deref(), Some("3572"));
+        assert_eq!(s1.name.as_deref(), Some("Season 1"));
+        assert_eq!(s1.episodes.len(), 2, "season 1 episodes populated");
+        assert_eq!(s1.episodes[0].name.as_deref(), Some("Pilot"));
+        assert_eq!(s1.episodes[0].episode_number, 1);
+        assert_eq!(s1.episodes[0].provider_id.as_deref(), Some("62085"));
+        assert_eq!(s1.episodes[0].runtime, Some(58));
+        assert_eq!(
+            s1.episodes[0].episode_type.as_deref(),
+            Some("series_premiere"),
+            "TMDb episode_type is preserved distinct from finale_type"
+        );
+        assert_eq!(s1.episodes[1].name.as_deref(), Some("Cat's in the Bag..."));
+        assert_eq!(s1.episodes[1].episode_number, 2);
+        assert_eq!(
+            s1.episodes[1].still_url.as_deref(),
+            Some("https://image.tmdb.org/t/p/original/duoDJAA8mOoqvO9bdmCy7vXQYCu.jpg"),
+            "still_path resolves to a full image URL"
+        );
+        let specials = meta
+            .seasons
+            .iter()
+            .find(|s| s.season_number == 0)
+            .expect("specials season surfaced");
+        assert!(
+            specials.episodes.is_empty(),
+            "specials episodes not backfilled"
+        );
+
+        // Season-1 trailers harvested via `append_to_response=videos` on the
+        // per-season fan-out (seasons are first-class).
+        assert_eq!(s1.trailers.len(), 1, "season 1 trailer populated");
+        assert_eq!(s1.trailers[0].name.as_deref(), Some("Season 1 Trailer"));
+        assert_eq!(
+            s1.trailers[0].url.as_deref(),
+            Some("https://www.youtube.com/watch?v=SeasonOneTrailerKey")
+        );
     }
 
     #[tokio::test]
@@ -1433,6 +2099,82 @@ mod tests {
         );
 
         // Verify no mock was hit (no mocks were mounted).
+    }
+
+    #[tokio::test]
+    async fn tmdb_fetch_details_movie_harvests_people_remote_ids() {
+        let (server, provider) = mock_setup().await;
+
+        // Movie with cast + crew; person id 1 appears twice (cast + a second
+        // cast entry) to prove the dedupe (one `/person/{id}` call each).
+        Mock::given(method("GET"))
+            .and(path("/3/movie/27205"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "title": "Example Title",
+                "release_date": "2010-07-15",
+                "genres": [{"id": 28, "name": "Action"}],
+                "credits": {
+                    "cast": [
+                        {"id": 1, "name": "Leonardo DiCaprio", "character": "Cobb", "order": 0},
+                        {"id": 2, "name": "Joseph Gordon-Levitt", "character": "Arthur", "order": 1},
+                        {"id": 1, "name": "Leonardo DiCaprio", "character": "Cobb", "order": 0}
+                    ],
+                    "crew": [
+                        {"id": 3, "name": "Christopher Nolan", "job": "Director"}
+                    ]
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        // Person details carry the IMDb bridge for some, but not all, people.
+        Mock::given(method("GET"))
+            .and(path("/3/person/1"))
+            .and(header("Authorization", "Bearer test-token"))
+            .and(query_param("language", "en-US"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": 1,
+                "imdb_id": "tt0000111"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/person/3"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": 3,
+                "imdb_id": "tt0000333"
+            })))
+            .mount(&server)
+            .await;
+        // Person 2 is NOT mocked → the lenient path leaves its ids empty.
+
+        let meta = provider
+            .fetch_details("tmdb-movie-27205")
+            .await
+            .expect("fetch_details should succeed");
+
+        assert_eq!(meta.cast.len(), 3);
+        assert_eq!(
+            meta.cast[0].remote_ids,
+            vec![crate::metadata::ProviderRemoteId {
+                source: "imdb".to_owned(),
+                id: "tt0000111".to_owned(),
+            }]
+        );
+        // Duplicate person id 1 got the same harvest; unmocked person 2 empty.
+        assert_eq!(meta.cast[2].remote_ids, meta.cast[0].remote_ids);
+        assert!(meta.cast[1].remote_ids.is_empty());
+        // Crew member also carries the IMDb bridge.
+        assert_eq!(meta.crew.len(), 1);
+        assert_eq!(
+            meta.crew[0].remote_ids,
+            vec![crate::metadata::ProviderRemoteId {
+                source: "imdb".to_owned(),
+                id: "tt0000333".to_owned(),
+            }]
+        );
+        assert_eq!(meta.genres.len(), 1);
+        assert!(meta.genres[0].remote_ids.is_empty());
     }
 
     // -- trait-object tests -------------------------------------------------

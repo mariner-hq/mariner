@@ -26,8 +26,8 @@ pub use domain::{
     ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, DownloadId,
     GenreId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCrewId,
     MediaItemGenreId, MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId,
-    MetadataOverrideId, PersonId, PlaybackStateId, ScanScheduleId, SeasonId, ShowId,
-    SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
+    MetadataOverrideId, PersonId, PlaybackStateId, ProviderIdRowId, ScanScheduleId, SeasonId,
+    ShowId, SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
 };
 pub use parental::ContentRestriction;
 pub use services::{

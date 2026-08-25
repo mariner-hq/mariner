@@ -443,6 +443,7 @@ impl MatchProvider for MusicBrainzProvider {
                 t.name.map(|name| ProviderGenre {
                     provider_id: None,
                     name,
+                    remote_ids: vec![],
                 })
             })
             .collect();
@@ -465,6 +466,7 @@ impl MatchProvider for MusicBrainzProvider {
             crew: vec![],
             seasons: vec![],
             artist_credits,
+            ..Default::default()
         })
     }
 

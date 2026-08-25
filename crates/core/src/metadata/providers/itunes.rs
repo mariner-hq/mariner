@@ -215,6 +215,7 @@ impl MatchProvider for ItunesProvider {
             .map(|name| crate::metadata::types::ProviderGenre {
                 provider_id: None,
                 name,
+                remote_ids: vec![],
             })
             .into_iter()
             .collect();
@@ -252,6 +253,7 @@ impl MatchProvider for ItunesProvider {
             crew: vec![],
             seasons: vec![],
             artist_credits,
+            ..Default::default()
         })
     }
 

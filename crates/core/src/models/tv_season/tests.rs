@@ -240,6 +240,69 @@ async fn delete_season_succeeds_when_no_media_items() {
 }
 
 #[tokio::test]
+async fn delete_season_clears_its_trailers() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let t = now();
+    let show_id = seed_show(&db.handle, &pool).await;
+
+    let season = test_support::insert_tv_season(
+        &db.handle,
+        &NewTvSeason {
+            show_id,
+            season_number: 1,
+            provider_id: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert season");
+
+    // A season-level trailer (FK-RESTRICT on tv_seasons) — the delete handler
+    // must clear it before removing the season row.
+    db.handle
+        .insert(
+            crate::write_actor::WritePriority::Low,
+            crate::write_actor::TableName::TvSeasonTrailers,
+            vec![
+                "id",
+                "season_id",
+                "provider",
+                "provider_key",
+                "name",
+                "url",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                crate::write_actor::SqlValue::text(crate::domain::TrailerId::new().to_string()),
+                crate::write_actor::SqlValue::text(season.id.to_string()),
+                crate::write_actor::SqlValue::text("tmdb"),
+                crate::write_actor::SqlValue::text("season-vid-1"),
+                crate::write_actor::SqlValue::text("Season Trailer"),
+                crate::write_actor::SqlValue::text("https://example.com/season.mp4"),
+                crate::write_actor::SqlValue::integer(t),
+                crate::write_actor::SqlValue::integer(t),
+            ],
+        )
+        .await
+        .expect("insert season trailer");
+
+    delete(&db.handle, season.id.clone())
+        .await
+        .expect("delete should succeed even with a trailer row");
+
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM tv_season_trailers WHERE season_id = ?1")
+            .bind(season.id)
+            .fetch_one(&pool)
+            .await
+            .expect("count season trailers");
+    assert_eq!(remaining, 0, "season trailers cleared on delete");
+}
+
+#[tokio::test]
 async fn delete_nonexistent_season_is_noop() {
     let db = test_support::test_db().await;
     delete(&db.handle, SeasonId::new())
