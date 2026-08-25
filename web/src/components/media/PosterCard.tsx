@@ -5,6 +5,7 @@ import { ArtImage } from "@/components/ui/ArtImage";
 import { MissingArtwork } from "@/components/media/MissingArtwork";
 import { Progress } from "@/components/ui/Progress";
 import { useSetPosterHover } from "@/components/media/PosterHoverProvider";
+import { useEpisodePoster } from "@/hooks/use-episode-poster";
 import { itemPosterAspect } from "@/lib/constants";
 import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
@@ -64,6 +65,9 @@ export function PosterCard({
   className,
 }: PosterCardProps) {
   const setHoveredSrc = useSetPosterHover();
+  // Episodes without art fall back to the season, then the show (UI-only);
+  // movies/shows/albums have no season_id and short-circuit to their own art.
+  const posterUrl = useEpisodePoster(item);
   const posterAspect = aspect ?? itemPosterAspect(item);
   const metaText = meta ?? (item.year ? String(item.year) : undefined);
   const displayTitle = itemDisplayTitle(item);
@@ -73,7 +77,7 @@ export function PosterCard({
   const playLabel = strings.itemActions.playTitle(displayTitle ?? item.id);
 
   const art = (
-    <ArtImage src={item.poster_url} alt={displayTitle ?? item.id} fallback={placeholder} className="h-full w-full object-cover" />
+    <ArtImage src={posterUrl} alt={displayTitle ?? item.id} fallback={placeholder} className="h-full w-full object-cover" />
   );
 
   return (
@@ -81,7 +85,7 @@ export function PosterCard({
       className={cn("group w-full cursor-pointer", className)}
       // The shell's ambient backdrop echoes the art under the cursor.
       onMouseEnter={() => {
-        if (item.poster_url) setHoveredSrc(item.poster_url);
+        if (posterUrl) setHoveredSrc(posterUrl);
       }}
       onMouseLeave={() => setHoveredSrc(null)}
     >

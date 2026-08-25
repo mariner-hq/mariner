@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
+import { renderWithProvider } from "@/test/render-page";
 import { LibraryGrid } from "@/pages/browse/components/LibraryGrid";
 import { makeItem, makeMovieEntry, makeShow, makeTvEntry } from "@/test/factories";
 import { entryId } from "@/lib/library-item";
@@ -20,7 +21,7 @@ function makeShowEntry() {
 describe("LibraryGrid", () => {
   it("renders movie entries as poster cards with the Mariner-mark fallback", () => {
     const entry = makeMovieEntry({ id: "m1", title: "Inception", poster_url: null });
-    const { container } = render(<LibraryGrid entries={[entry]} view="grid" onSelect={() => {}} />);
+    const { container } = renderWithProvider(<LibraryGrid entries={[entry]} view="grid" onSelect={() => {}} />);
 
     // The title renders both in the hover overlay and under the art.
     expect(screen.getAllByText("Inception").length).toBeGreaterThan(0);
@@ -30,7 +31,7 @@ describe("LibraryGrid", () => {
   });
 
   it("renders show entries with the episode-count meta line", () => {
-    render(<LibraryGrid entries={[makeShowEntry()]} view="grid" onSelect={() => {}} />);
+    renderWithProvider(<LibraryGrid entries={[makeShowEntry()]} view="grid" onSelect={() => {}} />);
 
     // The title renders both in the hover overlay and under the art.
     expect(screen.getAllByText("The Expanse").length).toBeGreaterThan(0);
@@ -38,7 +39,7 @@ describe("LibraryGrid", () => {
   });
 
   it("renders unified list rows for both entry types", () => {
-    render(
+    renderWithProvider(
       <LibraryGrid
         entries={[makeMovieEntry({ id: "m1", title: "Inception", year: 2010 }), makeShowEntry()]}
         view="list"
@@ -52,7 +53,7 @@ describe("LibraryGrid", () => {
   });
 
   it("shows the empty state when there are no entries", () => {
-    render(<LibraryGrid entries={[]} view="grid" onSelect={() => {}} />);
+    renderWithProvider(<LibraryGrid entries={[]} view="grid" onSelect={() => {}} />);
 
     expect(screen.getByText(strings.library.emptyTitle)).toBeInTheDocument();
   });
@@ -60,7 +61,7 @@ describe("LibraryGrid", () => {
   it("fires onSelect with the entry when a card is clicked", () => {
     const onSelect = vi.fn();
     const entry = makeMovieEntry({ id: "m1", title: "Inception" });
-    render(<LibraryGrid entries={[entry]} view="grid" onSelect={onSelect} />);
+    renderWithProvider(<LibraryGrid entries={[entry]} view="grid" onSelect={onSelect} />);
 
     screen.getByRole("button", { name: "Open Inception details" }).click();
     expect(onSelect).toHaveBeenCalledWith(entry);
@@ -69,7 +70,7 @@ describe("LibraryGrid", () => {
 
   it("gives movies the play affordance and both kinds the overflow menu", () => {
     const onPlay = vi.fn();
-    render(
+    renderWithProvider(
       <LibraryGrid
         entries={[makeMovieEntry({ id: "m1", title: "Inception" }), makeShowEntry()]}
         view="grid"

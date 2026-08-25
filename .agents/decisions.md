@@ -1749,12 +1749,16 @@ Movies keep the per-item path but the write persists the same breadth
     — serial, lenient, rate-limit-aware). Genres reconcile per-provider
     by id only (TMDb and TVDb use different genre numberings; there is no
     shared genre id — an inherent data limitation), with one recorded
-    exception: when id-first misses, the exact **name** is reused because
+    exception: when id-first misses, the **name** is reused because
     `genres.name` is `UNIQUE` — unambiguous there in a way person/movie
     name matching never is (safe exception to the no-name-matching rule).
-    Companies are now first-class (`companies` + `media_x_company` join +
-    provider ids + reconcile + delete cleanup) instead of being silently
-    dropped.
+    Name reuse matches by **normalized** name (lowercase, punctuation/
+    whitespace collapsed — "Science Fiction" ≡ "Science-Fiction"), since
+    the two providers spell the same genre differently and exact-name
+    reuse alone would duplicate genres across providers (amended
+    2026-08-26). Companies are now first-class (`companies` +
+    `media_x_company` join + provider ids + reconcile + delete cleanup)
+    instead of being silently dropped.
 -   **No-waste contract (D8) applies to movies and music equally** — not
     just TV: `EnrichItemFull` persists `status`/`tagline`/`budget`/
     `revenue`/`original_*`/`vote_*`, remote ids, genres, cast/crew, and

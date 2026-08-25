@@ -33,7 +33,7 @@ export const MiniPlayer = memo(function MiniPlayer() {
         className="absolute inset-0 cursor-pointer"
         onClick={restore}
       />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-2">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 bg-linear-to-t from-black/80 via-black/40 to-transparent p-2">
         <p className="min-w-0 flex-1 truncate text-label-md text-on-surface">{item?.title ?? ""}</p>
         <button
           type="button"
