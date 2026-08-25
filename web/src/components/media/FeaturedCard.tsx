@@ -3,6 +3,7 @@ import { MissingArtwork } from "@/components/media/MissingArtwork";
 import type { PosterCardData } from "@/components/media/PosterCard";
 import { ArtImage } from "@/components/ui/ArtImage";
 import { useSetPosterHover } from "@/components/media/PosterHoverProvider";
+import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -19,13 +20,14 @@ export interface FeaturedCardProps {
 
 export function FeaturedCard({ item, eyebrow, meta, onClick, onPlay, className }: FeaturedCardProps) {
   const setHoveredSrc = useSetPosterHover();
-  const openLabel = strings.itemActions.openDetails(item.title ?? item.id);
-  const playLabel = strings.itemActions.playTitle(item.title ?? item.id);
+  const displayTitle = itemDisplayTitle(item);
+  const openLabel = strings.itemActions.openDetails(displayTitle ?? item.id);
+  const playLabel = strings.itemActions.playTitle(displayTitle ?? item.id);
 
   const art = (
     <ArtImage
       src={item.poster_url}
-      alt={item.title ?? item.id}
+      alt={displayTitle ?? item.id}
       loading="eager"
       fallback={<MissingArtwork className="h-full w-full" />}
       className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
@@ -57,7 +59,7 @@ export function FeaturedCard({ item, eyebrow, meta, onClick, onPlay, className }
         {eyebrow && (
           <span className="text-label-md uppercase tracking-widest text-accent-sea-glass">{eyebrow}</span>
         )}
-        <h3 className="mt-1 text-headline-md font-headline-md text-on-surface">{item.title}</h3>
+        <h3 className="mt-1 text-headline-md font-headline-md text-on-surface">{displayTitle}</h3>
         {meta && <p className="mt-1 text-label-md text-on-surface-variant">{meta}</p>}
       </div>
 

@@ -9,6 +9,7 @@ import { AddToCollectionButton } from "@/components/collections/AddToCollectionB
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useResumeRow, useSeason, useTechnicalInfo } from "@/hooks/use-items";
 import { entryPosterCard } from "@/lib/library-item";
+import { itemDisplayTitle } from "@/lib/item-title";
 import type { PosterCardData } from "@/components/media/PosterCard";
 import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
@@ -118,7 +119,7 @@ export function ItemDetailPage() {
     <div className="pb-8">
       <DetailHero
         posterUrl={item.poster_url}
-        title={item.title ?? item.id}
+        title={itemDisplayTitle(item) ?? item.id}
         meta={[
           strings.detail.yearAndRating(effectiveYear, item.content_rating),
           runtimeMinutes ? strings.detail.runtime(runtimeMinutes) : null,

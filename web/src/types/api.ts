@@ -1387,8 +1387,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List all people.
-         * @description Returns every person ordered by name, each with the count of total credits
+         * List people, ordered by credit count (descending), paginated.
+         * @description Returns one page of people, each with the count of total credits
          *     (cast + crew) they have across all media items.
          */
         get: operations["list_people"];
@@ -2788,6 +2788,26 @@ export interface components {
             /**
              * Format: int64
              * @description Total number of matching entries (for pagination).
+             */
+            total: number;
+        };
+        /** @description A paginated people list — the people page's browse surface. */
+        PaginatedPeopleResponse: {
+            /**
+             * Format: int64
+             * @description Maximum people on this page.
+             */
+            limit: number;
+            /**
+             * Format: int64
+             * @description Number of people skipped.
+             */
+            offset: number;
+            /** @description The people on this page, ordered by credit count (descending), then name. */
+            people: components["schemas"]["PersonResponse"][];
+            /**
+             * Format: int64
+             * @description Total number of people across all pages.
              */
             total: number;
         };
@@ -7433,20 +7453,25 @@ export interface operations {
     };
     list_people: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of people to skip (default: 0) */
+                offset?: number;
+                /** @description Maximum people to return (default: 20, max: 100) */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description List of people */
+            /** @description Paginated people ordered by credit count */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PersonResponse"][];
+                    "application/json": components["schemas"]["PaginatedPeopleResponse"];
                 };
             };
             /** @description Internal server error */

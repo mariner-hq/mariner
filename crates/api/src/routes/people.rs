@@ -5,7 +5,7 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::{PaginatedLibraryItemsResponse, PersonResponse};
+use crate::routes::dto::{PaginatedLibraryItemsResponse, PaginatedPeopleResponse, PersonResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
@@ -26,15 +26,19 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/people/:id/credits", get(get_person_credits))
 }
 
-/// List all people.
+/// List people, ordered by credit count (descending), paginated.
 ///
-/// Returns every person ordered by name, each with the count of total credits
+/// Returns one page of people, each with the count of total credits
 /// (cast + crew) they have across all media items.
 #[utoipa::path(
     get,
     path = "/api/v1/people",
+    params(
+        ("offset" = Option<i64>, Query, description = "Number of people to skip (default: 0)"),
+        ("limit" = Option<i64>, Query, description = "Maximum people to return (default: 20, max: 100)"),
+    ),
     responses(
-        (status = 200, description = "List of people", body = Vec<PersonResponse>),
+        (status = 200, description = "Paginated people ordered by credit count", body = PaginatedPeopleResponse),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "people"
@@ -42,15 +46,19 @@ pub fn router() -> Router<crate::AppState> {
 pub async fn list_people(
     State(service): State<PersonService>,
     _auth: AuthUser,
-) -> Result<Json<Vec<PersonResponse>>, ApiError> {
-    let people = service.list_all().await?;
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PaginatedPeopleResponse>, ApiError> {
+    let (offset, limit) = clamp_pagination(params);
+    let (people, total) = service.list_paginated(offset, limit).await?;
 
-    let result = people
+    let people = people
         .iter()
         .map(|p| PersonResponse::from_person(&p.person, p.credit_count))
         .collect();
 
-    Ok(Json(result))
+    Ok(Json(PaginatedPeopleResponse::from_result(
+        people, total, offset, limit,
+    )))
 }
 
 /// Get a single person by their id.
@@ -277,45 +285,50 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert!(body.as_array().unwrap().is_empty());
+        assert_eq!(body["total"], 0);
+        assert!(body["people"].as_array().unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn list_people_returns_all_with_credit_counts() {
         let (state, token, _db) = authenticated_test_state().await;
         let lib = seed_library(&_db.handle).await;
-        let item_id = seed_item(&_db.handle, lib.id).await;
+        let item_a = seed_item_at(&_db.handle, lib.id.clone(), "/tmp/person_a.mkv").await;
+        let item_b = seed_item_at(&_db.handle, lib.id, "/tmp/person_b.mkv").await;
 
-        let keanu = seed_person(&_db.handle, "Keanu Reeves").await;
-        let nolan = seed_person(&_db.handle, "Christopher Nolan").await;
+        // "Zoe Saldana" credits on BOTH items (2 credits) — her name sorts
+        // after "Al Pacino" alphabetically, so credit-count ordering is what
+        // puts her first.
+        let zoe = seed_person(&_db.handle, "Zoe Saldana").await;
+        let al = seed_person(&_db.handle, "Al Pacino").await;
 
         let t = now_secs();
-        // Keanu as cast.
-        mariner_core::test_support::credit_as_cast(
-            &_db.handle,
-            &NewMediaItemCast {
-                media_item_id: item_id.clone(),
-                person_id: keanu.id,
-                character_name: Some("Neo".to_owned()),
-                billing_order: Some(1),
-                created_at: t,
-            },
-        )
-        .await
-        .expect("credit keanu");
-
-        // Nolan as director.
+        for item_id in [item_a.clone(), item_b.clone()] {
+            mariner_core::test_support::credit_as_cast(
+                &_db.handle,
+                &NewMediaItemCast {
+                    media_item_id: item_id,
+                    person_id: zoe.id.clone(),
+                    character_name: Some("Neytiri".to_owned()),
+                    billing_order: Some(1),
+                    created_at: t,
+                },
+            )
+            .await
+            .expect("credit zoe");
+        }
+        // Al as director on one item.
         mariner_core::test_support::credit_as_crew(
             &_db.handle,
             &NewMediaItemCrew {
-                media_item_id: item_id,
-                person_id: nolan.id,
+                media_item_id: item_a,
+                person_id: al.id,
                 job: "Director".to_owned(),
                 created_at: t,
             },
         )
         .await
-        .expect("credit nolan");
+        .expect("credit al");
         let app = router().with_state(state);
 
         let res = app
@@ -331,14 +344,150 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        let people = body.as_array().unwrap();
+        assert_eq!(body["total"], 2);
+        let people = body["people"].as_array().unwrap();
         assert_eq!(people.len(), 2);
 
-        // Sorted by name: Christopher Nolan, Keanu Reeves.
-        assert_eq!(people[0]["name"], "Christopher Nolan");
-        assert_eq!(people[0]["credit_count"], 1);
-        assert_eq!(people[1]["name"], "Keanu Reeves");
+        // Ordered by credit count DESC: Zoe (2) before Al (1), despite the
+        // name order being the reverse.
+        assert_eq!(people[0]["name"], "Zoe Saldana");
+        assert_eq!(people[0]["credit_count"], 2);
+        assert_eq!(people[1]["name"], "Al Pacino");
         assert_eq!(people[1]["credit_count"], 1);
+    }
+
+    #[tokio::test]
+    async fn list_people_paginates_by_credit_count() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.handle).await;
+        let item_a = seed_item_at(&_db.handle, lib.id.clone(), "/tmp/page_a.mkv").await;
+        let item_b = seed_item_at(&_db.handle, lib.id, "/tmp/page_b.mkv").await;
+
+        let three = seed_person(&_db.handle, "Three Credits").await;
+        let two = seed_person(&_db.handle, "Two Credits").await;
+        let one = seed_person(&_db.handle, "One Credit").await;
+
+        let t = now_secs();
+        // one → 1 credit (item_a); two → 2 credits (item_a + item_b);
+        // three → 3 credits (item_a cast ×2 + item_b cast ×1 — a person can
+        // hold multiple cast rows per item, and each row counts).
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
+            &NewMediaItemCast {
+                media_item_id: item_a.clone(),
+                person_id: one.id.clone(),
+                character_name: None,
+                billing_order: None,
+                created_at: t,
+            },
+        )
+        .await
+        .expect("1 credit");
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
+            &NewMediaItemCast {
+                media_item_id: item_a.clone(),
+                person_id: two.id.clone(),
+                character_name: None,
+                billing_order: None,
+                created_at: t,
+            },
+        )
+        .await
+        .expect("2a");
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
+            &NewMediaItemCast {
+                media_item_id: item_b.clone(),
+                person_id: two.id,
+                character_name: None,
+                billing_order: None,
+                created_at: t,
+            },
+        )
+        .await
+        .expect("2b");
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
+            &NewMediaItemCast {
+                media_item_id: item_a.clone(),
+                person_id: three.id.clone(),
+                character_name: None,
+                billing_order: None,
+                created_at: t,
+            },
+        )
+        .await
+        .expect("3a");
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
+            &NewMediaItemCast {
+                media_item_id: item_b.clone(),
+                person_id: three.id.clone(),
+                character_name: None,
+                billing_order: None,
+                created_at: t,
+            },
+        )
+        .await
+        .expect("3b");
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
+            &NewMediaItemCast {
+                media_item_id: item_a,
+                person_id: three.id,
+                character_name: None,
+                billing_order: None,
+                created_at: t,
+            },
+        )
+        .await
+        .expect("3c");
+
+        let app = router().with_state(state);
+
+        // Page 1: top-2 by credits → three (3), two (2).
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/people?limit=2")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 3);
+        assert_eq!(body["offset"], 0);
+        assert_eq!(body["limit"], 2);
+        let people = body["people"].as_array().unwrap();
+        assert_eq!(people.len(), 2);
+        assert_eq!(people[0]["name"], "Three Credits");
+        assert_eq!(people[0]["credit_count"], 3);
+        assert_eq!(people[1]["name"], "Two Credits");
+        assert_eq!(people[1]["credit_count"], 2);
+
+        // Page 2: the remaining person.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/people?limit=2&offset=2")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 3);
+        let people = body["people"].as_array().unwrap();
+        assert_eq!(people.len(), 1);
+        assert_eq!(people[0]["name"], "One Credit");
+        assert_eq!(people[0]["credit_count"], 1);
     }
 
     #[tokio::test]

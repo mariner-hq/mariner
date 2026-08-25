@@ -43,6 +43,30 @@ impl PersonService {
             .collect())
     }
 
+    /// Return a page of people ordered by credit count (descending), then
+    /// name — the people page's browse order — each with their credit count.
+    /// Returns the page plus the total person count for pagination.
+    pub async fn list_paginated(
+        &self,
+        offset: i64,
+        limit: i64,
+    ) -> Result<(Vec<PersonWithCount>, i64), ServiceError> {
+        let (people, total) = tokio::try_join!(
+            person::find_paginated_by_credit_count(&self.pool, offset, limit),
+            person::count_all(&self.pool),
+        )?;
+        Ok((
+            people
+                .into_iter()
+                .map(|(person, credit_count)| PersonWithCount {
+                    person,
+                    credit_count,
+                })
+                .collect(),
+            total,
+        ))
+    }
+
     /// Fetch a single person with their credit count.
     pub async fn get_by_id(&self, id: PersonId) -> Result<PersonWithCount, ServiceError> {
         let person = person::find_by_id(&self.pool, id.clone()).await?;

@@ -31,7 +31,8 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Person>, ModelError> {
 }
 
 /// A person row paired with their total credit count (cast + crew), the row
-/// shape returned by [`search_by_name_like`].
+/// shape returned by [`search_by_name_like`] and
+/// [`find_paginated_by_credit_count`].
 ///
 /// sqlx cannot derive a `(Person, i64)` tuple decode (the struct implements
 /// `FromRow` but not `Decode`), so the query decodes into this and the caller
@@ -45,6 +46,19 @@ struct PersonWithCredits {
     created_at: i64,
     updated_at: i64,
     credit_count: i64,
+}
+
+impl PersonWithCredits {
+    fn into_person(self) -> Person {
+        Person {
+            id: self.id,
+            name: self.name,
+            provider_id: self.provider_id,
+            headshot_url: self.headshot_url,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
 }
 
 /// Find people whose name contains the query, each paired with their total
@@ -75,19 +89,52 @@ pub async fn search_by_name_like(
     Ok(rows
         .into_iter()
         .map(|row| {
-            (
-                Person {
-                    id: row.id,
-                    name: row.name,
-                    provider_id: row.provider_id,
-                    headshot_url: row.headshot_url,
-                    created_at: row.created_at,
-                    updated_at: row.updated_at,
-                },
-                row.credit_count,
-            )
+            let credit_count = row.credit_count;
+            (row.into_person(), credit_count)
         })
         .collect())
+}
+
+/// List people ordered by credit count (descending), then name ascending —
+/// the people page's browse order. Each row carries its total credit count
+/// (cast + crew) via correlated subqueries, so ordering and pagination apply
+/// to the already-counted result. Mirrors `search_by_name_like`'s count
+/// shape.
+pub async fn find_paginated_by_credit_count(
+    pool: &SqlitePool,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<(Person, i64)>, ModelError> {
+    let rows: Vec<PersonWithCredits> = sqlx::query_as::<_, PersonWithCredits>(
+        "SELECT p.id, p.name, p.provider_id, p.headshot_url, p.created_at, p.updated_at, \
+                (SELECT COUNT(*) FROM media_item_cast c WHERE c.person_id = p.id) \
+              + (SELECT COUNT(*) FROM media_item_crew cr WHERE cr.person_id = p.id) \
+              AS credit_count \
+         FROM people p \
+         ORDER BY credit_count DESC, p.name ASC LIMIT ?1 OFFSET ?2",
+    )
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let credit_count = row.credit_count;
+            (row.into_person(), credit_count)
+        })
+        .collect())
+}
+
+/// Count every person row — the people list's pagination total.
+pub async fn count_all(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) as \"count!\" FROM people")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
 }
 
 /// Find a person by name (case-sensitive exact match).

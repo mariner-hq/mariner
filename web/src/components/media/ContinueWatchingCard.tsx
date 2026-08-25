@@ -5,6 +5,7 @@ import { ArtImage } from "@/components/ui/ArtImage";
 import { Progress } from "@/components/ui/Progress";
 import { useSetPosterHover } from "@/components/media/PosterHoverProvider";
 import { formatRemaining } from "@/lib/format";
+import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -20,8 +21,9 @@ export interface ContinueWatchingCardProps {
 
 export function ContinueWatchingCard({ item, progress, onClick, onPlay, className }: ContinueWatchingCardProps) {
   const setHoveredSrc = useSetPosterHover();
-  const openLabel = strings.itemActions.openDetails(item.title ?? item.id);
-  const playLabel = strings.itemActions.playTitle(item.title ?? item.id);
+  const displayTitle = itemDisplayTitle(item);
+  const openLabel = strings.itemActions.openDetails(displayTitle ?? item.id);
+  const playLabel = strings.itemActions.playTitle(displayTitle ?? item.id);
   const hasProgress = typeof progress === "number";
   const metaText =
     hasProgress && progress > 0 && item.runtime
@@ -33,7 +35,7 @@ export function ContinueWatchingCard({ item, progress, onClick, onPlay, classNam
   const art = (
     <ArtImage
       src={item.poster_url}
-      alt={item.title ?? item.id}
+      alt={displayTitle ?? item.id}
       fallback={<MissingArtwork className="h-full w-full" />}
       className="h-full w-full object-cover"
     />
@@ -82,7 +84,7 @@ export function ContinueWatchingCard({ item, progress, onClick, onPlay, classNam
         )}
       </div>
 
-      <h3 className="truncate text-body-md font-medium text-on-surface">{item.title}</h3>
+      <h3 className="truncate text-body-md font-medium text-on-surface">{displayTitle}</h3>
       {metaText && <p className="mt-0.5 text-label-md text-on-surface-variant">{metaText}</p>}
     </div>
   );

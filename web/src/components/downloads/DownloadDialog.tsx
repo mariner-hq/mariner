@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Select } from "@/components/ui/Select";
 import { BROWSER_DEVICE_ID } from "@/lib/constants";
+import { itemDisplayTitle } from "@/lib/item-title";
 import type { components } from "@/types/api";
 import { strings } from "@/lib/strings";
 
@@ -47,7 +48,7 @@ export function DownloadDialog({ item, onClose, qualities, devices, onStarted }:
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={strings.downloads.dialogTitle}>
-      <p className="text-sm font-medium text-on-surface">{item.title}</p>
+      <p className="text-sm font-medium text-on-surface">{itemDisplayTitle(item)}</p>
       <p className="mt-1 text-xs text-on-surface-variant">{strings.downloads.dialogBody}</p>
 
       <div className="mt-5 space-y-4">

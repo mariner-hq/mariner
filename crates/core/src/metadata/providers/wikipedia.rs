@@ -124,6 +124,19 @@ impl FieldEnricher for WikipediaEnricher {
         })
     }
 
+    /// Only movies/TV with a missing overview actually hit the network —
+    /// the merge contract never overwrites a match-provider overview, and the
+    /// music branch is a no-op (no Wikidata Q-ID source yet). The gateway
+    /// uses this to skip the 1 req/s pace for items this enricher would
+    /// skip anyway (without it, every matched item pays a 1s Wikipedia wait
+    /// and the whole pipeline serializes at ~1 item/s).
+    fn needs_enrichment(&self, metadata: &ProviderMetadata, library_type: &LibraryType) -> bool {
+        match library_type {
+            LibraryType::Movie | LibraryType::Tv => metadata.overview.is_none(),
+            _ => false,
+        }
+    }
+
     async fn enrich(
         &self,
         metadata: &mut ProviderMetadata,

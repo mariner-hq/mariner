@@ -2,7 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { personKeys } from "@/lib/query-keys";
+import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import type { components } from "@/types/api";
+
+type PersonResponse = components["schemas"]["PersonResponse"];
 
 /** A person (actor/director) — headshot, name, credit count. */
 export function usePerson(id: string) {
@@ -13,11 +16,20 @@ export function usePerson(id: string) {
   });
 }
 
-/** All people, each with their credit count — the people list page. */
+const PEOPLE_PER_PAGE = 24;
+
+/** People ordered by credit count (descending), server-paginated with local
+ *  offset accumulation — the people list page. */
 export function usePeopleList() {
-  return useQuery({
+  return usePaginatedQuery<PersonResponse>({
     queryKey: personKeys.list,
-    queryFn: async () => assertOk(await client.people.list.get()),
+    enabled: true,
+    pageSize: PEOPLE_PER_PAGE,
+    queryFn: async (offset) => {
+      const page = assertOk(await client.people.list.get({ limit: PEOPLE_PER_PAGE, offset }));
+      // The endpoint names its array `people`; the shared pager expects `items`.
+      return { items: page.people, total: page.total, offset: page.offset };
+    },
   });
 }
 

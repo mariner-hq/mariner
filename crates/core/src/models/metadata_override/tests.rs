@@ -931,12 +931,21 @@ async fn apply_override_accepts_valid_numeric_values() {
 }
 
 #[test]
-fn effective_metadata_builder_rejects_empty_title() {
-    let err = EffectiveMetadata::builder()
+fn effective_metadata_builder_allows_empty_title_as_unnamed_marker() {
+    let effective = EffectiveMetadata::builder()
         .media_item_id(ItemId::new())
         .title("")
         .build()
-        .expect_err("empty title must be rejected");
+        .expect("empty title is the canonical unnamed marker, not a construction error");
+    assert_eq!(effective.title, "");
+}
+
+#[test]
+fn effective_metadata_builder_requires_title_presence() {
+    let err = EffectiveMetadata::builder()
+        .media_item_id(ItemId::new())
+        .build()
+        .expect_err("missing title must be rejected");
     assert!(matches!(err, ModelError::InvalidModel(_)));
 }
 

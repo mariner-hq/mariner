@@ -373,11 +373,14 @@ fn push_rules(builder: &mut QueryBuilder<Sqlite>, filter: &SmartPlaylistFilter<'
                     builder.push("NOT ");
                 }
                 // EXISTS keeps rows distinct when an item has several matching
-                // genres (a JOIN would duplicate).
+                // genres (a JOIN would duplicate). Rule values are lowercased at
+                // create time (`validate_and_normalize`), but stored genre names
+                // keep the provider's original case — LOWER() the column so the
+                // two sides always compare on the same normalized form.
                 builder.push(
                     "EXISTS (SELECT 1 FROM media_item_genres mig \
                                JOIN genres g ON g.id = mig.genre_id \
-                              WHERE mig.media_item_id = mi.id AND g.name IN (",
+                              WHERE mig.media_item_id = mi.id AND LOWER(g.name) IN (",
                 );
                 let mut sep = builder.separated(", ");
                 for name in value {

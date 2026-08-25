@@ -131,6 +131,14 @@ impl Gateway {
         // Step 2: Run field enrichers (best-effort)
         if let Some(enrichers) = self.field_enrichers.get(library_type) {
             for enricher in enrichers {
+                // Skip pacing AND calling entirely when the enricher has
+                // nothing to do for this item. A rate-limited enricher
+                // (Wikipedia at 1 req/s) would otherwise tax every item with
+                // a wait even when it skips — serializing the whole pipeline
+                // at the enricher's rate regardless of worker concurrency.
+                if !enricher.needs_enrichment(&metadata, library_type) {
+                    continue;
+                }
                 self.pace(enricher.name()).await;
                 if let Err(e) = enricher.enrich(&mut metadata, library_type).await {
                     tracing::warn!(
@@ -744,6 +752,48 @@ mod tests {
             .await;
         assert!(result.is_err());
         assert!(!enricher.called.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn gateway_skips_enricher_when_nothing_to_do() {
+        struct TrackingEnricher {
+            called: AtomicBool,
+        }
+        #[async_trait::async_trait]
+        impl FieldEnricher for TrackingEnricher {
+            fn name(&self) -> &'static str {
+                "tracking"
+            }
+            fn needs_enrichment(&self, _m: &ProviderMetadata, _lt: &LibraryType) -> bool {
+                // The metadata already carries everything this enricher would
+                // supply (mirrors Wikipedia's overview-present skip).
+                false
+            }
+            async fn enrich(
+                &self,
+                _m: &mut ProviderMetadata,
+                _lt: &LibraryType,
+            ) -> Result<(), ProviderError> {
+                self.called.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        let enricher = Arc::new(TrackingEnricher {
+            called: AtomicBool::new(false),
+        });
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![stub_match()])
+            .with_field_enrichers(LibraryType::Movie, vec![enricher.clone()]);
+
+        let result = gateway
+            .resolve(&parsed("Example Title", Some(2010)), &LibraryType::Movie)
+            .await;
+        assert!(result.is_ok());
+        assert!(
+            !enricher.called.load(Ordering::SeqCst),
+            "an enricher with nothing to do must not be paced or called"
+        );
     }
 
     #[tokio::test]

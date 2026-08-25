@@ -165,6 +165,9 @@ export const strings = {
     backToShow: (title: string) => `Back to ${title}`,
     seasonsCount: (n: number) => `${n} Seasons`,
     episodesCount: (n: number) => `${n} Episodes`,
+    /** Display label for an episode whose provider omitted its name — the
+     *  empty-title "unnamed" marker. Localized here, never in the DB. */
+    episodeTitle: (episodeNumber: number) => `Episode ${episodeNumber}`,
   },
   season: {
     notFound: "This season drifted offshore",
