@@ -1,8 +1,9 @@
 //! Trickplay scrubbing thumbnails endpoints.
 //!
 //! Serves the per-frame manifest and sprite sheet JPEG for seek-bar
-//! thumbnail previews. Trickplay data is generated during enrichment;
-//! items without generated data return 404.
+//! thumbnail previews. Generation is on-demand + the manual admin pass (the
+//! worker pool); items without generated data return 404 and kick off
+//! background generation for the next request.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -135,7 +136,13 @@ async fn get_trickplay_sprite(
     let path = match service.get_sprite_path(item_id.clone()).await {
         Ok(p) => p,
         Err(e) => {
-            if matches!(e, TrickplayServiceError::TrickplayNotFound(_)) {
+            // Self-heal on both no-row (not generated) and file-missing
+            // (row present but the sprite was deleted/corrupted) — the
+            // on-demand pre-check treats a row without its file as absent.
+            if matches!(
+                e,
+                TrickplayServiceError::TrickplayNotFound(_) | TrickplayServiceError::FileMissing(_)
+            ) {
                 service.generate_on_demand(item_id).await;
             }
             return Err(e.into());

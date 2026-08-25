@@ -1,4 +1,4 @@
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, Image, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { useSearch } from "@tanstack/react-router";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
@@ -7,11 +7,14 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
+import { useGenerateTrickplay } from "@/hooks/use-trickplay-generate";
 import { useLibrarySchedules } from "@/hooks/use-library-schedules";
 import { useLibraries } from "@/hooks/use-libraries";
+import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { ScanRow } from "@/pages/admin/scan/ScanRow";
 import { ScheduleDialog } from "@/pages/admin/scan/ScheduleDialog";
+import type { components } from "@/types/api";
 
 /** Scan overview — per-library status as a plain table, one-click scan
  *  triggers, and a schedule editor. Live progress comes from the same SSE
@@ -48,6 +51,16 @@ export function AdminScanPage() {
 
   const scheduleFor = (libraryId: string) => schedules.find((schedule) => schedule.library_id === libraryId);
 
+  // The "generate missing thumbnails now" pass across every library — the
+  // admin catch-up action. Only offered when at least one library has
+  // trickplay enabled (otherwise the sweep would always find nothing).
+  const generateTrickplay = useGenerateTrickplay();
+  const [trickplayError, setTrickplayError] = useState<string | null>(null);
+  const [trickplayReport, setTrickplayReport] = useState<
+    components["schemas"]["TrickplayGenerateResponse"] | null
+  >(null);
+  const anyTrickplayEnabled = libraries.some((library) => library.trickplay_enabled);
+
   return (
     <AdminPageLayout title={strings.admin.scan.title} body={strings.admin.overview.scanBody}>
       {isPending ? (
@@ -65,6 +78,51 @@ export function AdminScanPage() {
         <EmptyState title={strings.admin.libraries.emptyTitle} body={strings.admin.libraries.emptyBody} />
       ) : (
         <>
+          {anyTrickplayEnabled && (
+            <div className="mb-4 flex items-center gap-3">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={generateTrickplay.isPending}
+                className="gap-1.5"
+                onClick={() => {
+                  setTrickplayError(null);
+                  setTrickplayReport(null);
+                  generateTrickplay.mutate(undefined, {
+                    onError: (err) =>
+                      setTrickplayError(
+                        isApiError(err) ? err.message : strings.common.unknownError,
+                      ),
+                    onSuccess: (report) => setTrickplayReport(report),
+                  });
+                }}
+              >
+                {generateTrickplay.isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Image className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {strings.admin.scan.generateMissingThumbnails}
+              </Button>
+              {trickplayError && (
+                <span role="alert" className="flex items-center gap-1.5 text-xs text-error">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {trickplayError}
+                </span>
+              )}
+              {trickplayReport && !trickplayError && (
+                <span className="text-xs text-on-surface-variant">
+                  {trickplayReport.total_pending === 0
+                    ? strings.admin.scan.thumbnailsUpToDate
+                    : strings.admin.scan.thumbnailsQueued(
+                        trickplayReport.enqueued,
+                        trickplayReport.dropped,
+                        trickplayReport.total_pending,
+                      )}
+                </span>
+              )}
+            </div>
+          )}
           <Table>
             <TableHeader>
               <TableRow>

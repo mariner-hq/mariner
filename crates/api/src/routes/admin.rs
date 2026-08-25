@@ -11,13 +11,19 @@ use crate::routes::dto::{
     HealthReason, HealthReportResponse, LibraryPipelineStatusResponse, MetadataCandidateResponse,
     MetadataHealthGroupResponse, MetadataHealthItemResponse, MetadataProviderDefaults,
     MetadataProvidersResponse, MissingMetadataResponse, ProviderApplyRequest,
-    ProviderSearchRequest,
+    ProviderSearchRequest, TrickplayGenerateResponse,
 };
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::domain::{ItemId, ShowId};
-use mariner_core::services::{EnrichmentService, ServiceError};
+use mariner_core::domain::{ItemId, LibraryId, ShowId};
+use mariner_core::services::{EnrichmentService, ServiceError, TrickplayService};
+use serde::Deserialize;
+use utoipa::ToSchema;
+
+// Used in #[utoipa::path] — not referenced in non-macro Rust code.
+#[allow(unused_imports)]
+use crate::error::ErrorBody;
 
 /// Routes for `/api/v1/admin/*`.
 pub fn router() -> Router<crate::AppState> {
@@ -44,6 +50,67 @@ pub fn router() -> Router<crate::AppState> {
             "/api/v1/admin/shows/:show_id/metadata/apply",
             axum::routing::post(apply_show_metadata),
         )
+        .route(
+            "/api/v1/admin/trickplay/generate",
+            axum::routing::post(generate_trickplay),
+        )
+}
+
+/// Body for the manual trickplay generation trigger (admin action).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct GenerateTrickplayRequest {
+    /// Restrict the pass to one library; absent/null = every library.
+    pub library_id: Option<String>,
+}
+
+/// How many items a single manual pass enqueues — the sweep's bounded batch
+/// (docs/features/trickplay.md). Oversized libraries take repeated passes.
+const TRICKPLAY_PASS_BATCH: i64 = 500;
+
+/// Manually enqueue every probed item missing a fresh sprite — the admin's
+/// "generate thumbnails now". Non-blocking: a saturated pool drops the
+/// overflow and reports it. The DB is the queue, so repeated passes are
+/// idempotent (freshness-guarded) and the pass size is bounded.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/trickplay/generate",
+    tag = "admin",
+    responses(
+        (status = 200, description = "Generation pass accepted", body = TrickplayGenerateResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "Library not found", body = ErrorBody),
+        (status = 422, description = "Invalid library id", body = ErrorBody),
+        (status = 503, description = "Trickplay not configured", body = ErrorBody),
+    )
+)]
+async fn generate_trickplay(
+    State(state): State<crate::AppState>,
+    State(svc): State<Option<TrickplayService>>,
+    auth: AuthUser,
+    Json(req): Json<GenerateTrickplayRequest>,
+) -> Result<Json<TrickplayGenerateResponse>, ApiError> {
+    require_admin(&auth)?;
+    let svc = svc.ok_or_else(|| {
+        ApiError::ServiceUnavailable(
+            "trickplay thumbnail generation is not configured on this server".into(),
+        )
+    })?;
+    let library_id = match req.library_id.as_deref() {
+        Some(id) => Some(LibraryId::parse_str(id)?),
+        None => None,
+    };
+    // Verify the scoped library exists (404/422 like the status endpoint).
+    if let Some(ref lid) = library_id {
+        state.library_service.find_by_id(lid.clone()).await?;
+    }
+    let report = svc
+        .generate_pending(library_id.as_ref(), TRICKPLAY_PASS_BATCH)
+        .await?;
+    Ok(Json(TrickplayGenerateResponse::from_report(
+        req.library_id,
+        &report,
+    )))
 }
 
 /// Validate a provider id before it flows into a provider URL path (ADR-057).
@@ -1023,5 +1090,138 @@ mod tests {
             .expect("find show");
         assert_eq!(updated.provider.as_deref(), Some("stub"));
         assert_eq!(updated.provider_id.as_deref(), Some("stub-tv-full"));
+    }
+
+    // ---- trickplay generate pass (admin action) ----
+
+    #[tokio::test]
+    async fn generate_trickplay_requires_admin() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let standard = seed_user(&_db.handle, "standard", false).await;
+        let standard_token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/trickplay/generate")
+                    .header("cookie", format!("mariner_session={standard_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}".to_owned()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let _ = token;
+    }
+
+    #[tokio::test]
+    async fn generate_trickplay_reports_503_when_not_configured() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/trickplay/generate")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}".to_owned()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn generate_trickplay_enqueues_probed_items_missing_sprites() {
+        use mariner_core::models::library::LibraryType;
+        use mariner_core::probe::ProbedTechnicalInfo;
+        use mariner_core::trickplay::TrickplayRunner;
+
+        let db = mariner_core::test_support::test_db().await;
+        let lib =
+            mariner_core::test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "")
+                .await;
+        let item =
+            mariner_core::test_support::seed_media_item(&db.handle, &lib.id, "/movies/a.mkv").await;
+        mariner_core::models::technical_info::store_probe_result(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            &ProbedTechnicalInfo {
+                container: Some("mkv".into()),
+                video_codec: Some("h264".into()),
+                audio_codec: Some("aac".into()),
+                resolution_width: Some(1920),
+                resolution_height: Some(1080),
+                duration_seconds: Some(600.0),
+                audio_tracks: vec![],
+                subtitle_tracks: vec![],
+            },
+        )
+        .await
+        .expect("store probe result");
+
+        // A no-op runner — the pass only enqueues; generation happens on the
+        // worker pool in the background.
+        struct NoopRunner;
+        #[async_trait::async_trait]
+        impl TrickplayRunner for NoopRunner {
+            async fn generate_sprite(
+                &self,
+                _input: &std::path::Path,
+                _output: &std::path::Path,
+                _tile_rows: u32,
+            ) -> Result<bool, mariner_core::trickplay::TrickplayError> {
+                Ok(false)
+            }
+            fn uses_hwaccel(&self) -> bool {
+                false
+            }
+        }
+        let cache = tempfile::TempDir::new().expect("tempdir");
+        let svc = mariner_core::services::TrickplayService::new(
+            db.pool.clone(),
+            std::sync::Arc::new(NoopRunner),
+            cache.path().to_path_buf(),
+            10,
+            320,
+            180,
+            10,
+            1,
+            mariner_core::events::EventBus::new(),
+        );
+        let pool = svc.clone().spawn_pool();
+        let svc = svc.with_pool(pool.clone());
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let state = state.with_trickplay(svc).with_trickplay_pool(pool);
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/trickplay/generate")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}".to_owned()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total_pending"], 1);
+        assert_eq!(body["enqueued"], 1);
+        assert_eq!(body["dropped"], 0);
     }
 }

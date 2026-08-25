@@ -199,6 +199,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/trickplay/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Manually enqueue every probed item missing a fresh sprite — the admin's
+         *     "generate thumbnails now". Non-blocking: a saturated pool drops the
+         *     overflow and reports it. The DB is the queue, so repeated passes are
+         *     idempotent (freshness-guarded) and the pass size is bounded.
+         */
+        post: operations["generate_trickplay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/albums/{id}": {
         parameters: {
             query?: never;
@@ -2391,6 +2413,11 @@ export interface components {
             /** @description A human-readable description of what went wrong. */
             message: string;
         };
+        /** @description Body for the manual trickplay generation trigger (admin action). */
+        GenerateTrickplayRequest: {
+            /** @description Restrict the pass to one library; absent/null = every library. */
+            library_id?: string | null;
+        };
         /** @description A genre as exposed over the API — includes item count for UI badges. */
         GenreResponse: {
             /** Format: int64 */
@@ -3270,6 +3297,37 @@ export interface components {
             updated_at: number;
             video_codec?: string | null;
         };
+        /** @description One recent per-item trickplay generation failure (status endpoint). */
+        TrickplayFailureResponse: {
+            /** @description The generation error. */
+            error: string;
+            /** @description The media item that failed generation. */
+            item_id: string;
+            /** @description Source file path (the admin's investigation hook). */
+            path: string;
+        };
+        /** @description The manual "generate trickplay now" pass result (admin action). */
+        TrickplayGenerateResponse: {
+            /**
+             * Format: int64
+             * @description Tasks dropped because the pool was saturated — run the pass again
+             *     later.
+             */
+            dropped: number;
+            /**
+             * Format: int64
+             * @description Tasks accepted by the worker pool.
+             */
+            enqueued: number;
+            /** @description Library the pass was scoped to; null = every library. */
+            library_id?: string | null;
+            /**
+             * Format: int64
+             * @description Items currently missing a fresh sprite (the pass's target set — the
+             *     DB is the queue). May exceed the capped batch size.
+             */
+            total_pending: number;
+        };
         /**
          * @description Trickplay manifest returned to the client.
          *
@@ -3335,6 +3393,11 @@ export interface components {
              * @description Items waiting in the queue.
              */
             queue_depth: number;
+            /**
+             * @description The most recent per-item generation failures (bounded, in-memory —
+             *     which items keep failing and why; resets on restart).
+             */
+            recent_failures: components["schemas"]["TrickplayFailureResponse"][];
             /**
              * Format: int64
              * @description Tasks completed since the pool started.
@@ -3904,6 +3967,71 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    generate_trickplay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateTrickplayRequest"];
+            };
+        };
+        responses: {
+            /** @description Generation pass accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrickplayGenerateResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Library not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid library id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Trickplay not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };

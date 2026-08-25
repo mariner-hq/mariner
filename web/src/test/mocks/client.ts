@@ -161,6 +161,9 @@ export function createClientMockShape() {
           apply: { post: vi.fn() },
         },
       },
+      trickplay: {
+        generate: { post: vi.fn() },
+      },
     },
     downloads: {
       list: { get: vi.fn() },

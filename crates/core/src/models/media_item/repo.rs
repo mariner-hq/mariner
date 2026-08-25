@@ -1075,6 +1075,80 @@ pub async fn find_probe_needing_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Count items missing a fresh trickplay sprite — the manual "generate now"
+/// sweep's target set. The DB is the queue: probed (current probe) with a
+/// video stream (a sprite requires one — audio-only items like music can
+/// never generate), present on disk, in a trickplay-enabled library, and
+/// without a trickplay row for the current file mtime. No in-memory task
+/// list to lose on restart.
+pub async fn count_trickplay_pending(
+    pool: &SqlitePool,
+    library_id: Option<&LibraryId>,
+) -> Result<i64, ModelError> {
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT COUNT(*) FROM media_items mi \
+         JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+         LEFT JOIN trickplay_data td ON td.media_item_id = mi.id \
+         JOIN libraries l ON l.id = mi.library_id \
+         WHERE mi.missing_since IS NULL \
+           AND l.trickplay_enabled = 1 \
+           AND ti.video_codec IS NOT NULL \
+           AND ti.updated_at >= mi.mtime \
+           AND (td.media_item_id IS NULL OR td.source_mtime != mi.mtime)",
+    );
+    push_trickplay_library_scope(&mut builder, library_id);
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Find (up to `limit`) items missing a fresh trickplay sprite — the manual
+/// "generate now" sweep's work list. Same predicate as
+/// [`count_trickplay_pending`], capped so the enqueue stays a bounded batch.
+pub async fn find_trickplay_pending(
+    pool: &SqlitePool,
+    library_id: Option<&LibraryId>,
+    limit: i64,
+) -> Result<Vec<MediaItem>, ModelError> {
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                    mi.missing_since, mi.season_id, mi.episode_number, \
+                    mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
+         FROM media_items mi \
+         JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+         LEFT JOIN trickplay_data td ON td.media_item_id = mi.id \
+         JOIN libraries l ON l.id = mi.library_id \
+         WHERE mi.missing_since IS NULL \
+           AND l.trickplay_enabled = 1 \
+           AND ti.video_codec IS NOT NULL \
+           AND ti.updated_at >= mi.mtime \
+           AND (td.media_item_id IS NULL OR td.source_mtime != mi.mtime)",
+    );
+    push_trickplay_library_scope(&mut builder, library_id);
+    builder.push(" ORDER BY mi.path ");
+    builder.push("LIMIT ");
+    builder.push_bind(limit);
+    builder
+        .build_query_as::<MediaItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Append `AND mi.library_id = ?` when a library scope is given.
+fn push_trickplay_library_scope(
+    builder: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    library_id: Option<&LibraryId>,
+) {
+    if let Some(lid) = library_id {
+        builder.push(" AND mi.library_id = ");
+        builder.push_bind(lid);
+    }
+}
+
 /// Find a media item with its library name and type via JOIN.
 pub async fn find_with_library_by_id(
     pool: &SqlitePool,

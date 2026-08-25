@@ -325,6 +325,15 @@ impl HlsService {
         self.max_per_user
     }
 
+    /// How many transcode sessions are currently live — the politeness
+    /// signal background trickplay generation consults before starting a
+    /// job. Sync via `try_lock`: brief contention with a session start/stop
+    /// reports "none", which merely lets generation proceed (the pool is
+    /// bounded and non-blocking either way).
+    pub fn active_sessions(&self) -> usize {
+        self.sessions.try_lock().map(|s| s.len()).unwrap_or(0)
+    }
+
     /// Acquire one of `user_id`'s per-user transcode permits (cap
     /// `hls.max_sessions_per_user`). Same `SESSION_SLOT_WAIT` timeout as the
     /// global pool — a same-client session was cancelled just before, so its

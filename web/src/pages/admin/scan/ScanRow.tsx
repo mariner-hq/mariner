@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertCircle, CalendarClock, Loader2, Play } from "lucide-react";
+import { AlertCircle, CalendarClock, Image, Loader2, Play } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { TableCell, TableRow } from "@/components/ui/Table";
 import { useStartScan, useScanProgress } from "@/hooks/use-scan";
@@ -9,6 +9,7 @@ import {
   phasesElapsed,
   type ScanProgressState,
 } from "@/hooks/scan-state";
+import { useGenerateTrickplay } from "@/hooks/use-trickplay-generate";
 import { useTrickplayStatus } from "@/hooks/use-trickplay-status";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
@@ -31,6 +32,7 @@ export function ScanRow({
   onOpenSchedule: () => void;
 }) {
   const startScan = useStartScan();
+  const generateTrickplay = useGenerateTrickplay(library.id);
   const ticker = useScanProgress(library.id);
   // Poll the trickplay pool only while this library has a run active (or the
   // pool still has queued work) — the same predicate the page uses for the
@@ -42,6 +44,9 @@ export function ScanRow({
       library.probe_status === "running",
   );
   const [error, setError] = useState<string | null>(null);
+  // The last generate-pass report, rendered inline until the next action —
+  // the status chip (below) tracks the queue to done once it starts moving.
+  const [report, setReport] = useState<components["schemas"]["TrickplayGenerateResponse"] | null>(null);
 
   const scanning = library.scan_status === "scanning" || ticker?.phase === "walk";
   const processing =
@@ -84,6 +89,37 @@ export function ScanRow({
               <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               {error}
             </span>
+          )}
+          {report && (
+            <span className="mr-auto text-xs text-on-surface-variant">
+              {report.total_pending === 0
+                ? strings.admin.scan.thumbnailsUpToDate
+                : strings.admin.scan.thumbnailsQueued(report.enqueued, report.dropped, report.total_pending)}
+            </span>
+          )}
+          {library.trickplay_enabled && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={generateTrickplay.isPending}
+              className="gap-1.5"
+              onClick={() => {
+                setError(null);
+                setReport(null);
+                generateTrickplay.mutate(undefined, {
+                  onError: (err) =>
+                    setError(isApiError(err) ? err.message : strings.common.unknownError),
+                  onSuccess: (r) => setReport(r),
+                });
+              }}
+            >
+              {generateTrickplay.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Image className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {strings.admin.scan.generateThumbnails}
+            </Button>
           )}
           <Button variant="ghost" size="sm" className="gap-1.5" onClick={onOpenSchedule}>
             <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />

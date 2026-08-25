@@ -116,6 +116,9 @@ impl From<ServiceError> for ApiError {
             ServiceError::OidcDiscovery(msg) => ApiError::ServiceUnavailable(msg),
             // A programming/wiring error — never a client mistake, so 500.
             ServiceError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
+            // The worker pool is attached by the binary; a miss is a wiring
+            // error, so 500 (the route 503s first when trickplay is off).
+            ServiceError::TrickplayPoolNotConfigured => ApiError::Internal(e.to_string()),
         }
     }
 }
@@ -254,8 +257,14 @@ impl From<TrickplayServiceError> for ApiError {
             TrickplayServiceError::TrickplayNotFound(id) => {
                 ApiError::Model(ModelError::TrickplayNotFound(id))
             }
-            TrickplayServiceError::ItemNotFound(msg) | TrickplayServiceError::FileMissing(msg) => {
+            TrickplayServiceError::ItemNotFound(msg) => {
                 ApiError::Model(ModelError::MediaItemNotFound(msg))
+            }
+            // The row exists but the sprite file on disk is gone (cache
+            // cleanup, partial write) — still a 404, but with an honest
+            // message instead of a misleading "media item not found".
+            TrickplayServiceError::FileMissing(msg) => {
+                ApiError::NotFound(format!("trickplay sprite is missing: {msg}"))
             }
             TrickplayServiceError::NoDuration(id) => {
                 ApiError::Model(ModelError::TrickplayNotFound(id))

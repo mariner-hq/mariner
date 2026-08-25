@@ -55,4 +55,10 @@ pub enum ServiceError {
     /// call `with_write_actor()` during construction.
     #[error("write actor is not configured")]
     WriteActorNotConfigured,
+
+    /// The trickplay worker pool was not attached before a background
+    /// generation pass was requested. Indicates a wiring gap — the binary
+    /// attaches the pool via `TrickplayService::with_pool`.
+    #[error("trickplay worker pool is not configured")]
+    TrickplayPoolNotConfigured,
 }

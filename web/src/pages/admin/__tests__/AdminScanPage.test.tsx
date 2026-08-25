@@ -36,6 +36,7 @@ const scanMock = mocks("libraries.scan.post");
 const schedulesGetMock = mocks("libraries.scan_schedules.get");
 const schedulePutMock = mocks("libraries.schedule.put");
 const trickplayStatusMock = mocks("libraries.trickplay_status.get");
+const trickplayGenerateMock = mocks("admin.trickplay.generate.post");
 
 const IDLE_TRICKPLAY = { queue_depth: 0, total_processed: 0, generated: 0, already_fresh: 0, failed: 0 };
 
@@ -81,6 +82,7 @@ beforeEach(() => {
   schedulesGetMock.mockReset();
   schedulePutMock.mockReset();
   trickplayStatusMock.mockReset();
+  trickplayGenerateMock.mockReset();
   schedulesGetMock.mockResolvedValue(apiOk([]));
   trickplayStatusMock.mockResolvedValue(apiOk(IDLE_TRICKPLAY));
 });
@@ -184,5 +186,92 @@ describe("AdminScanPage", () => {
     renderAdminScan("/admin/scan?library=lib-1&schedule=1");
 
     expect(await screen.findByRole("dialog", { name: /Schedule/ })).toBeInTheDocument();
+  });
+
+  it("generates missing thumbnails across every library via the global action", async () => {
+    listGetMock.mockResolvedValue(apiOk([makeLibrary({})]));
+    trickplayGenerateMock.mockResolvedValue(
+      apiOk({ library_id: null, total_pending: 5, enqueued: 3, dropped: 2 }),
+    );
+
+    renderAdminScan();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.admin.scan.generateMissingThumbnails }),
+    );
+
+    await waitFor(() => expect(trickplayGenerateMock).toHaveBeenCalledWith({ library_id: null }));
+    expect(
+      await screen.findByText(strings.admin.scan.thumbnailsQueued(3, 2, 5)),
+    ).toBeInTheDocument();
+  });
+
+  it("generates thumbnails for one library via the row action", async () => {
+    listGetMock.mockResolvedValue(apiOk([makeLibrary({ id: "lib-1" })]));
+    trickplayGenerateMock.mockResolvedValue(
+      apiOk({ library_id: "lib-1", total_pending: 2, enqueued: 2, dropped: 0 }),
+    );
+
+    renderAdminScan();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.admin.scan.generateThumbnails }),
+    );
+
+    await waitFor(() =>
+      expect(trickplayGenerateMock).toHaveBeenCalledWith({ library_id: "lib-1" }),
+    );
+    expect(await screen.findByText(strings.admin.scan.thumbnailsQueued(2, 0, 2))).toBeInTheDocument();
+  });
+
+  it("reports that thumbnails are up to date when nothing is pending", async () => {
+    listGetMock.mockResolvedValue(apiOk([makeLibrary({})]));
+    trickplayGenerateMock.mockResolvedValue(
+      apiOk({ library_id: null, total_pending: 0, enqueued: 0, dropped: 0 }),
+    );
+
+    renderAdminScan();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.admin.scan.generateMissingThumbnails }),
+    );
+
+    expect(await screen.findByText(strings.admin.scan.thumbnailsUpToDate)).toBeInTheDocument();
+  });
+
+  it("surfaces a generate failure inline", async () => {
+    listGetMock.mockResolvedValue(apiOk([makeLibrary({})]));
+    trickplayGenerateMock.mockRejectedValue({
+      code: "service_unavailable",
+      message: "trickplay thumbnail generation is not configured on this server",
+    });
+
+    renderAdminScan();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.admin.scan.generateMissingThumbnails }),
+    );
+
+    expect(
+      await screen.findByText("trickplay thumbnail generation is not configured on this server"),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the trickplay actions when no library has thumbnails enabled", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({ id: "lib-1", trickplay_enabled: false }),
+        makeLibrary({ id: "lib-2", trickplay_enabled: false }),
+      ]),
+    );
+
+    renderAdminScan();
+
+    expect(
+      screen.queryByRole("button", { name: strings.admin.scan.generateMissingThumbnails }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: strings.admin.scan.generateThumbnails }),
+    ).not.toBeInTheDocument();
   });
 });
