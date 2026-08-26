@@ -156,6 +156,21 @@ export const strings = {
     openGenre: (name: string) => `Browse ${name}`,
     backToSeason: (seasonNumber: number) => `Back to Season ${seasonNumber}`,
     favoriteFailed: "Couldn't update favorites",
+    status: "Status",
+    budget: "Budget",
+    revenue: "Revenue",
+    originalLanguage: "Original language",
+    originalCountry: "Country of origin",
+    studios: "Studios",
+    voteCount: (n: number) => `${n.toLocaleString()} votes`,
+    trailer: "Trailer",
+    network: "Network",
+    language: "Language",
+    airedRange: (first?: number | null, last?: number | null) => {
+      const years = [first, last].map((v) => (v ? new Date(v * 1000).getFullYear() : null));
+      return [...new Set(years)].filter(Boolean).join(" – ") || null;
+    },
+    averageRuntime: (minutes: number) => `${minutes} min avg`,
   },
   show: {
     seasonsLabel: "Seasons",
@@ -677,6 +692,9 @@ export const strings = {
       statMissingMetadata: "Missing metadata",
       statNeedsReview: "Needs review",
       statFallbackItems: "Awaiting match",
+      /** Merged health tile mirroring the health page's "Unresolved metadata"
+       *  section (missing metadata + awaiting match). */
+      statUnresolvedMetadata: "Unresolved metadata",
       /** Media bytes stored on disk (the storage card's "Media library" row). */
       mediaLibrary: "Media library",
       /** Section label for the per-type storage breakdown (Movies / TV shows lines). */
@@ -1133,6 +1151,9 @@ export const strings = {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
       return `Metadata · ${done} episodes written${tail}`;
     },
+    /** Completed line for a show-first (TV) run — the persisted
+     *  `enrichment_episodes_written` counter, shown once the run is done. */
+    bgEpisodesComplete: (done: number) => `Metadata · ${done} episodes written · ✓ Complete`,
     /** Generic "enrichment is running" line for show-only runs, where the
      *  item counter string ("0 processed · Fetching posters…") would be
      *  misleading because `enrichment_total` is 0 (show tasks ride on the

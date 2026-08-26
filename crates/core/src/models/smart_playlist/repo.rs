@@ -16,6 +16,7 @@ use crate::models::media_item::SearchMatch;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_filter_on};
 use crate::models::MediaItem;
 use crate::parental::ContentRestriction;
+use crate::util;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::types::Json;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -193,6 +194,36 @@ pub async fn delete(write_actor: &WriteActorHandle, id: SmartPlaylistId) -> Resu
     Ok(())
 }
 
+/// Resolve every Genre rule's names to genre ids once per evaluation — the
+/// same normalized-name matching the genre write path uses for dedup
+/// ([`crate::util::normalize_genre_name`]), so a rule hits exactly the genre
+/// rows items are tagged with, including legacy differently-spelled rows
+/// ("science fiction" matches both a canonical "Science Fiction" row and a
+/// pre-normalization "Science-Fiction" row). One small read over the genres
+/// table; empty when no Genre rule is present (the common case).
+async fn resolve_genre_rule_ids(
+    pool: &SqlitePool,
+    rules: &[SmartPlaylistRule],
+) -> Result<std::collections::HashMap<String, Vec<String>>, ModelError> {
+    if !rules
+        .iter()
+        .any(|r| matches!(r, SmartPlaylistRule::Genre { .. }))
+    {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM genres")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let mut map: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for (id, name) in rows {
+        map.entry(util::normalize_genre_name(&name))
+            .or_default()
+            .push(id);
+    }
+    Ok(map)
+}
+
 /// Run the saved query: media items matching all rules, sorted and paginated.
 /// `restriction` optionally filters by content rating.
 // Used by this crate's tests only.
@@ -202,6 +233,7 @@ pub async fn find_matching_items(
     params: &EvaluateSmartPlaylistParams<'_>,
     restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<MediaItem>, ModelError> {
+    let genre_ids = resolve_genre_rule_ids(pool, params.filter.rules).await?;
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT ");
     builder.push(ITEM_COLUMNS);
     builder.push(
@@ -209,7 +241,7 @@ pub async fn find_matching_items(
                    JOIN media_metadata mm ON mm.media_item_id = mi.id \
                    JOIN libraries l ON l.id = mi.library_id ",
     );
-    push_where(&mut builder, &params.filter, restriction);
+    push_where(&mut builder, &params.filter, &genre_ids, restriction);
     builder.push(" ORDER BY ");
     push_sort(&mut builder, params.sort);
     builder.push(" LIMIT ");
@@ -233,12 +265,13 @@ pub async fn count_matching_items(
     filter: &SmartPlaylistFilter<'_>,
     restriction: Option<&ContentRestriction>,
 ) -> Result<i64, ModelError> {
+    let genre_ids = resolve_genre_rule_ids(pool, filter.rules).await?;
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM media_items mi \
          JOIN media_metadata mm ON mm.media_item_id = mi.id \
          JOIN libraries l ON l.id = mi.library_id ",
     );
-    push_where(&mut builder, filter, restriction);
+    push_where(&mut builder, filter, &genre_ids, restriction);
 
     let row: (i64,) = builder
         .build_query_as()
@@ -255,12 +288,13 @@ pub async fn count_matching_item_results(
     filter: &SmartPlaylistFilter<'_>,
     restriction: Option<&ContentRestriction>,
 ) -> Result<i64, ModelError> {
+    let genre_ids = resolve_genre_rule_ids(pool, filter.rules).await?;
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM media_items mi \
          JOIN media_metadata mm ON mm.media_item_id = mi.id \
          JOIN libraries l ON l.id = mi.library_id ",
     );
-    push_where(&mut builder, filter, restriction);
+    push_where(&mut builder, filter, &genre_ids, restriction);
     builder.push(" AND mi.season_id IS NULL");
 
     let row: (i64,) = builder
@@ -278,6 +312,7 @@ pub async fn count_matching_shows(
     filter: &SmartPlaylistFilter<'_>,
     restriction: Option<&ContentRestriction>,
 ) -> Result<i64, ModelError> {
+    let genre_ids = resolve_genre_rule_ids(pool, filter.rules).await?;
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM tv_shows ts \
          WHERE EXISTS (SELECT 1 FROM media_items mi \
@@ -286,7 +321,7 @@ pub async fn count_matching_shows(
                        JOIN tv_seasons tvs ON tvs.id = mi.season_id \
                        WHERE tvs.show_id = ts.id",
     );
-    push_rules(&mut builder, filter);
+    push_rules(&mut builder, filter, &genre_ids);
     builder.push(")");
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
 
@@ -308,6 +343,7 @@ pub async fn find_matching_mixed(
     params: &EvaluateSmartPlaylistParams<'_>,
     restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<SearchMatch>, ModelError> {
+    let genre_ids = resolve_genre_rule_ids(pool, params.filter.rules).await?;
     let mut builder =
         QueryBuilder::<Sqlite>::new("SELECT 'item' AS result_kind, mi.id AS result_id, ");
     push_item_sort_key(&mut builder, params.sort);
@@ -316,7 +352,7 @@ pub async fn find_matching_mixed(
          JOIN media_metadata mm ON mm.media_item_id = mi.id \
          JOIN libraries l ON l.id = mi.library_id ",
     );
-    push_where(&mut builder, &params.filter, restriction);
+    push_where(&mut builder, &params.filter, &genre_ids, restriction);
     builder.push(" AND mi.season_id IS NULL");
     builder.push(
         " UNION ALL \
@@ -331,7 +367,7 @@ pub async fn find_matching_mixed(
                        JOIN tv_seasons tvs ON tvs.id = mi.season_id \
                        WHERE tvs.show_id = ts.id",
     );
-    push_rules(&mut builder, &params.filter);
+    push_rules(&mut builder, &params.filter, &genre_ids);
     builder.push(")");
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
     builder.push(" ");
@@ -353,17 +389,23 @@ pub async fn find_matching_mixed(
 fn push_where(
     builder: &mut QueryBuilder<Sqlite>,
     filter: &SmartPlaylistFilter<'_>,
+    genre_ids: &std::collections::HashMap<String, Vec<String>>,
     restriction: Option<&ContentRestriction>,
 ) {
     builder.push("WHERE 1=1");
-    push_rules(builder, filter);
+    push_rules(builder, filter, genre_ids);
     push_content_rating_filter(builder, restriction);
 }
 
 /// One AND-combined clause per rule — no leading `WHERE`, no content-rating
 /// predicate. Reused inside the shows-branch `EXISTS` subquery, where the
-/// rules apply to the episode set of a show.
-fn push_rules(builder: &mut QueryBuilder<Sqlite>, filter: &SmartPlaylistFilter<'_>) {
+/// rules apply to the episode set of a show. `genre_ids` is the
+/// evaluation-time name→id resolution from [`resolve_genre_rule_ids`].
+fn push_rules(
+    builder: &mut QueryBuilder<Sqlite>,
+    filter: &SmartPlaylistFilter<'_>,
+    genre_ids: &std::collections::HashMap<String, Vec<String>>,
+) {
     for rule in filter.rules {
         match rule {
             SmartPlaylistRule::Genre { operator, value } => {
@@ -372,21 +414,37 @@ fn push_rules(builder: &mut QueryBuilder<Sqlite>, filter: &SmartPlaylistFilter<'
                 if negate {
                     builder.push("NOT ");
                 }
-                // EXISTS keeps rows distinct when an item has several matching
-                // genres (a JOIN would duplicate). Rule values are lowercased at
-                // create time (`validate_and_normalize`), but stored genre names
-                // keep the provider's original case — LOWER() the column so the
-                // two sides always compare on the same normalized form.
+                // Rule values are normalized at create time and defensively
+                // re-normalized here (legacy rules predate normalization); the
+                // ids come from the evaluation-time lookup over the whole
+                // genres table. Matching by id — not by name — means a rule
+                // hits every spelling the write path's normalized dedup ever
+                // chained to, including legacy duplicate rows, and the EXISTS
+                // keeps rows distinct when an item has several matching
+                // genres (a JOIN would duplicate).
+                let ids: Vec<&str> = value
+                    .iter()
+                    .flat_map(|v| genre_ids.get(&util::normalize_genre_name(v)))
+                    .flatten()
+                    .map(String::as_str)
+                    .collect();
                 builder.push(
                     "EXISTS (SELECT 1 FROM media_item_genres mig \
-                               JOIN genres g ON g.id = mig.genre_id \
-                              WHERE mig.media_item_id = mi.id AND LOWER(g.name) IN (",
+                              WHERE mig.media_item_id = mi.id",
                 );
-                let mut sep = builder.separated(", ");
-                for name in value {
-                    sep.push_bind(name);
+                if ids.is_empty() {
+                    // No genre row matches the value — the EXISTS can never
+                    // hold (and empty IN (...) is invalid SQL).
+                    builder.push(" AND 0");
+                } else {
+                    builder.push(" AND mig.genre_id IN (");
+                    let mut sep = builder.separated(", ");
+                    for id in ids {
+                        sep.push_bind(id);
+                    }
+                    builder.push(")");
                 }
-                builder.push("))");
+                builder.push(")");
             }
             SmartPlaylistRule::Year { operator, value } => {
                 builder.push(" AND mm.year ");

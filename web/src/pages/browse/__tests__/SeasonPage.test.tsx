@@ -65,7 +65,7 @@ function renderSeasonPage(id = "season-1") {
 
 describe("SeasonPage", () => {
   it("renders the season's info and its episodes", async () => {
-    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY }));
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY, cast: [], crew: [], trailers: [], genres: [] }));
     seasonItemsMock.mockResolvedValue(
       apiOk({ items: [makeItem({ id: "ep-1", title: "Pilot", episode_number: 1, runtime: 45 })], total: 1, offset: 0, limit: 100 }),
     );
@@ -82,7 +82,7 @@ describe("SeasonPage", () => {
   });
 
   it("links back to the show", async () => {
-    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY }));
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY, cast: [], crew: [], trailers: [], genres: [] }));
     seasonItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 100 }));
 
     const { router } = renderSeasonPage();
@@ -103,7 +103,7 @@ describe("SeasonPage", () => {
   });
 
   it("falls back to the show's poster for episodes without art", async () => {
-    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY }));
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY, cast: [], crew: [], trailers: [], genres: [] }));
     seasonItemsMock.mockResolvedValue(
       apiOk({ items: [makeItem({ id: "ep-1", title: "Pilot", episode_number: 1 })], total: 1, offset: 0, limit: 100 }),
     );
@@ -131,7 +131,7 @@ describe("SeasonPage", () => {
   });
 
   it("renders a More like this row of other shows in the same library", async () => {
-    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY }));
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY, cast: [], crew: [], trailers: [], genres: [] }));
     seasonItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 100 }));
     showGetMock.mockResolvedValue(
       apiOk({

@@ -78,6 +78,18 @@ pub struct EffectiveMetadata {
     pub vote_count: Option<i64>,
     /// Non-overridable: content rating from provider (e.g. "PG-13").
     pub content_rating: Option<String>,
+    /// Non-overridable: movie tagline (movie-only).
+    pub tagline: Option<String>,
+    /// Non-overridable: release/broadcast status.
+    pub status: Option<String>,
+    /// Non-overridable: original language (BCP 47-ish code).
+    pub original_language: Option<String>,
+    /// Non-overridable: country of origin.
+    pub original_country: Option<String>,
+    /// Non-overridable: movie budget in USD (movie-only).
+    pub budget: Option<i64>,
+    /// Non-overridable: movie revenue in USD (movie-only).
+    pub revenue: Option<i64>,
     /// Whether any manual overrides were applied (true) or the result is pure
     /// provider data (false).
     pub has_overrides: bool,
@@ -108,6 +120,12 @@ pub struct EffectiveMetadataBuilder {
     vote_average: Option<f64>,
     vote_count: Option<i64>,
     content_rating: Option<String>,
+    tagline: Option<String>,
+    status: Option<String>,
+    original_language: Option<String>,
+    original_country: Option<String>,
+    budget: Option<i64>,
+    revenue: Option<i64>,
     has_overrides: bool,
 }
 
@@ -160,6 +178,30 @@ impl EffectiveMetadataBuilder {
         self.content_rating = value;
         self
     }
+    pub fn tagline(mut self, value: Option<String>) -> Self {
+        self.tagline = value;
+        self
+    }
+    pub fn status(mut self, value: Option<String>) -> Self {
+        self.status = value;
+        self
+    }
+    pub fn original_language(mut self, value: Option<String>) -> Self {
+        self.original_language = value;
+        self
+    }
+    pub fn original_country(mut self, value: Option<String>) -> Self {
+        self.original_country = value;
+        self
+    }
+    pub fn budget(mut self, value: Option<i64>) -> Self {
+        self.budget = value;
+        self
+    }
+    pub fn revenue(mut self, value: Option<i64>) -> Self {
+        self.revenue = value;
+        self
+    }
     pub fn has_overrides(mut self, value: bool) -> Self {
         self.has_overrides = value;
         self
@@ -188,6 +230,12 @@ impl EffectiveMetadataBuilder {
             vote_average: self.vote_average,
             vote_count: self.vote_count,
             content_rating: self.content_rating,
+            tagline: self.tagline,
+            status: self.status,
+            original_language: self.original_language,
+            original_country: self.original_country,
+            budget: self.budget,
+            revenue: self.revenue,
             has_overrides: self.has_overrides,
         })
     }

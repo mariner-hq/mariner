@@ -108,3 +108,33 @@ pub struct CrewWithPerson {
     pub job: String,
     pub created_at: i64,
 }
+
+/// A cast member aggregated across a show's or season's episodes — deduped by
+/// person and ordered by episode-appearance count (the rollup's "star" signal;
+/// per-episode billing order cannot survive aggregation). Read-only
+/// presentation: no show-level cast tables exist (ADR-067 deferral), so the
+/// show/season detail rolls the episode credits up.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AggregatedCast {
+    pub person_id: PersonId,
+    pub name: String,
+    pub headshot_url: Option<String>,
+    /// Distinct character names across the credited episodes, comma-joined
+    /// (NULL when no episode carries a character name).
+    pub characters: Option<String>,
+    /// Number of episodes this person is credited on.
+    pub appearances: i64,
+}
+
+/// A crew credit aggregated across a show's or season's episodes — deduped by
+/// (person, job) so a director credited on five episodes is one row, while
+/// distinct jobs stay separate, and ordered by episode-appearance count.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AggregatedCrew {
+    pub person_id: PersonId,
+    pub name: String,
+    pub headshot_url: Option<String>,
+    pub job: String,
+    /// Number of episodes this person holds this job on.
+    pub appearances: i64,
+}

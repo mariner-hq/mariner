@@ -299,12 +299,14 @@ async fn maybe_finalize(
             "enrichment_done",
             "enrichment_total",
             "enrichment_failed",
+            "enrichment_episodes_written",
         ],
         set_values: vec![
             SqlValue::text("done"),
             SqlValue::integer(c.total_processed.load(Ordering::Relaxed) as i64),
             SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
             SqlValue::integer(c.failed.load(Ordering::Relaxed) as i64),
+            SqlValue::integer(c.episodes_written.load(Ordering::Relaxed) as i64),
         ],
         // Defense-in-depth: only finalize the run whose total this row still
         // records (a newer scan's `running` write would carry a new total).
@@ -993,11 +995,14 @@ impl EnrichmentService {
                 "enrichment_done",
                 "enrichment_total",
                 "enrichment_failed",
+                "enrichment_episodes_written",
             ],
             set_values: vec![
                 SqlValue::text("running"),
                 SqlValue::integer(0),
                 SqlValue::integer(item_total),
+                SqlValue::integer(0),
+                // Fresh run: clear the previous run's episodes-written too.
                 SqlValue::integer(0),
             ],
             filter_columns: vec!["id"],
@@ -5373,6 +5378,10 @@ mod tests {
         assert_eq!(stored.enrichment_done, 0);
         assert_eq!(stored.enrichment_total, 0);
         assert_eq!(stored.enrichment_failed, 0);
+        assert_eq!(
+            stored.enrichment_episodes_written, 0,
+            "the persisted episodes-written counter finalizes with the run"
+        );
         assert!(!worker_pool.active(&lib.id));
 
         // The run published its terminal tick: last event has run_complete

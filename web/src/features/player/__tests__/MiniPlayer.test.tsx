@@ -86,6 +86,8 @@ function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
     has_overrides: false,
     cast: [],
     crew: [],
+    trailers: [],
+    companies: [],
     genres: [],
     season_id: null,
     episode_number: null,

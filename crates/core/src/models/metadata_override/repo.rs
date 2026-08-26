@@ -65,6 +65,12 @@ fn build_effective(
             .vote_average(provider.vote_average)
             .vote_count(provider.vote_count)
             .content_rating(provider.content_rating)
+            .tagline(provider.tagline)
+            .status(provider.status)
+            .original_language(provider.original_language)
+            .original_country(provider.original_country)
+            .budget(provider.budget)
+            .revenue(provider.revenue)
             .has_overrides(false)
             .build();
     }
@@ -112,6 +118,12 @@ fn build_effective(
         .vote_average(provider.vote_average)
         .vote_count(provider.vote_count)
         .content_rating(provider.content_rating)
+        .tagline(provider.tagline)
+        .status(provider.status)
+        .original_language(provider.original_language)
+        .original_country(provider.original_country)
+        .budget(provider.budget)
+        .revenue(provider.revenue)
         .has_overrides(true)
         .build()
 }

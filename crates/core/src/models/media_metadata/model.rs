@@ -27,6 +27,18 @@ pub struct MediaMetadata {
     /// Whether this metadata was auto-selected from ambiguous search results
     /// (needs human review).
     pub needs_review: bool,
+    /// Movie tagline (movie-only).
+    pub tagline: Option<String>,
+    /// Broadcast/release status ("Released", "In Production", …).
+    pub status: Option<String>,
+    /// Original language (BCP 47-ish code, e.g. "en").
+    pub original_language: Option<String>,
+    /// Country of origin.
+    pub original_country: Option<String>,
+    /// Movie budget in USD (movie-only).
+    pub budget: Option<i64>,
+    /// Movie revenue in USD (movie-only).
+    pub revenue: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -59,6 +71,12 @@ pub struct MediaMetadataBuilder {
     vote_count: Option<i64>,
     content_rating: Option<String>,
     needs_review: Option<bool>,
+    tagline: Option<String>,
+    status: Option<String>,
+    original_language: Option<String>,
+    original_country: Option<String>,
+    budget: Option<i64>,
+    revenue: Option<i64>,
     created_at: Option<i64>,
     updated_at: Option<i64>,
 }
@@ -120,6 +138,30 @@ impl MediaMetadataBuilder {
         self.needs_review = Some(value);
         self
     }
+    pub fn tagline(mut self, value: Option<String>) -> Self {
+        self.tagline = value;
+        self
+    }
+    pub fn status(mut self, value: Option<String>) -> Self {
+        self.status = value;
+        self
+    }
+    pub fn original_language(mut self, value: Option<String>) -> Self {
+        self.original_language = value;
+        self
+    }
+    pub fn original_country(mut self, value: Option<String>) -> Self {
+        self.original_country = value;
+        self
+    }
+    pub fn budget(mut self, value: Option<i64>) -> Self {
+        self.budget = value;
+        self
+    }
+    pub fn revenue(mut self, value: Option<i64>) -> Self {
+        self.revenue = value;
+        self
+    }
     pub fn created_at(mut self, value: i64) -> Self {
         self.created_at = Some(value);
         self
@@ -156,6 +198,12 @@ impl MediaMetadataBuilder {
             vote_count: self.vote_count,
             content_rating: self.content_rating,
             needs_review: self.needs_review.unwrap_or(false),
+            tagline: self.tagline,
+            status: self.status,
+            original_language: self.original_language,
+            original_country: self.original_country,
+            budget: self.budget,
+            revenue: self.revenue,
             created_at: self.created_at.ok_or(ModelError::InvalidModel(
                 "missing required field: created_at",
             ))?,

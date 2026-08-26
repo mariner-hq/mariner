@@ -69,6 +69,7 @@ pub async fn insert(
             enrichment_done: 0,
             enrichment_total: 0,
             enrichment_failed: 0,
+            enrichment_episodes_written: 0,
             probe_status: PipelineStatus::Idle,
             probe_done: 0,
             probe_total: 0,
@@ -85,7 +86,7 @@ pub async fn insert(
 pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, ModelError> {
     sqlx::query_as::<_, Library>(
         "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, \
-                enrichment_status, enrichment_done, enrichment_total, enrichment_failed, \
+                enrichment_status, enrichment_done, enrichment_total, enrichment_failed, enrichment_episodes_written, \
                 probe_status, probe_done, probe_total, probe_failed, \
                 created_at, updated_at \
          FROM libraries WHERE id = ?1",
@@ -107,7 +108,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, Mod
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, ModelError> {
     sqlx::query_as::<_, Library>(
         "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, \
-                enrichment_status, enrichment_done, enrichment_total, enrichment_failed, \
+                enrichment_status, enrichment_done, enrichment_total, enrichment_failed, enrichment_episodes_written, \
                 probe_status, probe_done, probe_total, probe_failed, \
                 created_at, updated_at \
          FROM libraries WHERE name = ?1",
@@ -127,7 +128,7 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, Mode
 pub async fn find_by_path(pool: &SqlitePool, path: &str) -> Result<Option<Library>, ModelError> {
     sqlx::query_as::<_, Library>(
         "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, \
-                enrichment_status, enrichment_done, enrichment_total, enrichment_failed, \
+                enrichment_status, enrichment_done, enrichment_total, enrichment_failed, enrichment_episodes_written, \
                 probe_status, probe_done, probe_total, probe_failed, \
                 created_at, updated_at \
          FROM libraries WHERE path = ?1",
@@ -142,7 +143,7 @@ pub async fn find_by_path(pool: &SqlitePool, path: &str) -> Result<Option<Librar
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Library>, ModelError> {
     sqlx::query_as::<_, Library>(
         "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, \
-                enrichment_status, enrichment_done, enrichment_total, enrichment_failed, \
+                enrichment_status, enrichment_done, enrichment_total, enrichment_failed, enrichment_episodes_written, \
                 probe_status, probe_done, probe_total, probe_failed, \
                 created_at, updated_at \
          FROM libraries ORDER BY name",

@@ -183,11 +183,15 @@ impl SmartPlaylistService {
 
 /// Validate rule semantics and normalize for canonical storage.
 ///
-/// Genre and library-type values are lowercased and trimmed (names are stored
-/// lowercase); title values are trimmed (but not lowercased — titles are
-/// stored as-is). Empty multi-values and impossible values are rejected
-/// here — before any DB write — so read-time evaluation only ever sees rules
-/// this codebase can turn into SQL. `rules == []` (match-everything) is allowed.
+/// Genre values are normalized with [`crate::util::normalize_genre_name`] — the
+/// same function the genre write path uses — so a rule always carries the
+/// canonical spelling (lowercase, punctuation collapsed) and evaluation
+/// resolves it back to genre ids by the same normalized form. Library-type
+/// values are lowercased and trimmed; title values are trimmed (but not
+/// lowercased — titles are stored as-is). Empty multi-values and impossible
+/// values are rejected here — before any DB write — so read-time evaluation
+/// only ever sees rules this codebase can turn into SQL. `rules == []`
+/// (match-everything) is allowed.
 fn validate_and_normalize(
     rules: Vec<SmartPlaylistRule>,
 ) -> Result<serde_json::Value, ServiceError> {
@@ -195,8 +199,10 @@ fn validate_and_normalize(
         .into_iter()
         .map(|rule| match rule {
             SmartPlaylistRule::Genre { operator, value } => {
-                let value: Vec<String> =
-                    value.into_iter().map(|v| v.trim().to_lowercase()).collect();
+                let value: Vec<String> = value
+                    .into_iter()
+                    .map(|v| util::normalize_genre_name(&v))
+                    .collect();
                 if value.is_empty() {
                     return Err(ModelError::InvalidModel(
                         "genre rule requires at least one value",
@@ -248,6 +254,28 @@ fn validate_and_normalize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn genre_rule_values_are_normalized_like_genre_names() {
+        let rules = vec![SmartPlaylistRule::Genre {
+            operator: crate::models::smart_playlist::GenreOperator::In,
+            value: vec!["Science-Fiction".to_owned(), "  ACTION  ".to_owned()],
+        }];
+        let value = validate_and_normalize(rules).expect("genre rule should normalize");
+
+        let parsed: Vec<SmartPlaylistRule> =
+            serde_json::from_value(value).expect("normalized rules should be valid JSON");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(
+            parsed[0],
+            SmartPlaylistRule::Genre {
+                operator: crate::models::smart_playlist::GenreOperator::In,
+                // Punctuation collapsed + lowercased — the same canonical form
+                // the genre write path dedups on.
+                value: vec!["science fiction".to_owned(), "action".to_owned()],
+            }
+        );
+    }
 
     #[test]
     fn title_rule_trims_whitespace() {

@@ -81,7 +81,7 @@ pub async fn find_by_media_item_id(
     sqlx::query_as::<_, MediaMetadata>(
         "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
                     provider_id, provider, release_date, vote_average, vote_count, \
-                    content_rating, needs_review, created_at, updated_at \
+                    content_rating, needs_review, tagline, status, original_language, original_country, budget, revenue, created_at, updated_at \
              FROM media_metadata WHERE media_item_id = ?1",
     )
     .bind(media_item_id.clone())
@@ -102,7 +102,7 @@ pub async fn find_optional_by_media_item_id(
     sqlx::query_as::<_, MediaMetadata>(
         "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
                     provider_id, provider, release_date, vote_average, vote_count, \
-                    content_rating, needs_review, created_at, updated_at \
+                    content_rating, needs_review, tagline, status, original_language, original_country, budget, revenue, created_at, updated_at \
              FROM media_metadata WHERE media_item_id = ?1",
     )
     .bind(media_item_id)
@@ -125,7 +125,7 @@ pub async fn find_by_media_item_ids(
     let mut builder = sqlx::QueryBuilder::new(
         "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
              provider_id, provider, release_date, vote_average, vote_count, \
-             content_rating, needs_review, created_at, updated_at \
+             content_rating, needs_review, tagline, status, original_language, original_country, budget, revenue, created_at, updated_at \
              FROM media_metadata WHERE media_item_id IN (",
     );
     let mut separated = builder.separated(", ");

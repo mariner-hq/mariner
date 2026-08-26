@@ -276,6 +276,25 @@ impl BrowseService {
         Ok(enriched)
     }
 
+    /// Trailers attached to one item — the item-detail endpoint's companion
+    /// fetch (lists leave `ItemResponse.trailers` empty; per-item trailer
+    /// queries on a listing would N+1).
+    pub async fn trailers_for_item(
+        &self,
+        item_id: ItemId,
+    ) -> Result<Vec<crate::models::Trailer>, ServiceError> {
+        Ok(crate::models::trailer::find_by_item_id(&self.pool, item_id).await?)
+    }
+
+    /// Production companies attached to one item (movie studios, episode
+    /// production companies).
+    pub async fn companies_for_item(
+        &self,
+        item_id: ItemId,
+    ) -> Result<Vec<crate::models::Company>, ServiceError> {
+        Ok(crate::models::company::find_companies_for_item(&self.pool, item_id).await?)
+    }
+
     /// Load and enrich media items by id, preserving the given id order.
     ///
     /// Used by the playback surface (continue-watching) where the ordering

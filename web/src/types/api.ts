@@ -2291,6 +2291,12 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
+        /** @description A production company / studio as exposed to the UI. */
+        CompanySummary: {
+            id: string;
+            name: string;
+            slug?: string | null;
+        };
         /** @description Create a library (admin only). */
         CreateLibraryRequest: {
             /** @description Human-facing name (unique). */
@@ -2523,8 +2529,15 @@ export interface components {
         ItemResponse: {
             /** @description Album this track belongs to; NULL for movies/TV. */
             album_id?: string | null;
+            /**
+             * Format: int64
+             * @description Movie budget in USD (movies only).
+             */
+            budget?: number | null;
             /** @description Cast (actors) credited on this item, ordered by billing_order. */
             cast: components["schemas"]["CastSummary"][];
+            /** @description Production companies — populated on the item-detail endpoint only. */
+            companies: components["schemas"]["CompanySummary"][];
             /** @description Content rating (e.g. "PG-13", "TV-MA"); NULL when unknown. */
             content_rating?: string | null;
             /** Format: int64 */
@@ -2553,6 +2566,10 @@ export interface components {
             missing_since?: number | null;
             /** Format: int64 */
             mtime: number;
+            /** @description Country of origin. */
+            original_country?: string | null;
+            /** @description Original language (BCP 47-ish code, e.g. "en"). */
+            original_language?: string | null;
             overview?: string | null;
             path: string;
             /**
@@ -2565,18 +2582,32 @@ export interface components {
             provider?: string | null;
             provider_id?: string | null;
             release_date?: string | null;
+            /**
+             * Format: int64
+             * @description Movie revenue in USD (movies only).
+             */
+            revenue?: number | null;
             /** Format: int64 */
             runtime?: number | null;
             /** @description TV season this episode belongs to; NULL for movies/music. */
             season_id?: string | null;
             /** Format: int64 */
             size: number;
+            /** @description Release/broadcast status ("Released", "Returning Series", …). */
+            status?: string | null;
+            /** @description Movie tagline (movies only). */
+            tagline?: string | null;
             title: string | null;
             /**
              * Format: int64
              * @description Track number within its album; NULL for movies/TV.
              */
             track_number?: number | null;
+            /**
+             * @description Trailers/videos — populated on the item-detail endpoint only (lists
+             *     leave it empty; a per-item trailer fetch would N+1 every listing).
+             */
+            trailers: components["schemas"]["TrailerSummary"][];
             /** Format: int64 */
             updated_at: number;
             /** Format: double */
@@ -2634,6 +2665,12 @@ export interface components {
              * @description Final counters of the last completed enrichment run (item-only).
              */
             enrichment_done: number;
+            /**
+             * Format: int64
+             * @description Final episodes-written count of the last completed enrichment run — the
+             *     real signal for show-first (TV) runs, whose item counters stay 0 (D7).
+             */
+            enrichment_episodes_written: number;
             /** Format: int64 */
             enrichment_failed: number;
             /**
@@ -3009,13 +3046,30 @@ export interface components {
              */
             total: number;
         };
-        /** @description A season with its parent show attached — the season-detail response. */
+        /**
+         * @description A season with its parent show attached — the season-detail response.
+         *     `cast`/`crew` are the season's episode rollup (same aggregation as the
+         *     show-detail response, scoped to this season's episodes).
+         */
         SeasonDetailResponse: {
+            /** @description Cast across the season's episodes, ordered by episode-appearance count. */
+            cast: components["schemas"]["CastSummary"][];
+            /** @description Crew across the season's episodes, ordered by episode-appearance count. */
+            crew: components["schemas"]["CrewSummary"][];
+            /** @description Genres aggregated from the season's episodes (distinct). */
+            genres: components["schemas"]["GenreSummary"][];
             season: components["schemas"]["SeasonResponse"];
             show: components["schemas"]["ShowSummary"];
+            /** @description Season-level trailers. */
+            trailers: components["schemas"]["TrailerSummary"][];
         };
         /** @description A TV season as exposed over the API. */
         SeasonResponse: {
+            /**
+             * Format: int64
+             * @description Season premiere date (unix seconds).
+             */
+            air_date?: number | null;
             /** Format: int64 */
             created_at: number;
             id: string;
@@ -3028,6 +3082,11 @@ export interface components {
             show_id: string;
             /** Format: int64 */
             updated_at: number;
+            /**
+             * Format: int64
+             * @description Release year of the season, when known.
+             */
+            year?: number | null;
         };
         /**
          * @description One session as exposed to the admin device list.
@@ -3109,22 +3168,69 @@ export interface components {
             /** @description The token value — embed it in the share link sent to the guest. */
             token: string;
         };
-        /** @description A show with its seasons attached — the show-detail response. */
+        /**
+         * @description A show with its seasons attached — the show-detail response. `cast`/`crew`
+         *     are aggregated across every episode (deduped by person; crew by person+job)
+         *     — a read-only rollup of the episode credits, no show-level cast tables.
+         */
         ShowDetailResponse: {
+            /** @description Cast across all episodes, ordered by episode-appearance count. */
+            cast: components["schemas"]["CastSummary"][];
+            /** @description Companies aggregated from the show's episodes (distinct). */
+            companies: components["schemas"]["CompanySummary"][];
+            /** @description Crew across all episodes, ordered by episode-appearance count. */
+            crew: components["schemas"]["CrewSummary"][];
+            /** @description Genres aggregated from the show's episodes (distinct). */
+            genres: components["schemas"]["GenreSummary"][];
             seasons: components["schemas"]["SeasonResponse"][];
             show: components["schemas"]["ShowResponse"];
+            /** @description Show-level trailers. */
+            trailers: components["schemas"]["TrailerSummary"][];
         };
         /** @description A TV show as exposed over the API — includes episode count for UI badges. */
         ShowResponse: {
+            /**
+             * Format: int64
+             * @description Average episode runtime in minutes.
+             */
+            average_runtime?: number | null;
             content_rating?: string | null;
             /** Format: int64 */
             created_at: number;
+            /**
+             * Format: int64
+             * @description First air date (unix seconds).
+             */
+            first_aired?: number | null;
             id: string;
+            /**
+             * Format: int64
+             * @description Last air date (unix seconds).
+             */
+            last_aired?: number | null;
             library_id: string;
+            /**
+             * Format: int64
+             * @description Next air date (unix seconds).
+             */
+            next_aired?: number | null;
+            /** @description Country of origin. */
+            original_country?: string | null;
+            /** @description Original language (BCP 47-ish code, e.g. "en"). */
+            original_language?: string | null;
+            /** @description First broadcast network. */
+            original_network?: string | null;
             overview?: string | null;
             poster_url?: string | null;
             provider?: string | null;
             provider_id?: string | null;
+            /**
+             * Format: double
+             * @description Provider popularity/score signal.
+             */
+            score?: number | null;
+            /** @description Broadcast status ("Ended", "Returning Series", …). */
+            status?: string | null;
             title: string;
             /** Format: int64 */
             updated_at: number;
@@ -3296,6 +3402,19 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
             video_codec?: string | null;
+        };
+        /**
+         * @description A trailer/video link as exposed to the UI — enough to render a "watch
+         *     trailer" button (open the resolved URL) without leaking provider ids.
+         */
+        TrailerSummary: {
+            /** @description True when the studio marked it official. */
+            is_official: boolean;
+            kind?: string | null;
+            name?: string | null;
+            site?: string | null;
+            /** @description Resolved playable URL (YouTube/Vimeo). */
+            url?: string | null;
         };
         /** @description One recent per-item trickplay generation failure (status endpoint). */
         TrickplayFailureResponse: {

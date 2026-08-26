@@ -184,6 +184,18 @@ function ScanStatusCell({
   const trickplayDone = trickplayStatus?.generated ?? ticker?.trickplayDone ?? 0;
   const trickplayTotal = (trickplayStatus?.generated ?? 0) + (trickplayStatus?.queue_depth ?? 0);
 
+  // Completed-run summary (persisted final counters) — movies report item
+  // counts, show-first (TV) runs report episodes written (D7).
+  const completedEnrichment =
+    library.enrichment_status === "done" &&
+    (library.enrichment_done > 0 ||
+      library.enrichment_failed > 0 ||
+      library.enrichment_episodes_written > 0)
+      ? library.enrichment_episodes_written > 0 && library.enrichment_done === 0
+        ? strings.scan.bgEpisodesComplete(library.enrichment_episodes_written)
+        : strings.scan.bgMetadata(library.enrichment_done, library.enrichment_total, library.enrichment_failed)
+      : null;
+
   return (
     <div className="space-y-1 text-xs text-on-surface-variant">
       {scanning ? (
@@ -218,10 +230,15 @@ function ScanStatusCell({
             </span>
           )}
         </>
-      ) : library.last_scan_at != null ? (
-        <span>{strings.admin.scan.lastComplete}</span>
       ) : (
-        <span>{strings.admin.libraries.neverScanned}</span>
+        <>
+          {completedEnrichment && <span className="block">{completedEnrichment}</span>}
+          {library.last_scan_at != null ? (
+            <span>{strings.admin.scan.lastComplete}</span>
+          ) : (
+            <span>{strings.admin.libraries.neverScanned}</span>
+          )}
+        </>
       )}
     </div>
   );

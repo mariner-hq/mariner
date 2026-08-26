@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Heart } from "lucide-react";
 import type { ReactNode } from "react";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { useToggleFavorite } from "@/hooks/use-items";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
@@ -74,6 +75,35 @@ export function PersonLink({
     >
       {children}
     </button>
+  );
+}
+
+/** One cast/crew row: avatar + name + role. Shared by item, show, and season
+ *  detail pages (same capitalization rule as the search People tab — only
+ *  all-lowercase words get a leading capital, so acronyms like "RZA" stay). */
+export function CreditRow({ person, role }: { person: CastSummary | CrewSummary; role: string | null | undefined }) {
+  const name = capitalizeName(person.name);
+  return (
+    <li>
+      <PersonLink person={person} className="group flex w-full items-center gap-4">
+        <Avatar
+          name={name}
+          src={person.headshot_url}
+          size="xl"
+          className="transition-transform duration-200 group-hover:scale-105"
+        />
+        <div className="min-w-0">
+          <p className="truncate text-body-lg font-medium text-on-surface transition-colors group-hover:text-accent-sea-glass">
+            {name}
+          </p>
+          {role && (
+            <p className="truncate text-body-md text-on-surface-variant transition-colors group-hover:text-accent-sea-glass">
+              {role}
+            </p>
+          )}
+        </div>
+      </PersonLink>
+    </li>
   );
 }
 

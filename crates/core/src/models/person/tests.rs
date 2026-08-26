@@ -6,6 +6,8 @@ use super::*;
 use crate::domain::{LibraryId, PersonId};
 use crate::models::library::{insert as insert_lib, Library, LibraryType, NewLibrary};
 use crate::models::media_item::{self, NewMediaItem};
+use crate::models::tv_season::{NewTvSeason, TvSeason};
+use crate::models::tv_show::NewTvShow;
 use crate::test_support::{self, now_secs};
 
 fn now() -> i64 {
@@ -53,6 +55,192 @@ async fn insert_test_item(
     )
     .await
     .expect("insert item")
+}
+
+/// Seed a TV library, show, season, and an episode — the fixture the
+/// aggregation tests roll up.
+async fn seed_tv_episode(
+    handle: &WriteActorHandle,
+    library_id: LibraryId,
+    season: &TvSeason,
+    path: &str,
+    episode_number: i64,
+    t: i64,
+) -> media_item::MediaItem {
+    media_item::insert(
+        handle,
+        &NewMediaItem::builder()
+            .library_id(library_id)
+            .path(path.to_owned())
+            .size(1024)
+            .mtime(t)
+            .season_id(Some(season.id.clone()))
+            .episode_number(Some(episode_number))
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
+    )
+    .await
+    .expect("insert episode")
+}
+
+/// The show/season cast+crew rollup (ADR-067 read-only presentation): cast is
+/// deduped by person and ordered by episode-appearance count with distinct
+/// character names merged; crew is deduped by (person, job).
+#[tokio::test]
+async fn aggregated_cast_and_crew_for_show_dedup_and_order_by_appearances() {
+    let db = test_support::test_db().await;
+    let handle = &db.handle;
+    let t = now();
+
+    let lib = insert_lib(
+        handle,
+        &NewLibrary {
+            name: format!("tv_{}", t),
+            r#type: LibraryType::Tv,
+            path: String::new(),
+            trickplay_enabled: true,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert tv library");
+    let show = test_support::insert_tv_show(
+        handle,
+        &NewTvShow {
+            library_id: lib.id.clone(),
+            title: "The Show".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert show");
+    let season = test_support::insert_tv_season(
+        handle,
+        &NewTvSeason {
+            show_id: show.id.clone(),
+            season_number: 1,
+            provider_id: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert season");
+    let ep1 = seed_tv_episode(handle, lib.id.clone(), &season, "/s1e1.mkv", 1, t).await;
+    let ep2 = seed_tv_episode(handle, lib.id.clone(), &season, "/s1e2.mkv", 2, t).await;
+
+    let keanu = test_support::seed_person(handle, "Keanu Reeves").await;
+    let lauren = test_support::seed_person(handle, "Lauren Hill").await;
+
+    // Keanu on both episodes (different characters), Lauren on one.
+    test_support::credit_as_cast(
+        handle,
+        &crate::models::person::NewMediaItemCast {
+            media_item_id: ep1.id.clone(),
+            person_id: keanu.id.clone(),
+            character_name: Some("Neo".to_owned()),
+            billing_order: Some(1),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("credit keanu ep1");
+    test_support::credit_as_cast(
+        handle,
+        &crate::models::person::NewMediaItemCast {
+            media_item_id: ep2.id.clone(),
+            person_id: keanu.id.clone(),
+            character_name: Some("Thomas Anderson".to_owned()),
+            billing_order: Some(1),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("credit keanu ep2");
+    test_support::credit_as_cast(
+        handle,
+        &crate::models::person::NewMediaItemCast {
+            media_item_id: ep1.id.clone(),
+            person_id: lauren.id.clone(),
+            character_name: None,
+            billing_order: Some(2),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("credit lauren");
+
+    let cast = find_aggregated_cast_for_show(&db.pool, show.id.clone())
+        .await
+        .expect("aggregated cast");
+    assert_eq!(cast.len(), 2);
+    assert_eq!(cast[0].person_id, keanu.id, "most-appearing actor first");
+    assert_eq!(cast[0].appearances, 2);
+    let chars = cast[0].characters.as_deref().expect("merged characters");
+    assert!(chars.contains("Neo") && chars.contains("Thomas Anderson"));
+    assert_eq!(cast[1].person_id, lauren.id);
+    assert_eq!(cast[1].appearances, 1);
+
+    // The season-scoped rollup matches here (one season, all episodes).
+    let season_cast = find_aggregated_cast_for_season(&db.pool, season.id.clone())
+        .await
+        .expect("season cast");
+    assert_eq!(season_cast.len(), 2);
+    assert_eq!(season_cast[0].person_id, keanu.id);
+
+    // Crew: Keanu directs both episodes and produces one — two deduped rows.
+    for ep in [&ep1, &ep2] {
+        test_support::credit_as_crew(
+            handle,
+            &crate::models::person::NewMediaItemCrew {
+                media_item_id: ep.id.clone(),
+                person_id: keanu.id.clone(),
+                job: "Director".to_owned(),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit director");
+    }
+    test_support::credit_as_crew(
+        handle,
+        &crate::models::person::NewMediaItemCrew {
+            media_item_id: ep1.id.clone(),
+            person_id: keanu.id.clone(),
+            job: "Producer".to_owned(),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("credit producer");
+
+    let crew = find_aggregated_crew_for_show(&db.pool, show.id.clone())
+        .await
+        .expect("aggregated crew");
+    assert_eq!(crew.len(), 2, "Director + Producer, one row each");
+    let director = crew
+        .iter()
+        .find(|c| c.job == "Director")
+        .expect("director row");
+    assert_eq!(director.appearances, 2);
+    let producer = crew
+        .iter()
+        .find(|c| c.job == "Producer")
+        .expect("producer row");
+    assert_eq!(producer.appearances, 1);
+
+    let season_crew = find_aggregated_crew_for_season(&db.pool, season.id)
+        .await
+        .expect("season crew");
+    assert_eq!(season_crew.len(), 2);
 }
 
 #[tokio::test]

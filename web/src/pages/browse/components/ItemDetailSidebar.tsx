@@ -1,4 +1,4 @@
-import { fileExtension, formatCodec, formatProvider } from "@/lib/format";
+import { displayLanguage, displayRegion, fileExtension, formatCodec, formatCurrency, formatProvider } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -18,10 +18,16 @@ export function ItemDetailSidebar({
   /** Runtime in minutes from probe data — the file is the source of truth. */
   runtimeMinutes: number | null;
 }) {
+  const ratingValue =
+    item.vote_average != null
+      ? item.vote_count != null
+        ? `${strings.detail.ratingValue(item.vote_average)} (${strings.detail.voteCount(item.vote_count)})`
+        : strings.detail.ratingValue(item.vote_average)
+      : null;
   const rows = [
     { label: strings.detail.year, value: year ? String(year) : null },
     { label: strings.detail.runtimeLabel, value: runtimeMinutes ? strings.detail.runtime(runtimeMinutes) : null },
-    { label: strings.detail.rating, value: item.vote_average != null ? strings.detail.ratingValue(item.vote_average) : null },
+    { label: strings.detail.rating, value: ratingValue },
     ...(technical
       ? [
           {
@@ -36,6 +42,15 @@ export function ItemDetailSidebar({
           { label: strings.detail.audioCodec, value: formatCodec(technical.audio_codec) },
         ]
       : []),
+    { label: strings.detail.status, value: item.status ?? null },
+    { label: strings.detail.budget, value: formatCurrency(item.budget) },
+    { label: strings.detail.revenue, value: formatCurrency(item.revenue) },
+    { label: strings.detail.originalLanguage, value: displayLanguage(item.original_language) },
+    { label: strings.detail.originalCountry, value: displayRegion(item.original_country) },
+    {
+      label: strings.detail.studios,
+      value: item.companies.length > 0 ? item.companies.map((c) => c.name).join(", ") : null,
+    },
     { label: strings.detail.metadataProvider, value: formatProvider(item.provider) },
   ].filter((entry) => entry.value);
 

@@ -7,6 +7,9 @@ import { DetailHero, FirstEpisodePlayButton } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { RelatedItems } from "./components/RelatedItems";
 import { SeasonEpisodeList } from "./components/SeasonEpisodeList";
+import { CreditsSection } from "./components/CreditsSection";
+import { GenreChips } from "./components/GenreChips";
+import { TrailersSection } from "./components/TrailersSection";
 import { useSeason, useSeasonItems, useShow, useRelatedShows } from "@/hooks/use-items";
 import { capitalizeName } from "@/lib/format";
 import { strings } from "@/lib/strings";
@@ -46,8 +49,11 @@ export function SeasonPage() {
       <DetailHero
         posterUrl={seasonArt}
         title={season.name ? capitalizeName(season.name) : strings.show.seasonMeta(season.season_number)}
-        meta={episodeTotal != null ? strings.show.episodesCount(episodeTotal) : undefined}
+        meta={[season.year, episodeTotal != null ? strings.show.episodesCount(episodeTotal) : null]
+          .filter(Boolean)
+          .join(" · ")}
         overview={season.overview}
+        chips={<GenreChips genres={data.genres} />}
         backLink={
           <button
             type="button"
@@ -59,10 +65,18 @@ export function SeasonPage() {
             {strings.show.backToShow(show.title)}
           </button>
         }
-        actions={<FirstEpisodePlayButton seasonId={season.id} />}
+        actions={
+          <>
+            <FirstEpisodePlayButton seasonId={season.id} />
+            <TrailersSection trailers={data.trailers} />
+          </>
+        }
       />
 
       <SeasonEpisodeList season={season} posterFallback={seasonArt} />
+
+      {/* The season's cast/crew — the episode-aggregated rollup from the API. */}
+      <CreditsSection cast={data.cast} crew={data.crew} />
 
       <RelatedItems
         title={strings.detail.related}

@@ -17,6 +17,10 @@ pub struct TvSeason {
     pub poster_url: Option<String>,
     pub overview: Option<String>,
     pub name: Option<String>,
+    /// Release year of the season, when the provider returns one.
+    pub year: Option<i64>,
+    /// Season premiere date (unix seconds).
+    pub air_date: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }

@@ -1,5 +1,5 @@
-use super::model::{CastWithPerson, CrewWithPerson, Person};
-use crate::domain::{ItemId, PersonId};
+use super::model::{AggregatedCast, AggregatedCrew, CastWithPerson, CrewWithPerson, Person};
+use crate::domain::{ItemId, PersonId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
@@ -216,6 +216,98 @@ pub async fn find_crew_for_item(
              ORDER BY micr.job, micr.id ASC",
     )
     .bind(media_item_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Cast aggregated across every episode of a show — deduped by person and
+/// ordered by episode-appearance count, with distinct character names
+/// comma-joined. Powers the show-detail cast section: the rollup is a read-only
+/// presentation of the episode credits (no show-level cast tables, ADR-067).
+pub async fn find_aggregated_cast_for_show(
+    pool: &SqlitePool,
+    show_id: ShowId,
+) -> Result<Vec<AggregatedCast>, ModelError> {
+    sqlx::query_as::<_, AggregatedCast>(
+        "SELECT mic.person_id, p.name, p.headshot_url, \
+                GROUP_CONCAT(DISTINCT mic.character_name) AS characters, \
+                COUNT(*) AS appearances \
+         FROM media_item_cast mic \
+         JOIN media_items mi ON mi.id = mic.media_item_id \
+         JOIN people p ON p.id = mic.person_id \
+         WHERE mi.season_id IN (SELECT id FROM tv_seasons WHERE show_id = ?1) \
+         GROUP BY mic.person_id \
+         ORDER BY appearances DESC, p.name ASC",
+    )
+    .bind(show_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Crew aggregated across every episode of a show — deduped by (person, job)
+/// and ordered by episode-appearance count. See [`find_aggregated_cast_for_show`].
+pub async fn find_aggregated_crew_for_show(
+    pool: &SqlitePool,
+    show_id: ShowId,
+) -> Result<Vec<AggregatedCrew>, ModelError> {
+    sqlx::query_as::<_, AggregatedCrew>(
+        "SELECT micr.person_id, p.name, p.headshot_url, micr.job, \
+                COUNT(*) AS appearances \
+         FROM media_item_crew micr \
+         JOIN media_items mi ON mi.id = micr.media_item_id \
+         JOIN people p ON p.id = micr.person_id \
+         WHERE mi.season_id IN (SELECT id FROM tv_seasons WHERE show_id = ?1) \
+         GROUP BY micr.person_id, micr.job \
+         ORDER BY appearances DESC, p.name ASC, micr.job ASC",
+    )
+    .bind(show_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Cast aggregated across every episode of one season — the season-level
+/// counterpart of [`find_aggregated_cast_for_show`].
+pub async fn find_aggregated_cast_for_season(
+    pool: &SqlitePool,
+    season_id: SeasonId,
+) -> Result<Vec<AggregatedCast>, ModelError> {
+    sqlx::query_as::<_, AggregatedCast>(
+        "SELECT mic.person_id, p.name, p.headshot_url, \
+                GROUP_CONCAT(DISTINCT mic.character_name) AS characters, \
+                COUNT(*) AS appearances \
+         FROM media_item_cast mic \
+         JOIN media_items mi ON mi.id = mic.media_item_id \
+         JOIN people p ON p.id = mic.person_id \
+         WHERE mi.season_id = ?1 \
+         GROUP BY mic.person_id \
+         ORDER BY appearances DESC, p.name ASC",
+    )
+    .bind(season_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Crew aggregated across every episode of one season — the season-level
+/// counterpart of [`find_aggregated_crew_for_show`].
+pub async fn find_aggregated_crew_for_season(
+    pool: &SqlitePool,
+    season_id: SeasonId,
+) -> Result<Vec<AggregatedCrew>, ModelError> {
+    sqlx::query_as::<_, AggregatedCrew>(
+        "SELECT micr.person_id, p.name, p.headshot_url, micr.job, \
+                COUNT(*) AS appearances \
+         FROM media_item_crew micr \
+         JOIN media_items mi ON mi.id = micr.media_item_id \
+         JOIN people p ON p.id = micr.person_id \
+         WHERE mi.season_id = ?1 \
+         GROUP BY micr.person_id, micr.job \
+         ORDER BY appearances DESC, p.name ASC, micr.job ASC",
+    )
+    .bind(season_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

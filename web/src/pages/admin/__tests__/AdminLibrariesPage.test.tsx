@@ -112,8 +112,9 @@ describe("AdminLibrariesPage", () => {
 
   it("converges to the last-scan summary when enrichment is done (server authority, no SSE)", async () => {
     // Server authority (Step 9): with no SSE at all, the card must converge
-    // from the libraries response. A completed run shows the relative-time
-    // summary, not a permanently stuck ✓ Complete label.
+    // from the libraries response. A completed run shows the persisted final
+    // counters ("N processed · M failed · ✓ Complete") above the relative-time
+    // last-scan summary — never a permanently stuck live spinner.
     listGetMock.mockResolvedValue(
       apiOk([
         makeLibrary({
@@ -129,7 +130,9 @@ describe("AdminLibrariesPage", () => {
     renderAdminLibraries();
 
     expect(await screen.findByText(/Last scan/)).toBeInTheDocument();
-    expect(screen.queryByText(strings.scan.bgMetadata(17, 17, 4))).not.toBeInTheDocument();
+    expect(
+      screen.getByText(strings.scan.bgMetadata(17, 17, 4)),
+    ).toBeInTheDocument();
 
     // The Scan item is enabled (no pool active).
     fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
@@ -237,6 +240,29 @@ describe("AdminLibrariesPage", () => {
     });
     expect(await screen.findByText(strings.scan.bgEpisodes(3))).toBeInTheDocument();
     expect(screen.queryByText(strings.scan.bgMetadata(0, 0, 0))).not.toBeInTheDocument();
+  });
+
+  it("shows the persisted episodes-written summary for a completed show-first (TV) run", async () => {
+    // A finished TV run persisted episodes_written (item counters stay 0, D7)
+    // — the card's completed state must surface it, not just "Last scan".
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          enrichment_status: "done",
+          enrichment_done: 0,
+          enrichment_total: 0,
+          enrichment_failed: 0,
+          enrichment_episodes_written: 100,
+          last_scan_at: Math.floor(Date.now() / 1000) - 60,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+
+    expect(
+      await screen.findByText(strings.scan.bgEpisodesComplete(100)),
+    ).toBeInTheDocument();
   });
 
   it("renders enrichment and probe lines additively when both pools run", async () => {

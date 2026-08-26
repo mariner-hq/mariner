@@ -138,9 +138,53 @@ pub fn progress_interval(processed: u64) -> u64 {
     }
 }
 
+/// Normalize a genre name for cross-provider identity: lowercase, then
+/// collapse every non-alphanumeric run to a single space, then trim.
+/// "Science Fiction" and "Science-Fiction" both normalize to
+/// "science fiction" — TMDb and TVDb spell the same genre differently.
+///
+/// Shared by the genre write path (id-first reconcile falls back to a
+/// normalized-name match, ADR-067) and smart-playlist genre rules (values are
+/// normalized at create time and resolved to genre ids by the same function at
+/// evaluation), so both sides always agree on what "the same genre" means.
+pub fn normalize_genre_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut pending_space = false;
+    for ch in name.chars().flat_map(char::to_lowercase) {
+        if ch.is_alphanumeric() {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.push(ch);
+        } else {
+            pending_space = true;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_genre_name_collapses_case_and_punctuation() {
+        // The cross-provider pair that motivated normalized matching: TMDb
+        // "Science Fiction" vs TVDb "Science-Fiction" must land on one form.
+        assert_eq!(normalize_genre_name("Science Fiction"), "science fiction");
+        assert_eq!(normalize_genre_name("Science-Fiction"), "science fiction");
+        assert_eq!(
+            normalize_genre_name("  ACTION & ADVENTURE "),
+            "action adventure"
+        );
+        assert_eq!(normalize_genre_name("Sci-Fi & Fantasy"), "sci fi fantasy");
+        assert_eq!(normalize_genre_name("Crime"), "crime");
+        assert_eq!(normalize_genre_name(""), "");
+        assert_eq!(normalize_genre_name("---"), "");
+        // Unicode-aware case folding (İ → i + combining dot is fine).
+        assert_eq!(normalize_genre_name("Dramă"), "dramă");
+    }
 
     #[test]
     fn progress_interval_tiers() {

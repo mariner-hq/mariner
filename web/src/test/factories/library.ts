@@ -13,6 +13,7 @@ const defaults: LibraryResponse = {
   enrichment_done: 0,
   enrichment_total: 0,
   enrichment_failed: 0,
+  enrichment_episodes_written: 0,
   probe_status: "idle",
   probe_done: 0,
   probe_total: 0,

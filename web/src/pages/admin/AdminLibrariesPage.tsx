@@ -80,7 +80,7 @@ export function AdminLibrariesPage() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {libraries.map((library) => (
-            <div key={library.id} className="space-y-2">
+            <div key={library.id} className="flex flex-col gap-2">
               <LibraryCard library={library} onDelete={() => setDeleteTarget(library)} />
               <Button
                 variant="ghost"

@@ -50,7 +50,7 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
   }, [ticker]);
 
   return (
-    <article className="flex flex-col rounded-xl border border-outline-variant/30 bg-surface-container-high p-5">
+    <article className="flex flex-1 flex-col rounded-xl border border-outline-variant/30 bg-surface-container-high p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="truncate text-headline-md font-headline-md text-on-surface">{library.name}</h2>
@@ -61,7 +61,7 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
         <DropdownMenu
           label={strings.admin.libraries.cardMenu(library.name)}
           trigger={
-            <span className="flex size-9 items-center justify-center rounded-lg text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface">
+            <span className="flex size-9 items-center justify-center rounded-lg text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface">
               <MoreVertical className="h-4 w-4" aria-hidden="true" />
             </span>
           }
@@ -183,6 +183,20 @@ function ScanStatusSection({
   const hasActivePool =
     library.enrichment_status === "running" || library.probe_status === "running" || trickplayActive;
 
+  // Completed-run summary: the persisted final counters, shown once the run is
+  // done — a movie library reports "N processed · M failed", a show-first (TV)
+  // library reports its episodes-written count (D7). Hidden when the run had
+  // nothing to report.
+  const completedEnrichment =
+    library.enrichment_status === "done" &&
+    (library.enrichment_done > 0 ||
+      library.enrichment_failed > 0 ||
+      library.enrichment_episodes_written > 0)
+      ? library.enrichment_episodes_written > 0 && library.enrichment_done === 0
+        ? strings.scan.bgEpisodesComplete(library.enrichment_episodes_written)
+        : strings.scan.bgMetadata(library.enrichment_done, library.enrichment_total, library.enrichment_failed)
+      : null;
+
   return (
     <>
       {scanning ? (
@@ -199,11 +213,14 @@ function ScanStatusSection({
           {trickplayLine}
         </div>
       ) : (
-        <p className="text-xs text-on-surface-variant">
-          {library.last_scan_at != null
-            ? strings.admin.libraries.lastScan(formatRelativeTime(library.last_scan_at))
-            : strings.admin.libraries.neverScanned}
-        </p>
+        <div className="space-y-1 text-xs text-on-surface-variant">
+          {completedEnrichment && <p>{completedEnrichment}</p>}
+          <p>
+            {library.last_scan_at != null
+              ? strings.admin.libraries.lastScan(formatRelativeTime(library.last_scan_at))
+              : strings.admin.libraries.neverScanned}
+          </p>
+        </div>
       )}
 
       {scanError && (
