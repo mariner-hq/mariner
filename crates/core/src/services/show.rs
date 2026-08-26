@@ -149,12 +149,17 @@ impl ShowService {
                 return Err(ModelError::TvShowNotFound(id.to_string()).into());
             }
         }
-        let seasons = tv_season::find_by_show_id(&self.pool, id.clone()).await?;
-        let cast = person::find_aggregated_cast_for_show(&self.pool, id.clone()).await?;
-        let crew = person::find_aggregated_crew_for_show(&self.pool, id.clone()).await?;
-        let trailers = trailer::find_by_show_id(&self.pool, id.clone()).await?;
-        let companies = company::find_companies_for_show(&self.pool, id.clone()).await?;
-        let genres = genre::find_genres_for_show(&self.pool, id).await?;
+        // All six reads are independent — run them concurrently so a detail
+        // page doesn't serialize on the pool (same pattern as
+        // `SmartPlaylistService::evaluate` / `PersonService::list_paginated`).
+        let (seasons, cast, crew, trailers, companies, genres) = tokio::try_join!(
+            tv_season::find_by_show_id(&self.pool, id.clone()),
+            person::find_aggregated_cast_for_show(&self.pool, id.clone()),
+            person::find_aggregated_crew_for_show(&self.pool, id.clone()),
+            trailer::find_by_show_id(&self.pool, id.clone()),
+            company::find_companies_for_show(&self.pool, id.clone()),
+            genre::find_genres_for_show(&self.pool, id),
+        )?;
         Ok(ShowDetail {
             show,
             seasons,
@@ -183,10 +188,13 @@ impl ShowService {
                 return Err(ModelError::TvSeasonNotFound(season.id.to_string()).into());
             }
         }
-        let cast = person::find_aggregated_cast_for_season(&self.pool, id.clone()).await?;
-        let crew = person::find_aggregated_crew_for_season(&self.pool, id.clone()).await?;
-        let trailers = trailer::find_by_season_id(&self.pool, id.clone()).await?;
-        let genres = genre::find_genres_for_season(&self.pool, id).await?;
+        // Independent reads — concurrent, like the show-detail fan-out above.
+        let (cast, crew, trailers, genres) = tokio::try_join!(
+            person::find_aggregated_cast_for_season(&self.pool, id.clone()),
+            person::find_aggregated_crew_for_season(&self.pool, id.clone()),
+            trailer::find_by_season_id(&self.pool, id.clone()),
+            genre::find_genres_for_season(&self.pool, id),
+        )?;
         Ok(SeasonDetail {
             season,
             show,

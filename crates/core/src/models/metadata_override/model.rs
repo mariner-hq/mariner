@@ -51,7 +51,8 @@ pub struct ApplyOverride {
 ///
 /// a computed read-model consumed by the API layer, so its fields stay
 /// public for reading; [`EffectiveMetadata::builder`] is the only construction
-/// path and rejects an empty `title`.
+/// path. An empty `title` is legal — the canonical "unnamed" marker for
+/// episodes whose provider omitted a name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EffectiveMetadata {
     /// The media item this metadata belongs to.
@@ -104,8 +105,9 @@ impl EffectiveMetadata {
 
 /// Builder for [`EffectiveMetadata`].
 ///
-/// Required fields are `media_item_id` and `title` (non-empty); everything else
-/// defaults to `None`/`false`, mirroring a pure provider pass-through.
+/// Required fields are `media_item_id` and `title` (the empty string is the
+/// canonical "unnamed" marker, so only a missing title is rejected); everything
+/// else defaults to `None`/`false`, mirroring a pure provider pass-through.
 #[derive(Debug, Clone, Default)]
 pub struct EffectiveMetadataBuilder {
     media_item_id: Option<ItemId>,
@@ -215,6 +217,16 @@ impl EffectiveMetadataBuilder {
         let title = self
             .title
             .ok_or(ModelError::InvalidModel("missing required field: title"))?;
+        // A whitespace-only title normalizes to the empty "unnamed" marker —
+        // providers occasionally ship blank-ish names, and the DTO maps exactly
+        // "" to a null title (client renders the localized "Episode N"). Never
+        // fail a read over this: that is the exact 422 class the marker design
+        // removed.
+        let title = if title.trim().is_empty() {
+            String::new()
+        } else {
+            title
+        };
         Ok(EffectiveMetadata {
             media_item_id: self.media_item_id.ok_or(ModelError::InvalidModel(
                 "missing required field: media_item_id",
