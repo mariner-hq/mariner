@@ -213,11 +213,13 @@ impl ImageMaintenance {
                 return report;
             }
         }
-        if let Ok(rows) = media_image::find_cached_shows(&self.pool).await {
-            cached.extend(rows.into_iter().map(|r| (TableName::TvShowImages, r)));
+        match media_image::find_cached_shows(&self.pool).await {
+            Ok(rows) => cached.extend(rows.into_iter().map(|r| (TableName::TvShowImages, r))),
+            Err(e) => tracing::warn!(error = %e, "image maintenance: show rows unreadable"),
         }
-        if let Ok(rows) = media_image::find_cached_seasons(&self.pool).await {
-            cached.extend(rows.into_iter().map(|r| (TableName::TvSeasonImages, r)));
+        match media_image::find_cached_seasons(&self.pool).await {
+            Ok(rows) => cached.extend(rows.into_iter().map(|r| (TableName::TvSeasonImages, r))),
+            Err(e) => tracing::warn!(error = %e, "image maintenance: season rows unreadable"),
         }
 
         // 2. Reconcile disk with rows: drop rows whose file vanished

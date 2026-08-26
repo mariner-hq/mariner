@@ -201,9 +201,10 @@ fn api_error(e: mariner_core::services::ImageServiceError, owner_id: &str, kind:
     }
 }
 
-/// List every artwork variant of an item — the art picker's grid. `selected`
-/// marks the provider's best-of-kind row (the one the detail pages serve when
-/// no override exists; a user override makes none selected).
+/// List every artwork variant of an item — the art picker's grid.
+/// `selected` marks the current effective art: a promoted variant
+/// (metadata override) even when it is not the provider's best-of-kind
+/// row; without an override, the best-of-kind row the detail pages serve.
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/images",
@@ -393,6 +394,49 @@ mod tests {
                     SqlValue::text(kind),
                     SqlValue::text("tmdb"),
                     SqlValue::text(url),
+                    SqlValue::integer(now),
+                    SqlValue::integer(now),
+                ],
+                vec!["media_item_id", "kind", "url"],
+                vec!["updated_at"],
+            )
+            .await
+            .expect("upsert media_item_images row");
+        id.to_string()
+    }
+
+    /// Same as [`seed_item_image`] but with an explicit score — lets tests
+    /// choose which row is best-of-kind regardless of insertion order.
+    async fn seed_item_image_scored(
+        db: &TestDb,
+        item_id: &ItemId,
+        kind: &str,
+        url: &str,
+        score: f64,
+    ) -> String {
+        let now = now_secs();
+        let id = ImageId::new();
+        db.handle
+            .upsert(
+                WritePriority::Low,
+                TableName::MediaItemImages,
+                vec![
+                    "id",
+                    "media_item_id",
+                    "kind",
+                    "provider",
+                    "url",
+                    "score",
+                    "created_at",
+                    "updated_at",
+                ],
+                vec![
+                    SqlValue::text(id.to_string()),
+                    SqlValue::text(item_id.to_string()),
+                    SqlValue::text(kind),
+                    SqlValue::text("tmdb"),
+                    SqlValue::text(url),
+                    SqlValue::real(score),
                     SqlValue::integer(now),
                     SqlValue::integer(now),
                 ],
@@ -767,8 +811,21 @@ mod tests {
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
         let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
         seed_media_metadata(&db.handle, &item.id, "Example Title").await;
-        let backdrop_url = "https://example.com/backdrops/example_title.jpg";
-        let backdrop_id = seed_item_image(&db, &item.id, "backdrop", backdrop_url).await;
+        // Two backdrop rows: the user promotes the lower-scored one, which is
+        // NOT the best-of-kind row the proxy serves by default — the promoted
+        // URL must still be what the backdrop route resolves to (the
+        // backdrop-override bug).
+        let backdrop_url = "https://example.com/backdrops/example_title-pick.jpg";
+        let backdrop_id =
+            seed_item_image_scored(&db, &item.id, "backdrop", backdrop_url, 5.0).await;
+        seed_item_image_scored(
+            &db,
+            &item.id,
+            "backdrop",
+            "https://example.com/backdrops/example_title-best.jpg",
+            9.0,
+        )
+        .await;
 
         let res = put(
             &app,
@@ -805,6 +862,21 @@ mod tests {
                 .expect("backdrop_url")
                 .starts_with("/api/v1/items/"),
             "item backdrop_url is the local route"
+        );
+
+        // The backdrop proxy route honors the promotion: even though the
+        // best (highest-scored) backdrop row still exists, the served art
+        // redirects to the promoted row's origin URL.
+        let res = get(
+            &app,
+            &format!("/api/v1/items/{}/images/backdrop", item.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::FOUND);
+        assert_eq!(
+            res.headers().get(header::LOCATION).expect("location"),
+            backdrop_url
         );
     }
 

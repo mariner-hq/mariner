@@ -716,9 +716,10 @@ impl TvdbProvider {
     ///
     /// One lenient call per item — a failure yields no image variants rather
     /// than failing the whole fetch (the detail's `image` poster always
-    /// survives). Only the kinds Mariner displays (poster, backdrop) are kept;
-    /// the artwork's type is resolved from the embedded `type.name` or the
-    /// cached `/artwork/types` map.
+    /// survives). The kinds Mariner displays are kept — poster, backdrop, and
+    /// still (episode frames/thumbnails; items fall back to them when no
+    /// poster row exists); the artwork's type is resolved from the embedded
+    /// `type.name` or the cached `/artwork/types` map.
     async fn fetch_artworks(&self, owner_path: &str) -> Vec<ProviderImage> {
         let types = self.artwork_types().await;
         let Ok(artworks) = self

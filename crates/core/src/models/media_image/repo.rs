@@ -1,6 +1,7 @@
 use super::model::{CachedImageRow, MediaImage};
 use crate::domain::{ImageId, ItemId, SeasonId, ShowId};
 use crate::models::error::ModelError;
+use crate::write_actor::TableName;
 use sqlx::SqlitePool;
 
 /// Images attached to a media item (movies, music, and episode files).
@@ -143,6 +144,28 @@ pub async fn find_by_id_and_item(
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// A cached row's content-type by table + row id — re-read after a
+/// concurrent cache fill whose write-actor update may not have landed yet
+/// (the image proxy's narrow race, ADR-068). Unknown tables yield `None`.
+pub async fn find_content_type(
+    pool: &SqlitePool,
+    table: TableName,
+    image_id: ImageId,
+) -> Result<Option<String>, ModelError> {
+    let sql = match table {
+        TableName::MediaItemImages => "SELECT content_type FROM media_item_images WHERE id = ?1",
+        TableName::TvShowImages => "SELECT content_type FROM tv_show_images WHERE id = ?1",
+        TableName::TvSeasonImages => "SELECT content_type FROM tv_season_images WHERE id = ?1",
+        _ => return Ok(None),
+    };
+    sqlx::query_as::<_, (Option<String>,)>(sql)
+        .bind(image_id)
+        .fetch_optional(pool)
+        .await
+        .map(|row| row.and_then(|(content_type,)| content_type))
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 // -- maintenance sweep reads (ADR-068 Phase 4) -------------------------------
