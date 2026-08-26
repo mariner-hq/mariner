@@ -7,55 +7,65 @@
 
 ## Active
 
-- ADI-001: Multi-provider metadata enrichment + multi-provider IDs (`docs/plans/metadata-provider-and-id-architecture.md`, ADR-067) — Phases 0–5 + 7 implemented (Phase 6 dropped: zero legacy data). Working-tree only, uncommitted on `feat/library-item-dto`; awaiting per-phase review + merge. DoD docs (ADR-067, `architecture.md`, `context.md`) updated; commit them with the code (D10: the plan file itself stays uncommitted).
+- MAR-100: Artwork variants + first-class local image cache (`docs/plans/artwork-and-image-cache.md`, ADR-068) — Phases 1-4 (backdrop everywhere, fetch-through proxy cache, enrichment prefetch, MaintenanceTask seam). Working-tree only; awaiting per-phase review + merge. Migration `…_artwork_images.sql`; DTOs gain `backdrop_url`; new `GET /api/v1/items/{id}/images/{kind}` route.
+
+- ADI-001: Multi-provider metadata enrichment + multi-provider IDs (`docs/plans/metadata-provider-and-id-architecture.md`, ADR-067) — Phases 0–5 + 7 implemented (Phase 6 dropped: zero legacy data). **Code is committed + pushed (bd9b02a9 on `main` / `origin/main`) — not uncommitted.** Remaining DoD: commit the ADR-067 text (and ADR-068 for MAR-100) in `.agents/decisions.md` with the code (D10: the plan file itself stays uncommitted).
 
 ## Backlog
- 
-- MAR-049: Server-authoritative party mode (shared playback sessions, with watch-together ready-check start gate)
-- MAR-050: Transcode-reason transparency (why this file is transcoding)
-- MAR-051: Live TV / DVR (tuner + EPG) -- flagged v2, not v1
+
+### Web backlog — value first, complexity second
+
+> Ordered by value (daily impact + audience size), then complexity (low first).
+> Borderline calls: MAR-059 stays here (explicitly **non-AI**); MAR-080's
+> digest is AI-gated (summarization/personalization is AI's sweet spot);
+> MAR-096 sits with the non-web clients (it exists to manage non-web devices).
+
+1. MAR-045: Skip intro/credits (chapter/marker-based)
+2. MAR-090: Backup/restore
+3. MAR-053: Per-profile automatic subtitle & language memory
+4. MAR-071: Configurable default subtitle/audio track rules
+5. MAR-067: Scheduled jobs (trickplay, library scans, image actions, etc..)
+6. MAR-088: Multi-language UI with auto device-locale detection
+7. MAR-077: One-click setup wizard with auto-detected folders
+8. MAR-069: Watch-time stats per user (and overall for admin)
+9. MAR-049: Server-authoritative party mode (shared playback sessions, with watch-together ready-check start gate, and chat with quick emojis possible during party)
+10. MAR-061: Import wizard from Plex/Jellyfin/Emby
+11. MAR-051: Live TV / DVR (tuner + EPG)
+12. MAR-082: Zero-setup guest share landing page
+13. MAR-093: One-button "share my server" invite flow
+14. MAR-068: Bulk metadata edit (apply a genre/rating/collection fix across many selected items at once)
+15. MAR-079: "Request something" inbox for non-admin users
+16. MAR-060: Smart duplicate-file detection with merge prompts
+17. MAR-081: Kid-safe simplified home screen mode
+18. MAR-066: Simple parental screen-time limits (separate from content rating)
+19. MAR-050: Transcode-reason transparency (why this file is transcoding)
+20. MAR-054: Smart unconfigured home screen ordering
+21. MAR-076: Metadata match confidence UI (surfacing needs_review)
+22. MAR-097: First-run guided tour / onboarding checklist
+23. MAR-059: Auto-generated pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
+24. MAR-070: Chapter marker browsing/jump-to-chapter UI (backend marker support)
+25. MAR-098: Roadmap/changelog screen
+26. MAR-089: Grandparent mode (large-text, high-contrast, minimal UI)
+27. MAR-063: "Add via URL/barcode" media request
+28. MAR-099: Custom home screen row builder
+29. MAR-058: Household activity presence (opt-in "who's watching where")
+30. MAR-062: Idle/energy shutdown scheduling for home server hardware
+
+### Non-web clients (grouped out — deliver with the mobile/TV apps)
+
 - MAR-052: QR-code device pairing
-- MAR-053: Per-profile automatic subtitle language memory
-- MAR-054: Smart unconfigured home screen ordering
-- MAR-055: "On this day" home-video resurfacing
 - MAR-057: One-tap "send to TV" handoff
-- MAR-058: Household activity presence (opt-in "who's watching where")
-- MAR-059: Auto-generated pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
-- MAR-060: Smart duplicate-file detection with merge prompts
-- MAR-061: Import wizard from Plex/Jellyfin/Emby
-- MAR-062: Idle/energy shutdown scheduling for home server hardware
-- MAR-063: "Add via URL/barcode" media request
 - MAR-065: Local network auto-discovery for mobile app
-- MAR-066: Simple parental screen-time limits (separate from content rating)
-- MAR-067: Per-library scan schedule (nightly/weekly, not just manual/on-demand)
-- MAR-068: Bulk metadata edit (apply a genre/rating/collection fix across many selected items at once)
-- MAR-069: Watch-time stats per user (simple "you watched X hours this month" summary)
-- MAR-070: Chapter marker browsing/jump-to-chapter UI (backend marker support)
-- MAR-071: Configurable default subtitle/audio track rules
 - MAR-075: Chromecast casting support
-- MAR-076: Metadata match confidence UI (surfacing needs_review)
-- MAR-077: One-click setup wizard with auto-detected folders
-- MAR-079: "Request something" inbox for non-admin users
-- MAR-080: Automatic "what's new" weekly digest
-- MAR-081: Kid-safe simplified home screen mode
-- MAR-082: Zero-setup guest share landing page
 - MAR-083: Gesture-based mobile remote control
-- MAR-085: Auto-generated movie night shuffle ("surprise me" queue)
-- MAR-086: Photo-based cast recognition browsing
-- MAR-088: Multi-language UI with auto device-locale detection
-- MAR-089: Grandparent mode (large-text, high-contrast, minimal UI)
-- MAR-090: Plain-language backup/restore wizard
-- MAR-091: Family profile avatars with PIN-free quick-switch
-- MAR-093: One-button "share my server" invite flow
-- MAR-094: Read-only public library page
 - MAR-096: Client device management screen
-- MAR-097: First-run guided tour / onboarding checklist 
-- MAR-098: Plain-language roadmap/changelog screen
-- MAR-099: Custom home screen row builder
-- MAR-045: Skip intro/credits (chapter/marker-based)
-- MAR-041: Donation/support page setup
-- MAR-043: Benchmark suite (scan speed, idle RAM) vs Jellyfin
-- MAR-047: Cross-server watch-state sync
+
+### AI-gated (build once AI is integrated into Mariner)
+
+- MAR-055: "On this day" home-video resurfacing (AI curation/recognition)
+- MAR-080: Automatic "what's new" weekly digest (AI summarization + personalization)
+- MAR-085: Auto-generated movie night shuffle ("surprise me" queue — personalized recommendation)
+- MAR-086: Photo-based cast recognition browsing (face recognition)
 
 ## Done
 - MAR-001: Project scaffolding and repo structure
