@@ -4,7 +4,7 @@
 mod model;
 mod repo;
 
-pub use model::MediaImage;
+pub use model::{CachedImageRow, MediaImage};
 
 // Repo functions are crate-internal (see the person module for the pattern).
 #[cfg(feature = "test-utils")]

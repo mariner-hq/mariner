@@ -29,6 +29,8 @@ export const itemKeys = {
   continueWatching: ["playback", "continue-watching"] as const,
   /** Probed technical data (resolution, codecs, duration) — probe info. */
   technicalInfo: (id: string) => ["items", id, "technical-info"] as const,
+  /** Artwork variants (posters/backdrops/stills) — the art picker's grid. */
+  images: (id: string) => ["items", id, "images"] as const,
 };
 
 export const showKeys = {

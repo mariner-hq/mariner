@@ -30,6 +30,7 @@ import { ItemDetailPage } from "../ItemDetailPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { makeItem, makeMovieEntry, makeMusicEntry, makeTvEntry } from "@/test/factories";
+import { makeImageVariant } from "@/test/factories/image-variant";
 import { itemKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
 
@@ -39,6 +40,7 @@ const favoritePutMock = resolve("favorites.update.put");
 const favoriteDeleteMock = resolve("favorites.deleteById.delete");
 const technicalInfoMock = resolve("items.technical_info.get");
 const genreItemsMock = resolve("genres.items.get");
+const imagesGetMock = resolve("items.images.get");
 
 /** Silences the harness's "no notFoundComponent" warning when a test
  *  navigates to a route that isn't in the mini route tree. */
@@ -50,6 +52,7 @@ beforeEach(() => {
   favoriteDeleteMock.mockReset();
   technicalInfoMock.mockReset();
   genreItemsMock.mockReset();
+  imagesGetMock.mockReset();
   // Defaults: unprobed item (no technical block) and no related items.
   technicalInfoMock.mockResolvedValue(apiOk({ summary: null, audio_tracks: [], subtitle_tracks: [] }));
   genreItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 12 }));
@@ -133,6 +136,24 @@ describe("ItemDetailPage", () => {
     await vi.waitFor(() => {
       expect(screen.queryByRole("button", { name: strings.collections.addToCollection })).not.toBeInTheDocument();
     });
+  });
+
+  it("opens the art picker from the hero actions row", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Example Title", season_id: null })));
+    // The picker only fetches once open.
+    imagesGetMock.mockResolvedValue(apiOk([makeImageVariant({ id: "p1", kind: "poster", selected: true })]));
+
+    renderItemDetailPage();
+
+    // Closed picker: no images request.
+    expect(imagesGetMock).not.toHaveBeenCalled();
+
+    const artButton = await screen.findByRole("button", { name: strings.detail.artPickerButton });
+    fireEvent.click(artButton);
+
+    expect(await screen.findByRole("heading", { name: strings.detail.artPickerTitle })).toBeInTheDocument();
+    expect(await screen.findByText(strings.detail.artPickerPosters)).toBeInTheDocument();
+    expect(imagesGetMock).toHaveBeenCalledWith("item-1");
   });
 
   it("shows the not-found state when the item is missing", async () => {

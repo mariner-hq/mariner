@@ -270,6 +270,75 @@ impl ImageService {
 
     // -- shared resolution ----------------------------------------------------
 
+    /// Resolve a specific variant row (the art picker's thumbnails and the
+    /// promote flow) — the row is authoritative: no kind fallback chain, no
+    /// redirect to the origin on miss (the variant either caches or 404s).
+    pub async fn resolve_variant(
+        &self,
+        item_id: &ItemId,
+        image_id: &crate::domain::ImageId,
+    ) -> Result<ImageResolution, ImageServiceError> {
+        let row =
+            media_image::find_by_id_and_item(&self.pool, image_id.clone(), item_id.clone()).await?;
+        let Some(row) = row else {
+            return Err(ImageServiceError::NotFound {
+                owner_type: "item",
+                owner_id: item_id.to_string(),
+                kind: "variant".to_owned(),
+            });
+        };
+        let kind = row.kind.clone();
+        self.resolve(
+            Some(row),
+            &kind,
+            None,
+            "item",
+            item_id.as_str(),
+            TableName::MediaItemImages,
+        )
+        .await
+    }
+
+    /// A media item's variant row by row id — the select route loads it to
+    /// learn the kind + origin URL before writing the override.
+    pub async fn variant(
+        &self,
+        item_id: &ItemId,
+        image_id: &crate::domain::ImageId,
+    ) -> Result<Option<MediaImage>, ImageServiceError> {
+        Ok(media_image::find_by_id_and_item(&self.pool, image_id.clone(), item_id.clone()).await?)
+    }
+
+    /// All of a media item's artwork variants, each paired with whether it is
+    /// the provider's current best-of-kind row (the `selected` flag the art
+    /// picker highlights — the row the detail pages serve when no override
+    /// exists).
+    pub async fn variants(
+        &self,
+        item_id: &ItemId,
+    ) -> Result<Vec<(MediaImage, bool)>, ImageServiceError> {
+        let rows = media_image::find_by_item_id(&self.pool, item_id.clone()).await?;
+        let mut best_by_kind: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for kind in ["poster", "backdrop", "still"] {
+            if let Some(best) =
+                media_image::find_best_item_kind(&self.pool, item_id.clone(), kind).await?
+            {
+                best_by_kind.insert(kind.to_owned(), best.id.to_string());
+            }
+        }
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let selected = best_by_kind
+                    .get(&row.kind)
+                    .map(|best| best == &row.id.to_string())
+                    .unwrap_or(false);
+                (row, selected)
+            })
+            .collect())
+    }
+
     /// Resolve one artwork kind to bytes (filling the cache on miss) or a
     /// redirect target.
     async fn resolve(
@@ -294,7 +363,15 @@ impl ImageService {
             };
         };
 
-        let path = self.cache_dir.join(owner_id).join(kind);
+        // Per-row cache path: {cache_dir}/{owner_id}/{kind}/{image_id}. The
+        // row id disambiguates variants of the same kind (the art picker serves
+        // every poster/backdrop through this route, and two rows must never
+        // share one file). The per-owner directory stays the CacheCleaner unit.
+        let path = self
+            .cache_dir
+            .join(owner_id)
+            .join(kind)
+            .join(image.id.to_string());
         let cached =
             image.cached_at.is_some() && tokio::fs::try_exists(&path).await.unwrap_or(false);
 
@@ -514,10 +591,10 @@ mod tests {
             other => panic!("expected Cached, got {other:?}"),
         };
         assert_eq!(cached.content_type, "image/png");
-        assert_eq!(
-            cached.path,
-            cache_dir.path().join(item_id.to_string()).join("poster")
-        );
+        // Per-row cache path (ADR-068): {cache_dir}/{item_id}/{kind}/{row_id}.
+        assert!(cached
+            .path
+            .starts_with(cache_dir.path().join(item_id.to_string()).join("poster")));
         assert_eq!(
             tokio::fs::read(&cached.path)
                 .await
@@ -652,10 +729,11 @@ mod tests {
             other => panic!("expected Cached, got {other:?}"),
         };
         assert_eq!(cached.content_type, "image/png");
-        assert_eq!(
-            cached.path,
-            cache_dir.path().join(item_id.to_string()).join("poster")
-        );
+        // The still row is served through the poster cache slot — per-row
+        // path under {cache_dir}/{item_id}/poster/.
+        assert!(cached
+            .path
+            .starts_with(cache_dir.path().join(item_id.to_string()).join("poster")));
         assert_eq!(
             tokio::fs::read(&cached.path)
                 .await

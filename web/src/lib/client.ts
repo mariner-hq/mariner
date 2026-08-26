@@ -218,9 +218,21 @@ export const client = {
         api.GET("/api/v1/items/{id}", { params: { path: { id } }, ...init }),
     },
     images: {
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/items/{id}/images", { params: { path: { id } }, ...init }),
       getById: {
         get: (id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{id}/images/{kind}", { params: { path: { id, kind } }, ...init }),
+      },
+      select: {
+        put: (id: string, image_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.PUT("/api/v1/items/{id}/images/{image_id}/select", { params: { path: { id, image_id } }, ...init }),
+      },
+      variant: {
+        getById: {
+          get: (id: string, image_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/items/{id}/images/variant/{image_id}", { params: { path: { id, image_id } }, ...init }),
+        },
       },
     },
     technical_info: {

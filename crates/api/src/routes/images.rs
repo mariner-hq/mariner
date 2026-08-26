@@ -11,26 +11,36 @@ use axum::extract::{Path, State};
 use axum::http::header;
 use axum::http::StatusCode;
 use axum::response::Response;
-use axum::routing::get;
-use axum::Router;
-use mariner_core::domain::{ItemId, SeasonId, ShowId};
-use mariner_core::services::{CachedImage, ImageResolution, ImageService};
+use axum::routing::{get, put};
+use axum::{Json, Router};
+use mariner_core::domain::{ImageId, ItemId, SeasonId, ShowId};
+use mariner_core::parental::ContentRestriction;
+use mariner_core::services::{CachedImage, ImageResolution, ImageService, OverrideService};
 
 use crate::error::{ApiError, ErrorBody};
 use crate::middleware::AuthUser;
+use crate::routes::dto::ImageVariantResponse;
 use crate::AppState;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
 use crate::error::ErrorBody as _;
 
-/// Routes for `/api/v1/items/{id}/images/{kind}`, `/api/v1/shows/{id}/images/{kind}`
-/// and `/api/v1/seasons/{id}/images/{kind}`.
+/// Routes for the local artwork cache (ADR-068): the fetch-through kind
+/// routes plus the Phase-5 art picker (list variants / serve a variant /
+/// promote a variant to effective art).
 pub fn router() -> Router<AppState> {
-    // Path params use `:param` (matchit 0.7 / axum 0.7 syntax) — `{param}`
-    // would be treated as a literal segment and never match.
     Router::new()
+        .route("/api/v1/items/:id/images", get(list_item_images))
         .route("/api/v1/items/:id/images/:kind", get(get_item_image))
+        .route(
+            "/api/v1/items/:id/images/variant/:image_id",
+            get(get_item_image_variant),
+        )
+        .route(
+            "/api/v1/items/:id/images/:image_id/select",
+            put(select_item_image),
+        )
         .route("/api/v1/shows/:id/images/:kind", get(get_show_image))
         .route("/api/v1/seasons/:id/images/:kind", get(get_season_image))
 }
@@ -191,6 +201,129 @@ fn api_error(e: mariner_core::services::ImageServiceError, owner_id: &str, kind:
     }
 }
 
+/// List every artwork variant of an item — the art picker's grid. `selected`
+/// marks the provider's best-of-kind row (the one the detail pages serve when
+/// no override exists; a user override makes none selected).
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/images",
+    tag = "items",
+    params(
+        ("id" = String, Path, description = "Media item id"),
+    ),
+    responses(
+        (status = 200, description = "Artwork variants", body = Vec<ImageVariantResponse>),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+    )
+)]
+async fn list_item_images(
+    State(service): State<Option<ImageService>>,
+    _auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<ImageVariantResponse>>, ApiError> {
+    let service =
+        service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
+    let item_id = ItemId::parse_str(&id)?;
+    let variants = service
+        .variants(&item_id)
+        .await
+        .map_err(|e| api_error(e, &id, "images"))?;
+    Ok(Json(
+        variants
+            .into_iter()
+            .map(|(img, selected)| ImageVariantResponse::from_image(&img, &item_id, selected))
+            .collect(),
+    ))
+}
+
+/// Serve one specific artwork variant through the cache — the picker's
+/// thumbnails. The row is authoritative: no kind fallback chain.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/images/variant/{image_id}",
+    tag = "items",
+    params(
+        ("id" = String, Path, description = "Media item id"),
+        ("image_id" = String, Path, description = "Image variant row id"),
+    ),
+    responses(
+        (status = 200, description = "Image bytes (cached or freshly fetched)"),
+        (status = 302, description = "Redirect to the origin URL (caching disabled)"),
+        (status = 404, description = "Variant not found", body = ErrorBody),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+    )
+)]
+async fn get_item_image_variant(
+    State(service): State<Option<ImageService>>,
+    _auth: AuthUser,
+    Path((id, image_id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let service =
+        service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
+    let item_id = ItemId::parse_str(&id)?;
+    let image_id = ImageId::parse_str(&image_id)?;
+    match service.resolve_variant(&item_id, &image_id).await {
+        Ok(resolution) => respond(resolution, &id, "variant").await,
+        Err(e) => Err(api_error(e, &id, "variant")),
+    }
+}
+
+/// Promote an artwork variant to the item's effective art for its kind — the
+/// picker's "use this one". Writes a metadata override (`poster_url` /
+/// `backdrop_url`) so the choice survives re-enrichment and is never pruned
+/// by the image maintenance pass (ADR-068 Phase 5).
+#[utoipa::path(
+    put,
+    path = "/api/v1/items/{id}/images/{image_id}/select",
+    tag = "items",
+    params(
+        ("id" = String, Path, description = "Media item id"),
+        ("image_id" = String, Path, description = "Image variant row id"),
+    ),
+    responses(
+        (status = 204, description = "Variant promoted — override written"),
+        (status = 404, description = "Variant not found", body = ErrorBody),
+        (status = 422, description = "Kind cannot be promoted or invalid value", body = ErrorBody),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+    )
+)]
+async fn select_item_image(
+    State(service): State<Option<ImageService>>,
+    State(overrides): State<OverrideService>,
+    auth: AuthUser,
+    Path((id, image_id)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let service =
+        service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
+    let item_id = ItemId::parse_str(&id)?;
+    let image_id = ImageId::parse_str(&image_id)?;
+    let row = service
+        .variant(&item_id, &image_id)
+        .await
+        .map_err(|e| api_error(e, &id, "variant"))?
+        .ok_or_else(|| {
+            ApiError::NotFound(format!("no artwork variant {image_id} for item {id}"))
+        })?;
+    let field = match row.kind.as_str() {
+        "poster" => "poster_url",
+        "backdrop" => "backdrop_url",
+        other => {
+            return Err(ApiError::UnprocessableEntity(format!(
+                "kind '{other}' cannot be promoted — pick a poster or backdrop"
+            )))
+        }
+    };
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    overrides
+        .apply(item_id, field, &row.url, restriction.as_ref())
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,8 +370,10 @@ mod tests {
 
     /// Insert a `media_item_images` row through the write actor (ADR-014) —
     /// the generic upsert, idempotent on `ON CONFLICT(media_item_id, kind, url)`.
-    async fn seed_item_image(db: &TestDb, item_id: &ItemId, kind: &str, url: &str) {
+    /// Returns the row's id so tests can hit the variant/select routes directly.
+    async fn seed_item_image(db: &TestDb, item_id: &ItemId, kind: &str, url: &str) -> String {
         let now = now_secs();
+        let id = ImageId::new();
         db.handle
             .upsert(
                 WritePriority::Low,
@@ -253,7 +388,7 @@ mod tests {
                     "updated_at",
                 ],
                 vec![
-                    SqlValue::text(ImageId::new().to_string()),
+                    SqlValue::text(id.to_string()),
                     SqlValue::text(item_id.to_string()),
                     SqlValue::text(kind),
                     SqlValue::text("tmdb"),
@@ -266,6 +401,7 @@ mod tests {
             )
             .await
             .expect("upsert media_item_images row");
+        id.to_string()
     }
 
     /// GET `uri` with the session cookie; `None` token = no cookie at all.
@@ -294,6 +430,19 @@ mod tests {
             .expect("collect body")
             .to_bytes()
             .to_vec()
+    }
+
+    /// PUT `uri` with the session cookie — the art picker's promote flow
+    /// (`select` takes no body).
+    async fn put(app: &Router, uri: &str, token: Option<&str>) -> Response {
+        let mut builder = Request::builder().method("PUT").uri(uri);
+        if let Some(token) = token {
+            builder = builder.header("cookie", format!("mariner_session={token}"));
+        }
+        app.clone()
+            .oneshot(builder.body(Body::empty()).expect("request body"))
+            .await
+            .expect("response")
     }
 
     #[tokio::test]
@@ -416,5 +565,311 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
         let body = crate::test_helpers::body_json(res).await;
         assert_eq!(body["code"], "not_found");
+    }
+
+    // -- ADR-068 Phase 5: the art picker (list / variant / select) ----------
+
+    #[tokio::test]
+    async fn list_item_images_returns_variants_with_selection() {
+        let (state, token, db, _cache_dir) = state_with_images().await;
+        let app = router().with_state(state);
+
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
+        seed_media_metadata(&db.handle, &item.id, "Example Title").await;
+        seed_item_image(
+            &db,
+            &item.id,
+            "poster",
+            "https://example.com/posters/example_title-1.jpg",
+        )
+        .await;
+        seed_item_image(
+            &db,
+            &item.id,
+            "poster",
+            "https://example.com/posters/example_title-2.jpg",
+        )
+        .await;
+        seed_item_image(
+            &db,
+            &item.id,
+            "backdrop",
+            "https://example.com/backdrops/example_title.jpg",
+        )
+        .await;
+
+        let res = get(
+            &app,
+            &format!("/api/v1/items/{}/images", item.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = crate::test_helpers::body_json(res).await;
+        let variants = body.as_array().expect("variants array");
+        assert_eq!(variants.len(), 3);
+
+        // Every variant url is the local route to this item's variant endpoint.
+        for v in variants {
+            let url = v["url"].as_str().expect("variant url");
+            assert!(
+                url.starts_with("/api/v1/items/") && url.contains("/images/variant/"),
+                "variant url {url} is a local variant route"
+            );
+        }
+
+        // Best-of-kind marks exactly one of the two equal poster rows selected
+        // (for ties the `find_best_item_kind` ORDER BY picks one) and the lone
+        // backdrop is its kind's best by default.
+        let posters: Vec<_> = variants.iter().filter(|v| v["kind"] == "poster").collect();
+        assert_eq!(posters.len(), 2);
+        let selected_posters: Vec<_> = posters.iter().filter(|v| v["selected"] == true).collect();
+        assert_eq!(selected_posters.len(), 1, "exactly one poster selected");
+        assert_eq!(selected_posters[0]["kind"], "poster");
+
+        let backdrop = variants
+            .iter()
+            .find(|v| v["kind"] == "backdrop")
+            .expect("backdrop variant");
+        assert_eq!(backdrop["selected"], true);
+    }
+
+    #[tokio::test]
+    async fn get_variant_serves_specific_row_bytes() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/poster.png"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(PNG_BYTES.to_vec(), "image/png"))
+            .expect(1) // the origin is hit once: the first GET fills the cache
+            .mount(&server)
+            .await;
+        let origin = format!("{}{}", server.uri(), "/poster.png");
+
+        let (state, token, db, _cache_dir) = state_with_images().await;
+        let app = router().with_state(state);
+
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
+        seed_media_metadata(&db.handle, &item.id, "Example Title").await;
+        let image_id = seed_item_image(&db, &item.id, "poster", &origin).await;
+
+        let uri = format!("/api/v1/items/{}/images/variant/{image_id}", item.id);
+
+        // Miss → fetch the row's origin, cache, serve.
+        let res = get(&app, &uri, Some(&token)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()
+                .get(header::CONTENT_TYPE)
+                .expect("content-type"),
+            "image/png"
+        );
+        assert_eq!(body_bytes(res).await, PNG_BYTES);
+
+        // Hit → serve the cached bytes without touching the origin again.
+        let res = get(&app, &uri, Some(&token)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_bytes(res).await, PNG_BYTES);
+    }
+
+    #[tokio::test]
+    async fn get_variant_for_unknown_row_returns_404() {
+        let (state, token, _db, _cache_dir) = state_with_images().await;
+        let app = router().with_state(state);
+
+        let res = get(
+            &app,
+            &format!(
+                "/api/v1/items/{}/images/variant/{}",
+                ItemId::new(),
+                ImageId::new()
+            ),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let body = crate::test_helpers::body_json(res).await;
+        assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn select_poster_variant_writes_override() {
+        let (state, token, db, _cache_dir) = state_with_images().await;
+        // The select route writes an override and the assertions read it back
+        // through the metadata + item routes, so mount all three routers.
+        let app = router()
+            .merge(crate::routes::overrides::router())
+            .merge(crate::routes::items::router())
+            .with_state(state);
+
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
+        seed_media_metadata(&db.handle, &item.id, "Example Title").await;
+        let poster_url = "https://example.com/posters/example_title-2.jpg";
+        let poster_id = seed_item_image(&db, &item.id, "poster", poster_url).await;
+        seed_item_image(
+            &db,
+            &item.id,
+            "backdrop",
+            "https://example.com/backdrops/example_title.jpg",
+        )
+        .await;
+
+        let res = put(
+            &app,
+            &format!("/api/v1/items/{}/images/{poster_id}/select", item.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // The raw override view exposes the promoted row's origin url.
+        let res = get(
+            &app,
+            &format!("/api/v1/items/{}/metadata", item.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = crate::test_helpers::body_json(res).await;
+        let poster_override = body["overrides"]
+            .as_array()
+            .expect("overrides array")
+            .iter()
+            .find(|o| o["field_name"] == "poster_url")
+            .expect("poster_url override row");
+        assert_eq!(poster_override["override_value"], poster_url);
+
+        // The item's effective art is the local route (presence = art exists).
+        let res = get(&app, &format!("/api/v1/items/{}", item.id), Some(&token)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = crate::test_helpers::body_json(res).await;
+        assert!(
+            body["poster_url"]
+                .as_str()
+                .expect("poster_url")
+                .starts_with("/api/v1/items/"),
+            "item poster_url is the local route"
+        );
+    }
+
+    #[tokio::test]
+    async fn select_backdrop_variant_writes_override() {
+        let (state, token, db, _cache_dir) = state_with_images().await;
+        // The select route writes an override and the assertions read it back
+        // through the metadata + item routes, so mount all three routers.
+        let app = router()
+            .merge(crate::routes::overrides::router())
+            .merge(crate::routes::items::router())
+            .with_state(state);
+
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
+        seed_media_metadata(&db.handle, &item.id, "Example Title").await;
+        let backdrop_url = "https://example.com/backdrops/example_title.jpg";
+        let backdrop_id = seed_item_image(&db, &item.id, "backdrop", backdrop_url).await;
+
+        let res = put(
+            &app,
+            &format!("/api/v1/items/{}/images/{backdrop_id}/select", item.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // The raw override view exposes the promoted row's origin url.
+        let res = get(
+            &app,
+            &format!("/api/v1/items/{}/metadata", item.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = crate::test_helpers::body_json(res).await;
+        let backdrop_override = body["overrides"]
+            .as_array()
+            .expect("overrides array")
+            .iter()
+            .find(|o| o["field_name"] == "backdrop_url")
+            .expect("backdrop_url override row");
+        assert_eq!(backdrop_override["override_value"], backdrop_url);
+
+        // The item's effective art is the local route (presence = art exists).
+        let res = get(&app, &format!("/api/v1/items/{}", item.id), Some(&token)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = crate::test_helpers::body_json(res).await;
+        assert!(
+            body["backdrop_url"]
+                .as_str()
+                .expect("backdrop_url")
+                .starts_with("/api/v1/items/"),
+            "item backdrop_url is the local route"
+        );
+    }
+
+    #[tokio::test]
+    async fn select_still_variant_returns_422() {
+        let (state, token, db, _cache_dir) = state_with_images().await;
+        let app = router().with_state(state);
+
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
+        let still_id = seed_item_image(
+            &db,
+            &item.id,
+            "still",
+            "https://example.com/stills/example_title-1.jpg",
+        )
+        .await;
+
+        let res = put(
+            &app,
+            &format!("/api/v1/items/{}/images/{still_id}/select", item.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = crate::test_helpers::body_json(res).await;
+        assert_eq!(body["code"], "unprocessable_entity");
+    }
+
+    #[tokio::test]
+    async fn select_unknown_variant_returns_404() {
+        let (state, token, db, _cache_dir) = state_with_images().await;
+        let app = router().with_state(state);
+
+        // A row that does not exist at all.
+        let res = put(
+            &app,
+            &format!(
+                "/api/v1/items/{}/images/{}/select",
+                ItemId::new(),
+                ImageId::new()
+            ),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+        // A row that exists but belongs to a different item.
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
+        let other = seed_media_item(&db.handle, &lib.id, "/movies/dunkirk.mkv").await;
+        let poster_id = seed_item_image(
+            &db,
+            &item.id,
+            "poster",
+            "https://example.com/posters/example_title.jpg",
+        )
+        .await;
+
+        let res = put(
+            &app,
+            &format!("/api/v1/items/{}/images/{poster_id}/select", other.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 }

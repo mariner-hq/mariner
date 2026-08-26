@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Play } from "lucide-react";
+import { ArrowLeft, Image, Play } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -11,6 +11,7 @@ import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useResumeRow
 import { entryPosterCard } from "@/lib/library-item";
 import { itemDisplayTitle } from "@/lib/item-title";
 import type { PosterCardData } from "@/components/media/PosterCard";
+import { ArtPickerDialog } from "./components/ArtPickerDialog";
 import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { GenreChips } from "./components/GenreChips";
@@ -38,6 +39,7 @@ export function ItemDetailPage() {
   );
   const [castExpanded, setCastExpanded] = useState(false);
   const [crewExpanded, setCrewExpanded] = useState(false);
+  const [artOpen, setArtOpen] = useState(false);
   const pinPoster = usePosterPin();
   // The continue-watching row (if any) — powers the Resume button's launch
   // hint. Called unconditionally (hooks must not follow early returns).
@@ -52,7 +54,7 @@ export function ItemDetailPage() {
   }, [pinPoster, heroPoster]);
 
   if (isLoading) {
-    return <DetailHeroSkeleton chips actions={3} body />;
+    return <DetailHeroSkeleton chips actions={4} body />;
   }
 
   if (!item) {
@@ -122,6 +124,22 @@ export function ItemDetailPage() {
             {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
             {/* Trailer sits in the actions row, next to Play. */}
             <TrailersSection trailers={item.trailers} />
+            {/* Art picker — every item, not just movies: episodes carry stills. */}
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label={strings.detail.artPickerButton}
+              title={strings.detail.artPickerButton}
+              onClick={() => setArtOpen(true)}
+            >
+              <Image className="h-4 w-4" aria-hidden="true" />
+            </Button>
+            <ArtPickerDialog
+              itemId={item.id}
+              open={artOpen}
+              onClose={() => setArtOpen(false)}
+              itemTitle={itemDisplayTitle(item) ?? item.id}
+            />
           </>
         }
         backLink={backLink}
