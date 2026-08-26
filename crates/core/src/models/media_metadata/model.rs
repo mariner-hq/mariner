@@ -17,6 +17,8 @@ pub struct MediaMetadata {
     pub runtime: Option<i64>,
     pub overview: Option<String>,
     pub poster_url: Option<String>,
+    /// Landscape artwork (movies) — the poster stays the universal fallback.
+    pub backdrop_url: Option<String>,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
     pub release_date: Option<String>,
@@ -64,6 +66,7 @@ pub struct MediaMetadataBuilder {
     runtime: Option<i64>,
     overview: Option<String>,
     poster_url: Option<String>,
+    backdrop_url: Option<String>,
     provider_id: Option<String>,
     provider: Option<String>,
     release_date: Option<String>,
@@ -108,6 +111,10 @@ impl MediaMetadataBuilder {
     }
     pub fn poster_url(mut self, value: Option<String>) -> Self {
         self.poster_url = value;
+        self
+    }
+    pub fn backdrop_url(mut self, value: Option<String>) -> Self {
+        self.backdrop_url = value;
         self
     }
     pub fn provider_id(mut self, value: Option<String>) -> Self {
@@ -191,6 +198,7 @@ impl MediaMetadataBuilder {
             runtime: self.runtime,
             overview: self.overview,
             poster_url: self.poster_url,
+            backdrop_url: self.backdrop_url,
             provider_id: self.provider_id,
             provider: self.provider,
             release_date: self.release_date,
@@ -230,6 +238,7 @@ pub struct NewMediaMetadata {
     runtime: Option<i64>,
     overview: Option<String>,
     poster_url: Option<String>,
+    backdrop_url: Option<String>,
     provider_id: Option<String>,
     provider: Option<String>,
     release_date: Option<String>,
@@ -268,6 +277,9 @@ impl NewMediaMetadata {
     }
     pub(crate) fn poster_url(&self) -> Option<&str> {
         self.poster_url.as_deref()
+    }
+    pub(crate) fn backdrop_url(&self) -> Option<&str> {
+        self.backdrop_url.as_deref()
     }
     pub(crate) fn provider_id(&self) -> Option<&str> {
         self.provider_id.as_deref()
@@ -311,6 +323,7 @@ pub struct NewMediaMetadataBuilder {
     runtime: Option<i64>,
     overview: Option<String>,
     poster_url: Option<String>,
+    backdrop_url: Option<String>,
     provider_id: Option<String>,
     provider: Option<String>,
     release_date: Option<String>,
@@ -345,6 +358,10 @@ impl NewMediaMetadataBuilder {
     }
     pub fn poster_url(mut self, value: Option<String>) -> Self {
         self.poster_url = value;
+        self
+    }
+    pub fn backdrop_url(mut self, value: Option<String>) -> Self {
+        self.backdrop_url = value;
         self
     }
     pub fn provider_id(mut self, value: Option<String>) -> Self {
@@ -402,6 +419,7 @@ impl NewMediaMetadataBuilder {
             runtime: self.runtime,
             overview: self.overview,
             poster_url: self.poster_url,
+            backdrop_url: self.backdrop_url,
             provider_id: self.provider_id,
             provider: self.provider,
             release_date: self.release_date,
@@ -428,6 +446,7 @@ pub struct UpdateMediaMetadata {
     pub runtime: Option<i64>,
     pub overview: Option<String>,
     pub poster_url: Option<String>,
+    pub backdrop_url: Option<String>,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
     pub release_date: Option<String>,

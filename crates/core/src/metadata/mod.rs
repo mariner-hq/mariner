@@ -15,7 +15,7 @@
 
 pub mod error;
 pub mod gateway;
-mod http_client;
+pub(crate) mod http_client;
 mod nfo;
 mod pacing;
 pub mod providers;

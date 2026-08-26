@@ -162,6 +162,7 @@ mod tests {
         let subtitle_dir = tempfile::tempdir().expect("subtitle tempdir");
         let trickplay_dir = tempfile::tempdir().expect("trickplay tempdir");
         let download_dir = tempfile::tempdir().expect("download tempdir");
+        let images_dir = tempfile::tempdir().expect("images tempdir");
 
         let mut state =
             crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
@@ -170,6 +171,7 @@ mod tests {
                 db.pool.clone(),
                 subtitle_dir.path().to_path_buf(),
                 trickplay_dir.path().to_path_buf(),
+                images_dir.path().to_path_buf(),
             )
             .with_write_actor(db.handle.clone()),
         );

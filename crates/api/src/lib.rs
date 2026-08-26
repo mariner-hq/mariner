@@ -41,11 +41,12 @@ use mariner_core::hardware::Mechanism;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
-    DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, ItemService,
-    LibraryService, MusicService, OidcService, OverrideService, PersonService, PlaybackService,
-    ProbeService, ProbeWorkerPool, ScheduleService, SearchService, SettingsService, ShareService,
-    ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
-    TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
+    DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, ImageService,
+    ItemService, LibraryService, MusicService, OidcService, OverrideService, PersonService,
+    PlaybackService, ProbeService, ProbeWorkerPool, ScheduleService, SearchService,
+    SettingsService, ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService,
+    SubtitleService, SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool,
+    UserService, WebhookService,
 };
 use sqlx::SqlitePool;
 use std::net::IpAddr;
@@ -121,6 +122,9 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::people::get_person,
         routes::people::get_person_credits,
         routes::items::get_item,
+        routes::images::get_item_image,
+        routes::images::get_show_image,
+        routes::images::get_season_image,
         routes::search::global_search,
         routes::smart_playlists::create_playlist,
         routes::smart_playlists::list_playlists,
@@ -439,6 +443,10 @@ pub struct AppState {
     /// [`AppState::with_trickplay_pool`]. Workers process enqueued tasks
     /// (on-demand + the admin manual pass) without blocking request handling.
     pub trickplay_pool: Option<TrickplayWorkerPool>,
+    /// Local artwork cache (ADR-068). Optional — set via [`AppState::with_images`]
+    /// from config in the binary; routes 503 until then (test AppStates that
+    /// don't exercise images are unaffected).
+    pub image_service: Option<ImageService>,
     /// Probe background worker pool. Optional — set via [`AppState::with_probe_pool`].
     /// On-demand probes and scan-enqueued probes route through this pool for
     /// consistent concurrency control and SSE progress events.
@@ -554,6 +562,7 @@ impl AppState {
             ),
             trickplay_service: None,
             trickplay_pool: None,
+            image_service: None,
             oidc_service: None,
             events,
             event_broadcast,
@@ -575,6 +584,7 @@ impl AppState {
                 pool.clone(),
                 std::path::PathBuf::from("./data/subtitles"),
                 std::path::PathBuf::from("./data/trickplay"),
+                std::path::PathBuf::from("./data/images"),
             ),
             config_store: std::sync::Arc::new(ConfigStore::new(
                 mariner_core::config::Config::default(),
@@ -737,6 +747,13 @@ impl AppState {
     /// directory comes from `config.downloads.cache_dir`.
     pub fn with_downloads(mut self, service: DownloadService) -> Self {
         self.download_service = service;
+        self
+    }
+
+    /// Attach the local artwork cache service (ADR-068) — called from `main.rs`
+    /// with the `[images]` config. Routes 503 until attached.
+    pub fn with_images(mut self, service: ImageService) -> Self {
+        self.image_service = Some(service);
         self
     }
 
@@ -912,6 +929,12 @@ impl axum::extract::FromRef<AppState> for Option<OidcService> {
 impl axum::extract::FromRef<AppState> for Option<TrickplayService> {
     fn from_ref(state: &AppState) -> Self {
         state.trickplay_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Option<ImageService> {
+    fn from_ref(state: &AppState) -> Self {
+        state.image_service.clone()
     }
 }
 
@@ -1143,7 +1166,7 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
             tower_http::set_header::SetResponseHeaderLayer::overriding(
                 axum::http::header::CONTENT_SECURITY_POLICY,
                 axum::http::HeaderValue::from_static(
-                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'",
+                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'",
                 ),
             ),
         )

@@ -56,7 +56,7 @@ pub fn build_http_client() -> Result<HttpClient, ProviderError> {
 /// default, so on machines with those env vars set a loopback wiremock request
 /// is routed through the proxy and fails (e.g. HTTP 511) instead of reaching
 /// the mock. Tests mock network calls — they must never go through a proxy.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 pub fn build_test_http_client() -> HttpClient {
     reqwest::Client::builder()
         .no_proxy()

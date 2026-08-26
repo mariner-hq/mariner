@@ -389,6 +389,24 @@ pub struct ProviderImage {
     pub height: Option<i64>,
     /// Language of the artwork, if scoped.
     pub language: Option<String>,
+    /// Provider artwork score (TVDb `score`) — used to pick the best variant
+    /// of a kind when more than one provider returned one.
+    pub score: Option<f64>,
+}
+
+impl ProviderImage {
+    /// A poster/backdrop image from a provider-returned URL. Dimensions and
+    /// language are filled in only when the provider reports them.
+    pub fn new(url: impl Into<String>, image_type: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            image_type: Some(image_type.into()),
+            width: None,
+            height: None,
+            language: None,
+            score: None,
+        }
+    }
 }
 
 /// A tag / tag-option (TVDb `tags[]`).

@@ -40,8 +40,8 @@ use crate::metadata::http_client::{build_http_client, HttpClient};
 use crate::metadata::traits::{MatchProvider, RateLimit};
 use crate::metadata::types::{
     ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderEpisode, ProviderGenre,
-    ProviderMediaType, ProviderMetadata, ProviderRemoteId, ProviderSearchResult, ProviderSeason,
-    ProviderTrailer,
+    ProviderImage, ProviderMediaType, ProviderMetadata, ProviderRemoteId, ProviderSearchResult,
+    ProviderSeason, ProviderTrailer,
 };
 use crate::models::LibraryType;
 
@@ -343,6 +343,48 @@ struct TvdbTrailer {
     runtime: Option<i64>,
 }
 
+/// An artwork record from `GET /series/{id}/artworks` / `movies/{id}/artworks`.
+///
+/// The artwork type comes either embedded on the record (`type: { id, name }`
+/// — some v4 response shapes) or as a bare `imageType` id resolved through
+/// `GET /artwork/types` (never hardcoded — decision A4, ADR-068).
+/// Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
+#[derive(Debug, Deserialize)]
+struct TvdbArtwork {
+    #[serde(default)]
+    image: Option<String>,
+    #[serde(rename = "imageType", default)]
+    image_type_id: Option<i64>,
+    #[serde(rename = "type", default)]
+    art_type: Option<TvdbArtworkType>,
+    #[serde(default)]
+    score: Option<f64>,
+    #[serde(default)]
+    width: Option<i64>,
+    #[serde(default)]
+    height: Option<i64>,
+    #[serde(default)]
+    language: Option<String>,
+}
+
+/// An artwork type — either embedded on an artwork record or from
+/// `GET /artwork/types` (`ArtworkType: { id, name, slug }`).
+#[derive(Debug, Deserialize)]
+struct TvdbArtworkType {
+    #[serde(default)]
+    #[allow(dead_code)] // documents the API shape; resolution uses `name`
+    id: Option<i64>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// An entry from `GET /artwork/types` — the id → name map for `imageType`.
+#[derive(Debug, Deserialize)]
+struct TvdbArtworkTypeEntry {
+    id: i64,
+    name: String,
+}
+
 // ---------------------------------------------------------------------------
 // TvdbProvider
 // ---------------------------------------------------------------------------
@@ -381,6 +423,11 @@ pub struct TvdbProvider {
     /// enriched item. Successes only — a failed fetch is retried next time
     /// (lenient).
     person_ids_cache: std::sync::Mutex<std::collections::HashMap<i64, Vec<ProviderRemoteId>>>,
+    /// Per-process artwork-type-id → name map (from `GET /artwork/types`),
+    /// cached so the type map is fetched once per process, not once per item.
+    /// Successes only — a failed fetch is retried next time (lenient); records
+    /// whose type is embedded on the artwork (`type.name`) never need it.
+    artwork_types_cache: std::sync::Mutex<Option<std::collections::HashMap<i64, String>>>,
     /// Override API base URL — used in tests with a mock server.
     #[cfg(test)]
     base_url: Option<String>,
@@ -433,6 +480,7 @@ impl TvdbProvider {
             api_key,
             token: Mutex::new(None),
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            artwork_types_cache: std::sync::Mutex::new(None),
             #[cfg(test)]
             base_url: None,
         })
@@ -446,6 +494,7 @@ impl TvdbProvider {
             api_key: config.api_key,
             token: Mutex::new(Some(config.token)),
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            artwork_types_cache: std::sync::Mutex::new(None),
             #[cfg(test)]
             base_url: None,
         }
@@ -459,6 +508,7 @@ impl TvdbProvider {
             api_key: config.api_key,
             token: Mutex::new(Some(config.token)),
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            artwork_types_cache: std::sync::Mutex::new(None),
             base_url: Some(config.base_url),
         }
     }
@@ -628,6 +678,90 @@ impl TvdbProvider {
             // retried on the next item (lenient).
         }
         ids_by_person
+    }
+
+    /// Resolve the artwork-type id → name map from `GET /artwork/types`,
+    /// cached per process so the map is fetched once, not once per item.
+    ///
+    /// A failure yields an empty map (lenient): records whose type is embedded
+    /// on the artwork (`type.name`) still resolve, and the detail poster always
+    /// survives. Type ids are NEVER hardcoded (decision A4 — the v4 swagger
+    /// does not treat artwork type ids as stable).
+    async fn artwork_types(&self) -> std::collections::HashMap<i64, String> {
+        {
+            let cache = self
+                .artwork_types_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(map) = cache.as_ref() {
+                return map.clone();
+            }
+        }
+        let map = match self
+            .get_json::<Vec<TvdbArtworkTypeEntry>>("artwork/types", &[])
+            .await
+        {
+            Ok(entries) => entries.into_iter().map(|e| (e.id, e.name)).collect(),
+            Err(_) => std::collections::HashMap::new(),
+        };
+        *self
+            .artwork_types_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(map.clone());
+        map
+    }
+
+    /// Harvest poster + backdrop artwork for a movie/series from its artworks
+    /// endpoint (`movies/{id}/artworks` / `series/{id}/artworks`).
+    ///
+    /// One lenient call per item — a failure yields no image variants rather
+    /// than failing the whole fetch (the detail's `image` poster always
+    /// survives). Only the kinds Mariner displays (poster, backdrop) are kept;
+    /// the artwork's type is resolved from the embedded `type.name` or the
+    /// cached `/artwork/types` map.
+    async fn fetch_artworks(&self, owner_path: &str) -> Vec<ProviderImage> {
+        let types = self.artwork_types().await;
+        let Ok(artworks) = self
+            .get_json::<Vec<TvdbArtwork>>(&format!("{owner_path}/artworks"), &[])
+            .await
+        else {
+            return Vec::new();
+        };
+        artworks
+            .into_iter()
+            .filter_map(|art| {
+                let url = art.image.filter(|u| !u.is_empty())?;
+                let kind = art
+                    .art_type
+                    .as_ref()
+                    .and_then(|t| t.name.as_deref())
+                    .or_else(|| {
+                        art.image_type_id
+                            .and_then(|id| types.get(&id).map(String::as_str))
+                    })
+                    .and_then(Self::normalize_artwork_kind)?;
+                Some(ProviderImage {
+                    url,
+                    image_type: Some(kind.to_owned()),
+                    width: art.width,
+                    height: art.height,
+                    language: art.language,
+                    score: art.score,
+                })
+            })
+            .collect()
+    }
+
+    /// Map a TVDb artwork type name ("Poster", "Background", "Fanart", …)
+    /// onto Mariner's kind vocabulary. Unknown kinds are skipped — the caller
+    /// drops them (ADR-068 keeps only what the UI displays).
+    fn normalize_artwork_kind(name: &str) -> Option<&'static str> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "poster" => Some("poster"),
+            "background" | "fanart" => Some("backdrop"),
+            "still" | "thumbnail" => Some("still"),
+            _ => None,
+        }
     }
 
     /// Send a GET request without token refresh (used for the retry).
@@ -825,6 +959,11 @@ impl MatchProvider for TvdbProvider {
                     })
                     .collect();
 
+                // Landscape artwork lives on the dedicated artworks endpoint —
+                // one lenient call (ADR-068; the detail `image` poster always
+                // survives even if it fails).
+                let images = self.fetch_artworks(&format!("movies/{tvdb_id}")).await;
+
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
                     title: detail.name.unwrap_or_default(),
@@ -843,6 +982,7 @@ impl MatchProvider for TvdbProvider {
                     crew: vec![],
                     seasons: vec![],
                     artist_credits: vec![],
+                    images,
                     ..Default::default()
                 })
             }
@@ -1040,6 +1180,11 @@ impl MatchProvider for TvdbProvider {
                     })
                     .collect();
 
+                // Landscape artwork lives on the dedicated artworks endpoint —
+                // one lenient call (ADR-068; the detail `image` poster always
+                // survives even if it fails).
+                let images = self.fetch_artworks(&format!("series/{tvdb_id}")).await;
+
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
                     title: detail.name.unwrap_or_default(),
@@ -1082,6 +1227,7 @@ impl MatchProvider for TvdbProvider {
                     slug: detail.slug,
                     score: detail.score,
                     trailers,
+                    images,
                     ..Default::default()
                 })
             }
@@ -1214,6 +1360,34 @@ mod tests {
         })
     }
 
+    fn artwork_types_body() -> serde_json::Value {
+        serde_json::json!({
+            "data": [
+                {"id": 1, "name": "poster"},
+                {"id": 2, "name": "background"}
+            ],
+            "status": "success"
+        })
+    }
+
+    /// Artworks for a movie/series: poster (type 1), backdrop (type 2) and a
+    /// banner with an unknown type id (3) that must be dropped by the mapper.
+    fn artworks_body() -> serde_json::Value {
+        serde_json::json!({
+            "data": [
+                {"id": 1, "image": "https://artworks.thetvdb.com/poster.jpg",
+                 "imageType": 1, "score": 7.0, "width": 500, "height": 750,
+                 "language": "eng"},
+                {"id": 2, "image": "https://artworks.thetvdb.com/backdrop.jpg",
+                 "imageType": 2, "score": 9.5, "width": 1920, "height": 1080,
+                 "language": "eng"},
+                {"id": 3, "image": "https://artworks.thetvdb.com/banner.jpg",
+                 "imageType": 3, "score": 5.0}
+            ],
+            "status": "success"
+        })
+    }
+
     /// Set up a mock server and a `TvdbProvider` pointed at it.
     ///
     /// The mock server URI is used as-is so that `api_url("search")` produces
@@ -1245,6 +1419,7 @@ mod tests {
             api_key: "test-api-key".into(),
             token: Mutex::new(None),
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            artwork_types_cache: std::sync::Mutex::new(None),
             base_url: Some(base),
         };
         (server, provider)
@@ -1635,6 +1810,162 @@ mod tests {
         assert_eq!(
             meta.seasons[0].trailers[0].provider_id.as_deref(),
             Some("5555")
+        );
+    }
+
+    #[tokio::test]
+    async fn tvdb_fetch_details_movie_harvests_backdrop_artwork() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/movies/12345/extended"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(movie_detail_body()))
+            .mount(&server)
+            .await;
+
+        // The artwork-type map (id → name) is fetched once and cached — never
+        // once per artwork record (ADR-068, decision A4: ids are not stable).
+        Mock::given(method("GET"))
+            .and(path("/v4/artwork/types"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(artwork_types_body()))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/movies/12345/artworks"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(artworks_body()))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tvdb-movie-12345")
+            .await
+            .expect("fetch_details should succeed");
+
+        assert_eq!(meta.provider_id, "tvdb-movie-12345");
+        assert_eq!(meta.title, "Inception");
+
+        // Poster + backdrop harvested from `movies/{id}/artworks`; the banner
+        // (unknown type id 3) is dropped — ADR-068 keeps only what we display.
+        assert_eq!(meta.images.len(), 2);
+        assert_eq!(
+            meta.images[0],
+            crate::metadata::ProviderImage {
+                url: "https://artworks.thetvdb.com/poster.jpg".to_owned(),
+                image_type: Some("poster".to_owned()),
+                width: Some(500),
+                height: Some(750),
+                language: Some("eng".to_owned()),
+                score: Some(7.0),
+            }
+        );
+        assert_eq!(
+            meta.images[1],
+            crate::metadata::ProviderImage {
+                url: "https://artworks.thetvdb.com/backdrop.jpg".to_owned(),
+                image_type: Some("backdrop".to_owned()),
+                width: Some(1920),
+                height: Some(1080),
+                language: Some("eng".to_owned()),
+                score: Some(9.5),
+            }
+        );
+        assert!(
+            meta.images.iter().all(|i| !i.url.contains("banner")),
+            "banner artwork must be skipped"
+        );
+    }
+
+    #[tokio::test]
+    async fn tvdb_fetch_details_series_harvests_backdrop_artwork() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/series/67890/extended"))
+            .and(query_param("meta", "episodes"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(series_detail_body()))
+            .mount(&server)
+            .await;
+
+        // Season trailers live on the per-season extended record — same mock
+        // as `tvdb_fetch_details_tv_returns_full_metadata` so the fan-out
+        // gets a real response (it is lenient either way).
+        Mock::given(method("GET"))
+            .and(path("/v4/seasons/1/extended"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {
+                    "id": 1,
+                    "number": 1,
+                    "trailers": [
+                        {"id": 5555, "name": "Season 1 Trailer",
+                         "url": "https://www.youtube.com/watch?v=breakingbad",
+                         "language": "eng", "runtime": 120}
+                    ]
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        // The artwork-type map is fetched once across the whole details fetch
+        // and cached for subsequent items.
+        Mock::given(method("GET"))
+            .and(path("/v4/artwork/types"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(artwork_types_body()))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/series/67890/artworks"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(artworks_body()))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tvdb-tv-67890")
+            .await
+            .expect("fetch_details should succeed");
+
+        assert_eq!(meta.provider_id, "tvdb-tv-67890");
+        assert_eq!(meta.title, "Breaking Bad");
+        assert_eq!(meta.media_type, ProviderMediaType::Tv);
+
+        // Poster + backdrop harvested from `series/{id}/artworks`; the banner
+        // (unknown type id 3) is dropped.
+        assert_eq!(meta.images.len(), 2);
+        assert_eq!(
+            meta.images[0],
+            crate::metadata::ProviderImage {
+                url: "https://artworks.thetvdb.com/poster.jpg".to_owned(),
+                image_type: Some("poster".to_owned()),
+                width: Some(500),
+                height: Some(750),
+                language: Some("eng".to_owned()),
+                score: Some(7.0),
+            }
+        );
+        assert_eq!(
+            meta.images[1],
+            crate::metadata::ProviderImage {
+                url: "https://artworks.thetvdb.com/backdrop.jpg".to_owned(),
+                image_type: Some("backdrop".to_owned()),
+                width: Some(1920),
+                height: Some(1080),
+                language: Some("eng".to_owned()),
+                score: Some(9.5),
+            }
+        );
+        assert!(
+            meta.images.iter().all(|i| !i.url.contains("banner")),
+            "banner artwork must be skipped"
         );
     }
 

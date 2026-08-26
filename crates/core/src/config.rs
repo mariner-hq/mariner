@@ -41,6 +41,11 @@
 //! | `MARINER_TRICKPLAY__FILTER_THREADS` | [`TrickplayConfig::filter_threads`] |
 //! | `MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS` | [`TrickplayConfig::hwaccel_time_budget_secs`] |
 //! | `MARINER_TRICKPLAY__ENABLED` | [`TrickplayConfig::enabled`] |
+//! | `MARINER_IMAGES__CACHE_DIR` | [`ImagesConfig::cache_dir`] |
+//! | `MARINER_IMAGES__ENABLED` | [`ImagesConfig::enabled`] |
+//! | `MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS` | [`ImagesConfig::max_concurrent_downloads`] |
+//! | `MARINER_IMAGES__MAX_CACHE_MB` | [`ImagesConfig::max_cache_mb`] |
+//! | `MARINER_IMAGES__PREFETCH` | [`ImagesConfig::prefetch`] |
 //!
 //! # Example
 //!
@@ -678,6 +683,91 @@ fn default_trickplay_hwaccel_time_budget() -> u64 {
 }
 
 // ---------------------------------------------------------------------------
+// Image cache configuration
+// ---------------------------------------------------------------------------
+
+/// Artwork image cache configuration (ADR-068).
+///
+/// Mariner serves artwork (posters, backdrops, stills) through a local
+/// fetch-through cache instead of hotlinking provider CDNs: the DB keeps the
+/// origin URLs (source of truth) and the cache dir holds derived files at
+/// `{cache_dir}/{owner_id}/{kind}`. The cache fills on first request through
+/// the image proxy route and (when `prefetch` is enabled) at enrichment time.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ImagesConfig {
+    /// Directory where cached artwork files live.
+    ///
+    /// Deterministic per-owner layout: `{cache_dir}/{item|show|season id}/{kind}`
+    /// — one directory per item, so cleanup is one `remove_dir_all` (the
+    /// `CacheCleaner` removes it on item/library delete).
+    ///
+    /// Default: `./data/images`.
+    #[serde(default = "default_images_cache_dir")]
+    pub cache_dir: PathBuf,
+
+    /// Master switch for the local image cache.
+    ///
+    /// When `true` (default) the image routes serve cached bytes and fill
+    /// themselves on miss. When `false` the routes redirect to the origin URL
+    /// and DTOs keep returning provider URLs untouched — hotlink behaviour.
+    ///
+    /// Default: `true`.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Cap on concurrent origin fetches (proxy misses + prefetch) — a small
+    /// semaphore so a burst of cache misses can't hammer provider CDNs.
+    ///
+    /// Default: `4`.
+    #[serde(default = "default_images_max_concurrent")]
+    pub max_concurrent_downloads: usize,
+
+    /// Eviction budget for the image cache in megabytes.
+    ///
+    /// `ImageMaintenance` (the `MaintenanceTask` behind the cache) evicts
+    /// oldest-cached files past this cap. `0` disables size-based eviction.
+    ///
+    /// Default: `2048` (2 GiB).
+    #[serde(default = "default_images_max_cache_mb")]
+    pub max_cache_mb: u64,
+
+    /// Whether enrichment prefetches artwork into the cache.
+    ///
+    /// When `true` (default), newly enriched items have their poster/backdrop
+    /// downloaded right after the metadata write, so the UI is offline-safe
+    /// from first render instead of waiting for the first view to fill the
+    /// cache.
+    ///
+    /// Default: `true`.
+    #[serde(default = "default_true")]
+    pub prefetch: bool,
+}
+
+impl Default for ImagesConfig {
+    fn default() -> Self {
+        Self {
+            cache_dir: default_images_cache_dir(),
+            enabled: default_true(),
+            max_concurrent_downloads: default_images_max_concurrent(),
+            max_cache_mb: default_images_max_cache_mb(),
+            prefetch: default_true(),
+        }
+    }
+}
+
+fn default_images_cache_dir() -> PathBuf {
+    PathBuf::from("./data/images")
+}
+
+const fn default_images_max_concurrent() -> usize {
+    4
+}
+
+const fn default_images_max_cache_mb() -> u64 {
+    2048
+}
+
+// ---------------------------------------------------------------------------
 // Enrichment configuration
 // ---------------------------------------------------------------------------
 
@@ -919,6 +1009,10 @@ pub struct Config {
     #[serde(default)]
     pub trickplay: TrickplayConfig,
 
+    /// Artwork image cache configuration (ADR-068).
+    #[serde(default)]
+    pub images: ImagesConfig,
+
     /// Unified hardware acceleration (HLS encode + trickplay decode)
     /// configuration.
     #[serde(default)]
@@ -1047,6 +1141,34 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         kind: SettingKind::U64,
         env_var: Some("MARINER_DOWNLOADS__TTL_SECONDS"),
         hot: true, // next cleanup tick; 0 disables the cleanup loop entirely
+        section: SettingSection::Downloads,
+    },
+    SettingDef {
+        key: "images.enabled",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_IMAGES__ENABLED"),
+        hot: true, // read per image request; false restores hotlinked origin URLs
+        section: SettingSection::Downloads,
+    },
+    SettingDef {
+        key: "images.prefetch",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_IMAGES__PREFETCH"),
+        hot: false, // prefetch hook wired at enrichment-worker startup
+        section: SettingSection::Downloads,
+    },
+    SettingDef {
+        key: "images.max_concurrent_downloads",
+        kind: SettingKind::Usize,
+        env_var: Some("MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS"),
+        hot: false, // fetch semaphore sized at startup
+        section: SettingSection::Downloads,
+    },
+    SettingDef {
+        key: "images.max_cache_mb",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_IMAGES__MAX_CACHE_MB"),
+        hot: true, // read per maintenance sweep; 0 disables size eviction
         section: SettingSection::Downloads,
     },
     SettingDef {
@@ -1268,6 +1390,8 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "enrichment.per_item_timeout_seconds" => (5, 3600),
                 "enrichment.probe_max_concurrent" => (1, 64),
                 "enrichment.probe_timeout_seconds" => (1, 3600),
+                "images.max_concurrent_downloads" => (1, 64),
+                "images.max_cache_mb" => (0, u64::MAX),
                 _ => (0, u64::MAX),
             };
             if n < min || n > max {
@@ -1551,6 +1675,12 @@ impl Config {
             }
             "activity_feed.max_rows" => serde_json::json!(self.activity_feed.max_rows),
             "downloads.ttl_seconds" => serde_json::json!(self.downloads.ttl_seconds),
+            "images.enabled" => serde_json::json!(self.images.enabled),
+            "images.prefetch" => serde_json::json!(self.images.prefetch),
+            "images.max_concurrent_downloads" => {
+                serde_json::json!(self.images.max_concurrent_downloads)
+            }
+            "images.max_cache_mb" => serde_json::json!(self.images.max_cache_mb),
             "trickplay.enabled" => serde_json::json!(self.trickplay.enabled),
             "trickplay.jpeg_quality" => serde_json::json!(self.trickplay.jpeg_quality),
             "trickplay.max_concurrent" => serde_json::json!(self.trickplay.max_concurrent),
@@ -1620,6 +1750,18 @@ impl Config {
             }
             "downloads.ttl_seconds" => {
                 self.downloads.ttl_seconds = value.as_u64().unwrap_or(86_400);
+            }
+            "images.enabled" => {
+                self.images.enabled = value.as_bool().unwrap_or(true);
+            }
+            "images.prefetch" => {
+                self.images.prefetch = value.as_bool().unwrap_or(true);
+            }
+            "images.max_concurrent_downloads" => {
+                self.images.max_concurrent_downloads = value.as_u64().unwrap_or(4) as usize;
+            }
+            "images.max_cache_mb" => {
+                self.images.max_cache_mb = value.as_u64().unwrap_or(2048);
             }
             "trickplay.enabled" => {
                 self.trickplay.enabled = value.as_bool().unwrap_or(true);
@@ -2033,6 +2175,54 @@ impl Config {
             self.trickplay.hwaccel_device = n;
         }
 
+        // ── images (artwork cache, ADR-068) ──
+        if let Ok(val) = std::env::var("MARINER_IMAGES__CACHE_DIR") {
+            self.images.cache_dir = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_IMAGES__ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_IMAGES__ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.images.enabled = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS".into(),
+                value: val,
+                detail: "expected positive integer".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS".into(),
+                    value: n.to_string(),
+                    detail: "max_concurrent_downloads must be >= 1".into(),
+                });
+            }
+            self.images.max_concurrent_downloads = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_IMAGES__MAX_CACHE_MB") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_IMAGES__MAX_CACHE_MB".into(),
+                value: val,
+                detail: "expected non-negative integer (megabytes; 0 disables)".into(),
+            })?;
+            self.images.max_cache_mb = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_IMAGES__PREFETCH") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_IMAGES__PREFETCH".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.images.prefetch = b;
+        }
+
         // ── hardware (unified acceleration) ──
         if let Ok(val) = std::env::var("MARINER_HARDWARE__ENABLED") {
             let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
@@ -2269,6 +2459,11 @@ mod tests {
         "MARINER_TRICKPLAY__ENABLED",
         "MARINER_TRICKPLAY__HWACCEL",
         "MARINER_TRICKPLAY__HWACCEL_DEVICE",
+        "MARINER_IMAGES__CACHE_DIR",
+        "MARINER_IMAGES__ENABLED",
+        "MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS",
+        "MARINER_IMAGES__MAX_CACHE_MB",
+        "MARINER_IMAGES__PREFETCH",
         "MARINER_HARDWARE__ENABLED",
         "MARINER_HARDWARE__ACCEL",
         "MARINER_HARDWARE__DEVICE",
@@ -2978,6 +3173,13 @@ hwaccel = "nvenc"
 hwaccel_device = 1
 hwaccel_time_budget_secs = 45
 
+[images]
+cache_dir = "./data/images"
+enabled = true
+max_concurrent_downloads = 6
+max_cache_mb = 4096
+prefetch = false
+
 [hardware]
 enabled = true
 accel = "vaapi"
@@ -3181,6 +3383,29 @@ field_enrichers = [{ name = "wikipedia" }]
             assert_eq!(
                 config.trickplay.hwaccel_time_budget_secs, 45,
                 "trickplay.hwaccel_time_budget_secs should come from the [trickplay] section"
+            );
+
+            // [images] fields (ADR-068).
+            assert_eq!(
+                config.images.cache_dir,
+                PathBuf::from("./data/images"),
+                "images.cache_dir should come from the [images] section"
+            );
+            assert!(
+                config.images.enabled,
+                "images.enabled should come from the [images] section"
+            );
+            assert_eq!(
+                config.images.max_concurrent_downloads, 6,
+                "images.max_concurrent_downloads should come from the [images] section"
+            );
+            assert_eq!(
+                config.images.max_cache_mb, 4096,
+                "images.max_cache_mb should come from the [images] section"
+            );
+            assert!(
+                !config.images.prefetch,
+                "images.prefetch should come from the [images] section"
             );
 
             // [hardware] fields.

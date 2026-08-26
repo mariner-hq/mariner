@@ -9,6 +9,7 @@ import { strings } from "@/lib/strings";
 
 export function DetailHero({
   posterUrl,
+  backdropUrl,
   title,
   tagline,
   meta,
@@ -19,6 +20,8 @@ export function DetailHero({
   actions,
 }: {
   posterUrl: string | null | undefined;
+  /** Landscape wash behind the hero — falls back to the poster when absent. */
+  backdropUrl?: string | null;
   title: string;
   /** Italicized one-liner under the title (movies). */
   tagline?: string | null;
@@ -29,11 +32,14 @@ export function DetailHero({
   chips?: ReactNode;
   actions?: ReactNode;
 }) {
+  // The background layer wants landscape art; the poster (portrait) stays the
+  // universal fallback so art-less items keep the current look (ADR-068).
+  const wash = backdropUrl ?? posterUrl;
   return (
     <>
       <div className="relative -mx-gutter-mobile h-72 overflow-hidden md:-mx-gutter-desktop md:h-96">
         <ArtImage
-          src={posterUrl}
+          src={wash}
           alt=""
           loading="eager"
           fallback={<MissingArtwork className="h-full w-full" />}

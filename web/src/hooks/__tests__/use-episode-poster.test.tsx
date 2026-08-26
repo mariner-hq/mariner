@@ -3,7 +3,7 @@ import { waitFor } from "@testing-library/react";
 import { renderHookWithProvider } from "@/test/render-page";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { apiOk } from "@/test/api";
-import { useEpisodePoster } from "@/hooks/use-episode-poster";
+import { useEpisodeArt, useEpisodePoster } from "@/hooks/use-episode-poster";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -18,24 +18,26 @@ const api = createClientMocksFromRef(clientRef);
 const seasonGet = api("shows.seasons.getById.get");
 const showGet = api("shows.getById.get");
 
-const seasonWithPoster = {
+const seasonWithArt = {
   season: {
     id: "s1",
     show_id: "show-1",
     season_number: 1,
     poster_url: "https://season-poster.jpg",
+    backdrop_url: "https://season-backdrop.jpg",
     created_at: 1,
     updated_at: 1,
   },
   show: { id: "show-1", title: "The Show" },
 };
 
-const showWithPoster = {
+const showWithArt = {
   seasons: [],
   show: {
     id: "show-1",
     title: "The Show",
     poster_url: "https://show-poster.jpg",
+    backdrop_url: "https://show-backdrop.jpg",
     library_id: "lib-tv",
     created_at: 1,
     updated_at: 1,
@@ -47,37 +49,82 @@ beforeEach(() => {
   showGet.mockReset();
 });
 
+describe("useEpisodeArt", () => {
+  it("resolves the episode's own art; the backdrop chain still walks the season when the episode lacks a backdrop", async () => {
+    seasonGet.mockResolvedValue(apiOk(seasonWithArt));
+
+    const { result } = renderHookWithProvider(() =>
+      useEpisodeArt({ poster_url: "https://episode-poster.jpg", season_id: "s1" }),
+    );
+
+    // Poster: the episode's own. Backdrop: the episode has none, so the
+    // season (which has one) supplies it — that requires the season fetch.
+    await waitFor(() => expect(result.current.backdrop).toBe("https://season-backdrop.jpg"));
+    expect(result.current.poster).toBe("https://episode-poster.jpg");
+    expect(seasonGet).toHaveBeenCalledWith("s1");
+    expect(showGet).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the season poster/backdrop when the episode has none", async () => {
+    seasonGet.mockResolvedValue(apiOk(seasonWithArt));
+
+    const { result } = renderHookWithProvider(() => useEpisodeArt({ poster_url: null, season_id: "s1" }));
+
+    await waitFor(() => expect(result.current.poster).toBe("https://season-poster.jpg"));
+    expect(result.current.backdrop).toBe("https://season-backdrop.jpg");
+    expect(seasonGet).toHaveBeenCalledWith("s1");
+    // The season has both art kinds — the show is never fetched.
+    expect(showGet).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the show art when both episode and season lack it", async () => {
+    seasonGet.mockResolvedValue(
+      apiOk({ ...seasonWithArt, season: { ...seasonWithArt.season, poster_url: null, backdrop_url: null } }),
+    );
+    showGet.mockResolvedValue(apiOk(showWithArt));
+
+    const { result } = renderHookWithProvider(() => useEpisodeArt({ poster_url: null, season_id: "s1" }));
+
+    await waitFor(() => expect(result.current.poster).toBe("https://show-poster.jpg"));
+    expect(result.current.backdrop).toBe("https://show-backdrop.jpg");
+    expect(seasonGet).toHaveBeenCalledWith("s1");
+    expect(showGet).toHaveBeenCalledWith("show-1");
+  });
+
+  it("uses the resolved poster as the backdrop's last resort", async () => {
+    seasonGet.mockResolvedValue(
+      apiOk({ ...seasonWithArt, season: { ...seasonWithArt.season, poster_url: null, backdrop_url: null } }),
+    );
+    showGet.mockResolvedValue(
+      apiOk({ ...showWithArt, show: { ...showWithArt.show, backdrop_url: null } }),
+    );
+
+    const { result } = renderHookWithProvider(() => useEpisodeArt({ poster_url: null, season_id: "s1" }));
+
+    // The show has a poster but no backdrop — the backdrop falls back to it.
+    await waitFor(() => expect(result.current.backdrop).toBe("https://show-poster.jpg"));
+    expect(result.current.poster).toBe("https://show-poster.jpg");
+  });
+
+  it("returns null without any fetch for non-episodes without art", () => {
+    const { result } = renderHookWithProvider(() => useEpisodeArt({ poster_url: null }));
+
+    expect(result.current.poster).toBeNull();
+    expect(result.current.backdrop).toBeNull();
+    expect(seasonGet).not.toHaveBeenCalled();
+    expect(showGet).not.toHaveBeenCalled();
+  });
+});
+
 describe("useEpisodePoster", () => {
-  it("returns the episode's own poster without any fetch", () => {
+  it("returns the episode's own poster (the season may still be fetched for the backdrop chain)", async () => {
+    seasonGet.mockResolvedValue(apiOk(seasonWithArt));
+
     const { result } = renderHookWithProvider(() =>
       useEpisodePoster({ poster_url: "https://episode-poster.jpg", season_id: "s1" }),
     );
 
-    expect(result.current).toBe("https://episode-poster.jpg");
-    expect(seasonGet).not.toHaveBeenCalled();
-    expect(showGet).not.toHaveBeenCalled();
-  });
-
-  it("falls back to the season poster when the episode has none", async () => {
-    seasonGet.mockResolvedValue(apiOk(seasonWithPoster));
-
-    const { result } = renderHookWithProvider(() => useEpisodePoster({ poster_url: null, season_id: "s1" }));
-
-    await waitFor(() => expect(result.current).toBe("https://season-poster.jpg"));
-    expect(seasonGet).toHaveBeenCalledWith("s1");
-    // The season has art — the show is never fetched.
-    expect(showGet).not.toHaveBeenCalled();
-  });
-
-  it("falls back to the show poster when both episode and season lack art", async () => {
-    seasonGet.mockResolvedValue(apiOk({ ...seasonWithPoster, season: { ...seasonWithPoster.season, poster_url: null } }));
-    showGet.mockResolvedValue(apiOk(showWithPoster));
-
-    const { result } = renderHookWithProvider(() => useEpisodePoster({ poster_url: null, season_id: "s1" }));
-
-    await waitFor(() => expect(result.current).toBe("https://show-poster.jpg"));
-    expect(seasonGet).toHaveBeenCalledWith("s1");
-    expect(showGet).toHaveBeenCalledWith("show-1");
+    await waitFor(() => expect(result.current).toBe("https://episode-poster.jpg"));
   });
 
   it("returns null without any fetch for non-episodes without art", () => {

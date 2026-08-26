@@ -29,6 +29,12 @@ export function SeasonPage() {
 
   const seasonArt: string | null =
     data != null ? (data.season.poster_url ?? showDetail?.show.poster_url ?? null) : null;
+  // The wash prefers landscape: the season's own backdrop, else the show's,
+  // else the resolved poster (ADR-068 — poster is the universal fallback).
+  const seasonBackdrop: string | null =
+    data != null
+      ? (data.season.backdrop_url ?? showDetail?.show.backdrop_url ?? seasonArt)
+      : null;
   useEffect(() => {
     pinPoster(seasonArt);
   }, [pinPoster, seasonArt]);
@@ -48,6 +54,7 @@ export function SeasonPage() {
     <div className="pb-8">
       <DetailHero
         posterUrl={seasonArt}
+        backdropUrl={seasonBackdrop}
         title={season.name ? capitalizeName(season.name) : strings.show.seasonMeta(season.season_number)}
         meta={[season.year, episodeTotal != null ? strings.show.episodesCount(episodeTotal) : null]
           .filter(Boolean)

@@ -16,6 +16,7 @@ pub mod error;
 pub mod favorite;
 pub mod genre;
 pub mod library;
+pub mod media_image;
 pub mod media_item;
 pub mod media_metadata;
 pub mod metadata_override;
@@ -48,6 +49,7 @@ pub use error::ModelError;
 pub use favorite::UserFavorite;
 pub use genre::{FindItemsByGenreParams, Genre, MediaItemGenre, NewGenre, NewMediaItemGenre};
 pub use library::{Library, LibraryType, NewLibrary, PipelineStatus, ScanStatus};
+pub use media_image::MediaImage;
 pub use media_item::{
     DuplicateGroup, DuplicateItem, FindByAlbumIdPaginated, FindByArtistIdPaginated,
     FindByGenrePaginated, FindByPersonPaginated, FindBySeasonIdPaginated, FindByShowIdPaginated,

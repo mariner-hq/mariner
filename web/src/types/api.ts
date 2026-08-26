@@ -984,6 +984,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve a media item's artwork (poster / backdrop / still). */
+        get: operations["get_item_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/metadata": {
         parameters: {
             query?: never;
@@ -1526,6 +1543,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/seasons/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve a season's artwork (poster / backdrop). */
+        get: operations["get_season_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/seasons/{id}/items": {
         parameters: {
             query?: never;
@@ -1841,6 +1875,23 @@ export interface paths {
          *     deduplication set.
          */
         post: operations["enrich_show"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shows/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve a show's artwork (poster / backdrop). */
+        get: operations["get_show_image"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2529,6 +2580,8 @@ export interface components {
         ItemResponse: {
             /** @description Album this track belongs to; NULL for movies/TV. */
             album_id?: string | null;
+            /** @description Landscape artwork — the poster stays the universal fallback. */
+            backdrop_url?: string | null;
             /**
              * Format: int64
              * @description Movie budget in USD (movies only).
@@ -3070,6 +3123,8 @@ export interface components {
              * @description Season premiere date (unix seconds).
              */
             air_date?: number | null;
+            /** @description Landscape artwork — usually inherits the show's backdrop in the UI. */
+            backdrop_url?: string | null;
             /** Format: int64 */
             created_at: number;
             id: string;
@@ -3194,6 +3249,8 @@ export interface components {
              * @description Average episode runtime in minutes.
              */
             average_runtime?: number | null;
+            /** @description Landscape artwork — the poster stays the universal fallback. */
+            backdrop_url?: string | null;
             content_rating?: string | null;
             /** Format: int64 */
             created_at: number;
@@ -6196,6 +6253,54 @@ export interface operations {
             };
         };
     };
+    get_item_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+                /** @description Artwork kind: poster | backdrop | still */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Image bytes (cached or freshly fetched) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Redirect to the origin URL (no cached copy yet) */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No artwork of this kind */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_metadata: {
         parameters: {
             query?: never;
@@ -7962,6 +8067,54 @@ export interface operations {
             };
         };
     };
+    get_season_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Season id */
+                id: string;
+                /** @description Artwork kind: poster | backdrop */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Image bytes (cached or freshly fetched) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Redirect to the origin URL (no cached copy yet) */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No artwork of this kind */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_season_items: {
         parameters: {
             query?: {
@@ -8784,6 +8937,54 @@ export interface operations {
             };
             /** @description Enrichment not configured */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_show_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Show id */
+                id: string;
+                /** @description Artwork kind: poster | backdrop */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Image bytes (cached or freshly fetched) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Redirect to the origin URL (no cached copy yet) */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No artwork of this kind */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

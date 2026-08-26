@@ -15,6 +15,8 @@ pub struct TvSeason {
     pub season_number: i64,
     pub provider_id: Option<String>,
     pub poster_url: Option<String>,
+    /// Landscape artwork — usually inherits the show's backdrop in the UI.
+    pub backdrop_url: Option<String>,
     pub overview: Option<String>,
     pub name: Option<String>,
     /// Release year of the season, when the provider returns one.

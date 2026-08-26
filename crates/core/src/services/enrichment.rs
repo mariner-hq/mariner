@@ -26,6 +26,7 @@ use crate::models::{tv_season, tv_show, LibraryType, ModelError};
 use crate::models;
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
+use crate::services::ImageService;
 use crate::write_actor::{
     EnrichItemFullResult, EnrichShowFullResult, SqlValue, TableName, WriteActorHandle,
     WriteCommand, WritePriority,
@@ -524,8 +525,24 @@ impl EnrichmentWorkerPool {
     }
 }
 
+/// An owner whose artwork the enrichment prefetch warms (ADR-068).
+#[derive(Clone)]
+enum ImagePrefetchOwner {
+    Item(ItemId),
+    Show(ShowId),
+}
+
+impl std::fmt::Display for ImagePrefetchOwner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ImagePrefetchOwner::Item(id) => write!(f, "item:{id}"),
+            ImagePrefetchOwner::Show(id) => write!(f, "show:{id}"),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
-// Enrichment service
+// EnrichmentService
 // ---------------------------------------------------------------------------
 
 /// Metadata enrichment capability — turns a freshly-scanned, metadata-less
@@ -554,6 +571,11 @@ pub struct EnrichmentService {
     worker_pool: Arc<Mutex<Option<EnrichmentWorkerPool>>>,
     /// WriteActor handle — all enrichment writes go through the actor.
     write_actor: WriteActorHandle,
+    /// Local artwork cache (ADR-068) — when present, freshly enriched items
+    /// prefetch their poster/backdrop so first render is offline-safe.
+    /// Lenient: a slow/failed fetch never delays enrichment (the proxy route
+    /// fills the cache lazily anyway).
+    image_prefetch: Option<ImageService>,
 }
 
 impl EnrichmentService {
@@ -572,7 +594,34 @@ impl EnrichmentService {
             max_concurrent: 1,
             worker_pool: Arc::new(Mutex::new(None)),
             write_actor,
+            image_prefetch: None,
         }
+    }
+
+    /// Attach the local artwork cache for post-enrichment prefetch (ADR-068).
+    pub fn with_image_prefetch(mut self, service: ImageService) -> Self {
+        self.image_prefetch = Some(service);
+        self
+    }
+
+    /// Best-effort prefetch of an owner's poster + backdrop into the image
+    /// cache — fire-and-forget, bounded by the image service's own semaphore.
+    /// Failures are logged, never propagated.
+    fn spawn_image_prefetch(&self, owner: ImagePrefetchOwner) {
+        let Some(images) = self.image_prefetch.clone() else {
+            return;
+        };
+        tokio::spawn(async move {
+            for kind in ["poster", "backdrop"] {
+                let result = match &owner {
+                    ImagePrefetchOwner::Item(id) => images.resolve_item(id, kind).await,
+                    ImagePrefetchOwner::Show(id) => images.resolve_show(id, kind).await,
+                };
+                if let Err(e) = result {
+                    tracing::debug!(owner = %owner, kind, error = %e, "image prefetch skipped");
+                }
+            }
+        });
     }
 
     #[cfg(any(test, feature = "test-utils"))]
@@ -1138,10 +1187,13 @@ impl EnrichmentService {
         // 5. Publish the enrichment fact.
         self.events
             .publish(&ItemMetadataUpdated {
-                item_id,
+                item_id: item_id.clone(),
                 provider: provider_metadata.provider.clone(),
             })
             .await;
+
+        // 6. Warm the local artwork cache (ADR-068) — lenient and async.
+        self.spawn_image_prefetch(ImagePrefetchOwner::Item(item_id));
 
         Ok(())
     }
@@ -1341,6 +1393,10 @@ impl EnrichmentService {
         };
         outcome?;
 
+        // Warm the local artwork cache (ADR-068) — lenient and async; the
+        // write already committed, so a slow CDN must not delay the item.
+        self.spawn_image_prefetch(ImagePrefetchOwner::Item(item_id.clone()));
+
         self.events
             .publish(&ItemMetadataUpdated {
                 item_id,
@@ -1393,7 +1449,11 @@ impl EnrichmentService {
             })?;
 
         match rx.await {
-            Ok(Ok(res)) => Ok(res),
+            Ok(Ok(res)) => {
+                // Warm the local artwork cache (ADR-068) — lenient and async.
+                self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
+                Ok(res)
+            }
             Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
                 e.to_string(),
             ))),
@@ -1513,7 +1573,7 @@ impl EnrichmentService {
         let (tx, rx) = oneshot::channel();
         self.write_actor
             .send_low(WriteCommand::EnrichShowFull {
-                show_id,
+                show_id: show_id.clone(),
                 library_id,
                 metadata,
                 reply: tx,
@@ -1525,7 +1585,11 @@ impl EnrichmentService {
             })?;
 
         match rx.await {
-            Ok(Ok(res)) => Ok(res),
+            Ok(Ok(res)) => {
+                // Warm the local artwork cache (ADR-068) — lenient and async.
+                self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
+                Ok(res)
+            }
             Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
                 e.to_string(),
             ))),

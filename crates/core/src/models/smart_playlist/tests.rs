@@ -1037,6 +1037,7 @@ async fn restriction_filter_excludes_restricted_items_from_evaluation() {
             runtime: Some(120),
             overview: Some("Test overview".to_owned()),
             poster_url: None,
+            backdrop_url: None,
             provider_id: None,
             provider: None,
             release_date: None,

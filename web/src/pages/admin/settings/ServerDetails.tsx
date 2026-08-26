@@ -39,6 +39,7 @@ const CACHE_DIR_LABELS: Record<string, string> = {
   subtitles: strings.settings.settings.cacheSubtitles,
   hls: strings.settings.settings.cacheHls,
   trickplay: strings.settings.settings.cacheTrickplay,
+  images: strings.settings.settings.cacheImages,
 };
 
 const CACHE_DIR_HINTS: Record<string, string> = { ...strings.admin.storageReal.cacheHints };
@@ -56,7 +57,7 @@ const SERVER_KEYS = [
 ] as const;
 
 /** Cache directories under the server card — labeled by their config segment. */
-const CACHE_DIR_KEYS = ["downloads.cache_dir", "subtitles.cache_dir", "hls.cache_dir", "trickplay.cache_dir"] as const;
+const CACHE_DIR_KEYS = ["downloads.cache_dir", "subtitles.cache_dir", "hls.cache_dir", "trickplay.cache_dir", "images.cache_dir"] as const;
 
 function readOnlyLabel(key: string): string {
   return key in READ_ONLY_LABELS ? READ_ONLY_LABELS[key] : key;

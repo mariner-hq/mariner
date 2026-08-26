@@ -36,6 +36,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::metadata::ProviderImage;
 use crate::metadata::ProviderMediaType;
 use crate::metadata::ProviderMetadata;
 
@@ -89,6 +90,10 @@ struct MovieNfo {
     votes: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     poster: Option<String>,
+    /// Landscape artwork (Kodi `<fanart>` element, e.g. a 16:9 backdrop URL).
+    /// Source: <https://kodi.wiki/view/NFO_files/Movies>
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fanart: Option<String>,
     /// Content rating (Kodi `<mpaa>` element, e.g. "PG-13").
     /// Source: <https://kodi.wiki/view/NFO_files/Movies>
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -279,6 +284,13 @@ pub fn export(nfo_path: &Path, metadata: &ProviderMetadata) -> Result<(), NfoErr
 // ---------------------------------------------------------------------------
 
 fn movie_nfo_to_provider_metadata(movie: &MovieNfo) -> ProviderMetadata {
+    let mut images = Vec::with_capacity(2);
+    if let Some(p) = movie.poster.as_deref() {
+        images.push(ProviderImage::new(p, "poster"));
+    }
+    if let Some(f) = movie.fanart.as_deref() {
+        images.push(ProviderImage::new(f, "backdrop"));
+    }
     ProviderMetadata {
         provider_id: String::new(),
         title: movie.title.clone().unwrap_or_default(),
@@ -297,6 +309,7 @@ fn movie_nfo_to_provider_metadata(movie: &MovieNfo) -> ProviderMetadata {
         crew: vec![],
         seasons: vec![],
         artist_credits: vec![],
+        images,
         ..Default::default()
     }
 }
@@ -311,6 +324,12 @@ fn provider_metadata_to_movie_nfo(meta: &ProviderMetadata) -> MovieNfo {
         rating: meta.vote_average,
         votes: meta.vote_count.map(|v| v as i32),
         poster: meta.poster_url.clone(),
+        // Round-trip the best backdrop variant, when one was harvested.
+        fanart: meta
+            .images
+            .iter()
+            .find(|i| i.image_type.as_deref() == Some("backdrop"))
+            .map(|i| i.url.clone()),
         mpaa: meta.content_rating.clone(),
     }
 }

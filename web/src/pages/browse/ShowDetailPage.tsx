@@ -44,6 +44,7 @@ export function ShowDetailPage() {
     <div className="pb-8">
       <DetailHero
         posterUrl={show.poster_url}
+        backdropUrl={show.backdrop_url}
         title={show.title}
         meta={[show.year, show.content_rating, strings.show.seasonsCount(seasons.length)]
           .filter(Boolean)

@@ -5,14 +5,15 @@
 //! See `docs/plans/archive/write-actor.md` for the full design rationale.
 
 use crate::domain::{
-    AlbumId, ArtistId, CompanyId, GenreId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId,
-    MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId, MediaSubtitleTrackId,
-    MediaTechnicalInfoId, PersonId, ProviderIdRowId, SeasonId, ShowId, TrailerId,
+    AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
+    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId,
+    MediaSubtitleTrackId, MediaTechnicalInfoId, PersonId, ProviderIdRowId, SeasonId, ShowId,
+    TrailerId,
 };
 use crate::filename_parser::ParsedFilename;
 use crate::metadata::{
     ProviderCastMember, ProviderCompany, ProviderCrewMember, ProviderEpisode, ProviderGenre,
-    ProviderMetadata, ProviderRemoteId, ProviderTrailer,
+    ProviderImage, ProviderMetadata, ProviderRemoteId, ProviderTrailer,
 };
 use crate::models::{
     album::{self, NewAlbum},
@@ -417,6 +418,9 @@ pub enum TableName {
     MediaItemTrailers,
     TvShowTrailers,
     TvSeasonTrailers,
+    MediaItemImages,
+    TvShowImages,
+    TvSeasonImages,
     Companies,
     MediaItemCompanies,
 }
@@ -457,6 +461,9 @@ impl TableName {
             TableName::MediaItemTrailers => "media_item_trailers",
             TableName::TvShowTrailers => "tv_show_trailers",
             TableName::TvSeasonTrailers => "tv_season_trailers",
+            TableName::MediaItemImages => "media_item_images",
+            TableName::TvShowImages => "tv_show_images",
+            TableName::TvSeasonImages => "tv_season_images",
             TableName::Companies => "companies",
             TableName::MediaItemCompanies => "media_item_companies",
         }
@@ -555,6 +562,18 @@ fn non_empty(value: &str) -> Option<&str> {
         None
     } else {
         Some(value)
+    }
+}
+
+/// Total-ish ordering for optional `f64` values (f64 has no `Ord` — NaN-safe
+/// via `partial_cmp` with a fallback). `Some > None`; used by
+/// [`WriteActor::best_backdrop_url`] to pick the highest-scored backdrop.
+fn cmp_optional_f64(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
+    match (a, b) {
+        (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+        (Some(_), None) => std::cmp::Ordering::Greater,
+        (None, Some(_)) => std::cmp::Ordering::Less,
+        (None, None) => std::cmp::Ordering::Equal,
     }
 }
 
@@ -929,20 +948,22 @@ impl WriteActor {
         //    path so music inherits them too.
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        let backdrop_url = Self::best_backdrop_url(&metadata.images);
         sqlx::query(
             "INSERT INTO media_metadata \
                  (id, media_item_id, title, year, runtime, overview, poster_url, \
-                  provider_id, provider, release_date, vote_average, vote_count, \
+                  backdrop_url, provider_id, provider, release_date, vote_average, vote_count, \
                   content_rating, needs_review, air_date, still_url, tagline, budget, \
                   revenue, status, original_language, original_country, created_at, updated_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-                         ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24) \
+                         ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25) \
                  ON CONFLICT(media_item_id) DO UPDATE SET \
                  title = excluded.title, \
                  year = excluded.year, \
                  runtime = excluded.runtime, \
                  overview = excluded.overview, \
                  poster_url = excluded.poster_url, \
+                 backdrop_url = excluded.backdrop_url, \
                  provider_id = excluded.provider_id, \
                  provider = excluded.provider, \
                  release_date = excluded.release_date, \
@@ -962,6 +983,7 @@ impl WriteActor {
         .bind(metadata.runtime)
         .bind(&metadata.overview)
         .bind(&metadata.poster_url)
+        .bind(backdrop_url.as_deref())
         // NFO-derived metadata carries an empty provider id/name — store NULL.
         .bind(non_empty(metadata.provider_id.as_str()))
         .bind(non_empty(metadata.provider.as_str()))
@@ -973,7 +995,10 @@ impl WriteActor {
         .bind(crate::util::iso_date_to_epoch(
             metadata.release_date.as_deref(),
         )) // air_date ≈ release date.
-        .bind(metadata.poster_url.as_deref()) // still_url ≈ backdrop/poster.
+        // A movie's still_url is meaningless (backdrops live in backdrop_url)
+        // and lone episodes have no still on this path — keep it NULL
+        // (ADR-068 A5: the old "still_url ≈ backdrop/poster" binding is gone).
+        .bind(None::<&str>)
         .bind(metadata.tagline.as_deref())
         .bind(metadata.budget)
         .bind(metadata.revenue)
@@ -983,6 +1008,17 @@ impl WriteActor {
         .bind(now)
         .bind(now)
         .execute(&mut self.conn)
+        .await?;
+
+        // Artwork variants (ADR-068) — the same single-statement upsert the
+        // full path uses; music poster + lone-episode art land here.
+        self.insert_images(
+            TableName::MediaItemImages,
+            "media_item_id",
+            item_id.as_str(),
+            &metadata.provider,
+            &metadata.images,
+        )
         .await?;
 
         match library_type {
@@ -1118,12 +1154,14 @@ impl WriteActor {
         let mut result = EnrichShowFullResult::default();
 
         // 1. Show row (extended columns + provider id + provider).
+        let backdrop_url = Self::best_backdrop_url(&metadata.images);
         self.execute_generic_update(
             TableName::TvShows,
             &[
                 "provider_id",
                 "provider",
                 "poster_url",
+                "backdrop_url",
                 "overview",
                 "year",
                 "content_rating",
@@ -1147,6 +1185,7 @@ impl WriteActor {
                 SqlValue::opt_text(non_empty(metadata.provider_id.as_str())),
                 SqlValue::opt_text(non_empty(metadata.provider.as_str())),
                 SqlValue::opt_text(metadata.poster_url.as_deref()),
+                SqlValue::opt_text(backdrop_url.as_deref()),
                 SqlValue::opt_text(metadata.overview.as_deref()),
                 SqlValue::opt_integer(metadata.year),
                 SqlValue::opt_text(metadata.content_rating.as_deref()),
@@ -1319,6 +1358,21 @@ impl WriteActor {
                     .await?;
                 self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
                     .await?;
+
+                // The episode's still is an artwork variant too (ADR-068) —
+                // one row per still, idempotent on (item, kind, url), so the
+                // image cache can serve episode stills (Next-Up backdrops).
+                if let Some(still) = ep.still_url.as_deref().filter(|s| !s.is_empty()) {
+                    let still_image = ProviderImage::new(still, "still");
+                    self.insert_images(
+                        TableName::MediaItemImages,
+                        "media_item_id",
+                        item_id.as_str(),
+                        &metadata.provider,
+                        std::slice::from_ref(&still_image),
+                    )
+                    .await?;
+                }
             }
         }
 
@@ -1332,6 +1386,17 @@ impl WriteActor {
             show_id.as_str(),
             &metadata.provider,
             &metadata.trailers,
+        )
+        .await?;
+
+        // 6. Show-level artwork variants (ADR-068) — poster + backdrop rows
+        //    keyed by `tv_shows.id`, same single-statement upsert shape.
+        self.insert_images(
+            TableName::TvShowImages,
+            "show_id",
+            show_id.as_str(),
+            &metadata.provider,
+            &metadata.images,
         )
         .await?;
 
@@ -1442,17 +1507,19 @@ impl WriteActor {
         //    `DO UPDATE ... WHERE` guard (M7) mirrors `upsert_episode_metadata_guarded`:
         //    a row is only refreshed when it is absent (plain INSERT), flagged
         //    `needs_review`, or a `fallback` title — never clobber a verified row.
+        let backdrop_url = Self::best_backdrop_url(&metadata.images);
         sqlx::query(
             "INSERT INTO media_metadata \
                  (id, media_item_id, title, year, runtime, overview, poster_url, \
-                  provider_id, provider, release_date, vote_average, vote_count, \
+                  backdrop_url, provider_id, provider, release_date, vote_average, vote_count, \
                   content_rating, needs_review, air_date, still_url, tagline, budget, \
                   revenue, status, original_language, original_country, created_at, updated_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24) \
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25) \
              ON CONFLICT(media_item_id) DO UPDATE SET \
                  title = excluded.title, year = excluded.year, runtime = excluded.runtime, \
                  overview = excluded.overview, poster_url = excluded.poster_url, \
+                 backdrop_url = excluded.backdrop_url, \
                  provider_id = excluded.provider_id, provider = excluded.provider, \
                  release_date = excluded.release_date, vote_average = excluded.vote_average, \
                  vote_count = excluded.vote_count, content_rating = excluded.content_rating, \
@@ -1470,6 +1537,7 @@ impl WriteActor {
         .bind(metadata.runtime)
         .bind(metadata.overview.as_deref())
         .bind(metadata.poster_url.as_deref())
+        .bind(backdrop_url.as_deref())
         // NFO-derived metadata carries an empty provider id/name — store NULL
         // rather than a misleading "".
         .bind(non_empty(metadata.provider_id.as_str()))
@@ -1482,7 +1550,10 @@ impl WriteActor {
         .bind(crate::util::iso_date_to_epoch(
             metadata.release_date.as_deref(),
         )) // air_date ≈ release date.
-        .bind(metadata.poster_url.as_deref()) // still_url ≈ backdrop/poster for movies.
+        // A movie's still_url is meaningless (backdrops live in backdrop_url)
+        // and lone episodes have no still on this path — keep it NULL
+        // (ADR-068 A5: the old "still_url ≈ backdrop/poster" binding is gone).
+        .bind(None::<&str>)
         .bind(metadata.tagline.as_deref())
         .bind(metadata.budget)
         .bind(metadata.revenue)
@@ -1494,6 +1565,17 @@ impl WriteActor {
         .execute(&mut self.conn)
         .await?;
         result.items_written = 1;
+
+        // 1b. Artwork variants (ADR-068) — poster + backdrop rows, idempotent
+        //     on (media_item_id, kind, url). Cache state is untouched here.
+        self.insert_images(
+            TableName::MediaItemImages,
+            "media_item_id",
+            item_id.as_str(),
+            &metadata.provider,
+            &metadata.images,
+        )
+        .await?;
 
         // 2. Record provider ids (primary + any cross-provider remote ids).
         //    Music items have no registry entity (provider_ids CHECK), so they
@@ -1647,6 +1729,70 @@ impl WriteActor {
         ));
         qb.build().execute(&mut self.conn).await?;
         Ok(())
+    }
+
+    /// Upsert provider-returned image variants into one of the three image
+    /// tables (`media_item_images` / `tv_show_images` / `tv_season_images`) —
+    /// they share one column shape; only the owner key column differs
+    /// (ADR-068). All entries go in ONE multi-row upsert (conflict on
+    /// `(owner, kind, url)`), so a whole artwork set is a single statement on
+    /// the serial writer. Cache state (`content_type` / `cached_at` /
+    /// `cached_size`) is deliberately NOT touched here — it belongs to the
+    /// image-cache lifecycle, not enrichment.
+    async fn insert_images(
+        &mut self,
+        table: TableName,
+        owner_column: &str,
+        owner_id: &str,
+        provider: &str,
+        images: &[ProviderImage],
+    ) -> Result<(), WriteError> {
+        if images.is_empty() {
+            return Ok(());
+        }
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "INSERT INTO {} \
+             (id, {owner_column}, kind, provider, url, width, height, language, score, sort, \
+              created_at, updated_at) ",
+            table.as_str(),
+        ));
+        qb.push_values(images.iter().enumerate(), |mut b, (i, img)| {
+            let kind = img.image_type.as_deref().unwrap_or("poster");
+            b.push_bind(ImageId::new().to_string())
+                .push_bind(owner_id)
+                .push_bind(kind)
+                .push_bind(provider)
+                .push_bind(&img.url)
+                .push_bind(img.width)
+                .push_bind(img.height)
+                .push_bind(img.language.as_deref())
+                .push_bind(img.score)
+                .push_bind(i as i64)
+                .push_bind(now)
+                .push_bind(now);
+        });
+        qb.push(format!(
+            " ON CONFLICT({owner_column}, kind, url) \
+             DO UPDATE SET provider = excluded.provider, \
+                 width = excluded.width, height = excluded.height, \
+                 language = excluded.language, score = excluded.score, \
+                 sort = excluded.sort, updated_at = excluded.updated_at"
+        ));
+        qb.build().execute(&mut self.conn).await?;
+        Ok(())
+    }
+
+    /// The best backdrop variant from a provider's image list — highest
+    /// scored, then highest-resolution "backdrop" (ADR-068). The poster URL is
+    /// written to `poster_url` separately and stays the universal fallback.
+    fn best_backdrop_url(images: &[ProviderImage]) -> Option<String> {
+        images
+            .iter()
+            .filter(|i| i.image_type.as_deref() == Some("backdrop"))
+            .max_by(|a, b| cmp_optional_f64(a.score, b.score).then(a.width.cmp(&b.width)))
+            .map(|i| i.url.clone())
     }
 
     async fn execute_probe_item(
@@ -1914,15 +2060,22 @@ impl WriteActor {
                  WHERE media_item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
             "DELETE FROM media_item_trailers \
                  WHERE media_item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
+            "DELETE FROM media_item_images \
+                 WHERE media_item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
             "DELETE FROM media_metadata \
                  WHERE media_item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
             "DELETE FROM media_items WHERE library_id = ?1",
             "DELETE FROM tv_season_trailers \
                  WHERE season_id IN (SELECT ts.id FROM tv_seasons ts \
                     JOIN tv_shows s ON s.id = ts.show_id WHERE s.library_id = ?1)",
+            "DELETE FROM tv_season_images \
+                 WHERE season_id IN (SELECT ts.id FROM tv_seasons ts \
+                    JOIN tv_shows s ON s.id = ts.show_id WHERE s.library_id = ?1)",
             "DELETE FROM tv_seasons \
                  WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1)",
             "DELETE FROM tv_show_trailers \
+                 WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1)",
+            "DELETE FROM tv_show_images \
                  WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1)",
             "DELETE FROM tv_shows WHERE library_id = ?1",
             "DELETE FROM libraries WHERE id = ?1",
@@ -1956,6 +2109,7 @@ impl WriteActor {
             "DELETE FROM share_tokens WHERE item_id = ?1",
             "DELETE FROM metadata_overrides WHERE media_item_id = ?1",
             "DELETE FROM media_item_trailers WHERE media_item_id = ?1",
+            "DELETE FROM media_item_images WHERE media_item_id = ?1",
             "DELETE FROM media_metadata WHERE media_item_id = ?1",
             "DELETE FROM media_items WHERE id = ?1",
         ];
@@ -2294,6 +2448,7 @@ impl WriteActor {
                     provider_id: None,
                     provider: None,
                     poster_url: None,
+                    backdrop_url: None,
                     overview: None,
                     year: None,
                     content_rating: None,
@@ -2345,6 +2500,7 @@ impl WriteActor {
                         season_number,
                         provider_id: None,
                         poster_url: None,
+                        backdrop_url: None,
                         overview: None,
                         name: None,
                         year: None,

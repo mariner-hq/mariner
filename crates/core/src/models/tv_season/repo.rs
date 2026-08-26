@@ -10,7 +10,7 @@ pub async fn find_by_id(
 ) -> Result<TvSeason, ModelError> {
     sqlx::query_as::<_, TvSeason>(
         "SELECT id, show_id, season_number, provider_id, \
-             poster_url, overview, name, year, air_date, created_at, updated_at \
+             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
              FROM tv_seasons WHERE id = ?1",
     )
     .bind(&id)
@@ -27,7 +27,7 @@ pub async fn find_by_show_id(
 ) -> Result<Vec<TvSeason>, ModelError> {
     sqlx::query_as::<_, TvSeason>(
         "SELECT id, show_id, season_number, provider_id, \
-             poster_url, overview, name, year, air_date, created_at, updated_at \
+             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
              FROM tv_seasons WHERE show_id = ?1 ORDER BY season_number",
     )
     .bind(show_id)
@@ -50,7 +50,7 @@ pub async fn find_by_show_ids(
 
     let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "SELECT id, show_id, season_number, provider_id, \
-             poster_url, overview, name, year, air_date, created_at, updated_at \
+             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
              FROM tv_seasons WHERE show_id IN (",
     );
     let mut separated = builder.separated(", ");
@@ -84,7 +84,7 @@ pub async fn find_by_show_id_and_season_number(
 ) -> Result<Option<TvSeason>, ModelError> {
     sqlx::query_as::<_, TvSeason>(
         "SELECT id, show_id, season_number, provider_id, \
-             poster_url, overview, name, year, air_date, created_at, updated_at \
+             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
              FROM tv_seasons WHERE show_id = ?1 AND season_number = ?2",
     )
     .bind(show_id)

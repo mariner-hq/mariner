@@ -15,6 +15,7 @@ pub mod error;
 pub mod favorite;
 pub mod genre;
 pub mod hls;
+pub mod image;
 pub mod library;
 pub mod music;
 pub mod overrides;
@@ -70,6 +71,7 @@ pub use hls::{
     HlsService, HlsServiceError, HlsSessionInfo, HlsSessionOptions, HlsSessionOwner,
     PlaybackRequest, StartedHlsSession,
 };
+pub use image::{CachedImage, ImageResolution, ImageService, ImageServiceError};
 pub use item::ItemService;
 pub use library::guess_library_type;
 pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};

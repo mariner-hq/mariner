@@ -1069,7 +1069,16 @@ mod tests {
         assert_eq!(item["year"], 2010);
         assert_eq!(item["runtime"], 120);
         assert_eq!(item["overview"], "Test overview");
-        assert_eq!(item["poster_url"], "http://example.com/poster.jpg");
+        // Artwork routes through the local image cache (ADR-068) — presence is
+        // the contract, not the origin URL.
+        assert!(item["poster_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("/api/v1/items/"));
+        assert!(item["poster_url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/images/poster"));
         assert_eq!(item["provider"], "test");
         assert_eq!(item["release_date"], "2023-01-01");
         assert!((item["vote_average"].as_f64().unwrap() - 7.5).abs() < 0.001);
@@ -1476,12 +1485,14 @@ mod tests {
         let trickplay_dir = tempfile::tempdir().expect("trickplay tempdir");
         let subtitle_dir = tempfile::tempdir().expect("subtitle tempdir");
         let download_dir = tempfile::tempdir().expect("download tempdir");
+        let images_dir = tempfile::tempdir().expect("images tempdir");
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         // Both the item and library services clean these temp cache dirs.
         let state = state.with_cleaners(CacheCleaner::new(
             subtitle_dir.path().to_path_buf(),
             trickplay_dir.path().to_path_buf(),
+            images_dir.path().to_path_buf(),
         ));
 
         let user = state

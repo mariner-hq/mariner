@@ -1788,3 +1788,88 @@ bothered to return. The no-FK exception is contained and enforced by the
 single-writer architecture (ADR-014 write path; the WriteActor is the
 single-writer exception per ADR-022) rather than spread across the
 schema.
+
+## ADR-068: Artwork variants (backdrop) + first-class local image cache
+
+Mariner treats artwork as a first-class subsystem instead of a hotlinked
+poster URL: every item keeps **poster + backdrop** art (episodes keep
+their still), harvested per provider, persisted in a `media_item_images`
+variant table, and served through a **local fetch-through cache** so the
+UI works offline. The cache is derived data (origin URLs in the DB are
+the source of truth), cleanup rides the existing `CacheCleaner` (ADR-016)
+on item/library delete, and maintenance (eviction, orphan sweep, missing-
+art backfill) is a `MaintenanceTask` wired to startup + scan-complete
+today and to the roadmap's scheduled-jobs runner later.
+
+### Decisions
+
+-   **Variant table + denormalized read columns (A1/A2):** new
+    `media_item_images` table (migration `2026…_artwork_images.sql`)
+    stores every variant (kind, provider, url, width/height, language,
+    score, sort) **and** the cache state (`content_type`, `cached_at`,
+    `cached_size`). The existing `poster_url` columns plus a new
+    `backdrop_url` column on `media_metadata`/`tv_shows`/`tv_seasons`
+    stay the read fast-path so list DTOs never pay a group-join (the
+    same trap the cast/crew rollup avoided) — the write path updates
+    them from the best row per kind. `media_item_images` uses `ON
+    DELETE RESTRICT` and is added to the FK-order delete cascades
+    (ADR-011), not a new cascade exception.
+-   **Cache is derived, deterministically (A3):** the file path is
+    `{images.cache_dir}/{media_item_id}/{kind}` — no extension, content-
+    type from the row — so cleanup is one `remove_dir_all` per item,
+    identical to the per-item subtitle/trickplay dirs `CacheCleaner`
+    already removes (it gains the images dir). Eviction = delete file +
+    clear `cached_*`; a changed origin URL (re-enrich) simply writes a
+    new row.
+-   **Providers harvest `images` (the ADR-067 scaffold becomes real):**
+    TMDb deserializes `backdrop_path` (already in every payload we
+    fetch — zero extra requests); TVDb calls `series/{id}/artworks` /
+    `movies/{id}/artworks` (one lenient call, the `people/{id}/extended`
+    pattern) resolving the type map via `artwork/types` — **never
+    hardcoded type IDs** (A4, anti-fabrication); NFO gains Kodi
+    `<fanart>`. iTunes/MusicBrainz stay poster-only (no landscape art).
+    The `ArtworkFetcher` trait is implemented on TMDb + TVDb as the
+    on-demand **refresh** path for the picker; detail flows keep riding
+    `MatchProvider::fetch_details`.
+-   **Movie `still_url` fix (A5):** the historical "still_url ≈
+    backdrop/poster" binding is removed — movies write a real
+    `backdrop_url`; `still_url` stays NULL for movies and remains
+    episode-only.
+-   **Serving (Phase 2):** `GET /api/v1/items/{id}/images/{kind}` —
+    auth-gated, OpenAPI-annotated, reusing the `serve.rs` helper. Cache
+    hit → serve; miss → fetch the origin URL through the shared
+    rate-limit-aware `HttpClient`, validate the content-type is an
+    image, store, serve; origin failure → 404 and the client falls back
+    to the DTO's origin URL. A bounded semaphore caps concurrent origin
+    fetches; per-key in-flight dedupe prevents double-fetch. The web
+    client points `ArtImage` at the local route and the CSP is tightened
+    to `img-src 'self' data:`.
+-   **Config (A7):** new `[images]` section — `cache_dir`, `enabled`
+    (false → DTOs return origin URLs and the proxy 302s to origin),
+    `max_concurrent_downloads`, `max_cache_mb`, `prefetch` — following
+    the `[downloads]`/`[hls]`/`[trickplay]` pattern (env vars
+    `MARINER_IMAGES__*`, defaults under `./data/images`), exposed via
+    the admin settings store, synced to `mariner.toml.example`.
+-   **Cleanup split (A6):** synchronous `CacheCleaner` for item/library
+    deletion; a `MaintenanceTask` (`ImageMaintenance`: orphan sweep,
+    size-cap LRU eviction, missing-art backfill) for sweeps — run from
+    startup + scan-complete today, by the roadmap's scheduled-jobs
+    runner later (recorded deferral, the trait is the seam).
+-   **No TTL for images:** unlike downloads, artwork is long-lived;
+    eviction is size-capped LRU + orphan sweep, and re-enrichment with a
+    changed URL refreshes naturally via the unique constraint.
+
+### Rationale
+
+Hotlinking one provider URL makes the whole UI hostage to third-party
+availability and gives designers a single portrait image to fake every
+layout. Jellyfin's model — download at scan, serve locally, never
+hotlink — is the industry answer, and Mariner can stage it: the proxy
+cache needs zero migration (existing rows' URLs become the fetch source),
+prefetch makes first render offline-safe, and the variant table is the
+same cost now as a retrofit later (A1). The denormalized read columns
+keep every existing DTO read path untouched and N+1-free (A2), the
+single-writer architecture keeps the new table's writes inside the
+WriteActor (ADR-014), and the `MaintenanceTask` seam means the roadmap's
+scheduler finds the work already defined and tested rather than
+inventing it.
