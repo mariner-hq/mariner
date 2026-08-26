@@ -23,10 +23,10 @@ import type { components } from "@/types/api";
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
 /** One library card: name, type badge, path, item count, and a status footer
- *  ([`ScanStatusSection`]). After the walk, the background pool lines
- *  (enrichment/probe/trickplay) render additively from their own statuses: the
- *  phase and terminal counters come from the API (server authority), and the
- *  SSE ticker only refines the counter numbers while the API says `running`. */
+ *  ([`ScanStatusSection`]). The footer is live-only: walk progress while
+ *  scanning, additive background pool lines (enrichment/probe/trickplay) while
+ *  any is active — once everything is done it collapses to the relative-time
+ *  last-scan summary. */
 export function LibraryCard({ library, onDelete }: { library: LibraryResponse; onDelete: () => void }) {
   const navigate = useNavigate();
   const startScan = useStartScan();
@@ -179,23 +179,10 @@ function ScanStatusSection({
   ) : null;
 
   // A pool is "active" when it's still processing. Once none are active, the
-  // footer shows the relative-time summary (never a stuck ✓ Complete label).
+  // footer shows only the relative-time summary — the scan's stats lines are
+  // live-only (never a stuck ✓ Complete label or a post-scan recount).
   const hasActivePool =
     library.enrichment_status === "running" || library.probe_status === "running" || trickplayActive;
-
-  // Completed-run summary: the persisted final counters, shown once the run is
-  // done — a movie library reports "N processed · M failed", a show-first (TV)
-  // library reports its episodes-written count (D7). Hidden when the run had
-  // nothing to report.
-  const completedEnrichment =
-    library.enrichment_status === "done" &&
-    (library.enrichment_done > 0 ||
-      library.enrichment_failed > 0 ||
-      library.enrichment_episodes_written > 0)
-      ? library.enrichment_episodes_written > 0 && library.enrichment_done === 0
-        ? strings.scan.bgEpisodesComplete(library.enrichment_episodes_written)
-        : strings.scan.bgMetadata(library.enrichment_done, library.enrichment_total, library.enrichment_failed)
-      : null;
 
   return (
     <>
@@ -213,14 +200,11 @@ function ScanStatusSection({
           {trickplayLine}
         </div>
       ) : (
-        <div className="space-y-1 text-xs text-on-surface-variant">
-          {completedEnrichment && <p>{completedEnrichment}</p>}
-          <p>
-            {library.last_scan_at != null
-              ? strings.admin.libraries.lastScan(formatRelativeTime(library.last_scan_at))
-              : strings.admin.libraries.neverScanned}
-          </p>
-        </div>
+        <p className="text-xs text-on-surface-variant">
+          {library.last_scan_at != null
+            ? strings.admin.libraries.lastScan(formatRelativeTime(library.last_scan_at))
+            : strings.admin.libraries.neverScanned}
+        </p>
       )}
 
       {scanError && (

@@ -1152,8 +1152,13 @@ export const strings = {
       return `Metadata · ${done} episodes written${tail}`;
     },
     /** Completed line for a show-first (TV) run — the persisted
-     *  `enrichment_episodes_written` counter, shown once the run is done. */
-    bgEpisodesComplete: (done: number) => `Metadata · ${done} episodes written · ✓ Complete`,
+     *  `enrichment_episodes_written` counter, shown once the run is done. The
+     *  elapsed tail mirrors the other pool lines (seconds appended once the
+     *  phase has begun). */
+    bgEpisodesComplete: (done: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
+      return `Metadata · ${done} episodes written · ✓ Complete${tail}`;
+    },
     /** Generic "enrichment is running" line for show-only runs, where the
      *  item counter string ("0 processed · Fetching posters…") would be
      *  misleading because `enrichment_total` is 0 (show tasks ride on the
