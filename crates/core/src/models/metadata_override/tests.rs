@@ -941,6 +941,19 @@ fn effective_metadata_builder_allows_empty_title_as_unnamed_marker() {
 }
 
 #[test]
+fn effective_metadata_builder_normalizes_whitespace_only_title_to_marker() {
+    // A provider shipping a blank-ish name must behave exactly like an omitted
+    // one — normalize to the empty marker instead of failing the read (the
+    // DTO maps "" to a null title and the client renders "Episode N").
+    let effective = EffectiveMetadata::builder()
+        .media_item_id(ItemId::new())
+        .title("   ")
+        .build()
+        .expect("whitespace-only title must normalize, not error");
+    assert_eq!(effective.title, "");
+}
+
+#[test]
 fn effective_metadata_builder_requires_title_presence() {
     let err = EffectiveMetadata::builder()
         .media_item_id(ItemId::new())
