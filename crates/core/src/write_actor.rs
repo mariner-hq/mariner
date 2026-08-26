@@ -1773,6 +1773,9 @@ impl WriteActor {
                 .push_bind(now)
                 .push_bind(now);
         });
+        // `sort = excluded.sort` re-enumerates the provider order on every
+        // harvest — fine today (sort carries no user meaning yet); revisit if
+        // it ever becomes a user preference.
         qb.push(format!(
             " ON CONFLICT({owner_column}, kind, url) \
              DO UPDATE SET provider = excluded.provider, \

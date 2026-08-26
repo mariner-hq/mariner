@@ -143,28 +143,50 @@ impl ImageService {
             }
             None => None,
         };
-        // Effective metadata (override-merged) is the fallback source for
-        // items: a user poster override must win over cached provider art.
-        let effective =
-            crate::models::metadata_override::effective_metadata(&self.pool, item_id.clone())
+        // Override-merged art wins over cached provider art: a promoted
+        // variant (art picker) redirects here to its origin URL. Overrides
+        // alone decide that — the `media_metadata` row is only read on the
+        // no-row fallback path, so cache hits never pay for a second query.
+        let overrides =
+            crate::models::metadata_override::find_by_media_item_id(&self.pool, item_id.clone())
                 .await?;
-        if kind == "poster" {
-            if let (Some(row), Some(effective)) = (row.as_ref(), effective.as_ref()) {
-                if let Some(url) = effective.poster_url.as_deref() {
-                    if row.url != url {
-                        return Ok(ImageResolution::Redirect(url.to_owned()));
-                    }
-                }
+        let mut override_poster: Option<String> = None;
+        let mut override_backdrop: Option<String> = None;
+        for ov in &overrides {
+            match ov.field_name.as_str() {
+                "poster_url" => override_poster = Some(ov.override_value.clone()),
+                "backdrop_url" => override_backdrop = Some(ov.override_value.clone()),
+                _ => {}
             }
         }
+        let effective_url = match kind {
+            "poster" => override_poster.as_deref(),
+            "backdrop" => override_backdrop.as_deref(),
+            _ => None,
+        };
+        if let (Some(row), Some(url)) = (row.as_ref(), effective_url) {
+            if row.url != url {
+                return Ok(ImageResolution::Redirect(url.to_owned()));
+            }
+        }
+        // No row: fall back to the stored (override-aware) poster/backdrop
+        // columns — the origin URL legacy items keep.
         let fallback = match row {
             Some(_) => None,
-            None => origin_for_kind(
-                effective
-                    .as_ref()
-                    .map(|m| (m.poster_url.as_deref(), m.backdrop_url.as_deref())),
-                kind,
-            ),
+            None => {
+                let metadata = crate::models::media_metadata::find_optional_by_media_item_id(
+                    &self.pool,
+                    item_id.clone(),
+                )
+                .await?;
+                let poster = override_poster
+                    .as_deref()
+                    .or(metadata.as_ref().and_then(|m| m.poster_url.as_deref()));
+                let backdrop = override_backdrop
+                    .as_deref()
+                    .or(metadata.as_ref().and_then(|m| m.backdrop_url.as_deref()));
+                origin_for_kind(Some((poster, backdrop)), kind)
+            }
         };
         // No backdrop anywhere: chain to the poster route (poster → still →
         // origin) so a backdrop URL always resolves instead of 404-ing.
@@ -310,14 +332,29 @@ impl ImageService {
     }
 
     /// All of a media item's artwork variants, each paired with whether it is
-    /// the provider's current best-of-kind row (the `selected` flag the art
-    /// picker highlights — the row the detail pages serve when no override
-    /// exists).
+    /// the current effective art for its kind: a promoted variant (metadata
+    /// override) is selected even when it is not the provider's best-of-kind
+    /// row; without an override, the best-of-kind row is what the detail pages
+    /// serve and is selected by default.
     pub async fn variants(
         &self,
         item_id: &ItemId,
     ) -> Result<Vec<(MediaImage, bool)>, ImageServiceError> {
         let rows = media_image::find_by_item_id(&self.pool, item_id.clone()).await?;
+        // Overrides decide the highlight — the promoted variant's origin URL
+        // (same overrides-only read as `resolve_item`, no metadata query).
+        let overrides =
+            crate::models::metadata_override::find_by_media_item_id(&self.pool, item_id.clone())
+                .await?;
+        let mut override_poster: Option<String> = None;
+        let mut override_backdrop: Option<String> = None;
+        for ov in &overrides {
+            match ov.field_name.as_str() {
+                "poster_url" => override_poster = Some(ov.override_value.clone()),
+                "backdrop_url" => override_backdrop = Some(ov.override_value.clone()),
+                _ => {}
+            }
+        }
         let mut best_by_kind: std::collections::HashMap<String, String> =
             std::collections::HashMap::new();
         for kind in ["poster", "backdrop", "still"] {
@@ -330,10 +367,18 @@ impl ImageService {
         Ok(rows
             .into_iter()
             .map(|row| {
-                let selected = best_by_kind
-                    .get(&row.kind)
-                    .map(|best| best == &row.id.to_string())
-                    .unwrap_or(false);
+                let override_url = match row.kind.as_str() {
+                    "poster" => override_poster.as_deref(),
+                    "backdrop" => override_backdrop.as_deref(),
+                    _ => None,
+                };
+                let selected = match override_url {
+                    Some(url) => url == row.url,
+                    None => best_by_kind
+                        .get(&row.kind)
+                        .map(|best| best == &row.id.to_string())
+                        .unwrap_or(false),
+                };
                 (row, selected)
             })
             .collect())
@@ -399,9 +444,13 @@ impl ImageService {
                     detail: "semaphore closed".to_owned(),
                 })?;
         if tokio::fs::try_exists(&path).await.unwrap_or(false) {
-            let content_type = image
-                .content_type
-                .clone()
+            // A concurrent request may have filled the cache while we waited —
+            // its write-actor content-type update may not have landed yet, so
+            // re-read the row (the pre-semaphore snapshot can predate the fill).
+            let content_type = self
+                .fresh_content_type(table, &image.id)
+                .await?
+                .or_else(|| image.content_type.clone())
                 .unwrap_or_else(|| "image/jpeg".to_owned());
             return Ok(ImageResolution::Cached(CachedImage { path, content_type }));
         }
@@ -479,6 +528,17 @@ impl ImageService {
 
         Ok(ImageResolution::Cached(CachedImage { path, content_type }))
     }
+
+    /// Re-read a cached row's content-type by table + row id — after a
+    /// concurrent fill, the pre-semaphore snapshot may predate the filler's
+    /// write-actor update (narrow race: correct bytes, possibly stale label).
+    async fn fresh_content_type(
+        &self,
+        table: TableName,
+        image_id: &crate::domain::ImageId,
+    ) -> Result<Option<String>, ImageServiceError> {
+        Ok(media_image::find_content_type(&self.pool, table, image_id.clone()).await?)
+    }
 }
 
 /// The origin URL to redirect to for a kind, from the owner's stored columns.
@@ -501,7 +561,7 @@ mod tests {
     use crate::models::media_metadata::NewMediaMetadata;
     use crate::test_support::{
         insert_media_metadata, now_secs, seed_library, seed_media_item, seed_media_metadata,
-        test_db, TestDb,
+        seed_metadata_override, test_db, TestDb,
     };
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -558,6 +618,47 @@ mod tests {
                     SqlValue::text(kind),
                     SqlValue::text("tmdb"),
                     SqlValue::text(url),
+                    SqlValue::integer(now),
+                    SqlValue::integer(now),
+                ],
+                vec!["media_item_id", "kind", "url"],
+                vec!["updated_at"],
+            )
+            .await
+            .expect("upsert media_item_images row");
+    }
+
+    /// Same as [`seed_item_image`] but with an explicit score — lets tests
+    /// pick which row is best-of-kind regardless of insertion order.
+    async fn seed_item_image_scored(
+        db: &TestDb,
+        item_id: &ItemId,
+        kind: &str,
+        url: &str,
+        score: f64,
+    ) {
+        let now = now_secs();
+        db.handle
+            .upsert(
+                WritePriority::Low,
+                TableName::MediaItemImages,
+                vec![
+                    "id",
+                    "media_item_id",
+                    "kind",
+                    "provider",
+                    "url",
+                    "score",
+                    "created_at",
+                    "updated_at",
+                ],
+                vec![
+                    SqlValue::text(ImageId::new().to_string()),
+                    SqlValue::text(item_id.to_string()),
+                    SqlValue::text(kind),
+                    SqlValue::text("tmdb"),
+                    SqlValue::text(url),
+                    SqlValue::real(score),
                     SqlValue::integer(now),
                     SqlValue::integer(now),
                 ],
@@ -772,6 +873,64 @@ mod tests {
         match resolution {
             ImageResolution::Redirect(url) => assert_eq!(url, origin),
             other => panic!("expected Redirect, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn poster_override_redirects_to_promoted_url() {
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true);
+
+        let item_id = seed_item(&db).await;
+        let row_url = "https://example.test/posters/inception-row.jpg";
+        seed_item_image(&db, &item_id, "poster", row_url).await;
+        // A promoted poster (metadata override) must win over the cached
+        // provider row even though the row itself still exists.
+        let pick_url = "https://example.test/posters/inception-pick.jpg";
+        seed_metadata_override(&db.handle, &item_id, "poster_url", pick_url).await;
+
+        let resolution = service
+            .resolve_item(&item_id, "poster")
+            .await
+            .expect("resolve");
+        match resolution {
+            ImageResolution::Redirect(url) => assert_eq!(url, pick_url),
+            other => panic!("expected Redirect to the promoted url, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn backdrop_override_redirects_to_promoted_url_when_not_best() {
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true);
+
+        let item_id = seed_item(&db).await;
+        // Two backdrop rows; the user promotes the lower-scored one, which is
+        // NOT the best-of-kind row the proxy would otherwise serve — the pick
+        // must win, not the provider default (the backdrop-override bug).
+        let pick_url = "https://example.test/backdrops/inception-pick.jpg";
+        seed_item_image_scored(&db, &item_id, "backdrop", pick_url, 5.0).await;
+        seed_item_image_scored(
+            &db,
+            &item_id,
+            "backdrop",
+            "https://example.test/backdrops/inception-best.jpg",
+            9.0,
+        )
+        .await;
+        seed_metadata_override(&db.handle, &item_id, "backdrop_url", pick_url).await;
+
+        let resolution = service
+            .resolve_item(&item_id, "backdrop")
+            .await
+            .expect("resolve");
+        match resolution {
+            ImageResolution::Redirect(url) => assert_eq!(url, pick_url),
+            other => panic!("expected Redirect to the promoted url, got {other:?}"),
         }
     }
 }

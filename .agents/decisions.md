@@ -1827,7 +1827,10 @@ today and to the roadmap's scheduled-jobs runner later.
     `movies/{id}/artworks` (one lenient call, the `people/{id}/extended`
     pattern) resolving the type map via `artwork/types` — **never
     hardcoded type IDs** (A4, anti-fabrication); NFO gains Kodi
-    `<fanart>`. iTunes/MusicBrainz stay poster-only (no landscape art).
+    `<fanart>`. The kind vocabulary is poster/backdrop/still: TVDb's
+    `artworks` response also yields `still`/`thumbnail` entries, which are
+    kept as `still` rows (episode frames double as poster fallbacks for
+    items). iTunes/MusicBrainz stay poster-only (no landscape art).
     The `ArtworkFetcher` trait is implemented on TMDb + TVDb as the
     on-demand **refresh** path for the picker; detail flows keep riding
     `MatchProvider::fetch_details`.
