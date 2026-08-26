@@ -32,7 +32,17 @@ pub struct UpdateOverrideParams {
 }
 
 /// The set of valid field names for manual metadata overrides.
-pub const OVERRIDE_FIELDS: &[&str] = &["title", "year", "overview", "runtime", "poster_url"];
+/// `backdrop_url` joined the set for the artwork picker (ADR-068 Phase 5):
+/// promoting a backdrop writes an override, so it survives re-enrichment and
+/// is never pruned by the image maintenance pass.
+pub const OVERRIDE_FIELDS: &[&str] = &[
+    "title",
+    "year",
+    "overview",
+    "runtime",
+    "poster_url",
+    "backdrop_url",
+];
 
 /// Parameters for applying a metadata override.
 #[derive(Debug, Clone)]

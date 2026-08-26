@@ -7,8 +7,7 @@
 
 ## Active
 
-- MAR-100: Artwork variants + first-class local image cache (`docs/plans/artwork-and-image-cache.md`, ADR-068) — Phases 1-4 (backdrop everywhere, fetch-through proxy cache, enrichment prefetch, MaintenanceTask seam). Working-tree only; awaiting per-phase review + merge. Migration `…_artwork_images.sql`; DTOs gain `backdrop_url`; new `GET /api/v1/items/{id}/images/{kind}` route.
-
+- ADI-001: Multi-provider metadata enrichment + multi-provider IDs (`docs/plans/metadata-provider-and-id-architecture.md`, ADR-067) — Phases 0–5 + 7 implemented (Phase 6 dropped: zero legacy data). Working-tree only, uncommitted on `feat/library-item-dto`; awaiting per-phase review + merge. DoD docs (ADR-067, `architecture.md`, `context.md`) updated; commit them with the code (D10: the plan file itself stays uncommitted).
 - ADI-001: Multi-provider metadata enrichment + multi-provider IDs (`docs/plans/metadata-provider-and-id-architecture.md`, ADR-067) — Phases 0–5 + 7 implemented (Phase 6 dropped: zero legacy data). **Code is committed + pushed (bd9b02a9 on `main` / `origin/main`) — not uncommitted.** Remaining DoD: commit the ADR-067 text (and ADR-068 for MAR-100) in `.agents/decisions.md` with the code (D10: the plan file itself stays uncommitted).
 
 ## Backlog
@@ -90,6 +89,7 @@
 - MAR-086: Photo-based cast recognition browsing (face recognition)
 
 ## Done
+- MAR-100: Artwork variants + first-class local image cache (ADR-068) — backdrop harvesting + persistence, fetch-through proxy routes, enrichment prefetch, `MaintenanceTask` seam + `ImageMaintenance` (eviction/orphan/self-heal; no backfill — pre-alpha), art picker (list/variant/select via metadata overrides). `docs/plans/artwork-and-image-cache.md` + ADR-068 + architecture + example config synced. Deferred to backlog: `ArtworkFetcher` refresh, local asset files, MAR-101 scheduled runner.
 - MAR-001: Project scaffolding and repo structure
 - MAR-002: Core configuration system
 - MAR-003: SQLite schema design (media, users, libraries)

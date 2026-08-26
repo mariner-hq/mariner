@@ -171,6 +171,15 @@ export const strings = {
       return [...new Set(years)].filter(Boolean).join(" – ") || null;
     },
     averageRuntime: (minutes: number) => `${minutes} min avg`,
+    artPickerTitle: "Artwork",
+    artPickerPosters: "Posters",
+    artPickerBackdrops: "Backdrops",
+    artPickerStills: "Stills",
+    artPickerCustomArt: "Custom art is active",
+    artPickerEmpty: "No artwork yet",
+    artPickerButton: "Art",
+    artPickerSelectFailed: "Couldn't update artwork",
+    artPickerSelectVariant: (kind: string, number: number) => `Select ${kind} ${number}`,
   },
   show: {
     seasonsLabel: "Seasons",

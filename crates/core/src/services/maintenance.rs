@@ -1,0 +1,557 @@
+//! Maintenance-task seam (ADR-068 Phase 4).
+//!
+//! The roadmap's scheduled-jobs runner (MAR-101) will iterate registered
+//! [`MaintenanceTask`]s on a cron. Today the binary drives them from startup
+//! and an interval loop — exactly the pattern of the existing download TTL,
+//! subtitle TTL, and activity-feed prune loops in `main.rs` — so the
+//! scheduler lands with zero rework: it just calls the same `run(now)`.
+//!
+//! [`ImageMaintenance`] is the first task: it keeps the local artwork cache
+//! (ADR-068) honest — size-cap LRU eviction (the `[images] max_cache_mb`
+//! budget, previously unenforced), orphan-file removal, and cache-state
+//! self-healing (rows whose file vanished). Deletion-time cleanup is NOT
+//! here — that stays in `CacheCleaner` (ADR-016).
+
+use crate::models::media_image::{self, CachedImageRow};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use sqlx::SqlitePool;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// What one maintenance pass did — logged by the driver, asserted by tests.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MaintenanceReport {
+    /// Cache files deleted (eviction + orphans).
+    pub files_deleted: u64,
+    /// Rows whose cache state was cleared (evicted / file missing).
+    pub rows_cleared: u64,
+    /// Bytes freed by this pass.
+    pub bytes_freed: u64,
+    /// Total cached bytes remaining after the pass.
+    pub cache_bytes: u64,
+}
+
+/// A periodic maintenance operation. Implementations must be deterministic in
+/// `now` (tests call `run` directly) and must not block on user requests.
+#[async_trait::async_trait]
+pub trait MaintenanceTask: Send + Sync {
+    /// Stable task name (logging + the future scheduler's registry).
+    fn name(&self) -> &'static str;
+    /// Run one pass at `now` (unix seconds).
+    async fn run(&self, now: i64) -> MaintenanceReport;
+}
+
+/// The local artwork cache maintenance pass (ADR-068 Phase 4).
+///
+/// - **Eviction:** when the total cached bytes exceed `max_cache_mb`, delete
+///   oldest-cached files (by row `cached_at`) until under budget. Only files
+///   and their `cached_*` state are removed — **rows survive**, so variant
+///   data (and anything a user promoted via an override, which lives in
+///   `metadata_overrides`) is never lost; the proxy simply refetches on the
+///   next request. Plain LRU already keeps the currently-served best-of-kind
+///   art warm (it is the most recently viewed).
+/// - **Orphan sweep:** files on disk with no backing row (stale rows from
+///   re-enrichment with a changed URL, interrupted tmp writes, manual
+///   deletions of rows) are removed, along with now-empty per-owner dirs.
+/// - **Self-healing:** rows whose `cached_at` is set but whose file is gone
+///   get their cache state cleared so the next request refetches cleanly.
+pub struct ImageMaintenance {
+    pool: SqlitePool,
+    cache_dir: PathBuf,
+    /// Eviction budget in megabytes; `0` disables size-based eviction.
+    max_cache_mb: u64,
+    write_actor: Option<WriteActorHandle>,
+}
+
+impl ImageMaintenance {
+    /// Build the pass from the `[images]` config values.
+    pub fn new(pool: SqlitePool, cache_dir: PathBuf, max_cache_mb: u64) -> Self {
+        Self {
+            pool,
+            cache_dir,
+            max_cache_mb,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the WriteActor (ADR-014) for cache-state updates.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    /// Clear a row's cache state (the file is gone or was evicted) — the
+    /// proxy treats `cached_at IS NULL` as a plain miss and refetches.
+    async fn clear_row(&self, table: TableName, row: &CachedImageRow, now: i64) {
+        let Some(wa) = &self.write_actor else {
+            return;
+        };
+        if let Err(e) = wa
+            .update(
+                WritePriority::Low,
+                table,
+                vec!["cached_at", "cached_size", "updated_at"],
+                vec![SqlValue::null(), SqlValue::null(), SqlValue::integer(now)],
+                vec!["id"],
+                vec![SqlValue::text(row.id.to_string())],
+            )
+            .await
+        {
+            tracing::warn!(image_id = %row.id, error = %e, "image cache-state clear failed (file already gone)");
+        }
+    }
+
+    /// Remove cache files with no backing row, plus now-empty per-owner dirs.
+    async fn remove_orphans(&self, expected: &HashSet<PathBuf>, report: &mut MaintenanceReport) {
+        let Ok(mut entries) = tokio::fs::read_dir(&self.cache_dir).await else {
+            return;
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let path = entry.path();
+            if path.is_dir() {
+                self.remove_orphan_dir(&path, expected, report).await;
+            } else if !expected.contains(&path) {
+                if let Ok(meta) = tokio::fs::metadata(&path).await {
+                    if tokio::fs::remove_file(&path).await.is_ok() {
+                        report.files_deleted += 1;
+                        report.bytes_freed += meta.len();
+                    }
+                }
+            }
+        }
+    }
+
+    /// One per-owner dir: `{cache_dir}/{owner_id}/{kind}/{image_id}` files.
+    /// Kind dirs whose files were all orphans are removed; the owner dir goes
+    /// too when nothing survives inside it.
+    async fn remove_orphan_dir(
+        &self,
+        dir: &Path,
+        expected: &HashSet<PathBuf>,
+        report: &mut MaintenanceReport,
+    ) {
+        let Ok(mut kinds) = tokio::fs::read_dir(dir).await else {
+            return;
+        };
+        let mut any_kind_kept = false;
+        while let Ok(Some(kind_entry)) = kinds.next_entry().await {
+            let kind_path = kind_entry.path();
+            if !kind_path.is_dir() {
+                // A stray file directly in the owner dir (should not happen
+                // with the per-row layout — clean it anyway).
+                if !expected.contains(&kind_path) {
+                    if let Ok(meta) = tokio::fs::metadata(&kind_path).await {
+                        if tokio::fs::remove_file(&kind_path).await.is_ok() {
+                            report.files_deleted += 1;
+                            report.bytes_freed += meta.len();
+                        }
+                    }
+                } else {
+                    any_kind_kept = true;
+                }
+                continue;
+            }
+            // Kind dir: row files, each expected or an orphan.
+            let Ok(mut files) = tokio::fs::read_dir(&kind_path).await else {
+                continue;
+            };
+            let mut kept_any = false;
+            while let Ok(Some(file)) = files.next_entry().await {
+                let file_path = file.path();
+                if file_path.is_dir() {
+                    continue;
+                }
+                if expected.contains(&file_path) {
+                    kept_any = true;
+                    continue;
+                }
+                if let Ok(meta) = tokio::fs::metadata(&file_path).await {
+                    if tokio::fs::remove_file(&file_path).await.is_ok() {
+                        report.files_deleted += 1;
+                        report.bytes_freed += meta.len();
+                    }
+                }
+            }
+            if kept_any {
+                any_kind_kept = true;
+            } else {
+                // Every file in this kind dir was an orphan — drop the dir.
+                let _ = tokio::fs::remove_dir(&kind_path).await;
+            }
+        }
+        if !any_kind_kept {
+            let _ = tokio::fs::remove_dir(dir).await;
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl MaintenanceTask for ImageMaintenance {
+    fn name(&self) -> &'static str {
+        "images"
+    }
+
+    async fn run(&self, now: i64) -> MaintenanceReport {
+        self.run_pass(now).await
+    }
+}
+
+impl ImageMaintenance {
+    /// The actual pass — extracted from the trait impl so tests can call it
+    /// without `async_trait` boxing.
+    async fn run_pass(&self, now: i64) -> MaintenanceReport {
+        let mut report = MaintenanceReport::default();
+
+        // 1. Every cached row across the three image tables, tagged with its
+        //    table so cache-state clears hit the right one.
+        let mut cached: Vec<(TableName, CachedImageRow)> = Vec::new();
+        match media_image::find_cached_items(&self.pool).await {
+            Ok(rows) => cached.extend(rows.into_iter().map(|r| (TableName::MediaItemImages, r))),
+            Err(e) => {
+                tracing::warn!(error = %e, "image maintenance: item rows unreadable");
+                return report;
+            }
+        }
+        if let Ok(rows) = media_image::find_cached_shows(&self.pool).await {
+            cached.extend(rows.into_iter().map(|r| (TableName::TvShowImages, r)));
+        }
+        if let Ok(rows) = media_image::find_cached_seasons(&self.pool).await {
+            cached.extend(rows.into_iter().map(|r| (TableName::TvSeasonImages, r)));
+        }
+
+        // 2. Reconcile disk with rows: drop rows whose file vanished
+        //    (self-heal), collect the live ones for eviction.
+        let mut expected: HashSet<PathBuf> = HashSet::new();
+        let mut live: Vec<(TableName, CachedImageRow, PathBuf, u64)> = Vec::new();
+        let mut cache_bytes: u64 = 0;
+        for (table, row) in cached {
+            let path = self
+                .cache_dir
+                .join(&row.owner_id)
+                .join(&row.kind)
+                .join(row.id.to_string());
+            expected.insert(path.clone());
+            let size = row.cached_size.unwrap_or(0).max(0) as u64;
+            if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+                cache_bytes = cache_bytes.saturating_add(size);
+                live.push((table, row, path, size));
+            } else {
+                self.clear_row(table, &row, now).await;
+                report.rows_cleared += 1;
+            }
+        }
+        report.cache_bytes = cache_bytes;
+
+        // 3. Size-cap LRU eviction (oldest-cached first).
+        if self.max_cache_mb > 0 {
+            let budget = self.max_cache_mb.saturating_mul(1024 * 1024);
+            if cache_bytes > budget {
+                live.sort_by_key(|(_, row, _, _)| row.cached_at.unwrap_or(0));
+                let mut bytes = cache_bytes;
+                for (table, row, path, size) in live {
+                    if bytes <= budget {
+                        break;
+                    }
+                    if tokio::fs::remove_file(&path).await.is_ok() {
+                        self.clear_row(table, &row, now).await;
+                        bytes = bytes.saturating_sub(size);
+                        report.files_deleted += 1;
+                        report.bytes_freed += size;
+                        report.rows_cleared += 1;
+                    }
+                }
+                report.cache_bytes = bytes;
+            }
+        }
+
+        // 4. Orphan files (no backing row) + empty dirs.
+        self.remove_orphans(&expected, &mut report).await;
+
+        report
+    }
+}
+
+/// Convenience: run every registered task, collecting per-task reports.
+pub async fn run_all(
+    tasks: &[Arc<dyn MaintenanceTask>],
+    now: i64,
+) -> Vec<(&'static str, MaintenanceReport)> {
+    let mut reports = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        reports.push((task.name(), task.run(now).await));
+    }
+    reports
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ImageId;
+    use crate::models::library::LibraryType;
+    use crate::test_support::{now_secs, seed_library, seed_media_item, test_db, TestDb};
+    use crate::write_actor::{SqlValue, TableName, WritePriority};
+    use crate::ItemId;
+
+    /// A cached image row + its file on disk, seeded through the write actor
+    /// (ADR-014) with the cache state the proxy would have written.
+    struct Seeded {
+        row_id: ImageId,
+        path: std::path::PathBuf,
+        size: u64,
+    }
+
+    async fn seed_cached(
+        db: &TestDb,
+        cache_dir: &std::path::Path,
+        item_id: &ItemId,
+        kind: &str,
+        url: &str,
+        cached_at: i64,
+        bytes: &[u8],
+    ) -> Seeded {
+        let row_id = ImageId::new();
+        let path = cache_dir
+            .join(item_id.to_string())
+            .join(kind)
+            .join(row_id.to_string());
+        std::fs::create_dir_all(path.parent().expect("kind dir")).expect("mkdir");
+        std::fs::write(&path, bytes).expect("write cache file");
+        db.handle
+            .upsert(
+                WritePriority::Low,
+                TableName::MediaItemImages,
+                vec![
+                    "id",
+                    "media_item_id",
+                    "kind",
+                    "provider",
+                    "url",
+                    "content_type",
+                    "cached_at",
+                    "cached_size",
+                    "created_at",
+                    "updated_at",
+                ],
+                vec![
+                    SqlValue::text(row_id.to_string()),
+                    SqlValue::text(item_id.to_string()),
+                    SqlValue::text(kind),
+                    SqlValue::text("tmdb"),
+                    SqlValue::text(url),
+                    SqlValue::text("image/jpeg"),
+                    SqlValue::integer(cached_at),
+                    SqlValue::integer(bytes.len() as i64),
+                    SqlValue::integer(now_secs()),
+                    SqlValue::integer(now_secs()),
+                ],
+                vec!["media_item_id", "kind", "url"],
+                vec![
+                    "provider",
+                    "content_type",
+                    "cached_at",
+                    "cached_size",
+                    "updated_at",
+                ],
+            )
+            .await
+            .expect("seed cached image row");
+        Seeded {
+            row_id,
+            path,
+            size: bytes.len() as u64,
+        }
+    }
+
+    async fn seed_item(db: &TestDb) -> ItemId {
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        seed_media_item(&db.handle, &lib.id, "/movies/inception.mkv")
+            .await
+            .id
+    }
+
+    fn maintenance(
+        pool: &sqlx::SqlitePool,
+        cache_dir: &std::path::Path,
+        mb: u64,
+    ) -> ImageMaintenance {
+        ImageMaintenance::new(pool.clone(), cache_dir.to_path_buf(), mb)
+    }
+
+    #[tokio::test]
+    async fn evicts_oldest_files_past_the_budget_and_clears_their_rows() {
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let item = seed_item(&db).await;
+        // Three 1 MB cached files; budget 2 MB → the oldest one goes.
+        let bytes = vec![0u8; 1024 * 1024];
+        let oldest = seed_cached(
+            &db,
+            cache_dir.path(),
+            &item,
+            "poster",
+            "https://a/p1.jpg",
+            100,
+            &bytes,
+        )
+        .await;
+        let mid = seed_cached(
+            &db,
+            cache_dir.path(),
+            &item,
+            "backdrop",
+            "https://a/b1.jpg",
+            200,
+            &bytes,
+        )
+        .await;
+        let newest = seed_cached(
+            &db,
+            cache_dir.path(),
+            &item,
+            "still",
+            "https://a/s1.jpg",
+            300,
+            &bytes,
+        )
+        .await;
+
+        let report = maintenance(&db.pool, cache_dir.path(), 2)
+            .with_write_actor(db.handle.clone())
+            .run_pass(1_000)
+            .await;
+
+        assert_eq!(
+            report.files_deleted, 1,
+            "exactly the oldest file is evicted"
+        );
+        assert_eq!(report.rows_cleared, 1, "its row cache state is cleared");
+        assert_eq!(report.bytes_freed, oldest.size);
+        assert_eq!(report.cache_bytes, mid.size + newest.size, "budget met");
+        assert!(!oldest.path.exists(), "oldest file gone");
+        assert!(mid.path.exists() && newest.path.exists());
+
+        // The evicted row's cache state is cleared in the DB — a fresh resolve
+        // would refetch (rows survive eviction; only files + cached_* go).
+        let rows = media_image::find_by_item_id(&db.pool, item.clone())
+            .await
+            .expect("rows");
+        assert_eq!(rows.len(), 3, "rows survive eviction");
+        let cleared = rows
+            .iter()
+            .find(|r| r.id == oldest.row_id)
+            .expect("oldest row");
+        assert!(
+            cleared.cached_at.is_none(),
+            "oldest row cache state cleared"
+        );
+        assert_eq!(rows.iter().filter(|r| r.cached_at.is_some()).count(), 2);
+    }
+
+    #[tokio::test]
+    async fn zero_budget_disables_eviction() {
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let item = seed_item(&db).await;
+        seed_cached(
+            &db,
+            cache_dir.path(),
+            &item,
+            "poster",
+            "https://a/p1.jpg",
+            100,
+            &[0u8; 64],
+        )
+        .await;
+
+        let report = maintenance(&db.pool, cache_dir.path(), 0)
+            .run_pass(1_000)
+            .await;
+
+        assert_eq!(report.files_deleted, 0, "budget 0 = no size eviction");
+        assert!(report.cache_bytes > 0);
+    }
+
+    #[tokio::test]
+    async fn clears_rows_whose_file_vanished() {
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let item = seed_item(&db).await;
+        let seeded = seed_cached(
+            &db,
+            cache_dir.path(),
+            &item,
+            "poster",
+            "https://a/p1.jpg",
+            100,
+            &[0u8; 64],
+        )
+        .await;
+        // Simulate the file disappearing behind the row's back.
+        std::fs::remove_file(&seeded.path).expect("remove cache file");
+
+        let report = maintenance(&db.pool, cache_dir.path(), 0)
+            .with_write_actor(db.handle.clone())
+            .run_pass(1_000)
+            .await;
+
+        assert_eq!(
+            report.rows_cleared, 1,
+            "self-heal clears the stale cache state"
+        );
+        let rows = media_image::find_by_item_id(&db.pool, item.clone())
+            .await
+            .expect("rows");
+        assert!(rows[0].cached_at.is_none(), "row refetches on next request");
+    }
+
+    #[tokio::test]
+    async fn removes_orphan_files_and_empty_dirs() {
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let item = seed_item(&db).await;
+        let seeded = seed_cached(
+            &db,
+            cache_dir.path(),
+            &item,
+            "poster",
+            "https://a/p1.jpg",
+            100,
+            &[0u8; 64],
+        )
+        .await;
+
+        // An orphan: a file under the cache with no backing row (e.g. a stale
+        // row from a re-enrichment whose URL changed), plus a tmp leftover.
+        let orphan_dir = cache_dir.path().join("dead-owner").join("poster");
+        std::fs::create_dir_all(&orphan_dir).expect("orphan dir");
+        let orphan = orphan_dir.join("dead-image-id");
+        std::fs::write(&orphan, b"orphan bytes").expect("orphan file");
+        let tmp = seeded.path.with_extension("tmp12345");
+        std::fs::write(&tmp, b"interrupted").expect("tmp file");
+
+        let report = maintenance(&db.pool, cache_dir.path(), 0)
+            .with_write_actor(db.handle.clone())
+            .run_pass(1_000)
+            .await;
+
+        assert_eq!(report.files_deleted, 2, "orphan + tmp leftover removed");
+        assert!(!orphan.exists() && !tmp.exists());
+        assert!(seeded.path.exists(), "expected files survive");
+        assert!(
+            !cache_dir.path().join("dead-owner").exists(),
+            "empty owner dir removed"
+        );
+    }
+
+    #[tokio::test]
+    async fn name_is_stable_and_report_is_deterministic() {
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let task = maintenance(&db.pool, cache_dir.path(), 0);
+        assert_eq!(task.name(), "images");
+        let a = task.run_pass(1_000).await;
+        let b = task.run_pass(1_000).await;
+        assert_eq!(a, b, "same input, same report");
+    }
+}

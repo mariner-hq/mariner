@@ -984,6 +984,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List every artwork variant of an item — the art picker's grid. `selected`
+         *     marks the provider's best-of-kind row (the one the detail pages serve when
+         *     no override exists; a user override makes none selected).
+         */
+        get: operations["list_item_images"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{id}/images/variant/{image_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Serve one specific artwork variant through the cache — the picker's
+         *     thumbnails. The row is authoritative: no kind fallback chain.
+         */
+        get: operations["get_item_image_variant"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{id}/images/{image_id}/select": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Promote an artwork variant to the item's effective art for its kind — the
+         *     picker's "use this one". Writes a metadata override (`poster_url` /
+         *     `backdrop_url`) so the choice survives re-enrichment and is never pruned
+         *     by the image maintenance pass (ADR-068 Phase 5).
+         */
+        put: operations["select_item_image"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/images/{kind}": {
         parameters: {
             query?: never;
@@ -2575,6 +2638,40 @@ export interface components {
              *     seek); 0 = from the beginning.
              */
             start_seconds: number;
+        };
+        /** @description One artwork variant of an item — the art picker's grid (ADR-068 Phase 5). */
+        ImageVariantResponse: {
+            /** @description Whether a cached copy is on disk right now. */
+            cached: boolean;
+            /**
+             * Format: int64
+             * @description Height in pixels, when the provider reports it.
+             */
+            height?: number | null;
+            id: string;
+            /** @description "poster" | "backdrop" | "still" | … */
+            kind: string;
+            /** @description Language of the artwork, if scoped. */
+            language?: string | null;
+            /** @description Provider that sourced the variant ("tmdb" / "tvdb" / "nfo" / …). */
+            provider: string;
+            /**
+             * Format: double
+             * @description Provider artwork score (TVDb) — drives best-of-kind ordering.
+             */
+            score?: number | null;
+            /**
+             * @description True when this variant is what the detail pages show for its kind
+             *     (the provider's best-of-kind row; a user override makes none selected).
+             */
+            selected: boolean;
+            /** @description Local route serving this exact variant through the image cache. */
+            url: string;
+            /**
+             * Format: int64
+             * @description Width in pixels, when the provider reports it.
+             */
+            width?: number | null;
         };
         /** @description A media item with its effective metadata merged in. */
         ItemResponse: {
@@ -6250,6 +6347,136 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_item_images: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Artwork variants */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageVariantResponse"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_item_image_variant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+                /** @description Image variant row id */
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Image bytes (cached or freshly fetched) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Redirect to the origin URL (caching disabled) */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Variant not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    select_item_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+                /** @description Image variant row id */
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Variant promoted — override written */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Variant not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Kind cannot be promoted or invalid value */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };

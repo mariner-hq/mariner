@@ -106,6 +106,11 @@ fn build_effective(
         .map(|&s| Some(s.to_owned()))
         .unwrap_or(provider.poster_url);
 
+    let backdrop_url = override_map
+        .get("backdrop_url")
+        .map(|&s| Some(s.to_owned()))
+        .unwrap_or(provider.backdrop_url);
+
     EffectiveMetadata::builder()
         .media_item_id(media_item_id)
         .title(title)
@@ -113,7 +118,7 @@ fn build_effective(
         .runtime(runtime)
         .overview(overview)
         .poster_url(poster_url)
-        .backdrop_url(provider.backdrop_url)
+        .backdrop_url(backdrop_url)
         .provider_id(provider.provider_id)
         .provider(provider.provider)
         .release_date(provider.release_date)

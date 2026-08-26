@@ -714,6 +714,7 @@ async fn all_override_fields_are_accepted_and_survive_roundtrip() {
         ("overview", "Custom overview text."),
         ("runtime", "120"),
         ("poster_url", "http://example.com/custom-poster.jpg"),
+        ("backdrop_url", "http://example.com/custom-backdrop.jpg"),
     ];
 
     for (field, value) in values {

@@ -1852,12 +1852,34 @@ today and to the roadmap's scheduled-jobs runner later.
     the admin settings store, synced to `mariner.toml.example`.
 -   **Cleanup split (A6):** synchronous `CacheCleaner` for item/library
     deletion; a `MaintenanceTask` (`ImageMaintenance`: orphan sweep,
-    size-cap LRU eviction, missing-art backfill) for sweeps — run from
-    startup + scan-complete today, by the roadmap's scheduled-jobs
+    size-cap LRU eviction) for sweeps — run from startup + a daily loop
+    today (the existing `main.rs` interval-loop pattern, alongside the
+    download/subtitle/activity-feed loops), by the roadmap's scheduled-jobs
     runner later (recorded deferral, the trait is the seam).
 -   **No TTL for images:** unlike downloads, artwork is long-lived;
     eviction is size-capped LRU + orphan sweep, and re-enrichment with a
     changed URL refreshes naturally via the unique constraint.
+-   **No backfill (2026-08-27):** the repo is pre-alpha with no legacy
+    data, so the maintenance pass has no seeding/backfill step — the
+    cache starts clean and every item gets rows at enrichment. The
+    plan's backfill item is dropped.
+-   **Per-row cache path (2026-08-27, Phase 5 refinement):** the
+    deterministic path is `{images.cache_dir}/{owner_id}/{kind}/{image_id}`
+    — the row id disambiguates variants of the same kind now that the art
+    picker serves every poster/backdrop through the cache (two rows of one
+    kind must never share a file). The per-owner dir stays the
+    `CacheCleaner` unit.
+-   **Art picker (Phase 5, 2026-08-27):** `GET /items/{id}/images` lists
+    every variant (with best-of-kind `selected`); `GET
+    /items/{id}/images/variant/{image_id}` serves one variant through the
+    cache; `PUT /items/{id}/images/{image_id}/select` promotes a variant
+    by writing a **metadata override** (`poster_url` / `backdrop_url` —
+    `backdrop_url` joined `OVERRIDE_FIELDS`). Overrides are the right
+    mechanism: the choice survives re-enrichment, the proxy's
+    override-aware fallback serves it, and it lives outside the image rows
+    so maintenance pruning can never delete it. Refresh (`ArtworkFetcher`)
+    and local asset files (`poster.jpg` etc.) are deferred to the backlog
+    — the picker covers the interactive path.
 
 ### Rationale
 

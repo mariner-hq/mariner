@@ -473,6 +473,33 @@ async fn main() {
                 Some(svc)
             };
         }
+
+        // Image cache maintenance (ADR-068 Phase 4): a startup pass + a daily
+        // sweep — size-cap LRU eviction (the max_cache_mb budget), orphan-file
+        // removal, and cache-state self-healing. Same driver pattern as the
+        // download/subtitle/activity-feed loops below; the MaintenanceTask
+        // trait is the seam the scheduled-jobs runner (MAR-101) will iterate.
+        {
+            use mariner_core::services::{ImageMaintenance, MaintenanceTask};
+            let maintenance = ImageMaintenance::new(
+                pool.clone(),
+                config.images.cache_dir.clone(),
+                config.images.max_cache_mb,
+            )
+            .with_write_actor(write_actor_handle.clone());
+            tokio::spawn(async move {
+                let now = mariner_core::util::now_secs().unwrap_or(0);
+                let report = maintenance.run(now).await;
+                tracing::info!(?report, "image cache maintenance: startup pass");
+                let mut ticker = tokio::time::interval(std::time::Duration::from_secs(86_400));
+                loop {
+                    ticker.tick().await;
+                    let now = mariner_core::util::now_secs().unwrap_or(0);
+                    let report = maintenance.run(now).await;
+                    tracing::info!(?report, "image cache maintenance: daily sweep");
+                }
+            });
+        }
     }
 
     // Polite by default: background trickplay generation yields while a

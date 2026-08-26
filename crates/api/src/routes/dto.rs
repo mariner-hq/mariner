@@ -7,6 +7,7 @@ use mariner_core::models::album::Album;
 use mariner_core::models::artist::Artist;
 use mariner_core::models::collection::Collection;
 use mariner_core::models::library::Library;
+use mariner_core::models::media_image::MediaImage;
 use mariner_core::models::media_metadata::MediaMetadata;
 use mariner_core::models::metadata_override::{EffectiveMetadata, MetadataOverride};
 use mariner_core::models::person::{
@@ -29,6 +30,7 @@ use mariner_core::services::{
     PaginatedLibraryResult, SearchResult, TechnicalInfoDetail, TrickplayGenerateReport,
     TvSeasonEntry, TvShowEntry,
 };
+use mariner_core::ItemId;
 use serde::Deserialize;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -165,6 +167,50 @@ impl CompanySummary {
             id: c.id.to_string(),
             name: c.name.clone(),
             slug: c.slug.clone(),
+        }
+    }
+}
+
+/// One artwork variant of an item — the art picker's grid (ADR-068 Phase 5).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ImageVariantResponse {
+    pub id: String,
+    /// "poster" | "backdrop" | "still" | …
+    pub kind: String,
+    /// Provider that sourced the variant ("tmdb" / "tvdb" / "nfo" / …).
+    pub provider: String,
+    /// Local route serving this exact variant through the image cache.
+    pub url: String,
+    /// Width in pixels, when the provider reports it.
+    pub width: Option<i64>,
+    /// Height in pixels, when the provider reports it.
+    pub height: Option<i64>,
+    /// Language of the artwork, if scoped.
+    pub language: Option<String>,
+    /// Provider artwork score (TVDb) — drives best-of-kind ordering.
+    pub score: Option<f64>,
+    /// Whether a cached copy is on disk right now.
+    pub cached: bool,
+    /// True when this variant is what the detail pages show for its kind
+    /// (the provider's best-of-kind row; a user override makes none selected).
+    pub selected: bool,
+}
+
+impl ImageVariantResponse {
+    /// Build from a domain image row; `selected` is set by the route from the
+    /// best-of-kind lookup (the row the proxy serves when no override exists).
+    pub fn from_image(img: &MediaImage, item_id: &ItemId, selected: bool) -> Self {
+        ImageVariantResponse {
+            id: img.id.to_string(),
+            kind: img.kind.clone(),
+            provider: img.provider.clone(),
+            url: format!("/api/v1/items/{}/images/variant/{}", item_id, img.id),
+            width: img.width,
+            height: img.height,
+            language: img.language.clone(),
+            score: img.score,
+            cached: img.cached_at.is_some(),
+            selected,
         }
     }
 }

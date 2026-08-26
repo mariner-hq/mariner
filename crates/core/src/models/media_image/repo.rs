@@ -1,11 +1,10 @@
-use super::model::MediaImage;
-use crate::domain::{ItemId, SeasonId, ShowId};
+use super::model::{CachedImageRow, MediaImage};
+use crate::domain::{ImageId, ItemId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
 /// Images attached to a media item (movies, music, and episode files).
-/// The Phase-5 art picker (ADR-068) lists every variant through this.
-#[cfg_attr(not(test), allow(dead_code))]
+/// The art picker (ADR-068 Phase 5) lists every variant through this.
 pub async fn find_by_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -122,6 +121,64 @@ pub async fn find_best_season_kind(
     .bind(season_id)
     .bind(kind)
     .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// A media item's image row by row id — the art-picker variant routes verify
+/// the row belongs to the item before serving/promoting it (ADR-068 Phase 5).
+pub async fn find_by_id_and_item(
+    pool: &SqlitePool,
+    image_id: ImageId,
+    media_item_id: ItemId,
+) -> Result<Option<MediaImage>, ModelError> {
+    sqlx::query_as::<_, MediaImage>(
+        "SELECT id, kind, provider, url, width, height, language, score, sort, \
+                content_type, cached_at, cached_size, created_at, updated_at \
+         FROM media_item_images \
+         WHERE id = ?1 AND media_item_id = ?2",
+    )
+    .bind(image_id)
+    .bind(media_item_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+// -- maintenance sweep reads (ADR-068 Phase 4) -------------------------------
+//
+// `ImageMaintenance` reconstructs cache paths from (owner_id, kind) and needs
+// every cached row across the three tables — one projection query per table.
+
+/// Every cached `media_item_images` row.
+pub async fn find_cached_items(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
+    sqlx::query_as::<_, CachedImageRow>(
+        "SELECT id, media_item_id AS owner_id, kind, cached_at, cached_size \
+         FROM media_item_images WHERE cached_at IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Every cached `tv_show_images` row.
+pub async fn find_cached_shows(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
+    sqlx::query_as::<_, CachedImageRow>(
+        "SELECT id, show_id AS owner_id, kind, cached_at, cached_size \
+         FROM tv_show_images WHERE cached_at IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Every cached `tv_season_images` row.
+pub async fn find_cached_seasons(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
+    sqlx::query_as::<_, CachedImageRow>(
+        "SELECT id, season_id AS owner_id, kind, cached_at, cached_size \
+         FROM tv_season_images WHERE cached_at IS NOT NULL",
+    )
+    .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

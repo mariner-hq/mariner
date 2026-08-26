@@ -5,3 +5,4 @@ export { makeShow, makeTvEntry } from "./show";
 export { makeLibraryItem, makeMovieEntry, makeMusicEntry } from "./library-item";
 export { makeUser } from "./user";
 export { makeDetectedFolder } from "./detected-folder";
+export { makeImageVariant } from "./image-variant";
