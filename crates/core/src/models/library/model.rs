@@ -170,6 +170,9 @@ pub struct Library {
     pub enrichment_done: i64,
     pub enrichment_total: i64,
     pub enrichment_failed: i64,
+    /// Final episodes-written count of the last completed enrichment run — the
+    /// real signal for show-first (TV) runs, whose item counters stay 0 (D7).
+    pub enrichment_episodes_written: i64,
     /// Background probe lifecycle: `idle` | `running` | `done`.
     pub probe_status: PipelineStatus,
     /// Final counters of the last completed probe run.

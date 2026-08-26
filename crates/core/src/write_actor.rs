@@ -23,6 +23,7 @@ use crate::models::{
     LibraryType, ModelError,
 };
 use crate::probe::ProbedTechnicalInfo;
+use crate::util::normalize_genre_name;
 use futures_util::FutureExt;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::ConnectOptions;
@@ -42,28 +43,6 @@ type PersonMember<'a> = (
 type GenreMember<'a> = (&'a str, Option<&'a str>, &'a [ProviderRemoteId]);
 /// A company descriptor distilled for id-reconciliation: `(name, provider_id, slug)`.
 type CompanyMember<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
-
-/// Normalize a genre name for cross-provider dedup: lowercase, then collapse
-/// every non-alphanumeric run to a single space, then trim. "Science Fiction"
-/// and "Science-Fiction" both normalize to "science fiction" — TMDb and TVDb
-/// spell the same genre differently, and `genres.name` is UNIQUE, so matching
-/// by normalized name is unambiguous (unlike person/movie names).
-pub(crate) fn normalize_genre_name(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    let mut pending_space = false;
-    for ch in name.chars().flat_map(char::to_lowercase) {
-        if ch.is_alphanumeric() {
-            if pending_space && !out.is_empty() {
-                out.push(' ');
-            }
-            pending_space = false;
-            out.push(ch);
-        } else {
-            pending_space = true;
-        }
-    }
-    out
-}
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -2318,6 +2297,15 @@ impl WriteActor {
                     overview: None,
                     year: None,
                     content_rating: None,
+                    status: None,
+                    original_language: None,
+                    original_country: None,
+                    original_network: None,
+                    first_aired: None,
+                    last_aired: None,
+                    next_aired: None,
+                    average_runtime: None,
+                    score: None,
                     created_at: now,
                     updated_at: now,
                 }
@@ -2359,6 +2347,8 @@ impl WriteActor {
                         poster_url: None,
                         overview: None,
                         name: None,
+                        year: None,
+                        air_date: None,
                         created_at: now,
                         updated_at: now,
                     }
@@ -3574,24 +3564,6 @@ mod tests {
         let result = rx.await.unwrap();
         assert!(result.is_ok(), "GenericDelete should succeed");
         assert_eq!(result.unwrap(), 1, "should delete 1 row");
-    }
-
-    #[test]
-    fn normalize_genre_name_collapses_case_and_punctuation() {
-        // The cross-provider pair that motivated normalized matching: TMDb
-        // "Science Fiction" vs TVDb "Science-Fiction" must land on one row.
-        assert_eq!(normalize_genre_name("Science Fiction"), "science fiction");
-        assert_eq!(normalize_genre_name("Science-Fiction"), "science fiction");
-        assert_eq!(
-            normalize_genre_name("  ACTION & ADVENTURE "),
-            "action adventure"
-        );
-        assert_eq!(normalize_genre_name("Sci-Fi & Fantasy"), "sci fi fantasy");
-        assert_eq!(normalize_genre_name("Crime"), "crime");
-        assert_eq!(normalize_genre_name(""), "");
-        assert_eq!(normalize_genre_name("---"), "");
-        // Unicode-aware case folding (İ → i + combining dot is fine).
-        assert_eq!(normalize_genre_name("Dramă"), "dramă");
     }
 
     /// MAR-024/ADR-067 genre dedup: two providers spelling the same genre

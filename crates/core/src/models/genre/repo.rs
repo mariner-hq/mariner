@@ -1,5 +1,5 @@
 use super::model::{FindItemsByGenreParams, Genre};
-use crate::domain::{GenreId, ItemId};
+use crate::domain::{GenreId, ItemId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
@@ -84,6 +84,47 @@ pub async fn find_genres_for_item(
              ORDER BY g.name",
     )
     .bind(media_item_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Genres aggregated across a show's episodes — the hero-chip counterpart of
+/// the cast/crew rollup (the write path attaches a show's genres to each
+/// matched episode, so the rollup is distinct genre ids across all of them).
+pub async fn find_genres_for_show(
+    pool: &SqlitePool,
+    show_id: ShowId,
+) -> Result<Vec<Genre>, ModelError> {
+    sqlx::query_as::<_, Genre>(
+        "SELECT DISTINCT g.id, g.name, g.created_at, g.updated_at \
+             FROM genres g \
+             JOIN media_item_genres mig ON mig.genre_id = g.id \
+             JOIN media_items mi ON mi.id = mig.media_item_id \
+             WHERE mi.season_id IN (SELECT id FROM tv_seasons WHERE show_id = ?1) \
+             ORDER BY g.name",
+    )
+    .bind(show_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Genres aggregated across one season's episodes — the season-level
+/// counterpart of [`find_genres_for_show`].
+pub async fn find_genres_for_season(
+    pool: &SqlitePool,
+    season_id: SeasonId,
+) -> Result<Vec<Genre>, ModelError> {
+    sqlx::query_as::<_, Genre>(
+        "SELECT DISTINCT g.id, g.name, g.created_at, g.updated_at \
+             FROM genres g \
+             JOIN media_item_genres mig ON mig.genre_id = g.id \
+             JOIN media_items mi ON mi.id = mig.media_item_id \
+             WHERE mi.season_id = ?1 \
+             ORDER BY g.name",
+    )
+    .bind(season_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

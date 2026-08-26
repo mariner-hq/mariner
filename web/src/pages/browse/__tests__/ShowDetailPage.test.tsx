@@ -78,7 +78,7 @@ describe("ShowDetailPage", () => {
   });
 
   it("renders the show's info and a season card per season", async () => {
-    showGetMock.mockResolvedValue(apiOk({ show: SHOW, seasons: SEASONS }));
+    showGetMock.mockResolvedValue(apiOk({ show: SHOW, seasons: SEASONS, cast: [], crew: [], trailers: [], companies: [], genres: [] }));
 
     renderShowDetailPage();
 
@@ -96,7 +96,7 @@ describe("ShowDetailPage", () => {
   });
 
   it("navigates to the season page when a season card is clicked", async () => {
-    showGetMock.mockResolvedValue(apiOk({ show: SHOW, seasons: SEASONS }));
+    showGetMock.mockResolvedValue(apiOk({ show: SHOW, seasons: SEASONS, cast: [], crew: [], trailers: [], companies: [], genres: [] }));
 
     const { router } = renderShowDetailPage();
 
@@ -109,7 +109,7 @@ describe("ShowDetailPage", () => {
 
   it("falls back to the show's poster for seasons without art", async () => {
     showGetMock.mockResolvedValue(
-      apiOk({ show: { ...SHOW, poster_url: "https://show-poster.example.jpg" }, seasons: SEASONS }),
+      apiOk({ show: { ...SHOW, poster_url: "https://show-poster.example.jpg" }, seasons: SEASONS, cast: [], crew: [], trailers: [], companies: [], genres: [] }),
     );
 
     renderShowDetailPage();
@@ -126,7 +126,7 @@ describe("ShowDetailPage", () => {
   });
 
   it("renders a More like this row of other shows in the same library", async () => {
-    showGetMock.mockResolvedValue(apiOk({ show: SHOW, seasons: SEASONS }));
+    showGetMock.mockResolvedValue(apiOk({ show: SHOW, seasons: SEASONS, cast: [], crew: [], trailers: [], companies: [], genres: [] }));
     showsListMock.mockResolvedValue(
       apiOk([
         { id: "show-9", library_id: "lib-tv", title: "Another Show", created_at: 1, updated_at: 1 },

@@ -8,6 +8,9 @@ import { useShow, useRelatedShows } from "@/hooks/use-items";
 import { DetailHero, FirstEpisodePlayButton } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { RelatedItems } from "./components/RelatedItems";
+import { CreditsSection } from "./components/CreditsSection";
+import { GenreChips } from "./components/GenreChips";
+import { TrailersSection } from "./components/TrailersSection";
 import { capitalizeName } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
@@ -46,10 +49,12 @@ export function ShowDetailPage() {
           .filter(Boolean)
           .join(" · ")}
         overview={show.overview}
+        chips={<GenreChips genres={data.genres} />}
         actions={
           <>
             <FirstEpisodePlayButton seasonId={firstSeasonId} />
             <AddToCollectionButton targetKind="show" targetId={show.id} />
+            <TrailersSection trailers={data.trailers} />
           </>
         }
       />
@@ -66,6 +71,9 @@ export function ShowDetailPage() {
           </div>
         )}
       </div>
+
+      {/* The show's cast/crew — the episode-aggregated rollup from the API. */}
+      <CreditsSection cast={data.cast} crew={data.crew} />
 
       <RelatedItems
         title={strings.detail.related}
@@ -100,6 +108,13 @@ function SeasonCard({ season, posterFallback }: { season: SeasonResponse; poster
       <h3 className="mt-2 truncate text-body-md font-medium text-on-surface">
         {season.name ? capitalizeName(season.name) : strings.show.seasonMeta(season.season_number)}
       </h3>
+      {(season.year || season.air_date) && (
+        <p className="mt-0.5 text-label-md text-on-surface-variant">
+          {[season.year, season.air_date ? new Date(season.air_date * 1000).getFullYear() : null]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
       {season.overview && (
         <p className="mt-0.5 line-clamp-2 text-label-md text-on-surface-variant">{season.overview}</p>
       )}

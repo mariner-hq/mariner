@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/Button";
 import { Progress } from "@/components/ui/Progress";
 import { Tooltip } from "@/components/ui/Tooltip";
 import {
-  isShowFirstRun,
   type AggregateScanProgress,
   phasesElapsed,
 } from "@/hooks/scan-state";
@@ -77,18 +76,22 @@ export function ScanStep({
               {strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)}
             </p>
           )}
-          {/* Show-first (TV) run: zero item tasks, so the episodes-written
-              count is the enrichment signal (D7). The terminal marker
-              (enrichRunComplete → aggregate phase 'complete') flips the
-              spinner to a check once the run is really over. */}
-          {isShowFirstRun(state) && (
+          {/* Show-first (TV) episodes-written line: shown whenever any library
+              in the scan reported episodes — a mixed movie+TV scan shows BOTH
+              this and the item line above (gating on isShowFirstRun alone
+              would hide it whenever movies are present). The terminal marker
+              flips the spinner to a check, and the completed variant mirrors
+              the admin cards' persisted summary. */}
+          {enrichEpisodesWritten !== undefined && enrichEpisodesWritten > 0 && (
             <p className="flex items-center gap-1.5">
               {phase === "complete" ? (
                 <Check className="h-3 w-3 text-accent-sea-glass" />
               ) : (
                 <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
               )}
-              {strings.scan.bgEpisodes(enrichEpisodesWritten ?? 0, enrichElapsed)}
+              {phase === "complete"
+                ? strings.scan.bgEpisodesComplete(enrichEpisodesWritten)
+                : strings.scan.bgEpisodes(enrichEpisodesWritten, enrichElapsed)}
             </p>
           )}
           {probeTotal > 0 && (

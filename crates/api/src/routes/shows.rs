@@ -212,15 +212,13 @@ pub async fn get_season(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<SeasonDetailResponse>, ApiError> {
-    let (season, show) = service
+    let detail = service
         .get_season(
             SeasonId::parse_str(&id)?,
             Some((&auth.id(), auth.is_admin())),
         )
         .await?;
-    Ok(Json(SeasonDetailResponse::from_season_and_show(
-        &season, &show,
-    )))
+    Ok(Json(SeasonDetailResponse::from_season_detail(&detail)))
 }
 
 /// List a season's episodes, paginated and fully enriched, ordered by episode
@@ -311,6 +309,7 @@ mod tests {
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
+    use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
     use mariner_core::models::tv_season::NewTvSeason;
     use mariner_core::models::tv_show::NewTvShow;
     use mariner_core::test_support::now_secs;
@@ -462,6 +461,78 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["id"], episode_id.to_string());
+    }
+
+    #[tokio::test]
+    async fn show_and_season_detail_roll_up_episode_cast_and_crew() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let (show_id, season_id, episode_id) = seed_show(&_db.handle, &_db.pool).await;
+        let app = router().with_state(state);
+        let t = now_secs();
+
+        let keanu = mariner_core::test_support::seed_person(&_db.handle, "Keanu Reeves").await;
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
+            &NewMediaItemCast {
+                media_item_id: episode_id.clone(),
+                person_id: keanu.id.clone(),
+                character_name: Some("Neo".to_owned()),
+                billing_order: Some(1),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit cast");
+        mariner_core::test_support::credit_as_crew(
+            &_db.handle,
+            &NewMediaItemCrew {
+                media_item_id: episode_id,
+                person_id: keanu.id.clone(),
+                job: "Director".to_owned(),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit crew");
+
+        // Show detail carries the aggregated rollup (deduped by person).
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/shows/{show_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let cast = body["cast"].as_array().unwrap();
+        assert_eq!(cast.len(), 1);
+        assert_eq!(cast[0]["name"], "Keanu Reeves");
+        assert_eq!(cast[0]["character_name"], "Neo");
+        let crew = body["crew"].as_array().unwrap();
+        assert_eq!(crew.len(), 1);
+        assert_eq!(crew[0]["job"], "Director");
+
+        // Season detail does the same, scoped to its episodes.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/seasons/{season_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["cast"].as_array().unwrap().len(), 1);
+        assert_eq!(body["crew"].as_array().unwrap().len(), 1);
     }
 
     #[tokio::test]

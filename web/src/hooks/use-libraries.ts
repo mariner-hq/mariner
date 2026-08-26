@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@/types/api";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { libraryKeys } from "@/lib/query-keys";
+import { libraryKeys, systemKeys } from "@/lib/query-keys";
 
 export type { DetectedFolder } from "@/lib/mock";
 
@@ -58,12 +58,21 @@ export function useDetectedFolders(path?: string) {
   });
 }
 
+/** A library mutation changes the counts/storage the admin overview renders
+ *  (library count, media counts, missing-metadata/needs-review buckets, bytes)
+ *  — invalidate those too, or the overview keeps stale numbers until refresh. */
+function invalidateOverviewData(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: systemKeys.info });
+  void queryClient.invalidateQueries({ queryKey: systemKeys.storage });
+}
+
 export function useCreateLibrary() {
   const queryClient = useQueryClient();
   return useMutation<LibraryResponse, unknown, CreateLibraryRequest>({
     mutationFn: async (body) => assertOk(await client.libraries.list.post(body)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      invalidateOverviewData(queryClient);
     },
   });
 }
@@ -75,6 +84,7 @@ export function useUpdateLibrary() {
     onSuccess: (_data, { id }) => {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
       void queryClient.invalidateQueries({ queryKey: libraryKeys.detail(id) });
+      invalidateOverviewData(queryClient);
     },
   });
 }
@@ -87,6 +97,7 @@ export function useDeleteLibrary() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      invalidateOverviewData(queryClient);
     },
   });
 }

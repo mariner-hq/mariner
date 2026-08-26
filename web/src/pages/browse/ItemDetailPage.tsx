@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowLeft, Play } from "lucide-react";
-import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -14,44 +13,14 @@ import { itemDisplayTitle } from "@/lib/item-title";
 import type { PosterCardData } from "@/components/media/PosterCard";
 import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
+import { GenreChips } from "./components/GenreChips";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
-import { CAST_COLLAPSED, CREW_COLLAPSED, ExpandToggle, FavoriteButton, PersonLink } from "./components/ItemDetailShared";
+import { TrailersSection } from "./components/TrailersSection";
+import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
-import { extractYear, capitalizeName, titleCase } from "@/lib/format";
+import { extractYear } from "@/lib/format";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { strings } from "@/lib/strings";
-import type { components } from "@/types/api";
-
-type CastSummary = components["schemas"]["CastSummary"];
-type CrewSummary = components["schemas"]["CrewSummary"];
-
-function CreditRow({ person, role }: { person: CastSummary | CrewSummary; role: string | null | undefined }) {
-  // Same capitalization rule as the search People tab: only all-lowercase
-  // words get a leading capital (acronyms like "RZA" stay as stored).
-  const name = capitalizeName(person.name);
-  return (
-    <li>
-      <PersonLink person={person} className="group flex w-full items-center gap-4">
-        <Avatar
-          name={name}
-          src={person.headshot_url}
-          size="xl"
-          className="transition-transform duration-200 group-hover:scale-105"
-        />
-        <div className="min-w-0">
-          <p className="truncate text-body-lg font-medium text-on-surface transition-colors group-hover:text-accent-sea-glass">
-            {name}
-          </p>
-          {role && (
-            <p className="truncate text-body-md text-on-surface-variant transition-colors group-hover:text-accent-sea-glass">
-              {role}
-            </p>
-          )}
-        </div>
-      </PersonLink>
-    </li>
-  );
-}
 
 export function ItemDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/item/$id" });
@@ -123,6 +92,7 @@ export function ItemDetailPage() {
       <DetailHero
         posterUrl={heroPoster}
         title={itemDisplayTitle(item) ?? item.id}
+        tagline={item.tagline}
         meta={[
           strings.detail.yearAndRating(effectiveYear, item.content_rating),
           runtimeMinutes ? strings.detail.runtime(runtimeMinutes) : null,
@@ -130,23 +100,7 @@ export function ItemDetailPage() {
           .filter(Boolean)
           .join(" · ")}
         badge={item.has_overrides ? <Badge variant="outline">{strings.detail.customized}</Badge> : undefined}
-        chips={
-          item.genres.length > 0 ? (
-            item.genres.map((genre) => (
-              <button
-                key={genre.id}
-                type="button"
-                aria-label={strings.detail.openGenre(genre.name)}
-                onClick={() => void navigate({ to: "/genre/$id", params: { id: genre.id } })}
-                className="transition-opacity hover:opacity-80"
-              >
-                <Badge variant="muted" className="pointer-events-none">
-                  {titleCase(genre.name)}
-                </Badge>
-              </button>
-            ))
-          ) : undefined
-        }
+        chips={<GenreChips genres={item.genres} />}
         actions={
           <>
             <Button
@@ -165,6 +119,8 @@ export function ItemDetailPage() {
             </Button>
             <FavoriteButton item={item} />
             {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
+            {/* Trailer sits in the actions row, next to Play. */}
+            <TrailersSection trailers={item.trailers} />
           </>
         }
         backLink={backLink}

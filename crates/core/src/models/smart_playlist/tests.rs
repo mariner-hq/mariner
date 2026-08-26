@@ -568,6 +568,100 @@ async fn genre_rule_matches_provider_case_names() {
     assert_eq!(items[0].id, item.id);
 }
 
+/// Genre-rule values are normalized with the same function as genre names
+/// (`util::normalize_genre_name`), so a legacy hyphenated rule value
+/// ("Science-Fiction", as stored before value normalization existed) matches
+/// the canonical "Science Fiction" row — evaluation re-normalizes both sides
+/// to "science fiction" and filters by genre id.
+#[tokio::test]
+async fn genre_rule_matches_legacy_hyphenated_value_against_canonical_row() {
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle).await;
+    let pool = db.pool.clone();
+    let t = now_secs();
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+    let item = seed_item(&db.handle, lib.id.clone(), "/movies/scifi.mkv", t).await;
+    seed_metadata(
+        &db.handle,
+        &pool,
+        item.id.clone(),
+        "Sci-Fi Flick",
+        Some(2019),
+        None,
+    )
+    .await;
+    tag_genre(&db.handle, &pool, item.id.clone(), "Science Fiction").await;
+
+    // Un-normalized rule value (bypasses validate_and_normalize on purpose).
+    let rules = [genre_in(&["Science-Fiction"])];
+    let (items, total) = evaluate(
+        &pool,
+        &rules,
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
+
+    assert_eq!(total, 1, "hyphenated rule value must match canonical row");
+    assert_eq!(items[0].id, item.id);
+}
+
+/// A rule matches every genre row whose normalized name agrees — including a
+/// legacy duplicate row with a different spelling ("Science-Fiction" created
+/// before the write path's normalized dedup). Both tagged items surface for
+/// one "science fiction" rule.
+#[tokio::test]
+async fn genre_rule_matches_legacy_duplicate_spelling_rows() {
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle).await;
+    let pool = db.pool.clone();
+    let t = now_secs();
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+
+    let canonical = seed_item(&db.handle, lib.id.clone(), "/movies/canonical.mkv", t).await;
+    seed_metadata(
+        &db.handle,
+        &pool,
+        canonical.id.clone(),
+        "Canonical",
+        Some(2019),
+        None,
+    )
+    .await;
+    tag_genre(&db.handle, &pool, canonical.id.clone(), "Science Fiction").await;
+
+    let legacy = seed_item(&db.handle, lib.id.clone(), "/movies/legacy.mkv", t).await;
+    seed_metadata(
+        &db.handle,
+        &pool,
+        legacy.id.clone(),
+        "Legacy",
+        Some(2020),
+        None,
+    )
+    .await;
+    tag_genre(&db.handle, &pool, legacy.id.clone(), "Science-Fiction").await;
+
+    let rules = [genre_in(&["science fiction"])];
+    let (items, total) = evaluate(
+        &pool,
+        &rules,
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
+
+    assert_eq!(
+        total, 2,
+        "one rule matches both spellings of the same genre"
+    );
+    let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+    assert!(ids.contains(&canonical.id.as_str()));
+    assert!(ids.contains(&legacy.id.as_str()));
+}
+
 #[tokio::test]
 async fn genre_not_in_excludes_matching_items() {
     let db = test_db().await;

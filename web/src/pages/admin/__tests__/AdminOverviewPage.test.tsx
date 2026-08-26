@@ -141,8 +141,10 @@ describe("AdminOverviewPage", () => {
     expect(screen.getByText("8")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.overviewReal.statSessions)).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.overviewReal.statMissingMetadata)).toBeInTheDocument();
-    expect(screen.getByText("6")).toBeInTheDocument();
+    // The health tile is the merged "Unresolved metadata" one (missing
+    // metadata + awaiting match), mirroring the health page.
+    expect(screen.getByText(strings.admin.overviewReal.statUnresolvedMetadata)).toBeInTheDocument();
+    expect(screen.getByText("7")).toBeInTheDocument(); // 6 missing + 1 fallback
     expect(screen.getByText(strings.admin.overviewReal.statNeedsReview)).toBeInTheDocument();
     expect(screen.getByText("2")).toBeInTheDocument();
 

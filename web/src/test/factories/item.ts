@@ -16,6 +16,8 @@ const defaults: ItemResponse = {
   genres: [],
   cast: [],
   crew: [],
+  trailers: [],
+  companies: [],
   favorited: false,
 };
 

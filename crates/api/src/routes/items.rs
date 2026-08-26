@@ -54,7 +54,23 @@ pub async fn get_item(
             auth.is_admin(),
         )
         .await?;
-    Ok(Json(ItemResponse::from_enriched(&enriched)))
+    let mut response = ItemResponse::from_enriched(&enriched);
+    // Trailers + companies are detail-only (lists leave them empty to avoid
+    // per-item queries on every listing).
+    let item_id = enriched.item.id.clone();
+    response.trailers = service
+        .trailers_for_item(item_id.clone())
+        .await?
+        .iter()
+        .map(crate::routes::dto::TrailerSummary::from_trailer)
+        .collect();
+    response.companies = service
+        .companies_for_item(item_id)
+        .await?
+        .iter()
+        .map(crate::routes::dto::CompanySummary::from_company)
+        .collect();
+    Ok(Json(response))
 }
 
 /// Delete a media item — DB rows and server-owned caches only; the media

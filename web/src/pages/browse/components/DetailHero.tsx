@@ -10,6 +10,7 @@ import { strings } from "@/lib/strings";
 export function DetailHero({
   posterUrl,
   title,
+  tagline,
   meta,
   overview,
   backLink,
@@ -19,6 +20,8 @@ export function DetailHero({
 }: {
   posterUrl: string | null | undefined;
   title: string;
+  /** Italicized one-liner under the title (movies). */
+  tagline?: string | null;
   meta?: ReactNode;
   overview?: string | null;
   backLink?: ReactNode;
@@ -53,6 +56,9 @@ export function DetailHero({
             <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{title}</h1>
             {badge}
           </div>
+          {tagline && (
+            <p className="mt-1 max-w-prose text-body-lg italic text-on-surface-variant">{tagline}</p>
+          )}
           {meta && <p className="mt-2 text-numeral-data text-on-surface-variant">{meta}</p>}
           {chips && <div className="mt-3 flex flex-wrap gap-2">{chips}</div>}
           {overview && (

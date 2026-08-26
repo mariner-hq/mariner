@@ -1,5 +1,5 @@
 use super::model::Company;
-use crate::domain::{CompanyId, ItemId};
+use crate::domain::{CompanyId, ItemId, ShowId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
@@ -46,6 +46,28 @@ pub async fn find_companies_for_item(
              ORDER BY c.name",
     )
     .bind(media_item_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Companies attached to a show — aggregated from its episodes (the write path
+/// attaches a show's companies to each matched episode, same convention as
+/// genres/cast; there are no show-level join tables). Distinct companies,
+/// ordered by name.
+pub async fn find_companies_for_show(
+    pool: &SqlitePool,
+    show_id: ShowId,
+) -> Result<Vec<Company>, ModelError> {
+    sqlx::query_as::<_, Company>(
+        "SELECT DISTINCT c.id, c.name, c.provider_id, c.slug, c.created_at, c.updated_at \
+             FROM companies c \
+             JOIN media_item_companies mic ON mic.company_id = c.id \
+             JOIN media_items mi ON mi.id = mic.media_item_id \
+             WHERE mi.season_id IN (SELECT id FROM tv_seasons WHERE show_id = ?1) \
+             ORDER BY c.name",
+    )
+    .bind(show_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

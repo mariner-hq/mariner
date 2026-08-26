@@ -10,8 +10,11 @@ use crate::models::error::ModelError;
 use crate::models::media_item::{
     self, FindBySeasonIdPaginated, FindByShowIdPaginated, LibraryItemSort,
 };
+use crate::models::person::{self, AggregatedCast, AggregatedCrew};
+use crate::models::trailer::{self, Trailer};
 use crate::models::tv_season::{self, TvSeason};
 use crate::models::tv_show::{self, TvShow};
+use crate::models::{company, genre, Company, Genre};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
@@ -25,6 +28,34 @@ pub struct ShowDetail {
     pub show: TvShow,
     /// Seasons of the show, ordered by season number.
     pub seasons: Vec<TvSeason>,
+    /// Cast aggregated across every episode (deduped by person, ordered by
+    /// episode-appearance count) — the read-only rollup of the episode credits.
+    pub cast: Vec<AggregatedCast>,
+    /// Crew aggregated across every episode (deduped by person + job).
+    pub crew: Vec<AggregatedCrew>,
+    /// Show-level trailers.
+    pub trailers: Vec<Trailer>,
+    /// Companies aggregated from the show's episodes (distinct).
+    pub companies: Vec<Company>,
+    /// Genres aggregated from the show's episodes (distinct).
+    pub genres: Vec<Genre>,
+}
+
+/// A season with its parent show — the season-detail shape.
+#[derive(Debug, Clone)]
+pub struct SeasonDetail {
+    /// The season row.
+    pub season: TvSeason,
+    /// The parent show row.
+    pub show: TvShow,
+    /// Cast aggregated across the season's episodes.
+    pub cast: Vec<AggregatedCast>,
+    /// Crew aggregated across the season's episodes.
+    pub crew: Vec<AggregatedCrew>,
+    /// Season-level trailers.
+    pub trailers: Vec<Trailer>,
+    /// Genres aggregated from the season's episodes (distinct).
+    pub genres: Vec<Genre>,
 }
 
 /// Show capability: the show/season browse path.
@@ -118,11 +149,25 @@ impl ShowService {
                 return Err(ModelError::TvShowNotFound(id.to_string()).into());
             }
         }
-        let seasons = tv_season::find_by_show_id(&self.pool, id).await?;
-        Ok(ShowDetail { show, seasons })
+        let seasons = tv_season::find_by_show_id(&self.pool, id.clone()).await?;
+        let cast = person::find_aggregated_cast_for_show(&self.pool, id.clone()).await?;
+        let crew = person::find_aggregated_crew_for_show(&self.pool, id.clone()).await?;
+        let trailers = trailer::find_by_show_id(&self.pool, id.clone()).await?;
+        let companies = company::find_companies_for_show(&self.pool, id.clone()).await?;
+        let genres = genre::find_genres_for_show(&self.pool, id).await?;
+        Ok(ShowDetail {
+            show,
+            seasons,
+            cast,
+            crew,
+            trailers,
+            companies,
+            genres,
+        })
     }
 
-    /// Fetch a season with its parent show.
+    /// Fetch a season with its parent show, plus the season's aggregated
+    /// cast/crew rollup.
     ///
     /// Returns `ModelError::TvSeasonNotFound` for a nonexistent season.
     /// `viewer`/`is_admin` enforce the MAR-033 grants model (see [`Self::get_show`]).
@@ -130,15 +175,26 @@ impl ShowService {
         &self,
         id: SeasonId,
         viewer: Option<(&UserId, bool)>,
-    ) -> Result<(TvSeason, TvShow), ServiceError> {
-        let season = tv_season::find_by_id(&self.pool, id).await?;
+    ) -> Result<SeasonDetail, ServiceError> {
+        let season = tv_season::find_by_id(&self.pool, id.clone()).await?;
         let show = tv_show::find_by_id(&self.pool, season.show_id.clone()).await?;
         if let Some((viewer, is_admin)) = viewer {
             if !access::can_access_library(&self.pool, is_admin, viewer, &show.library_id).await? {
                 return Err(ModelError::TvSeasonNotFound(season.id.to_string()).into());
             }
         }
-        Ok((season, show))
+        let cast = person::find_aggregated_cast_for_season(&self.pool, id.clone()).await?;
+        let crew = person::find_aggregated_crew_for_season(&self.pool, id.clone()).await?;
+        let trailers = trailer::find_by_season_id(&self.pool, id.clone()).await?;
+        let genres = genre::find_genres_for_season(&self.pool, id).await?;
+        Ok(SeasonDetail {
+            season,
+            show,
+            cast,
+            crew,
+            trailers,
+            genres,
+        })
     }
 
     /// List every episode of a show (across all seasons), paginated and fully

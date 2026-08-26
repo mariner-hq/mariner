@@ -132,6 +132,35 @@ export function formatProvider(provider: string | null | undefined): string | nu
   return PROVIDER_LABELS[provider.toLowerCase()] ?? titleCase(provider);
 }
 
+/** "en" → "English" via the browser's locale data (i18n-ready, ADR-033 §6);
+ *  falls back to the raw code when the browser doesn't know it. */
+export function displayLanguage(code: string | null | undefined): string | null {
+  if (!code) return null;
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+/** "us" → "United States" (region codes are uppercased for the API). */
+export function displayRegion(code: string | null | undefined): string | null {
+  if (!code) return null;
+  const normalized = code.toUpperCase();
+  try {
+    return new Intl.DisplayNames(["en"], { type: "region" }).of(normalized) ?? normalized;
+  } catch {
+    return normalized;
+  }
+}
+
+/** Compact money label: "$250.0M", "$12,345". */
+export function formatCurrency(value: number | null | undefined): string | null {
+  if (value == null) return null;
+  if (Math.abs(value) >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
+  return `$${value.toLocaleString()}`;
+}
+
 /** File extension of a media path ("/media/movies/foo.mkv" → "MKV"). */
 export function fileExtension(path: string | null | undefined): string | null {
   if (!path) return null;

@@ -3,7 +3,7 @@ import {
   Activity,
   Clapperboard,
   Film,
-  FolderX,
+  FolderSearch,
   HardDrive,
   Library,
   MonitorPlay,
@@ -12,7 +12,6 @@ import {
   Star,
   Tv,
   Users,
-  Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
@@ -35,17 +34,28 @@ type ActivityFeedEntryDto = components["schemas"]["ActivityFeedEntryDto"];
 
 /** Stat tiles fed by `SystemCountsResponse` — labels live under
  *  `admin.overviewReal.stat*`. Two rows: media counts, then account/health
- *  counts (the admin's at-a-glance row). */
-const STAT_TILES: { key: keyof SystemCountsResponse; label: string; icon: LucideIcon }[] = [
-  { key: "libraries", label: strings.admin.overviewReal.statLibraries, icon: Library },
-  { key: "items", label: strings.admin.overviewReal.statMediaItems, icon: Film },
-  { key: "shows", label: strings.admin.overviewReal.statShows, icon: Tv },
-  { key: "movies", label: strings.admin.overviewReal.statMovies, icon: Clapperboard },
-  { key: "users", label: strings.admin.overviewReal.statUsers, icon: Users },
-  { key: "active_sessions", label: strings.admin.overviewReal.statSessions, icon: MonitorPlay },
-  { key: "missing_metadata", label: strings.admin.overviewReal.statMissingMetadata, icon: FolderX },
-  { key: "needs_review", label: strings.admin.overviewReal.statNeedsReview, icon: Star },
-  { key: "fallback_items", label: strings.admin.overviewReal.statFallbackItems, icon: Wrench },
+ *  counts (the admin's at-a-glance row). The health tiles mirror the health
+ *  page's sections: "Needs review" and one merged "Unresolved metadata" tile
+ *  (missing metadata + awaiting match), not three separate ones. */
+const STAT_TILES: {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  value: (counts: SystemCountsResponse) => number;
+}[] = [
+  { id: "libraries", label: strings.admin.overviewReal.statLibraries, icon: Library, value: (c) => c.libraries },
+  { id: "items", label: strings.admin.overviewReal.statMediaItems, icon: Film, value: (c) => c.items },
+  { id: "shows", label: strings.admin.overviewReal.statShows, icon: Tv, value: (c) => c.shows },
+  { id: "movies", label: strings.admin.overviewReal.statMovies, icon: Clapperboard, value: (c) => c.movies },
+  { id: "users", label: strings.admin.overviewReal.statUsers, icon: Users, value: (c) => c.users },
+  { id: "active_sessions", label: strings.admin.overviewReal.statSessions, icon: MonitorPlay, value: (c) => c.active_sessions },
+  { id: "needs_review", label: strings.admin.overviewReal.statNeedsReview, icon: Star, value: (c) => c.needs_review },
+  {
+    id: "unresolved_metadata",
+    label: strings.admin.overviewReal.statUnresolvedMetadata,
+    icon: FolderSearch,
+    value: (c) => c.missing_metadata + c.fallback_items,
+  },
 ];
 
 /** Server identity card — name/version/uptime/host/os/arch from the API. The
@@ -89,13 +99,13 @@ function SystemCard({ info }: { info: SystemInfoResponse }) {
 function StatTiles({ counts }: { counts: SystemCountsResponse }) {
   return (
     <div className="grid h-full grid-cols-2 gap-3 auto-rows-fr sm:grid-cols-4">
-      {STAT_TILES.map(({ key, label, icon: Icon }) => (
-        <div key={key} className="flex flex-col justify-center rounded-xl border border-outline-variant/30 bg-surface-container p-4">
+      {STAT_TILES.map(({ id, label, icon: Icon, value }) => (
+        <div key={id} className="flex flex-col justify-center rounded-xl border border-outline-variant/30 bg-surface-container p-4">
           <span className="flex items-center gap-1.5 text-sm text-on-surface-variant">
             <Icon className="h-4 w-4 shrink-0 text-accent-sea-glass" aria-hidden="true" />
             {label}
           </span>
-          <p className="mt-2 text-headline-lg font-headline-lg text-on-surface">{counts[key]}</p>
+          <p className="mt-2 text-headline-lg font-headline-lg text-on-surface">{value(counts)}</p>
         </div>
       ))}
     </div>

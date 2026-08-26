@@ -9,17 +9,20 @@ use mariner_core::models::collection::Collection;
 use mariner_core::models::library::Library;
 use mariner_core::models::media_metadata::MediaMetadata;
 use mariner_core::models::metadata_override::{EffectiveMetadata, MetadataOverride};
-use mariner_core::models::person::{CastWithPerson, CrewWithPerson};
+use mariner_core::models::person::{
+    AggregatedCast, AggregatedCrew, CastWithPerson, CrewWithPerson,
+};
 use mariner_core::models::playback_state::PlaybackState;
 use mariner_core::models::share_token::ShareToken;
 use mariner_core::models::subtitle::Subtitle;
 use mariner_core::models::technical_info::{MediaAudioTrack, MediaSubtitleTrack};
+use mariner_core::models::trailer::Trailer;
 use mariner_core::models::tv_season::TvSeason;
 use mariner_core::models::tv_show::TvShow;
-use mariner_core::models::Genre;
 use mariner_core::models::MediaItem;
 use mariner_core::models::Person;
 use mariner_core::models::SmartPlaylist;
+use mariner_core::models::{Company, Genre};
 use mariner_core::services::collection::CollectionWithCount;
 use mariner_core::services::{
     DetectedFolder, EnrichedItem, HlsSessionInfo, LibraryItem, PaginatedItemsResult,
@@ -70,6 +73,20 @@ impl CastSummary {
             billing_order: c.billing_order,
         }
     }
+
+    /// Build from an episode-aggregated cast row (show/season rollup). There is
+    /// no join-row id — the person id stands in, and `character_name` carries
+    /// the comma-joined distinct characters.
+    pub fn from_aggregated(c: &AggregatedCast) -> Self {
+        CastSummary {
+            id: c.person_id.to_string(),
+            person_id: c.person_id.to_string(),
+            name: c.name.clone(),
+            character_name: c.characters.clone(),
+            headshot_url: c.headshot_url.clone(),
+            billing_order: None,
+        }
+    }
 }
 
 /// Lightweight crew reference for embedding in item responses.
@@ -93,6 +110,63 @@ impl CrewSummary {
             headshot_url: c.headshot_url.clone(),
         }
     }
+
+    /// Build from an episode-aggregated crew row (show/season rollup). The
+    /// person id stands in for the missing join-row id.
+    pub fn from_aggregated(c: &AggregatedCrew) -> Self {
+        CrewSummary {
+            id: c.person_id.to_string(),
+            person_id: c.person_id.to_string(),
+            name: c.name.clone(),
+            job: c.job.clone(),
+            headshot_url: c.headshot_url.clone(),
+        }
+    }
+}
+
+/// A trailer/video link as exposed to the UI — enough to render a "watch
+/// trailer" button (open the resolved URL) without leaking provider ids.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TrailerSummary {
+    pub name: Option<String>,
+    /// Resolved playable URL (YouTube/Vimeo).
+    pub url: Option<String>,
+    pub site: Option<String>,
+    pub kind: Option<String>,
+    /// True when the studio marked it official.
+    pub is_official: bool,
+}
+
+impl TrailerSummary {
+    /// Build from a domain trailer row.
+    pub fn from_trailer(t: &Trailer) -> Self {
+        TrailerSummary {
+            name: t.name.clone(),
+            url: t.url.clone(),
+            site: t.site.clone(),
+            kind: t.kind.clone(),
+            is_official: t.is_official.unwrap_or(0) != 0,
+        }
+    }
+}
+
+/// A production company / studio as exposed to the UI.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CompanySummary {
+    pub id: String,
+    pub name: String,
+    pub slug: Option<String>,
+}
+
+impl CompanySummary {
+    /// Build from a domain company row.
+    pub fn from_company(c: &Company) -> Self {
+        CompanySummary {
+            id: c.id.to_string(),
+            name: c.name.clone(),
+            slug: c.slug.clone(),
+        }
+    }
 }
 
 /// A library as exposed over the API — does not include internal-only fields.
@@ -114,6 +188,9 @@ pub struct LibraryResponse {
     pub enrichment_done: i64,
     pub enrichment_total: i64,
     pub enrichment_failed: i64,
+    /// Final episodes-written count of the last completed enrichment run — the
+    /// real signal for show-first (TV) runs, whose item counters stay 0 (D7).
+    pub enrichment_episodes_written: i64,
     /// `"idle" | "running" | "done"` — background probe lifecycle.
     pub probe_status: String,
     /// Final counters of the last completed probe run.
@@ -152,6 +229,25 @@ pub struct ItemResponse {
     pub vote_count: Option<i64>,
     /// Content rating (e.g. "PG-13", "TV-MA"); NULL when unknown.
     pub content_rating: Option<String>,
+    /// Movie tagline (movies only).
+    pub tagline: Option<String>,
+    /// Release/broadcast status ("Released", "Returning Series", …).
+    pub status: Option<String>,
+    /// Original language (BCP 47-ish code, e.g. "en").
+    pub original_language: Option<String>,
+    /// Country of origin.
+    pub original_country: Option<String>,
+    /// Movie budget in USD (movies only).
+    pub budget: Option<i64>,
+    /// Movie revenue in USD (movies only).
+    pub revenue: Option<i64>,
+    /// Trailers/videos — populated on the item-detail endpoint only (lists
+    /// leave it empty; a per-item trailer fetch would N+1 every listing).
+    #[schema(required)]
+    pub trailers: Vec<TrailerSummary>,
+    /// Production companies — populated on the item-detail endpoint only.
+    #[schema(required)]
+    pub companies: Vec<CompanySummary>,
     /// TV season this episode belongs to; NULL for movies/music.
     pub season_id: Option<String>,
     /// Episode number within its season; NULL for movies/music.
@@ -473,6 +569,7 @@ impl LibraryResponse {
             enrichment_done: lib.enrichment_done,
             enrichment_total: lib.enrichment_total,
             enrichment_failed: lib.enrichment_failed,
+            enrichment_episodes_written: lib.enrichment_episodes_written,
             probe_status: lib.probe_status.as_str().to_owned(),
             probe_done: lib.probe_done,
             probe_total: lib.probe_total,
@@ -558,6 +655,14 @@ impl ItemResponse {
             vote_average: meta.and_then(|m| m.vote_average),
             vote_count: meta.and_then(|m| m.vote_count),
             content_rating: meta.and_then(|m| m.content_rating.clone()),
+            tagline: meta.and_then(|m| m.tagline.clone()),
+            status: meta.and_then(|m| m.status.clone()),
+            original_language: meta.and_then(|m| m.original_language.clone()),
+            original_country: meta.and_then(|m| m.original_country.clone()),
+            budget: meta.and_then(|m| m.budget),
+            revenue: meta.and_then(|m| m.revenue),
+            trailers: Vec::new(),
+            companies: Vec::new(),
             has_overrides: meta.map(|m| m.has_overrides).unwrap_or(false),
             genres: Vec::new(),
             cast: Vec::new(),
@@ -844,6 +949,24 @@ pub struct ShowResponse {
     pub overview: Option<String>,
     pub year: Option<i64>,
     pub content_rating: Option<String>,
+    /// Broadcast status ("Ended", "Returning Series", …).
+    pub status: Option<String>,
+    /// Original language (BCP 47-ish code, e.g. "en").
+    pub original_language: Option<String>,
+    /// Country of origin.
+    pub original_country: Option<String>,
+    /// First broadcast network.
+    pub original_network: Option<String>,
+    /// Provider popularity/score signal.
+    pub score: Option<f64>,
+    /// First air date (unix seconds).
+    pub first_aired: Option<i64>,
+    /// Last air date (unix seconds).
+    pub last_aired: Option<i64>,
+    /// Next air date (unix seconds).
+    pub next_aired: Option<i64>,
+    /// Average episode runtime in minutes.
+    pub average_runtime: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -858,16 +981,37 @@ pub struct SeasonResponse {
     pub poster_url: Option<String>,
     pub overview: Option<String>,
     pub name: Option<String>,
+    /// Release year of the season, when known.
+    pub year: Option<i64>,
+    /// Season premiere date (unix seconds).
+    pub air_date: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
-/// A show with its seasons attached — the show-detail response.
+/// A show with its seasons attached — the show-detail response. `cast`/`crew`
+/// are aggregated across every episode (deduped by person; crew by person+job)
+/// — a read-only rollup of the episode credits, no show-level cast tables.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ShowDetailResponse {
     pub show: ShowResponse,
     #[schema(required)]
     pub seasons: Vec<SeasonResponse>,
+    /// Cast across all episodes, ordered by episode-appearance count.
+    #[schema(required)]
+    pub cast: Vec<CastSummary>,
+    /// Crew across all episodes, ordered by episode-appearance count.
+    #[schema(required)]
+    pub crew: Vec<CrewSummary>,
+    /// Show-level trailers.
+    #[schema(required)]
+    pub trailers: Vec<TrailerSummary>,
+    /// Companies aggregated from the show's episodes (distinct).
+    #[schema(required)]
+    pub companies: Vec<CompanySummary>,
+    /// Genres aggregated from the show's episodes (distinct).
+    #[schema(required)]
+    pub genres: Vec<GenreSummary>,
 }
 
 /// Lightweight show reference for embedding in season detail.
@@ -878,10 +1022,24 @@ pub struct ShowSummary {
 }
 
 /// A season with its parent show attached — the season-detail response.
+/// `cast`/`crew` are the season's episode rollup (same aggregation as the
+/// show-detail response, scoped to this season's episodes).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SeasonDetailResponse {
     pub season: SeasonResponse,
     pub show: ShowSummary,
+    /// Cast across the season's episodes, ordered by episode-appearance count.
+    #[schema(required)]
+    pub cast: Vec<CastSummary>,
+    /// Crew across the season's episodes, ordered by episode-appearance count.
+    #[schema(required)]
+    pub crew: Vec<CrewSummary>,
+    /// Season-level trailers.
+    #[schema(required)]
+    pub trailers: Vec<TrailerSummary>,
+    /// Genres aggregated from the season's episodes (distinct).
+    #[schema(required)]
+    pub genres: Vec<GenreSummary>,
 }
 
 impl ShowResponse {
@@ -897,6 +1055,15 @@ impl ShowResponse {
             overview: show.overview.clone(),
             year: show.year,
             content_rating: show.content_rating.clone(),
+            status: show.status.clone(),
+            original_language: show.original_language.clone(),
+            original_country: show.original_country.clone(),
+            original_network: show.original_network.clone(),
+            score: show.score,
+            first_aired: show.first_aired,
+            last_aired: show.last_aired,
+            next_aired: show.next_aired,
+            average_runtime: show.average_runtime,
             created_at: show.created_at,
             updated_at: show.updated_at,
         }
@@ -914,6 +1081,8 @@ impl SeasonResponse {
             poster_url: season.poster_url.clone(),
             overview: season.overview.clone(),
             name: season.name.clone(),
+            year: season.year,
+            air_date: season.air_date,
             created_at: season.created_at,
             updated_at: season.updated_at,
         }
@@ -921,29 +1090,68 @@ impl SeasonResponse {
 }
 
 impl ShowDetailResponse {
-    /// Build a `ShowDetailResponse` from a domain show and its seasons.
-    pub fn from_show_and_seasons(show: &TvShow, seasons: &[TvSeason]) -> Self {
-        ShowDetailResponse {
-            show: ShowResponse::from_show(show),
-            seasons: seasons.iter().map(SeasonResponse::from_season).collect(),
-        }
-    }
-
-    /// Build a `ShowDetailResponse` from a service-level show detail.
+    /// Build a `ShowDetailResponse` from a service-level show detail (show +
+    /// seasons + the aggregated cast/crew rollup + trailers + companies).
     pub fn from_detail(detail: &mariner_core::services::ShowDetail) -> Self {
-        ShowDetailResponse::from_show_and_seasons(&detail.show, &detail.seasons)
+        ShowDetailResponse {
+            show: ShowResponse::from_show(&detail.show),
+            seasons: detail
+                .seasons
+                .iter()
+                .map(SeasonResponse::from_season)
+                .collect(),
+            cast: detail
+                .cast
+                .iter()
+                .map(CastSummary::from_aggregated)
+                .collect(),
+            crew: detail
+                .crew
+                .iter()
+                .map(CrewSummary::from_aggregated)
+                .collect(),
+            trailers: detail
+                .trailers
+                .iter()
+                .map(TrailerSummary::from_trailer)
+                .collect(),
+            companies: detail
+                .companies
+                .iter()
+                .map(CompanySummary::from_company)
+                .collect(),
+            genres: detail.genres.iter().map(GenreSummary::from_genre).collect(),
+        }
     }
 }
 
 impl SeasonDetailResponse {
-    /// Build a `SeasonDetailResponse` from a domain season and its parent show.
-    pub fn from_season_and_show(season: &TvSeason, show: &TvShow) -> Self {
+    /// Build a `SeasonDetailResponse` from a service-level season detail
+    /// (season + parent show + the season's aggregated cast/crew rollup +
+    /// trailers + genres).
+    pub fn from_season_detail(detail: &mariner_core::services::SeasonDetail) -> Self {
         SeasonDetailResponse {
-            season: SeasonResponse::from_season(season),
+            season: SeasonResponse::from_season(&detail.season),
             show: ShowSummary {
-                id: show.id.to_string(),
-                title: show.title.clone(),
+                id: detail.show.id.to_string(),
+                title: detail.show.title.clone(),
             },
+            cast: detail
+                .cast
+                .iter()
+                .map(CastSummary::from_aggregated)
+                .collect(),
+            crew: detail
+                .crew
+                .iter()
+                .map(CrewSummary::from_aggregated)
+                .collect(),
+            trailers: detail
+                .trailers
+                .iter()
+                .map(TrailerSummary::from_trailer)
+                .collect(),
+            genres: detail.genres.iter().map(GenreSummary::from_genre).collect(),
         }
     }
 }
