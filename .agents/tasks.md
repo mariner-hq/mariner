@@ -16,40 +16,41 @@
 ### Web backlog — value first, complexity second
 
 > Ordered by value (daily impact + audience size), then complexity (low first).
+> Sizes are one-lane dev-days at observed velocity (2026-08-26); web backlog ≈ 95 d.
 > Borderline calls: MAR-059 stays here (explicitly **non-AI**); MAR-080's
 > digest is AI-gated (summarization/personalization is AI's sweet spot);
 > MAR-096 sits with the non-web clients (it exists to manage non-web devices).
 
-1. MAR-045: Skip intro/credits (chapter/marker-based)
-2. MAR-090: Backup/restore
-3. MAR-053: Per-profile automatic subtitle & language memory
-4. MAR-071: Configurable default subtitle/audio track rules
-5. MAR-067: Scheduled jobs (trickplay, library scans, image actions, etc..)
-6. MAR-088: Multi-language UI with auto device-locale detection
-7. MAR-077: One-click setup wizard with auto-detected folders
-8. MAR-069: Watch-time stats per user (and overall for admin)
-9. MAR-049: Server-authoritative party mode (shared playback sessions, with watch-together ready-check start gate, and chat with quick emojis possible during party)
-10. MAR-061: Import wizard from Plex/Jellyfin/Emby
-11. MAR-051: Live TV / DVR (tuner + EPG)
-12. MAR-082: Zero-setup guest share landing page
-13. MAR-093: One-button "share my server" invite flow
-14. MAR-068: Bulk metadata edit (apply a genre/rating/collection fix across many selected items at once)
-15. MAR-079: "Request something" inbox for non-admin users
-16. MAR-060: Smart duplicate-file detection with merge prompts
-17. MAR-081: Kid-safe simplified home screen mode
-18. MAR-066: Simple parental screen-time limits (separate from content rating)
-19. MAR-050: Transcode-reason transparency (why this file is transcoding)
-20. MAR-054: Smart unconfigured home screen ordering
-21. MAR-076: Metadata match confidence UI (surfacing needs_review)
-22. MAR-097: First-run guided tour / onboarding checklist
-23. MAR-059: Auto-generated pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
-24. MAR-070: Chapter marker browsing/jump-to-chapter UI (backend marker support)
-25. MAR-098: Roadmap/changelog screen
-26. MAR-089: Grandparent mode (large-text, high-contrast, minimal UI)
-27. MAR-063: "Add via URL/barcode" media request
-28. MAR-099: Custom home screen row builder
-29. MAR-058: Household activity presence (opt-in "who's watching where")
-30. MAR-062: Idle/energy shutdown scheduling for home server hardware
+1. MAR-045: Skip intro/credits (chapter/marker-based) — ≈3d
+2. MAR-090: Backup/restore — ≈2d
+3. MAR-053: Per-profile automatic subtitle & language memory — ≈2d
+4. MAR-071: Configurable default subtitle/audio track rules — ≈2d
+5. MAR-067: Scheduled jobs (trickplay, library scans, image actions, etc..) — ≈3d
+6. MAR-088: Multi-language UI with auto device-locale detection — ≈5d
+7. MAR-077: One-click setup wizard with auto-detected folders — ≈1d
+8. MAR-069: Watch-time stats per user (and overall for admin) — ≈2d
+9. MAR-049: Server-authoritative party mode — leader/observer model (≈5d): host plays via the normal per-user session; members join their own session at the host's position and follow-the-leader. Additive party service (membership, ready-check gate, chat on the events/activity path, position relay from the host's playback-state row) + player follower mode; only shared-core touch is a party-aware transcode-cap exemption.
+10. MAR-061: Import wizard from Plex/Jellyfin/Emby — ≈8d
+11. MAR-051: Live TV / DVR (≈12d) — layered subsystem, not a core refactor: channels + EPG (v1: M3U + XMLTV), live transcode + own `/live/*` segment routes (mirror the HLS route's canonicalize/prefix check), DVR scheduler transcodes to files the existing scanner ingests; player gains a live attach mode; no resume/history/trickplay for live.
+12. MAR-082: Zero-setup guest share landing page — ≈1d
+13. MAR-093: One-button "share my server" invite flow — ≈2d
+14. MAR-068: Bulk metadata edit (apply a genre/rating/collection fix across many selected items at once) — ≈3d
+15. MAR-079: "Request something" inbox for non-admin users — ≈4d
+16. MAR-060: Smart duplicate-file detection with merge prompts — ≈3d
+17. MAR-081: Kid-safe simplified home screen mode — ≈4d
+18. MAR-066: Simple parental screen-time limits (separate from content rating) — ≈4d
+19. MAR-050: Transcode-reason transparency (why this file is transcoding) — ≈1d
+20. MAR-054: Smart unconfigured home screen ordering — ≈2d
+21. MAR-076: Metadata match confidence UI (surfacing needs_review) — ≈1d
+22. MAR-097: First-run guided tour / onboarding checklist — ≈1d
+23. MAR-059: Auto-generated pre-resume recap (metadata-sourced, non-AI, spoiler-safe) — ≈4d
+24. MAR-070: Chapter marker browsing/jump-to-chapter UI (backend marker support) — ≈3d
+25. MAR-098: Roadmap/changelog screen — ≈1d
+26. MAR-089: Grandparent mode (large-text, high-contrast, minimal UI) — ≈1d
+27. MAR-063: "Add via URL/barcode" media request — ≈3d
+28. MAR-099: Custom home screen row builder — ≈4d
+29. MAR-058: Household activity presence (opt-in "who's watching where") — ≈4d
+30. MAR-062: Idle/energy shutdown scheduling for home server hardware — ≈4d
 
 ### Platform gaps (mature-server baseline)
 
