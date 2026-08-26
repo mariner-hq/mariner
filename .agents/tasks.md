@@ -51,6 +51,27 @@
 29. MAR-058: Household activity presence (opt-in "who's watching where")
 30. MAR-062: Idle/energy shutdown scheduling for home server hardware
 
+### Platform gaps (mature-server baseline)
+
+> Features mature media servers treat as baseline that Mariner doesn't have
+> yet. Kept out of the web backlog because each one is a deliberate platform
+> investment (sized in the 2026-08-26 roadmap analysis); ordered by value, not
+> effort. Several build on items above (MAR-100 / MAR-053 / MAR-071).
+
+- MAR-108: HDR tone mapping (HDR→SDR transcode via libplacebo/CUDA/VAAPI — needs a mariner-ffmpeg rebuild with tonemap filters)
+- MAR-109: Managed profiles + access schedules (PIN-gated kid profiles, time-of-day restrictions, per-user home screen/language/limits)
+- MAR-110: Metadata editor depth (image picker + upload, per-library fetcher/language policies, backdrop rotation — builds on MAR-100)
+- MAR-111: Subtitle ecosystem (provider download, HW-accelerated ASS burn-in with styling preserved, per-user defaults — builds on MAR-053/071)
+- MAR-112: Real-time library watching (inotify — new files appear without a manual/scheduled scan)
+- MAR-113: Embedded metadata + local media assets (MKV/MP4 tags, folder.jpg/poster.png beside files — NFO is already covered)
+- MAR-114: Full-text search (FTS5) + advanced filters (year/genre/rating facets; needs the ADR-009 benchmark pass first)
+- MAR-115: Music depth (lyrics/LRC display, artist bios + images, gapless playback)
+- MAR-116: Push/email notifications (rides the existing webhooks/activity-feed EventBus)
+- MAR-117: 2FA/TOTP for logins
+- MAR-118: Live transcode dashboard (per-session stats, cancel, per-user limits — counters already exist)
+- MAR-119: Direct Stream (container remux without re-encode — CPU-free middle ground between direct play and transcode)
+- MAR-120: AirPlay receiver (cast from Apple devices — DLNA/UPnP intentionally excluded: legacy protocol)
+
 ### Non-web clients (grouped out — deliver with the mobile/TV apps)
 
 - MAR-052: QR-code device pairing
