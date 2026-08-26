@@ -352,6 +352,7 @@ async fn main() {
             pool.clone(),
             config.subtitles.cache_dir.clone(),
             config.trickplay.cache_dir.clone(),
+            config.images.cache_dir.clone(),
         )
         .with_write_actor(write_actor_handle.clone());
         state = state.with_item_service(item_svc);
@@ -360,6 +361,7 @@ async fn main() {
         state = state.with_cleaners(mariner_core::services::CacheCleaner::new(
             config.subtitles.cache_dir.clone(),
             config.trickplay.cache_dir.clone(),
+            config.images.cache_dir.clone(),
         ));
     }
     if let Some(svc) = enrichment {
@@ -439,6 +441,39 @@ async fn main() {
     // resolved `[hardware]` encoder (the AppState default is ./data/hls,
     // software-only).
     state = state.with_hls(wire_hls_service(&config, hls_encoder));
+
+    // Wire the local artwork cache (ADR-068) — the fetch-through proxy routes
+    // and the enrichment prefetch hook. A client-build failure here means the
+    // TLS backend is broken — the process cannot serve anything anyway.
+    {
+        use mariner_core::services::ImageService;
+        let image_svc = ImageService::new(
+            pool.clone(),
+            config.images.cache_dir.clone(),
+            config.images.enabled,
+            config.images.max_concurrent_downloads,
+        )
+        .expect("image service: shared HTTP client must build")
+        .with_write_actor(write_actor_handle.clone());
+        tracing::info!(
+            cache_dir = ?config.images.cache_dir,
+            enabled = config.images.enabled,
+            max_concurrent = config.images.max_concurrent_downloads,
+            max_cache_mb = config.images.max_cache_mb,
+            prefetch = config.images.prefetch,
+            "images configured"
+        );
+        state = state.with_images(image_svc.clone());
+        // Freshly enriched items prefetch their artwork (ADR-068) so first
+        // render is offline-safe instead of waiting for a first view.
+        if let Some(svc) = state.enrichment_service.take() {
+            state.enrichment_service = if config.images.prefetch {
+                Some(svc.with_image_prefetch(image_svc))
+            } else {
+                Some(svc)
+            };
+        }
+    }
 
     // Polite by default: background trickplay generation yields while a
     // transcode session is live (HLS encode + VAAPI decode on the same GPU).

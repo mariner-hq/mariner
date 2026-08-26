@@ -222,6 +222,8 @@ pub struct ItemResponse {
     pub runtime: Option<i64>,
     pub overview: Option<String>,
     pub poster_url: Option<String>,
+    /// Landscape artwork — the poster stays the universal fallback.
+    pub backdrop_url: Option<String>,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
     pub release_date: Option<String>,
@@ -648,7 +650,16 @@ impl ItemResponse {
             year: meta.and_then(|m| m.year),
             runtime: meta.and_then(|m| m.runtime),
             overview: meta.and_then(|m| m.overview.clone()),
-            poster_url: meta.and_then(|m| m.poster_url.clone()),
+            // Artwork is served through the local image cache (ADR-068): the
+            // route serves cached bytes, fills itself on miss, and chains to
+            // the origin URL when there is nothing cached. Presence here means
+            // "art exists", not "this is the origin URL".
+            poster_url: meta
+                .and_then(|m| m.poster_url.clone())
+                .map(|_| format!("/api/v1/items/{}/images/poster", item.id)),
+            backdrop_url: meta
+                .and_then(|m| m.backdrop_url.clone())
+                .map(|_| format!("/api/v1/items/{}/images/backdrop", item.id)),
             provider_id: meta.and_then(|m| m.provider_id.clone()),
             provider: meta.and_then(|m| m.provider.clone()),
             release_date: meta.and_then(|m| m.release_date.clone()),
@@ -946,6 +957,8 @@ pub struct ShowResponse {
     pub provider_id: Option<String>,
     pub provider: Option<String>,
     pub poster_url: Option<String>,
+    /// Landscape artwork — the poster stays the universal fallback.
+    pub backdrop_url: Option<String>,
     pub overview: Option<String>,
     pub year: Option<i64>,
     pub content_rating: Option<String>,
@@ -979,6 +992,8 @@ pub struct SeasonResponse {
     pub season_number: i64,
     pub provider_id: Option<String>,
     pub poster_url: Option<String>,
+    /// Landscape artwork — usually inherits the show's backdrop in the UI.
+    pub backdrop_url: Option<String>,
     pub overview: Option<String>,
     pub name: Option<String>,
     /// Release year of the season, when known.
@@ -1051,7 +1066,16 @@ impl ShowResponse {
             title: show.title.clone(),
             provider_id: show.provider_id.clone(),
             provider: show.provider.clone(),
-            poster_url: show.poster_url.clone(),
+            // Artwork is served through the local image cache (ADR-068); see
+            // `ItemResponse::from_item` for the route contract.
+            poster_url: show
+                .poster_url
+                .clone()
+                .map(|_| format!("/api/v1/shows/{}/images/poster", show.id)),
+            backdrop_url: show
+                .backdrop_url
+                .clone()
+                .map(|_| format!("/api/v1/shows/{}/images/backdrop", show.id)),
             overview: show.overview.clone(),
             year: show.year,
             content_rating: show.content_rating.clone(),
@@ -1078,7 +1102,16 @@ impl SeasonResponse {
             show_id: season.show_id.to_string(),
             season_number: season.season_number,
             provider_id: season.provider_id.clone(),
-            poster_url: season.poster_url.clone(),
+            // Artwork is served through the local image cache (ADR-068); see
+            // `ItemResponse::from_item` for the route contract.
+            poster_url: season
+                .poster_url
+                .clone()
+                .map(|_| format!("/api/v1/seasons/{}/images/poster", season.id)),
+            backdrop_url: season
+                .backdrop_url
+                .clone()
+                .map(|_| format!("/api/v1/seasons/{}/images/backdrop", season.id)),
             overview: season.overview.clone(),
             name: season.name.clone(),
             year: season.year,

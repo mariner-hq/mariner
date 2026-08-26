@@ -210,6 +210,12 @@ impl MatchProvider for ItunesProvider {
 
         let poster_url = result.artwork_url.as_deref().map(Self::poster_url);
 
+        // Square cover art only — no landscape variant exists (ADR-068).
+        let images = poster_url
+            .as_deref()
+            .map(|p| vec![crate::metadata::ProviderImage::new(p, "poster")])
+            .unwrap_or_default();
+
         let genres: Vec<crate::metadata::types::ProviderGenre> = result
             .genre_name
             .map(|name| crate::metadata::types::ProviderGenre {
@@ -253,6 +259,7 @@ impl MatchProvider for ItunesProvider {
             crew: vec![],
             seasons: vec![],
             artist_credits,
+            images,
             ..Default::default()
         })
     }

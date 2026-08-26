@@ -197,6 +197,10 @@ id_type!(
     "A media-item trailer/video link row's unique identifier."
 );
 id_type!(
+    ImageId,
+    "A media-item artwork/image variant row's unique identifier (ADR-068)."
+);
+id_type!(
     MediaAudioTrackId,
     "A media audio track row's unique identifier."
 );

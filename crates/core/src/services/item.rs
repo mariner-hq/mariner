@@ -29,11 +29,16 @@ impl ItemService {
         pool: SqlitePool,
         subtitles_cache_dir: PathBuf,
         trickplay_cache_dir: PathBuf,
+        images_cache_dir: PathBuf,
     ) -> Self {
         Self {
             pool,
             write_actor: None,
-            cache_cleaner: CacheCleaner::new(subtitles_cache_dir, trickplay_cache_dir),
+            cache_cleaner: CacheCleaner::new(
+                subtitles_cache_dir,
+                trickplay_cache_dir,
+                images_cache_dir,
+            ),
         }
     }
 

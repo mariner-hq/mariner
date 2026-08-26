@@ -103,6 +103,7 @@ describe("PosterCard", () => {
           show_id: "show-1",
           season_number: 1,
           poster_url: "https://season-poster.jpg",
+          backdrop_url: "https://season-backdrop.jpg",
           created_at: 1,
           updated_at: 1,
         },

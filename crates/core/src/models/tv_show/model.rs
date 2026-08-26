@@ -13,6 +13,8 @@ pub struct TvShow {
     pub provider_id: Option<String>,
     pub provider: Option<String>,
     pub poster_url: Option<String>,
+    /// Landscape artwork — the poster stays the universal fallback.
+    pub backdrop_url: Option<String>,
     pub overview: Option<String>,
     pub year: Option<i64>,
     pub content_rating: Option<String>,
@@ -54,6 +56,7 @@ pub struct ShowMetadataUpdate<'a> {
     pub provider_id: Option<&'a str>,
     pub provider: Option<&'a str>,
     pub poster_url: Option<&'a str>,
+    pub backdrop_url: Option<&'a str>,
     pub overview: Option<&'a str>,
     pub year: Option<i64>,
     pub content_rating: Option<&'a str>,

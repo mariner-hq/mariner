@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, Cpu, Download, Gauge, KeyRound, Play, Radio, Server, Sparkles, Terminal, Timer, Zap } from "lucide-react";
+import { Activity, Cpu, Download, Gauge, Image as ImageIcon, KeyRound, Play, Radio, Server, Sparkles, Terminal, Timer, Zap } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Button } from "@/components/ui/Button";
 import { ComingSoonPanel } from "@/components/admin/ComingSoonPanel";
@@ -32,6 +32,12 @@ const SIGNIN_CARD_KEYS = ["oidc.auto_provision"];
 const SESSION_CARD_KEYS = ["auth.session_expiry_hours"];
 const LOGGING_CARD_KEYS = ["log_level", "logging.format"];
 const DOWNLOADS_CARD_KEYS = ["downloads.ttl_seconds"];
+const IMAGES_CARD_KEYS = [
+  "images.enabled",
+  "images.prefetch",
+  "images.max_concurrent_downloads",
+  "images.max_cache_mb",
+];
 const PLAYBACK_CARD_KEYS = [
   "trickplay.enabled",
   "trickplay.jpeg_quality",
@@ -76,6 +82,7 @@ const CARD_DEFINITIONS = [
   { titleKey: "streamingCard", icon: Radio, keys: STREAMING_CARD_KEYS },
   { titleKey: "enrichmentCard", icon: Sparkles, keys: ENRICHMENT_CARD_KEYS },
   { titleKey: "downloads", icon: Download, keys: DOWNLOADS_CARD_KEYS },
+  { titleKey: "images", icon: ImageIcon, keys: IMAGES_CARD_KEYS },
   { titleKey: "logging", icon: Terminal, keys: LOGGING_CARD_KEYS },
   { titleKey: "events", icon: Activity, keys: EVENTS_CARD_KEYS },
 ] as const;
@@ -88,6 +95,7 @@ const CARD_TITLES: Record<CardTitleKey, string> = {
   session: strings.settings.settings.session,
   logging: strings.settings.settings.logging,
   downloads: strings.settings.downloads,
+  images: strings.settings.images,
   playback: strings.settings.playback,
   hardware: strings.settings.hardware,
   streamingCard: strings.settings.settings.streamingCard,

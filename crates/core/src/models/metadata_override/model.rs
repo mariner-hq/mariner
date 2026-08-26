@@ -67,6 +67,9 @@ pub struct EffectiveMetadata {
     pub overview: Option<String>,
     /// Overridable: effective poster URL (provider or overridden).
     pub poster_url: Option<String>,
+    /// Non-overridable: effective landscape artwork (ADR-068) — provider
+    /// pass-through only; the poster remains the universal fallback.
+    pub backdrop_url: Option<String>,
     /// Non-overridable: the external provider's item ID.
     pub provider_id: Option<String>,
     /// Non-overridable: the provider name (e.g. "tmdb", "tvdb").
@@ -116,6 +119,7 @@ pub struct EffectiveMetadataBuilder {
     runtime: Option<i64>,
     overview: Option<String>,
     poster_url: Option<String>,
+    backdrop_url: Option<String>,
     provider_id: Option<String>,
     provider: Option<String>,
     release_date: Option<String>,
@@ -154,6 +158,10 @@ impl EffectiveMetadataBuilder {
     }
     pub fn poster_url(mut self, value: Option<String>) -> Self {
         self.poster_url = value;
+        self
+    }
+    pub fn backdrop_url(mut self, value: Option<String>) -> Self {
+        self.backdrop_url = value;
         self
     }
     pub fn provider_id(mut self, value: Option<String>) -> Self {
@@ -236,6 +244,7 @@ impl EffectiveMetadataBuilder {
             runtime: self.runtime,
             overview: self.overview,
             poster_url: self.poster_url,
+            backdrop_url: self.backdrop_url,
             provider_id: self.provider_id,
             provider: self.provider,
             release_date: self.release_date,

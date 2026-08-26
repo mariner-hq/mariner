@@ -217,6 +217,12 @@ export const client = {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/items/{id}", { params: { path: { id } }, ...init }),
     },
+    images: {
+      getById: {
+        get: (id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/items/{id}/images/{kind}", { params: { path: { id, kind } }, ...init }),
+      },
+    },
     technical_info: {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/items/{id}/technical-info", { params: { path: { id } }, ...init }),
@@ -437,6 +443,12 @@ export const client = {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/shows/{id}", { params: { path: { id } }, ...init }),
     },
+    images: {
+      getById: {
+        get: (id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/shows/{id}/images/{kind}", { params: { path: { id, kind } }, ...init }),
+      },
+    },
     items: {
       get: (id: string, query: paths["/api/v1/shows/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/shows/{id}/items", { params: { path: { id }, query }, ...init }),
@@ -451,6 +463,12 @@ export const client = {
       getById: {
         get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/seasons/{id}", { params: { path: { id } }, ...init }),
+      },
+      images: {
+        getById: {
+          get: (id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/seasons/{id}/images/{kind}", { params: { path: { id, kind } }, ...init }),
+        },
       },
       items: {
         get: (id: string, query: paths["/api/v1/seasons/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

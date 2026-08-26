@@ -197,6 +197,40 @@ cache_dir = "./data/downloads"
 # Environment variable: MARINER_DOWNLOADS__TTL_SECONDS
 ttl_seconds = 86400
 
+# ── [images] ──────────────────────────────────────────────────────────────────
+# Local artwork cache configuration (ADR-068).
+# Posters, backdrops, and episode stills are served through a local
+# fetch-through cache (cache hit → serve; miss → fetch the provider URL,
+# store, serve) so the UI keeps working when the instance is offline.
+# Default: ./data/images
+# Environment variables: MARINER_IMAGES__CACHE_DIR, ...ENABLED,
+#   ...MAX_CONCURRENT_DOWNLOADS, ...MAX_CACHE_MB, ...PREFETCH
+[images]
+cache_dir = "./data/images"
+
+# Master switch for the local image cache. When false, artwork URLs stay
+# hotlinked to provider CDNs (the routes redirect to the origin).
+# Default: true
+# Environment variable: MARINER_IMAGES__ENABLED
+enabled = true
+
+# Cap on concurrent origin fetches (proxy misses + prefetch).
+# Default: 4
+# Environment variable: MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS
+max_concurrent_downloads = 4
+
+# Eviction budget for the image cache in megabytes. Oldest-cached files are
+# removed past this cap by the maintenance pass; 0 disables size eviction.
+# Default: 2048 (2 GiB)
+# Environment variable: MARINER_IMAGES__MAX_CACHE_MB
+max_cache_mb = 2048
+
+# Whether enrichment prefetches poster + backdrop right after the metadata
+# write, so first render is offline-safe instead of waiting for a first view.
+# Default: true
+# Environment variable: MARINER_IMAGES__PREFETCH
+prefetch = true
+
 # ── [trickplay] ──────────────────────────────────────────────────────────────
 # Trickplay scrubbing thumbnails configuration (MAR-044).
 # Thumbnail sprites are generated during enrichment and served for seek-bar

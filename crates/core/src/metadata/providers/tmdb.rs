@@ -40,8 +40,8 @@ use crate::metadata::http_client::{build_http_client, HttpClient};
 use crate::metadata::traits::{MatchProvider, RateLimit};
 use crate::metadata::types::{
     ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderCrewMember,
-    ProviderEpisode, ProviderGenre, ProviderMediaType, ProviderMetadata, ProviderRemoteId,
-    ProviderSearchResult, ProviderSeason, ProviderTrailer,
+    ProviderEpisode, ProviderGenre, ProviderImage, ProviderMediaType, ProviderMetadata,
+    ProviderRemoteId, ProviderSearchResult, ProviderSeason, ProviderTrailer,
 };
 use crate::models::LibraryType;
 
@@ -111,6 +111,8 @@ struct TmdbMovieDetail {
     #[serde(default)]
     poster_path: Option<String>,
     #[serde(default)]
+    backdrop_path: Option<String>,
+    #[serde(default)]
     overview: Option<String>,
     #[serde(default)]
     runtime: Option<i32>,
@@ -157,6 +159,8 @@ struct TmdbTvDetail {
     last_air_date: Option<String>,
     #[serde(default)]
     poster_path: Option<String>,
+    #[serde(default)]
+    backdrop_path: Option<String>,
     #[serde(default)]
     overview: Option<String>,
     /// Array of episode runtimes in minutes — use the first if present.
@@ -224,6 +228,22 @@ struct TmdbVideo {
     id: Option<String>,
     #[serde(default)]
     published_at: Option<String>,
+}
+
+/// Build the `images` variant list from the poster and backdrop URLs.
+///
+/// TMDb ships `backdrop_path` inside the very same detail payloads we already
+/// fetch (ADR-068) — capturing it costs zero extra requests. Both variants are
+/// emitted when present; the poster is always the universal fallback.
+fn artwork_images(poster_url: Option<&str>, backdrop_url: Option<&str>) -> Vec<ProviderImage> {
+    let mut images = Vec::with_capacity(2);
+    if let Some(p) = poster_url {
+        images.push(ProviderImage::new(p, "poster"));
+    }
+    if let Some(b) = backdrop_url {
+        images.push(ProviderImage::new(b, "backdrop"));
+    }
+    images
 }
 
 /// A production company / network.
@@ -980,6 +1000,10 @@ impl MatchProvider for TmdbProvider {
                     .map(|v| v.results.iter().filter_map(trailer_from_video).collect())
                     .unwrap_or_default();
 
+                let poster_url = Self::poster_url(detail.poster_path.as_deref());
+                let backdrop_url = Self::poster_url(detail.backdrop_path.as_deref());
+                let images = artwork_images(poster_url.as_deref(), backdrop_url.as_deref());
+
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
                     title: detail.title.unwrap_or_default(),
@@ -987,7 +1011,7 @@ impl MatchProvider for TmdbProvider {
                     media_type: ProviderMediaType::Movie,
                     runtime: detail.runtime.map(|r| r as i64),
                     overview: detail.overview,
-                    poster_url: Self::poster_url(detail.poster_path.as_deref()),
+                    poster_url,
                     provider: "tmdb".to_string(),
                     release_date: detail.release_date,
                     vote_average: detail.vote_average,
@@ -1008,6 +1032,7 @@ impl MatchProvider for TmdbProvider {
                     budget: detail.budget,
                     revenue: detail.revenue,
                     trailers,
+                    images,
                     ..Default::default()
                 })
             }
@@ -1236,6 +1261,10 @@ impl MatchProvider for TmdbProvider {
                     .map(|v| v.results.iter().filter_map(trailer_from_video).collect())
                     .unwrap_or_default();
 
+                let poster_url = Self::poster_url(detail.poster_path.as_deref());
+                let backdrop_url = Self::poster_url(detail.backdrop_path.as_deref());
+                let images = artwork_images(poster_url.as_deref(), backdrop_url.as_deref());
+
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
                     title: detail.name.unwrap_or_default(),
@@ -1243,7 +1272,7 @@ impl MatchProvider for TmdbProvider {
                     media_type: ProviderMediaType::Tv,
                     runtime,
                     overview: detail.overview,
-                    poster_url: Self::poster_url(detail.poster_path.as_deref()),
+                    poster_url,
                     provider: "tmdb".to_string(),
                     release_date: detail.first_air_date.as_deref().map(str::to_owned),
                     vote_average: detail.vote_average,
@@ -1265,6 +1294,7 @@ impl MatchProvider for TmdbProvider {
                     last_aired: detail.last_air_date,
                     average_runtime: detail.episode_run_time.first().copied().map(|r| r as i64),
                     trailers,
+                    images,
                     ..Default::default()
                 })
             }
@@ -1786,6 +1816,22 @@ mod tests {
         assert!(poster.starts_with("https://image.tmdb.org/t/p/original"));
         assert!(poster.contains("oYuLEt3zVCKq57qu2F8dT7NIa6f"));
 
+        // ADR-068: poster + backdrop artwork variants ride along in the same
+        // detail payload (`backdrop_path`) — zero extra requests.
+        assert_eq!(
+            meta.images,
+            vec![
+                crate::metadata::ProviderImage::new(
+                    format!("{TMDB_IMAGE_BASE}/oYuLEt3zVCKq57qu2F8dT7NIa6f.jpg"),
+                    "poster"
+                ),
+                crate::metadata::ProviderImage::new(
+                    format!("{TMDB_IMAGE_BASE}/8ZTVqvKDQ8emSGUEMjsS4yHAwrp.jpg"),
+                    "backdrop"
+                ),
+            ]
+        );
+
         // No-waste harvest: external_ids → remote_ids, companies, tagline, budget.
         assert_eq!(
             meta.remote_ids,
@@ -1863,6 +1909,21 @@ mod tests {
         assert!((meta.vote_average.unwrap() - 8.9).abs() < 0.01);
         assert_eq!(meta.vote_count, Some(11536));
         assert_eq!(meta.provider, "tmdb");
+
+        // ADR-068: poster + backdrop artwork variants from the same payload.
+        assert_eq!(
+            meta.images,
+            vec![
+                crate::metadata::ProviderImage::new(
+                    format!("{TMDB_IMAGE_BASE}/ggFHVNu6YYI5L9pCfOacjizRGt.jpg"),
+                    "poster"
+                ),
+                crate::metadata::ProviderImage::new(
+                    format!("{TMDB_IMAGE_BASE}/bsNm9z2TJfe0WO3RedPGWQ8mG1X.jpg"),
+                    "backdrop"
+                ),
+            ]
+        );
 
         // D9: season 1 carries its two episodes; the Specials season (0) is
         // surfaced with metadata but its episodes are not backfilled (parity
