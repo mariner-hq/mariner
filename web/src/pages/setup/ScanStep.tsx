@@ -90,7 +90,7 @@ export function ScanStep({
                 <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
               )}
               {phase === "complete"
-                ? strings.scan.bgEpisodesComplete(enrichEpisodesWritten)
+                ? strings.scan.bgEpisodesComplete(enrichEpisodesWritten, enrichElapsed)
                 : strings.scan.bgEpisodes(enrichEpisodesWritten, enrichElapsed)}
             </p>
           )}

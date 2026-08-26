@@ -110,11 +110,11 @@ describe("AdminLibrariesPage", () => {
     expect(screen.getByText(strings.admin.libraries.scanning)).toBeInTheDocument();
   });
 
-  it("converges to the last-scan summary when enrichment is done (server authority, no SSE)", async () => {
+  it("shows only the last-scan summary once enrichment is done (server authority, no SSE)", async () => {
     // Server authority (Step 9): with no SSE at all, the card must converge
-    // from the libraries response. A completed run shows the persisted final
-    // counters ("N processed · M failed · ✓ Complete") above the relative-time
-    // last-scan summary — never a permanently stuck live spinner.
+    // from the libraries response. A completed run collapses to the
+    // relative-time last-scan summary — the "N processed · M failed" recount
+    // is live-only, so it never sticks around (nor a stuck live spinner).
     listGetMock.mockResolvedValue(
       apiOk([
         makeLibrary({
@@ -131,8 +131,8 @@ describe("AdminLibrariesPage", () => {
 
     expect(await screen.findByText(/Last scan/)).toBeInTheDocument();
     expect(
-      screen.getByText(strings.scan.bgMetadata(17, 17, 4)),
-    ).toBeInTheDocument();
+      screen.queryByText(strings.scan.bgMetadata(17, 17, 4)),
+    ).not.toBeInTheDocument();
 
     // The Scan item is enabled (no pool active).
     fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
@@ -242,9 +242,10 @@ describe("AdminLibrariesPage", () => {
     expect(screen.queryByText(strings.scan.bgMetadata(0, 0, 0))).not.toBeInTheDocument();
   });
 
-  it("shows the persisted episodes-written summary for a completed show-first (TV) run", async () => {
+  it("shows only the last-scan line once a show-first (TV) run completes", async () => {
     // A finished TV run persisted episodes_written (item counters stay 0, D7)
-    // — the card's completed state must surface it, not just "Last scan".
+    // — but the card's completed state is live-only, so it collapses to the
+    // last-scan line without the persisted recount.
     listGetMock.mockResolvedValue(
       apiOk([
         makeLibrary({
@@ -260,9 +261,10 @@ describe("AdminLibrariesPage", () => {
 
     renderAdminLibraries();
 
+    expect(await screen.findByText(/Last scan/)).toBeInTheDocument();
     expect(
-      await screen.findByText(strings.scan.bgEpisodesComplete(100)),
-    ).toBeInTheDocument();
+      screen.queryByText(strings.scan.bgEpisodesComplete(100)),
+    ).not.toBeInTheDocument();
   });
 
   it("renders enrichment and probe lines additively when both pools run", async () => {
