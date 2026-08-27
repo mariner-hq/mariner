@@ -12,6 +12,12 @@ import {
 } from "@/pages/admin/settings/settings-labels";
 import { SettingField } from "@/pages/admin/settings/SettingField";
 import { NUMERIC_KINDS, payloadValue, valueString } from "@/pages/admin/settings/setting-values";
+import {
+  hardwareDriverOptions,
+  hardwareDriverToggleKey,
+  isHardwareDriverKey,
+  type HardwareDevice,
+} from "@/pages/admin/settings/hardware-devices";
 import type { components } from "@/types/api";
 
 type SettingValueResponse = components["schemas"]["SettingValueResponse"];
@@ -26,6 +32,13 @@ export interface SettingsCardProps {
   icon: LucideIcon;
   /** The editable settings this card owns, in display order. */
   settings: SettingValueResponse[];
+  /** Detected acceleration devices (the `hardware.devices` read-only value) —
+   *  drives the Hardware card's driver dropdowns. */
+  hardwareDevices?: HardwareDevice[];
+  /** Lay fields one-per-row instead of the two-up grid. The Hardware card
+   *  sets this: its toggle → driver rows must stay vertically stable when a
+   *  driver dropdown appears, never reflowing into a second line. */
+  stacked?: boolean;
   /** Extra content rendered below the fields (read-only rows, danger zones…). */
   children?: ReactNode;
 }
@@ -33,7 +46,7 @@ export interface SettingsCardProps {
 /** One settings card — icon header, labeled fields, and a footer Save/Reset
  *  that commits every dirty field in the card (matches the general-settings
  *  screen export: Server / Session / Sign-in / Logging cards). */
-export function SettingsCard({ title, icon: Icon, settings, children }: SettingsCardProps) {
+export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, stacked, children }: SettingsCardProps) {
   const updateSetting = useUpdateSetting();
   const resetSetting = useResetSetting();
   const [drafts, setDrafts] = useState<Record<string, unknown>>({});
@@ -73,8 +86,13 @@ export function SettingsCard({ title, icon: Icon, settings, children }: Settings
 
   // Cards with many fields (Playback: 9 trickplay knobs, Enrichment: 6)
   // lay fields out two-up so the card stays compact; small cards keep the
-  // stacked form look.
-  const fieldsClass = settings.length > 3 ? "grid gap-x-5 gap-y-5 sm:grid-cols-2" : "space-y-5";
+  // stacked form look. A `stacked` card (Hardware) never uses the grid — the
+  // toggle → driver rows must not reflow when a driver dropdown appears.
+  const fieldsClass = stacked
+    ? "space-y-5"
+    : settings.length > 3
+      ? "grid gap-x-5 gap-y-5 sm:grid-cols-2"
+      : "space-y-5";
 
   function draft(key: string): unknown {
     return key in drafts ? drafts[key] : undefined;
@@ -146,6 +164,20 @@ export function SettingsCard({ title, icon: Icon, settings, children }: Settings
             const key = setting.key;
             const label = settingLabel(key);
             const hint = key in SETTING_HINTS ? SETTING_HINTS[key] : null;
+            // Hardware driver rows only show while their enabled toggle is on
+            // — the toggle's draft (or, untouched, its snapshot value) decides.
+            const toggleKey = hardwareDriverToggleKey(key);
+            if (toggleKey !== null) {
+              const toggleDraft =
+                toggleKey in drafts
+                  ? drafts[toggleKey]
+                  : settings.find((entry) => entry.key === toggleKey)?.value;
+              if (toggleDraft !== true) return null;
+            }
+            const current = key in drafts ? drafts[key] : setting.value;
+            const options = isHardwareDriverKey(key)
+              ? hardwareDriverOptions(hardwareDevices ?? [], valueString(current))
+              : undefined;
             return (
               <SettingField
                 key={key}
@@ -161,6 +193,7 @@ export function SettingsCard({ title, icon: Icon, settings, children }: Settings
                 hint={hint}
                 error={errors[key]}
                 sourceText={`${strings.settings.settings.source}: ${SOURCE_LABELS[setting.source]}`}
+                options={options}
               />
             );
           })}

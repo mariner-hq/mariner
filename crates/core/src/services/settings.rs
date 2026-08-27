@@ -108,8 +108,11 @@ impl SettingsService {
     }
 
     /// Full snapshot: every editable setting with provenance, plus the
-    /// read-only display values (bind/port, TLS, cache dirs, providers).
-    pub fn get_all(&self) -> SettingsSnapshot {
+    /// read-only display values (bind/port, TLS, cache dirs, providers, and
+    /// the detected acceleration devices). The device scan is filesystem I/O
+    /// (ADR-016 — never `std::fs` on the async executor), so it runs via
+    /// `spawn_blocking`, mirroring `hardware::device_fingerprint`.
+    pub async fn get_all(&self) -> SettingsSnapshot {
         let editable = self
             .store
             .defs()
@@ -148,7 +151,7 @@ impl SettingsService {
             names
         };
 
-        let read_only = vec![
+        let mut read_only = vec![
             ReadOnlySettingInfo {
                 key: "server.bind_address",
                 value: serde_json::json!(config.server.bind_address.to_string()),
@@ -216,6 +219,18 @@ impl SettingsService {
                 value: serde_json::json!(provider_names),
             },
         ];
+
+        // The device scan (`read_dir` over /proc + /dev + sysfs) is blocking
+        // filesystem I/O — ADR-016 requires spawn_blocking in async handlers.
+        // The scan is cheap (sub-ms on real machines), but the rule is
+        // unconditional; the same pattern as `hardware::device_fingerprint`.
+        let devices = tokio::task::spawn_blocking(crate::hardware::detect_devices)
+            .await
+            .unwrap_or_default();
+        read_only.push(ReadOnlySettingInfo {
+            key: "hardware.devices",
+            value: serde_json::to_value(devices).unwrap_or_default(),
+        });
 
         SettingsSnapshot {
             editable,

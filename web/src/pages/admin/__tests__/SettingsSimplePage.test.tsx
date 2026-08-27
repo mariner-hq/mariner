@@ -38,7 +38,8 @@ const SETTINGS: SettingsResponse = {
     { key: "trickplay.enabled", value: true, source: "file", restart_required: false, kind: "bool", section: "playback" },
     { key: "enrichment.probe_enabled", value: true, source: "default", restart_required: true, kind: "bool", section: "enrichment" },
     { key: "hls.max_concurrent_sessions", value: 1, source: "default", restart_required: true, kind: "u32", section: "streaming" },
-    { key: "hardware.enabled", value: true, source: "file", restart_required: true, kind: "bool", section: "hardware" },
+    { key: "hardware.encoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", section: "hardware" },
+    { key: "hardware.decoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", section: "hardware" },
     { key: "downloads.ttl_seconds", value: 604800, source: "default", restart_required: false, kind: "u64", section: "downloads" },
     { key: "auth.session_expiry_hours", value: 168, source: "file", restart_required: false, kind: "u64", section: "session" },
     { key: "activity_feed.retention_days", value: 30, source: "default", restart_required: false, kind: "u32", section: "events" },
@@ -133,30 +134,30 @@ describe("SettingsSimplePage", () => {
   it("shows a restart badge only after saving a restart-required row", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     updatePutMock.mockResolvedValue(
-      apiOk({ key: "hardware.enabled", value: false, source: "db", restart_required: true, applied: true }),
+      apiOk({ key: "hardware.encoding.enabled", value: false, source: "db", restart_required: true, applied: true }),
     );
     renderSettings();
 
     const playbackSection = await screen.findByRole("region", { name: strings.settings.simple.playback });
     expect(within(playbackSection).queryByText(strings.settings.settings.restartRequired)).not.toBeInTheDocument();
 
-    const hardwareSwitch = within(playbackSection).getByRole("switch", { name: strings.settings.simple.hardware });
+    const hardwareSwitch = within(playbackSection).getByRole("switch", { name: strings.settings.simple.hardwareEncode });
     fireEvent.click(hardwareSwitch);
     fireEvent.click(within(playbackSection).getByRole("button", { name: strings.settings.save }));
 
-    await waitFor(() => expect(updatePutMock).toHaveBeenCalledWith("hardware.enabled", { value: false }));
+    await waitFor(() => expect(updatePutMock).toHaveBeenCalledWith("hardware.encoding.enabled", { value: false }));
     expect(await within(playbackSection).findByText(strings.settings.settings.restartRequired)).toBeInTheDocument();
   });
 
   it("clears a restart badge when the saved row is edited again", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     updatePutMock.mockResolvedValue(
-      apiOk({ key: "hardware.enabled", value: false, source: "db", restart_required: true, applied: true }),
+      apiOk({ key: "hardware.encoding.enabled", value: false, source: "db", restart_required: true, applied: true }),
     );
     renderSettings();
 
     const playbackSection = await screen.findByRole("region", { name: strings.settings.simple.playback });
-    const hardwareSwitch = within(playbackSection).getByRole("switch", { name: strings.settings.simple.hardware });
+    const hardwareSwitch = within(playbackSection).getByRole("switch", { name: strings.settings.simple.hardwareEncode });
 
     fireEvent.click(hardwareSwitch);
     fireEvent.click(within(playbackSection).getByRole("button", { name: strings.settings.save }));

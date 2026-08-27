@@ -48,12 +48,18 @@ channel — dropped tasks are covered by on-demand generation (serve-404) or a
 later manual pass. No request or scan path ever waits on the trickplay
 channel.
 
-**Polite by default (2026-08-25).** Workers consult an optional politeness
-predicate before starting a job: while it returns `true`, the worker parks
-and polls every 250 ms instead of launching another ffmpeg job. The binary
-wires it to `HlsService::active_sessions()`, so background sprite generation
-yields while a transcode session is live (HLS encode + VAAPI decode on the
-same GPU). Held tasks are never lost — they resume when playback ends.
+**Polite and item-aware (2026-08-27).** Workers consult an optional
+politeness predicate before starting a job: while it returns `true` for a
+task's item, the worker parks and polls every 250 ms instead of launching
+another ffmpeg job. The binary wires it to `HlsService::active_sessions()`
+plus `is_item_active()`: background generation yields while a transcode
+session is live (HLS encode + VAAPI decode on the same GPU) — EXCEPT for the
+item being watched, whose preview is wanted right now, so the player's 5-second
+manifest poll (12 attempts) finds it during the first watch. Held tasks are never
+lost — they resume when the other playback ends. Tasks are also deduplicated
+per item: an item already queued or in flight is never enqueued again, so
+repeated on-demand 404s (and the retry polls) never pile up duplicate
+full-file decodes.
 
 ### Manual generation pass (admin "generate thumbnails now")
 
@@ -105,8 +111,7 @@ All fields live in the `[trickplay]` TOML section:
 | `ffmpeg_threads` | `u32` | `0` | `MARINER_TRICKPLAY__FFMPEG_THREADS` |
 | `filter_threads` | `u32` | `0` | `MARINER_TRICKPLAY__FILTER_THREADS` |
 | `enabled` | `bool` | `true` | `MARINER_TRICKPLAY__ENABLED` |
-| `hwaccel` | `String` | `"none"` | `MARINER_TRICKPLAY__HWACCEL` |
-| `hwaccel_device` | `u32` | `0` | `MARINER_TRICKPLAY__HWACCEL_DEVICE` |
+| `hwaccel_time_budget_secs` | `u64` | `60` | `MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS` |
 
 - `jpeg_quality`: ffmpeg `-q:v` value (2–31, lower = better quality, larger files).
 - `max_concurrent`: number of parallel ffmpeg sprite-generation jobs.
@@ -117,8 +122,9 @@ All fields live in the `[trickplay]` TOML section:
   the per-job ceiling.
 - `enabled`: globally enable/disable trickplay generation. When disabled, the
   service is not constructed and trickplay endpoints return 503.
-- `hwaccel`: selects the hardware decode backend.
-- `hwaccel_device`: device index for multi-GPU setups (0 = first device).
+- `hwaccel_time_budget_secs`: wall-clock budget for one hardware-accelerated
+  job; a job at/over this degrades trickplay to software for the rest of the
+  run (circuit-breaker). `0` disables the slowness guard.
 
 ## Performance & resource use (software decode)
 
@@ -130,8 +136,9 @@ inherently slow — minutes to hours per movie depending on resolution and codec
 
 Practical guidance:
 
-- **Prefer hardware decode** (`[trickplay] hwaccel = "vaapi"`/`qsv`/
-  `videotoolbox`/`nvenc`) when the host has an iGPU/GPU — this is the
+- **Prefer hardware decode** (`[hardware.decoding] device = "vaapi:0"` /
+  `"qsv:0"` / `"videotoolbox:0"` / `"nvenc:0"`, or leave it on auto-detect)
+  when the host has an iGPU/GPU — this is the
   difference between minutes and hours for a library.
 - Keep `max_concurrent` modest for software decode (2–4 is a sane range).
   Auto threading already divides cores across jobs (see above), so a wide
@@ -147,11 +154,19 @@ Practical guidance:
 
 ## Hardware acceleration
 
-Trickplay can offload video decode to a GPU or iGPU via the `hwaccel` config
-field. Available backends:
+Trickplay can offload video decode to a GPU or iGPU. The decode driver is
+**not** configured here anymore — it lives in the unified `[hardware]` block
+(`[hardware.decoding]`, `MARINER_HARDWARE__DECODING__*`), the same block that
+owns encoding for HLS/transcode. Trickplay reads `hardware.decoding`
+(`"none"` = software decode; `"nvenc:0"` / `"vaapi:1"` = a specific detected
+device; auto-detect prefers the resolved encoding driver). The admin Settings
+→ Hardware card lists the detected GPUs by name and availability, so you pick
+a GPU instead of typing a mechanism + device index.
 
-| `hwaccel` value | ffmpeg flags | Platform |
-|-----------------|-------------|----------|
+Available decode backends:
+
+| Driver | ffmpeg flags | Platform |
+|--------|-------------|----------|
 | `none` | (none — software decode) | All (default) |
 | `nvenc` | `-hwaccel cuda -hwaccel_output_format cuda` | NVIDIA (requires driver + CUDA) |
 | `vaapi` | `-hwaccel vaapi -hwaccel_output_format vaapi -vaapi_device /dev/dri/renderD128` | Intel/AMD Linux |
@@ -159,7 +174,7 @@ field. Available backends:
 | `qsv` | `-hwaccel qsv -hwaccel_output_format qsv` | Intel Quick Sync Video |
 | `vulkan` | `-hwaccel vulkan` | Cross-platform |
 
-Startup validation: if the configured `hwaccel` value is not `none`, the server
+Startup validation: if the configured decode driver is not software, the server
 validates that ffmpeg supports the requested backend at startup. If validation
 fails, the server logs a warning and falls back to software decode — it does not
 refuse to start.
@@ -204,7 +219,14 @@ All trickplay endpoints return 503 when trickplay is not configured
   because it no longer waits for trickplay generation; sprites populate
   asynchronously via the background worker pool.
 - The `[trickplay]` section gained new fields: `jpeg_quality`, `max_concurrent`,
-  `ffmpeg_threads`, `filter_threads`, `enabled`, `hwaccel`, `hwaccel_device`.
-  All have reasonable defaults — no config changes required for existing
-  deployments.
+  `ffmpeg_threads`, `filter_threads`, `enabled`. All have reasonable defaults —
+  no config changes required for existing deployments.
+- **Unified `[hardware]` block (2026-08-27):** hardware decode is no longer
+  configured under `[trickplay]`. The `hwaccel`/`hwaccel_device` fields (and
+  their `MARINER_TRICKPLAY__HWACCEL*` env vars) are gone — set
+  `[hardware.decoding]` instead (env `MARINER_HARDWARE__DECODING__*`). A
+  trickplay config that still sets `hwaccel` is ignored (unknown keys are
+  dropped by the TOML parser); the effective decode driver comes from
+  `hardware.decoding` (auto-detect by default, which prefers the resolved
+  encoding driver).
 - The status endpoint (`/api/v1/libraries/{id}/trickplay-status`) is new in v2.

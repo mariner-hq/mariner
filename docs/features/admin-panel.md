@@ -30,12 +30,13 @@ admin-editable setting: key, `SettingKind` (String/Bool/U64/U32/U8/Usize/
 LogLevel/LogFormat), its env var, whether it is **hot** (applies instantly via
 an injection point) or restart-required, and its settings card. `validate_setting`
 is the single validation site (type + range, e.g. `trickplay.jpeg_quality` 2–31,
-`activity_feed.retention_days` 1–365). The registry currently has 27 entries —
+`activity_feed.retention_days` 1–365). The registry currently has 35 entries —
 besides the originals it covers the trickplay geometry knobs (hot per generation
 job), the HLS cache TTL, OIDC auto-provisioning, the enrichment pipeline
-concurrency/timeouts, and the unified `[hardware]` acceleration trio
-(`hardware.enabled`/`accel`/`device`, all restart-required — the acceleration
-mechanism is resolved and probed once at startup).
+concurrency/timeouts, and the unified `[hardware]` acceleration block — four
+keys: `hardware.encoding.enabled`/`device` and `hardware.decoding.enabled`/
+`device`, all restart-required — the mechanisms are resolved and probed once
+at startup).
 
 `ConfigStore` (`crates/core/src/config_store.rs`) layers values: default →
 file → env → **DB** (the `app_settings` table is the top layer, so the admin UI
@@ -58,9 +59,10 @@ Registry (current):
 | `trickplay.enabled` | Bool | yes | Playback |
 | `trickplay.jpeg_quality` | U8 | yes | Playback |
 | `trickplay.max_concurrent` | Usize | no | Playback |
-| `hardware.enabled` | Bool | no | Hardware |
-| `hardware.accel` | String | no | Hardware |
-| `hardware.device` | U32 | no | Hardware |
+| `hardware.encoding.enabled` | Bool | no | Hardware |
+| `hardware.encoding.device` | String | no | Hardware |
+| `hardware.decoding.enabled` | Bool | no | Hardware |
+| `hardware.decoding.device` | String | no | Hardware |
 | `enrichment.metadata_language` | String | no | Playback |
 | `enrichment.probe_enabled` | Bool | no | Playback |
 
@@ -70,9 +72,13 @@ with `{value: any}` returns `SettingAppliedResponse {key, value, source,
 restart_required, applied}`; `DELETE /settings/{key}` resets to the default
 (idempotent). Unknown key or invalid value → 422.
 
-The settings cards lead with Hardware, then run in a logical UX order
-(Hardware → Server → Session → Sign-in → Playback → Streaming → Downloads →
-Enrichment → Logging → Events). A single "Restart required" badge appears in
+The settings cards run in a logical UX order (Server → Session → Sign-in →
+Hardware → Playback → Streaming → Enrichment → Downloads → Images → Logging →
+Events). The Hardware card owns every accelerated operation: separate
+encoding and decoding toggles, each with a driver dropdown listing the GPUs
+Mariner detects by name and availability (from the `hardware.devices`
+read-only setting; the device index is resolved automatically). A single
+"Restart required" badge appears in
 a card's footer, next to "All changes are saved", only after you save one of
 that card's restart-required options — fields themselves never show it.
 

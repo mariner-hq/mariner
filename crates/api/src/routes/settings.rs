@@ -40,7 +40,7 @@ async fn get_settings(
     auth: AuthUser,
 ) -> Result<Json<SettingsResponse>, ApiError> {
     require_admin(&auth)?;
-    let snapshot = service.get_all();
+    let snapshot = service.get_all().await;
     Ok(Json(SettingsResponse::from_snapshot(&snapshot)))
 }
 

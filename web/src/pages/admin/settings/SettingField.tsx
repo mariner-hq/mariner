@@ -1,7 +1,7 @@
 import { Info } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
-import { Select } from "@/components/ui/Select";
+import { Select, type SelectOption } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
 import { strings } from "@/lib/strings";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -13,8 +13,6 @@ type SettingValueResponse = components["schemas"]["SettingValueResponse"];
 const LOG_LEVEL_OPTIONS = ["trace", "debug", "info", "warn", "error"] as const;
 
 const LOG_FORMAT_OPTIONS = ["text", "json"] as const;
-
-const ACCEL_OPTIONS = ["none", "nvenc", "vaapi", "qsv", "videotoolbox", "vulkan", "v4l2m2m"] as const;
 
 export interface SettingFieldProps {
   setting: SettingValueResponse;
@@ -28,6 +26,9 @@ export interface SettingFieldProps {
   error?: string;
   /** "Source: default/file/env/db" provenance badge copy. */
   sourceText: string;
+  /** Select options — when present the field renders a dropdown instead of a
+   *  text input (the Hardware card's driver selectors). */
+  options?: readonly SelectOption[];
 }
 
 /** One setting row: label + source badge (hint on an explainer tooltip next
@@ -41,6 +42,7 @@ export function SettingField({
   hint,
   error,
   sourceText,
+  options,
 }: SettingFieldProps) {
   const key = setting.key;
   const value = valueString(draft);
@@ -87,14 +89,14 @@ export function SettingField({
           onChange={(event) => onDraftChange(event.target.value)}
           options={LOG_FORMAT_OPTIONS}
         />
-      ) : key === "hardware.accel" ? (
+      ) : options !== undefined ? (
         <Select
           id={`setting-${key}`}
           aria-label={label}
           className="w-full"
           value={value}
           onChange={(event) => onDraftChange(event.target.value)}
-          options={ACCEL_OPTIONS}
+          options={options}
         />
       ) : NUMERIC_KINDS.some((numeric) => numeric === setting.kind) ? (
         <Input

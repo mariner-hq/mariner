@@ -71,10 +71,15 @@ export function useTrickplayManifest(itemId: string) {
     queryKey: playerKeys.trickplay(itemId),
     queryFn: async () => assertOk(await client.items.trickplay.get(itemId)),
     enabled: itemId.length > 0,
-    // A 404 kicks off on-demand generation server-side — retry once, then give
-    // up quietly (the seek preview simply hides; it's never an error state).
+    // A 404 kicks off on-demand generation server-side (~10s on hardware
+    // decode). Poll every 5 seconds (12 attempts ≈ 1 minute of coverage) so
+    // the preview appears DURING the first watch — generation is item-aware
+    // and runs even while this item plays, and per-item dedup makes each
+    // extra 404 a cheap no-op (never a duplicate full-file decode). Then give
+    // up quietly (slow/software-decode boxes); the preview simply hides.
     staleTime: 5 * 60_000,
-    retry: 1,
+    retry: 12,
+    retryDelay: 5_000,
     ...SESSION_SCOPED,
   });
 }

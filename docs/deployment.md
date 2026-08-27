@@ -199,11 +199,12 @@ ffmpeg and the host NVIDIA driver, not Mariner. A missing Container
 Toolkit does **not** break the image: `--gpus`/`deploy` fail loudly at
 container start, and Mariner keeps transcoding in software.
 
-Mariner resolves hardware acceleration from the `[hardware]` config
-section at startup and runs an **init probe** on the selected mechanism
-(one real `testsrc → null` encode, not just an `-encoders` grep) before
-trusting it. When the probe passes, `[hardware] accel` selects the
-encoder for HLS sessions and transcodes; when it fails, Mariner logs a
+Mariner resolves hardware acceleration from the unified `[hardware]` config
+section at startup and runs an **init probe** on each selected mechanism (one
+real `testsrc → null` encode for encoding, a real hwaccel decode for
+trickplay — not just an `-encoders` grep) before trusting it. When the probe
+passes, `[hardware.encoding]` selects the encoder for HLS sessions and
+transcodes; when it fails, Mariner logs a
 clear warning (`hardware encoding unavailable: <reason>`) and fails
 **closed** to software — a broken encoder shows up at boot instead of a
 silent per-session CPU fallback. Each HLS session additionally keeps its
@@ -239,29 +240,38 @@ retries once with software and keeps playing.
 > path — the main reason to keep the init probe simple and build quality via
 > `-preset`/`-rc` when tuning.
 
-Two knobs make this `[hardware]`-only for most users:
+One block makes this `[hardware]`-only for most users:
 
 ```toml
 [hardware]
-enabled = true           # master switch — false forces software everywhere
-accel = "nvenc"          # none | nvenc | vaapi | qsv | videotoolbox | vulkan
-device = 0                # NVENC: -gpu index; VAAPI: index into detected /dev/dri/renderD* nodes
-probe = true             # init probe on startup
+probe = true             # init probes on startup (encode + decode)
+
+[hardware.encoding]
+enabled = true           # hardware encode: HLS + direct transcode
+# "none" = auto-detect; or a device id from the detected list, e.g. "nvenc:0"
+device = "none"
+
+[hardware.decoding]
+enabled = true           # hardware decode: trickplay sprites
+# "none" = auto-detect (prefers the resolved encoding driver); or "vaapi:1"
+device = "none"
 ```
 
-These are runtime-editable in the admin settings UI (applied on restart).
-The startup log reports the result (`hardware encoding unavailable:` means
-whatever is selected wasn't usable and the CPU path is in use). `device` is
-**auto-detected** on Linux: for VAAPI it picks the actual `/dev/dri/renderD*`
-node for the configured index — real machines expose `renderD128`+, not
-`renderD0` — so `device = 0` on a single-GPU NAS wants no tweaking.
+These are runtime-editable in the admin settings UI (applied on restart). The
+Hardware card lists the GPUs Mariner detects — by name and availability — and
+you pick one from the driver dropdown; the device index is resolved by
+Mariner (NVENC card index / VAAPI index into the detected `/dev/dri/renderD*`
+nodes, so real machines expose `renderD128`+ and the host node number never
+leaks into config). The startup log reports the result (`hardware encoding
+unavailable:` means whatever was selected wasn't usable and the CPU path is in
+use).
 
 **Choosing the mechanism is Mariner's job unless you say otherwise.** Leave
-`accel` unset (or at its `none` default) with `enabled = true` and Mariner
-probes the auto-detect candidates at startup — VAAPI first (AMD/Intel iGPU),
-then NVENC — and uses the first that actually encodes a frame. An explicit
-`accel` always overrides that. Hardware applies everywhere it can: HLS
-playback encode, trickplay decode, AND the direct-transcode/download path.
+`device` at its `none` default with `enabled = true` and Mariner probes the
+auto-detect candidates at startup — VAAPI first (AMD/Intel iGPU), then NVENC
+— and uses the first that actually encodes a frame. An explicit device id
+always overrides that. Hardware applies everywhere it can: HLS playback
+encode, trickplay decode, AND the direct-transcode/download path.
 
 ### Hardware transcoding (VAAPI / AMD or Intel iGPU)
 
@@ -286,13 +296,13 @@ The make-or-break pieces, in order:
          - "44"   # video
          - "993"  # render — the one VAAPI actually needs
        environment:
-         - MARINER_HARDWARE__ACCEL=vaapi
+         - MARINER_HARDWARE__ENCODING__DEVICE=vaapi:0
    ```
 
    or `docker run --group-add 993 --device /dev/dri:/dev/dri …`. Mariner scans
-   `/dev/dri` for `renderD*` nodes at startup and resolves `device` against
-   them, so the host node number (`renderD128`) never leaks into config —
-   `device = 0` is the first detected node. (`group_add` is Linux-only; on
+   `/dev/dri` for `renderD*` nodes at startup and resolves a configured device
+   index against them, so the host node number (`renderD128`) never leaks into
+   config — `vaapi:0` names the first detected node. (`group_add` is Linux-only; on
    Docker Desktop / macOS it is a no-op and there is no iGPU passthrough
    anyway.)
 2. **The ffmpeg build must include VAAPI.** The shipped static artifact links
@@ -317,11 +327,12 @@ The make-or-break pieces, in order:
 ### Hardware-accelerated trickplay generation
 
 Trickplay sprite generation can offload video decode to a GPU or iGPU.
-The decode mechanism follows the same unified `[hardware]` config: when
-`[trickplay] hwaccel` is left at its default (`none`), trickplay inherits
-`[hardware] accel`, and the `[hardware] enabled` master switch also gates
-it. Set `[trickplay] hwaccel` explicitly to override the global default
-for trickplay only. Available backends:
+The decode driver lives in the same unified `[hardware]` block —
+`[hardware.decoding]` (env `MARINER_HARDWARE__DECODING__*`), never under
+`[trickplay]` (the old `[trickplay] hwaccel` fields are gone). `device =
+"none"` (the default) auto-detects: Mariner prefers the resolved encoding
+driver when it passed its probe, else probes the decode candidates itself.
+Available backends:
 
 | Backend | Notes |
 |---------|-------|

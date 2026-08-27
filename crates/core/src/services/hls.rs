@@ -175,6 +175,16 @@ enum Abort {
 /// stop the transcode and release the transcode slot immediately — the
 /// session task watches it alongside the idle check.
 struct SessionEntry {
+    /// The item being transcoded — the trickplay politeness gate uses it to
+    /// let the watched item's preview generate during playback while
+    /// deferring everything else.
+    item_id: ItemId,
+    /// Set when the transcode task finishes (success or error). The entry
+    /// then lingers ONLY for serving/ownership checks (seek-back after the
+    /// transcode, grant re-checks) until `cleanup_expired` removes it — it
+    /// must not count as active playback, or the trickplay politeness gate
+    /// would keep deferring generation long after playback ended.
+    completed: bool,
     /// The user who started the session — only they (or an admin) may end it.
     user_id: String,
     /// The library the session's item belongs to — re-checked against the
@@ -227,8 +237,11 @@ pub struct HlsService {
     /// default, or a hardware mechanism from `[hardware]`), including its
     /// per-mechanism device flags.
     encoder: H264Encoder,
-    /// Live sessions by id — `end_session` cancels a specific transcode, and
-    /// each session task deregisters itself when it exits.
+    /// Sessions by id — `end_session` cancels a specific transcode, and
+    /// each session task deregisters itself when it exits. Completed sessions
+    /// keep their entry for serving/ownership checks until the TTL cleanup;
+    /// `active_sessions()`/`is_item_active()` count only live (non-completed)
+    /// entries.
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
 }
 
@@ -295,12 +308,10 @@ impl HlsService {
     /// Mark NVENC as available with the default H.264 NVENC encoder (used by
     /// tests that want the hardware path without constructing a profile).
     pub fn with_nvenc(mut self) -> Self {
-        use crate::config::HardwareConfig;
-        self.encoder = crate::hardware::h264_encoder(&HardwareConfig {
+        use crate::config::HardwareAccelSelection;
+        self.encoder = crate::hardware::h264_encoder(&HardwareAccelSelection {
             enabled: true,
-            accel: "nvenc".into(),
-            device: 0,
-            probe: true,
+            device: "nvenc:0".into(),
         });
         self
     }
@@ -325,13 +336,33 @@ impl HlsService {
         self.max_per_user
     }
 
-    /// How many transcode sessions are currently live — the politeness
+    /// How many transcode sessions are currently LIVE — the politeness
     /// signal background trickplay generation consults before starting a
-    /// job. Sync via `try_lock`: brief contention with a session start/stop
-    /// reports "none", which merely lets generation proceed (the pool is
-    /// bounded and non-blocking either way).
+    /// job. Completed sessions keep their registry entry for serving/ownership
+    /// checks until the TTL cleanup, but they are excluded here (and from
+    /// [`is_item_active`](Self::is_item_active)): playback is over, so they
+    /// must not defer generation. Sync via `try_lock`: brief contention with a
+    /// session start/stop reports "none", which merely lets generation proceed
+    /// (the pool is bounded and non-blocking either way).
     pub fn active_sessions(&self) -> usize {
-        self.sessions.try_lock().map(|s| s.len()).unwrap_or(0)
+        self.sessions
+            .try_lock()
+            .map(|s| s.values().filter(|entry| !entry.completed).count())
+            .unwrap_or(0)
+    }
+
+    /// Whether any LIVE HLS session is transcoding this item. The trickplay
+    /// politeness gate runs generation for the item being watched even while
+    /// playback is live, and defers every other item's generation. Completed
+    /// (linger-for-serving) entries are excluded.
+    pub fn is_item_active(&self, item_id: &ItemId) -> bool {
+        self.sessions
+            .try_lock()
+            .map(|s| {
+                s.values()
+                    .any(|entry| !entry.completed && entry.item_id == *item_id)
+            })
+            .unwrap_or(false)
     }
 
     /// Acquire one of `user_id`'s per-user transcode permits (cap
@@ -383,7 +414,7 @@ impl HlsService {
                 other => HlsServiceError::Database(other.to_string()),
             })?;
 
-        let tech_info = technical_info::find_optional_by_media_item_id(pool, item_id)
+        let tech_info = technical_info::find_optional_by_media_item_id(pool, item_id.clone())
             .await
             .map_err(|e| HlsServiceError::Database(e.to_string()))?;
 
@@ -525,6 +556,8 @@ impl HlsService {
             sessions.insert(
                 bg_session_id.clone(),
                 SessionEntry {
+                    item_id: item_id.clone(),
+                    completed: false,
                     user_id: owner.user_id.as_str().to_string(),
                     library_id: owner.library_id,
                     client_id: options.client_id,
@@ -648,6 +681,16 @@ impl HlsService {
             };
             if drop_entry {
                 sessions_registry.lock().await.remove(&bg_session_id);
+            } else {
+                // The entry outlives the task (serving/ownership checks), but
+                // playback is over — mark it completed so `active_sessions` /
+                // `is_item_active` stop counting it: the trickplay politeness
+                // gate must not keep deferring generation (including the
+                // just-finished item's own regeneration) until the TTL
+                // cleanup removes the entry.
+                if let Some(entry) = sessions_registry.lock().await.get_mut(&bg_session_id) {
+                    entry.completed = true;
+                }
             }
         });
 
@@ -1126,6 +1169,8 @@ mod tests {
         service.sessions.lock().await.insert(
             session_id.to_string(),
             SessionEntry {
+                item_id: ItemId::new(),
+                completed: false,
                 user_id: owner.to_string(),
                 library_id: library_id.clone(),
                 client_id: client_id.map(str::to_string),
@@ -1263,6 +1308,48 @@ mod tests {
             .await
             .expect("owner can still end the session");
         assert!(!service.sessions.lock().await.contains_key(&session_id));
+    }
+
+    #[tokio::test]
+    async fn session_liveness_counts_only_live_transcodes() {
+        // Completed sessions keep their registry entry for serving/ownership
+        // checks until the TTL cleanup — but they must NOT count as active
+        // playback, or the trickplay politeness gate would keep deferring
+        // generation (including the just-finished item's own regeneration)
+        // long after playback ended.
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let item_a = ItemId::new();
+        let item_b = ItemId::new();
+        register_test_session(&service, &session_id, "owner", &test_library_id(), None).await;
+        // Pin the registered entry's item so the assertions are deterministic.
+        service
+            .sessions
+            .lock()
+            .await
+            .get_mut(&session_id)
+            .unwrap()
+            .item_id = item_a.clone();
+
+        assert_eq!(service.active_sessions(), 1);
+        assert!(service.is_item_active(&item_a));
+        assert!(!service.is_item_active(&item_b));
+
+        // Transcode finished (entry lingers for serving): liveness drops.
+        service
+            .sessions
+            .lock()
+            .await
+            .get_mut(&session_id)
+            .unwrap()
+            .completed = true;
+        assert_eq!(service.active_sessions(), 0);
+        assert!(!service.is_item_active(&item_a));
+        assert!(
+            service.sessions.lock().await.contains_key(&session_id),
+            "completed entries stay for serving/ownership checks"
+        );
     }
 
     #[tokio::test]

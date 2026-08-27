@@ -15,6 +15,7 @@ import { ServerDetails } from "@/pages/admin/settings/ServerDetails";
 import { SettingsModeToggle } from "@/pages/admin/settings/SettingsModeToggle";
 import { settingLabel } from "@/pages/admin/settings/settings-labels";
 import { SettingsCard } from "@/pages/admin/settings/SettingsCard";
+import { parseHardwareDevices, type HardwareDevice } from "@/pages/admin/settings/hardware-devices";
 import type { components } from "@/types/api";
 
 type SettingValueResponse = components["schemas"]["SettingValueResponse"];
@@ -50,7 +51,12 @@ const PLAYBACK_CARD_KEYS = [
   "trickplay.filter_threads",
 ];
 const STREAMING_CARD_KEYS = ["hls.segment_ttl_seconds", "hls.max_concurrent_sessions"];
-const HARDWARE_CARD_KEYS = ["hardware.enabled", "hardware.accel", "hardware.device"];
+const HARDWARE_CARD_KEYS = [
+  "hardware.encoding.enabled",
+  "hardware.encoding.device",
+  "hardware.decoding.enabled",
+  "hardware.decoding.device",
+];
 const ENRICHMENT_CARD_KEYS = [
   "enrichment.metadata_language",
   "enrichment.probe_enabled",
@@ -72,12 +78,13 @@ function pickSettings(editable: SettingValueResponse[], keys: readonly string[])
   return picked;
 }
 
-/** The `keys` for every card, in display order — powers the search filter. */
+/** The `keys` for every card, in display order — powers the search filter.
+ *  Hardware sits right before Playback: the unified acceleration block. */
 const CARD_DEFINITIONS = [
-  { titleKey: "hardware", icon: Cpu, keys: HARDWARE_CARD_KEYS },
   { titleKey: "serverCard", icon: Server, keys: SERVER_CARD_KEYS },
   { titleKey: "session", icon: Timer, keys: SESSION_CARD_KEYS },
   { titleKey: "signInCard", icon: KeyRound, keys: SIGNIN_CARD_KEYS },
+  { titleKey: "hardware", icon: Cpu, keys: HARDWARE_CARD_KEYS },
   { titleKey: "playback", icon: Play, keys: PLAYBACK_CARD_KEYS },
   { titleKey: "streamingCard", icon: Radio, keys: STREAMING_CARD_KEYS },
   { titleKey: "enrichmentCard", icon: Sparkles, keys: ENRICHMENT_CARD_KEYS },
@@ -125,6 +132,12 @@ export function SettingsPage() {
   const editable = data?.editable ?? NO_EDITABLE;
   const readOnly = data?.read_only ?? NO_READ_ONLY;
 
+  // The detected acceleration devices drive the Hardware card's driver
+  // dropdowns (read-only value; null when the shape doesn't match).
+  const devicesEntry = readOnly.find((entry) => entry.key === "hardware.devices");
+  const hardwareDevices: HardwareDevice[] | null =
+    devicesEntry !== undefined ? parseHardwareDevices(devicesEntry.value) : null;
+
   const visibleCards = useMemo(
     () => CARD_DEFINITIONS.filter((def) => cardMatchesQuery(def, editable, query)),
     [editable, query],
@@ -163,7 +176,14 @@ export function SettingsPage() {
                 const title = CARD_TITLES[def.titleKey];
                 const entries = pickSettings(editable, def.keys);
                 return (
-                  <SettingsCard key={def.titleKey} title={title} icon={def.icon} settings={entries}>
+                  <SettingsCard
+                    key={def.titleKey}
+                    title={title}
+                    icon={def.icon}
+                    settings={entries}
+                    hardwareDevices={hardwareDevices ?? undefined}
+                    stacked={def.titleKey === "hardware"}
+                  >
                     {def.titleKey === "serverCard" && <ServerDetails readOnly={readOnly} />}
                     {def.titleKey === "signInCard" && <OidcPanel readOnly={readOnly} />}
                     {def.titleKey === "session" && <EndSessionsButton />}
