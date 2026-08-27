@@ -67,9 +67,15 @@ export const SIMPLE_SECTIONS: SimpleSection[] = [
         kind: "number",
       },
       {
-        key: "hardware.enabled",
-        label: strings.settings.simple.hardware,
-        description: strings.settings.simple.hardwareDesc,
+        key: "hardware.encoding.enabled",
+        label: strings.settings.simple.hardwareEncode,
+        description: strings.settings.simple.hardwareEncodeDesc,
+        kind: "toggle",
+      },
+      {
+        key: "hardware.decoding.enabled",
+        label: strings.settings.simple.hardwareDecode,
+        description: strings.settings.simple.hardwareDecodeDesc,
         kind: "toggle",
       },
     ],

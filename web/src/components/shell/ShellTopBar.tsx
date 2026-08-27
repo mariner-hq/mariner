@@ -99,7 +99,11 @@ export const ShellTopBar = memo(function ShellTopBar({
             label={unreadCount > 0 ? strings.activity.unreadCount(unreadCount) : strings.activity.title}
             contentClassName="w-80"
             trigger={
-              <span className="relative block rounded-full p-2 text-on-surface-variant transition-colors hover:bg-surface-variant hover:text-primary">
+              // Fixed 9×9 flex box so the bell icon is pixel-centered on the
+              // same axis as the settings button and the profile avatar — a
+              // padded inline span would sit the icon on the text baseline
+              // and misalign it against the avatar.
+              <span className="relative flex h-9 w-9 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-variant hover:text-primary">
                 <Bell className="h-5 w-5" />
                 {activity.some((entry) => entry.unread) && (
                   <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent-sea-glass" aria-hidden="true" />
@@ -123,14 +127,14 @@ export const ShellTopBar = memo(function ShellTopBar({
           <Link
             to="/admin"
             aria-label={strings.shell.nav.settings}
-            className="rounded-full p-2 text-on-surface-variant transition-colors hover:bg-surface-variant hover:text-primary"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-variant hover:text-primary"
           >
             <Settings className="h-5 w-5" />
           </Link>
           <DropdownMenu
             label={strings.shell.profile.menuLabel}
             trigger={
-              <span className="block h-8 w-8 overflow-hidden rounded-full border border-outline-variant">
+              <span className="block h-9 w-9 overflow-hidden rounded-full border border-outline-variant">
                 <Avatar name={displayName} size="sm" className="h-full w-full rounded-full border-0" />
               </span>
             }

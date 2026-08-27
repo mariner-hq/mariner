@@ -10,7 +10,7 @@ use mariner_core::event_subscribers::{
     ActivityFeedSubscriber, SseSubscriber, WebhookSubscriber, SSE_CHANNEL_CAPACITY,
 };
 use mariner_core::events::EventBus;
-use mariner_core::hardware::{H264Encoder, Mechanism};
+use mariner_core::hardware::{self, H264Encoder, Mechanism};
 use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, ServiceError,
     TrickplayService, TrickplayWorkerPool, WebhookService,
@@ -201,35 +201,39 @@ async fn main() {
         );
     }
 
-    // Resolve hardware acceleration from `[hardware]` config: the master
-    // `enabled` switch, the chosen mechanism (`accel`), the device index, and
-    // an init-level probe that actually encodes one frame — so a GPU/driver/
-    // ffmpeg-build mismatch that `-encoders` would miss surfaces here as a
-    // clear warning and fails CLOSED (software) instead of silently degrading
-    // every session. This runs before the trickplay build below so the same
-    // probe result can gate decode as well as encode.
-    let configured_mechanism = Mechanism::parse(&config.hardware.accel);
-    // When the user leaves `accel` unset (`none`) but keeps hardware enabled,
-    // Mariner picks the default by probing the auto-detect candidates in
-    // order (VAAPI, then NVENC) and using the first that passes. An explicit
-    // `accel` always wins — the user can override the auto-picked driver.
-    let auto_detect =
-        config.hardware.enabled && config.hardware.probe && configured_mechanism == Mechanism::None;
-    let mut selected_mechanism = configured_mechanism;
-    let mut hw_reason: Option<String> = None;
-    let mut hw_encoder = mariner_core::hardware::h264_encoder(&config.hardware);
-    if auto_detect {
-        for candidate in mariner_core::hardware::AUTO_DETECT_CANDIDATES {
-            let enc = mariner_core::hardware::h264_encoder_for(candidate, config.hardware.device);
-            match mariner_core::hardware::probe_h264_encoder(&enc, true).await {
+    // Resolve hardware acceleration from the unified `[hardware]` block: each
+    // direction (encoding / decoding) is an enabled switch plus a device id
+    // (`"none"` = auto-detect, or `"<mechanism>:<index>"` from the detected-
+    // device list). Encoding drives the HLS ladder + direct transcode;
+    // decoding drives trickplay sprite generation. An init-level probe — one
+    // real encode (and, for decode, a real hwaccel decode) — verifies each
+    // selected mechanism, so a GPU/driver/ffmpeg-build mismatch that
+    // `-encoders` would miss surfaces here as a clear warning and fails
+    // CLOSED (software) instead of silently degrading every session.
+
+    // ── Encoding ──
+    let encode_plan = hardware::accel_plan(&config.hardware.encoding);
+    let mut encode_mechanism = encode_plan.mechanism;
+    let encode_device = encode_plan.device;
+    let mut encode_reason: Option<String> = None;
+    let mut encode_encoder = hardware::h264_encoder(&config.hardware.encoding);
+    // When the user leaves the device id unset (`none`) but keeps encoding
+    // enabled, Mariner picks the default by probing the auto-detect candidates
+    // in order (VAAPI, then NVENC) and using the first that passes. An
+    // explicit device id always wins.
+    let auto_detect_encode = encode_plan.auto_detect && config.hardware.probe;
+    if auto_detect_encode {
+        for candidate in hardware::AUTO_DETECT_CANDIDATES {
+            let enc = hardware::h264_encoder_for(candidate, encode_device);
+            match hardware::probe_h264_encoder(&enc, true).await {
                 Ok(()) => {
                     tracing::info!(
                         mechanism = candidate.label(),
-                        "auto-detected hardware mechanism"
+                        "auto-detected hardware encoding mechanism"
                     );
-                    selected_mechanism = candidate;
-                    hw_encoder = enc;
-                    hw_reason = None;
+                    encode_mechanism = candidate;
+                    encode_encoder = enc;
+                    encode_reason = None;
                     break;
                 }
                 Err(reason) => {
@@ -238,33 +242,40 @@ async fn main() {
                         error = %reason,
                         "candidate unavailable; trying next"
                     );
-                    hw_reason = Some(reason);
+                    encode_reason = Some(reason);
                 }
             }
         }
-    } else if configured_mechanism.is_active() && config.hardware.enabled {
-        match mariner_core::hardware::probe_h264_encoder(&hw_encoder, config.hardware.probe).await {
+    } else if encode_mechanism.is_active() {
+        // Explicit mechanism (a disabled direction resolves to `None`, so
+        // `is_active` implies the toggle is on).
+        match hardware::probe_h264_encoder(&encode_encoder, config.hardware.probe).await {
             Ok(()) => {}
             Err(reason) => {
                 tracing::warn!(
-                    mechanism = config.hardware.accel,
+                    device = config.hardware.encoding.device,
                     error = %reason,
                     "hardware encoding unavailable; falling back to software"
                 );
-                hw_reason = Some(reason);
+                encode_reason = Some(reason);
             }
         }
     }
-    // The direct-transcode/download path keys off the resolved mechanism and
-    // supports every mechanism with an encoder mapping — NVENC and VAAPI today
-    // (VAAPI emits `-vaapi_device` before `-i` + a `format=nv12,hwupload`
-    // upload graph, the same shape the HLS encode uses). Mariner picks the
-    // mechanism when the user leaves `accel` unset; an explicit `accel`
-    // overrides it. One resolution controls HLS, trickplay, and direct
-    // transcode together.
-    let direct_transcode_mech = if hw_reason.is_none() {
-        match selected_mechanism {
-            Mechanism::Nvenc | Mechanism::Vaapi => Some(selected_mechanism),
+    // Fail CLOSED: when the selected mechanism didn't probe, drop to software
+    // so HLS encode uses libx264 with no device flags at all.
+    let hls_encoder = if encode_reason.is_none() {
+        encode_encoder
+    } else {
+        H264Encoder::software()
+    };
+    // The direct-transcode/download path keys off the resolved encode
+    // mechanism and supports every mechanism with an encoder mapping — NVENC
+    // and VAAPI today (VAAPI emits `-vaapi_device` before `-i` + a
+    // `format=nv12,hwupload` upload graph, the same shape the HLS encode
+    // uses). One resolution controls HLS and direct transcode together.
+    let direct_transcode_mech = if encode_reason.is_none() {
+        match encode_mechanism {
+            Mechanism::Nvenc | Mechanism::Vaapi => Some(encode_mechanism),
             // QSV/Videotoolbox/Vulkan have no generic direct-transcode
             // encoder mapping today — keep those paths software.
             _ => None,
@@ -273,20 +284,65 @@ async fn main() {
         None
     };
     tracing::info!(
-        enabled = config.hardware.enabled,
-        configured = config.hardware.accel,
-        effective_mechanism = selected_mechanism.label(),
-        probe_error = ?hw_reason,
+        encoding_enabled = config.hardware.encoding.enabled,
+        encoding_device = %config.hardware.encoding.device,
+        effective_encode = encode_mechanism.label(),
+        encode_probe_error = ?encode_reason,
         direct_transcode = ?direct_transcode_mech,
-        "hardware acceleration"
+        "hardware encoding"
     );
-    // Fail CLOSED: when the selected mechanism didn't probe, drop to software
-    // so HLS encode uses libx264 with no device flags at all.
-    let hls_encoder = if hw_reason.is_none() {
-        hw_encoder
-    } else {
-        H264Encoder::software()
-    };
+
+    // ── Decoding ──
+    // The decode path (trickplay) is validated with a real hwaccel decode
+    // (`HwAccel::validate` decodes an encoded clip with the runtime flags),
+    // the same fail-closed semantics as encoding. The candidate list + device
+    // come from `hardware::decode_probe_plan` (pure, unit-tested): an
+    // explicit decode device wins; auto inherits the resolved encode
+    // mechanism AND device when the encode probe passed.
+    use mariner_core::trickplay::HwAccel;
+    let (decode_candidates, decode_device) = hardware::decode_probe_plan(
+        hardware::accel_plan(&config.hardware.decoding),
+        encode_mechanism,
+        encode_device,
+        encode_reason.is_none(),
+    );
+    let mut decode_hwaccel = HwAccel::None;
+    let mut decode_mechanism_label = "none";
+    let mut decode_reason: Option<String> = None;
+    for candidate in decode_candidates {
+        let hw = HwAccel::from_config(candidate.label());
+        match hw
+            .validate(mariner_core::trickplay::FFMPEG, decode_device)
+            .await
+        {
+            Ok(()) => {
+                tracing::info!(
+                    mechanism = candidate.label(),
+                    device = decode_device,
+                    "hardware decoding available"
+                );
+                decode_hwaccel = hw;
+                decode_mechanism_label = candidate.label();
+                decode_reason = None;
+                break;
+            }
+            Err(reason) => {
+                tracing::warn!(
+                    mechanism = candidate.label(),
+                    error = %reason,
+                    "hardware decoding unavailable; trying next"
+                );
+                decode_reason = Some(reason);
+            }
+        }
+    }
+    tracing::info!(
+        decoding_enabled = config.hardware.decoding.enabled,
+        decoding_device = %config.hardware.decoding.device,
+        effective_decode = decode_mechanism_label,
+        decode_probe_error = ?decode_reason,
+        "hardware decoding"
+    );
 
     // Build trickplay service and background worker pool. The pool lives for
     // the lifetime of the server — workers pull from a bounded channel and
@@ -297,8 +353,8 @@ async fn main() {
         &events,
         &write_actor_handle,
         config_store.clone(),
-        selected_mechanism,
-        hw_reason.as_deref(),
+        decode_hwaccel,
+        decode_device,
     )
     .await
     {
@@ -311,7 +367,7 @@ async fn main() {
         Some(config.auth.session_expiry_hours as i64 * 3600),
     )
     .with_config_management(config_store.clone(), settings_service)
-    .with_hardware_if(direct_transcode_mech, config.hardware.device);
+    .with_hardware_if(direct_transcode_mech, encode_device);
     // Inject the WriteActor handle into all migrated services.
     state = state.with_write_actor_all(&write_actor_handle);
     // Attach the runtime config store to the hot-read services.
@@ -502,14 +558,18 @@ async fn main() {
         }
     }
 
-    // Polite by default: background trickplay generation yields while a
-    // transcode session is live (HLS encode + VAAPI decode on the same GPU).
-    // The pool parks its workers and defers queued sprites until playback
-    // ends — generation is fed by on-demand (serve-404) and the manual admin
-    // pass, never by scans, so this never delays scan or probe work.
+    // Polite, item-aware: background trickplay generation yields while a
+    // transcode session is live — EXCEPT for the item being watched, whose
+    // preview is wanted right now (one bounded decode alongside the encode is
+    // fine — on-demand generation provably runs during playback without
+    // stalling segments). Anything else parks until playback ends; generation
+    // is fed by on-demand (serve-404) and the manual admin pass, never by
+    // scans, so this never delays scan or probe work.
     if let Some(ref tp) = trickplay_pool {
         let hls = state.hls_service.clone();
-        tp.set_politeness(Arc::new(move || hls.active_sessions() > 0));
+        tp.set_politeness(Arc::new(move |item_id| {
+            hls.active_sessions() > 0 && !hls.is_item_active(&item_id)
+        }));
     }
 
     // Wire the shared webhook + activity-feed services into app state so the
@@ -939,63 +999,22 @@ async fn build_trickplay_service(
     events: &EventBus,
     write_actor: &WriteActorHandle,
     config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
-    default_mechanism: Mechanism,
-    hw_probe_reason: Option<&str>,
+    hwaccel: mariner_core::trickplay::HwAccel,
+    hwaccel_device: u32,
 ) -> Option<(TrickplayService, TrickplayWorkerPool)> {
-    use mariner_core::trickplay::{FfmpegTrickplayRunner, HwAccel};
+    use mariner_core::trickplay::FfmpegTrickplayRunner;
 
     if !config.trickplay.enabled {
         tracing::info!("trickplay disabled by config");
         return None;
     }
 
-    // Parse and validate hwaccel at startup. The unified `[hardware]` section
-    // gates every acceleration path: the master `enabled` switch forces
-    // software decode here too, and when `[trickplay] hwaccel` is left at its
-    // default (`none`) it falls back to the resolved `[hardware]` mechanism
-    // (which Mariner auto-selects when unset) so one selector drives both HLS
-    // encode and trickplay decode. Per-feature explicit settings still win.
-    // When validation fails (e.g. Docker without GPU passthrough), fall back
-    // to software decode instead of disabling trickplay entirely.
-    let effective_hwaccel = if config.trickplay.hwaccel.trim().is_empty()
-        || config.trickplay.hwaccel.eq_ignore_ascii_case("none")
-    {
-        // Trickplay defaulted; inherit the resolved mechanism.
-        default_mechanism.label().to_string()
-    } else {
-        config.trickplay.hwaccel.clone()
-    };
-    // A failed `[hardware]` probe gates decode too: the same GPU/driver/
-    // ffmpeg mismatch that broke the encoder would fail hardware decode per
-    // job (each retried with a warn), so fail CLOSED to software here as well.
-    let mut hwaccel = if config.hardware.enabled && hw_probe_reason.is_none() {
-        HwAccel::from_config(&effective_hwaccel)
-    } else {
-        HwAccel::None
-    };
-    let hwaccel_device = config.trickplay.hwaccel_device;
-
-    if hwaccel.is_active() {
-        match hwaccel
-            .validate(mariner_core::trickplay::FFMPEG, hwaccel_device)
-            .await
-        {
-            Ok(()) => {
-                tracing::info!(
-                    "trickplay hwaccel validated: {:?} (device {})",
-                    hwaccel,
-                    hwaccel_device
-                );
-            }
-            Err(e) => {
-                tracing::warn!(
-                    "trickplay hwaccel '{}' not available: {e} — falling back to software decode",
-                    config.trickplay.hwaccel
-                );
-                hwaccel = HwAccel::None;
-            }
-        }
-    }
+    // The decode selection is resolved once in `main` from `[hardware]
+    // decoding` (auto-detect inherits the resolved encode mechanism, an
+    // explicit device id wins, and the mechanism is validated with a real
+    // hwaccel decode). A validation failure there degrades to software, so
+    // this builder trusts the passed value — there is no per-feature hwaccel
+    // config anymore.
 
     // Heads-up for wide software-decode pools: every generation job decodes
     // the whole file, so N concurrent jobs are N full software decodes. Auto
@@ -1003,7 +1022,7 @@ async fn build_trickplay_service(
     // hardware decode is the difference between minutes and hours.
     if !hwaccel.is_active() && config.trickplay.max_concurrent > 2 {
         tracing::warn!(
-            "trickplay: software decode with {} concurrent jobs — each job's auto thread budget is cores ÷ {} (capped at 4); consider [trickplay] hwaccel or a smaller max_concurrent for large libraries",
+            "trickplay: software decode with {} concurrent jobs — each job's auto thread budget is cores ÷ {} (capped at 4); consider enabling [hardware] decoding or a smaller max_concurrent for large libraries",
             config.trickplay.max_concurrent,
             config.trickplay.max_concurrent,
         );
@@ -1025,6 +1044,20 @@ async fn build_trickplay_service(
     // failure (unlikely for a directory we just created).
     let cache_dir = std::fs::canonicalize(&config.trickplay.cache_dir)
         .unwrap_or_else(|_| config.trickplay.cache_dir.clone());
+
+    // Make the decode backend obvious at boot — the quickest way to confirm
+    // trickplay is actually using the GPU: hardware (mechanism + device) or
+    // software. A later warn here (circuit-breaker) means a hwaccel job
+    // failed or exceeded its time budget and trickplay degraded to software.
+    if hwaccel.is_active() {
+        tracing::info!(
+            hwaccel = ?hwaccel,
+            device = hwaccel_device,
+            "trickplay: hardware decode"
+        );
+    } else {
+        tracing::info!("trickplay: software decode");
+    }
 
     let runner = Arc::new(
         FfmpegTrickplayRunner::new(

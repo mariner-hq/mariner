@@ -1,10 +1,16 @@
 //! Unified hardware-acceleration resolution.
 //!
-//! Turns the `[hardware]` config (a mechanism like `nvenc`/`vaapi` plus a
-//! device index) into the concrete ffmpeg encoder and flags used for
-//! encoding (HLS ladder, transcode) and the decode path used by trickplay.
-//! One selector — `[hardware] accel` — drives every accelerated operation so
-//! a single admin toggle plus a mechanism selector controls the whole server.
+//! Turns the `[hardware]` config (an encode selection and a decode selection,
+//! each a mechanism like `nvenc`/`vaapi` plus a device index) into the
+//! concrete ffmpeg encoder and flags used for encoding (HLS ladder,
+//! transcode) and the decode path used by trickplay. The `[hardware]` block
+//! owns every accelerated operation — there is no per-feature hwaccel config.
+//!
+//! Device selection is by **detected device**: [`detect_devices`] lists the
+//! GPUs actually present (NVIDIA cards, VAAPI render nodes) with human names
+//! and availability, and the admin UI writes the chosen device's id
+//! (`"nvenc:0"`, `"vaapi:1"`, …) into config. [`parse_device_id`] resolves a
+//! configured id back to mechanism + index, so the user never types an index.
 //!
 //! The [`probe_h264_encoder`] function is the init-level availability check:
 //! it actually encodes one frame (`testsrc → null`) through the selected
@@ -13,8 +19,8 @@
 //! fallback is fail-closed: a probe failure degrades to software with a
 //! clear reason instead of a silent per-session downgrade.
 //!
-//! VAAPI device resolution: the `[hardware] device` index does **not** name
-//! the DRM node suffix directly. Real machines expose `/dev/dri/renderD128`,
+//! VAAPI device resolution: the device index does **not** name the DRM node
+//! suffix directly. Real machines expose `/dev/dri/renderD128`,
 //! `renderD129`, … (or higher), so a raw `renderD{device}` never matches.
 //! [`vaapi_device`] instead resolves the index against the set of detected
 //! render nodes ([`detected_render_nodes`]), falling back to
@@ -217,15 +223,43 @@ fn encoder_for_mechanism(mechanism: Mechanism, device: u32) -> H264Encoder {
     }
 }
 
-/// Resolve the H.264 encoder for the given `[hardware]` config.
+/// The stable device id for a mechanism + device index — what the
+/// `[hardware] encoding.device` / `decoding.device` fields store (e.g.
+/// `"nvenc:0"`, `"vaapi:1"`). `"none"` means auto-detect / software.
+pub fn device_id(mechanism: Mechanism, device: u32) -> String {
+    format!("{}:{device}", mechanism.label())
+}
+
+/// Parse a configured device id (`"none"` or `"<mechanism>:<index>"`) into
+/// the mechanism + device index. Returns `None` for `"none"`/empty
+/// (auto-detect / software) and for malformed or unknown ids.
+pub fn parse_device_id(id: &str) -> Option<(Mechanism, u32)> {
+    let id = id.trim();
+    if id.is_empty() || id.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let (mech, index) = id.split_once(':')?;
+    let mechanism = Mechanism::from_config(mech)?;
+    if !mechanism.is_active() {
+        return None;
+    }
+    Some((mechanism, index.parse::<u32>().ok()?))
+}
+
+/// Resolve the H.264 encoder for one direction of the `[hardware]` config.
 ///
-/// The master `enabled` switch gates everything: when disabled (or the
-/// mechanism has no H.264 encoder, e.g. Vulkan), the result is software.
-pub fn h264_encoder(cfg: &crate::config::HardwareConfig) -> H264Encoder {
-    if !cfg.enabled {
+/// The direction's `enabled` switch gates everything: when disabled (or the
+/// device id is `"none"`/auto-detect, or the mechanism has no H.264 encoder,
+/// e.g. Vulkan), the result is software. Auto-detect itself lives in `main`
+/// — it probes [`AUTO_DETECT_CANDIDATES`] and picks the first that passes.
+pub fn h264_encoder(sel: &crate::config::HardwareAccelSelection) -> H264Encoder {
+    if !sel.enabled {
         return H264Encoder::software();
     }
-    encoder_for_mechanism(Mechanism::parse(&cfg.accel), cfg.device)
+    match parse_device_id(&sel.device) {
+        Some((mechanism, device)) => encoder_for_mechanism(mechanism, device),
+        None => H264Encoder::software(),
+    }
 }
 
 /// Candidate mechanisms Mariner auto-selects as the default when the user
@@ -243,6 +277,75 @@ pub const AUTO_DETECT_CANDIDATES: [Mechanism; 4] = [
 /// auto-detect candidates). Falls back to software for `none`.
 pub fn h264_encoder_for(mechanism: Mechanism, device: u32) -> H264Encoder {
     encoder_for_mechanism(mechanism, device)
+}
+
+/// One direction's startup plan: the mechanism + device to probe, or the
+/// auto-detect request when the device id was left at `"none"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccelPlan {
+    /// Whether the direction's `enabled` toggle is on. False = software.
+    pub enabled: bool,
+    pub mechanism: Mechanism,
+    pub device: u32,
+    /// Whether the caller should probe [`AUTO_DETECT_CANDIDATES`] instead of
+    /// this exact mechanism (the device id was `"none"` and the direction is
+    /// enabled).
+    pub auto_detect: bool,
+}
+
+/// Resolve one `[hardware]` selection (encoding or decoding) into the plan
+/// the startup probe runs. Disabled → software (`None` mechanism, no probe).
+pub fn accel_plan(sel: &crate::config::HardwareAccelSelection) -> AccelPlan {
+    if !sel.enabled {
+        return AccelPlan {
+            enabled: false,
+            mechanism: Mechanism::None,
+            device: 0,
+            auto_detect: false,
+        };
+    }
+    match parse_device_id(&sel.device) {
+        Some((mechanism, device)) => AccelPlan {
+            enabled: true,
+            mechanism,
+            device,
+            auto_detect: false,
+        },
+        None => AccelPlan {
+            enabled: true,
+            mechanism: Mechanism::None,
+            device: 0,
+            auto_detect: true,
+        },
+    }
+}
+
+/// The mechanisms to validate for hardware decoding, plus the device index to
+/// use, given the decode selection and the resolved encode side.
+///
+/// - explicit decode device → that mechanism only, with **its** device;
+/// - auto (`"none"`) → inherit the resolved encode mechanism **and device**
+///   when the encode probe passed (one GPU serves both directions); otherwise
+///   probe [`AUTO_DETECT_CANDIDATES`] on device 0;
+/// - disabled → no candidates (software decode).
+pub fn decode_probe_plan(
+    decode: AccelPlan,
+    encode_mechanism: Mechanism,
+    encode_device: u32,
+    encode_ok: bool,
+) -> (Vec<Mechanism>, u32) {
+    if !decode.enabled {
+        return (Vec::new(), 0);
+    }
+    if decode.auto_detect {
+        if encode_ok && encode_mechanism.is_active() {
+            (vec![encode_mechanism], encode_device)
+        } else {
+            (AUTO_DETECT_CANDIDATES.to_vec(), 0)
+        }
+    } else {
+        (vec![decode.mechanism], decode.device)
+    }
 }
 
 /// The VAAPI device path for a configured device index.
@@ -272,11 +375,23 @@ fn resolve_vaapi_node(nodes: &[std::path::PathBuf], device: u32) -> String {
 /// entries named `renderD<n>`, sorted by their numeric suffix
 /// (`renderD128` before `renderD129`).
 ///
+/// Only render nodes whose DRM driver is a genuine VAAPI driver are kept
+/// ([`is_vaapi_node`]): AMD (`amdgpu`/`radeon`), Intel (`i915`/`xe`), and
+/// nouveau. NVIDIA proprietary nodes are excluded — VAAPI is not NVIDIA's
+/// path (NVENC is, and the card is listed separately) — as are Raspberry Pi
+/// (`v3d`/`vc4`, whose video codec goes through v4l2m2m) and mobile GPUs. A
+/// node whose driver can't be determined (container where only the device
+/// node is passed through, not sysfs) is kept, since excluding it would break
+/// the common Docker VAAPI passthrough.
+///
 /// Returns an empty vec when `/dev/dri` is absent or unreadable (non-Linux
 /// host, or a container without the device passed through). The caller falls
 /// back to software in that case.
 pub fn detected_render_nodes() -> Vec<std::path::PathBuf> {
     scan_render_nodes(std::path::Path::new("/dev/dri"))
+        .into_iter()
+        .filter(|node| is_vaapi_node(node))
+        .collect()
 }
 
 /// A stable fingerprint of the locally-visible GPU devices: the sorted VAAPI
@@ -314,6 +429,205 @@ pub fn device_fingerprint_sync() -> String {
     parts.sort();
     parts.dedup();
     parts.join(",")
+}
+
+/// A hardware device Mariner detected on this machine — the entries shown in
+/// the admin Hardware driver dropdowns. The [`id`](Self::id) is what the
+/// `[hardware]` config stores; the user picks by name and Mariner resolves
+/// the index, so the raw device index is never exposed in the UI.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DetectedDevice {
+    /// Stable id stored in config: `"<mechanism>:<index>"` (e.g. `"nvenc:0"`).
+    pub id: String,
+    /// Mechanism label (`"nvenc"`, `"vaapi"`, …) — the id's mechanism.
+    pub mechanism: &'static str,
+    /// Device index within the mechanism (NVENC card index / VAAPI
+    /// render-node index). Resolved by Mariner, never typed by the user.
+    pub index: u32,
+    /// Human-readable name (e.g. `NVIDIA GeForce RTX 3060`, `AMD GPU (renderD128)`).
+    pub name: String,
+    /// Whether the device is currently usable (its node exists).
+    pub available: bool,
+}
+
+/// Detect the acceleration devices visible on this machine: NVIDIA cards
+/// (NVENC) and VAAPI render nodes, each with a human name and an
+/// availability flag. The admin settings Hardware card lists these so the
+/// user picks a GPU by name instead of typing a mechanism + device index.
+///
+/// Cheap + bounded (a handful of `read_dir`/`read_to_string` calls) so it
+/// runs directly in the settings snapshot; the init probes do the expensive
+/// availability verification at startup.
+pub fn detect_devices() -> Vec<DetectedDevice> {
+    let mut devices = Vec::new();
+
+    // NVIDIA cards: /proc/driver/nvidia/gpus/<n>/information names the card
+    // (a "Model:" / "Name:" line, e.g. "NVIDIA GeForce RTX 3060").
+    // Availability is gated by the /dev/nvidia<n> node, which only exists
+    // while the driver has the card attached.
+    for index in nvidia_card_indices() {
+        let info =
+            std::fs::read_to_string(format!("/proc/driver/nvidia/gpus/{index}/information")).ok();
+        let name = info
+            .as_deref()
+            .and_then(|info| {
+                info.lines().find_map(|line| {
+                    line.strip_prefix("Model:")
+                        .or_else(|| line.strip_prefix("Name:"))
+                        .map(str::trim)
+                })
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("NVIDIA GPU (nvidia{index})"));
+        let available = std::path::Path::new(&format!("/dev/nvidia{index}")).exists();
+        devices.push(DetectedDevice {
+            id: device_id(Mechanism::Nvenc, index),
+            mechanism: Mechanism::Nvenc.label(),
+            index,
+            name,
+            available,
+        });
+    }
+
+    // VAAPI render nodes: each remaining /dev/dri/renderD* node is one device
+    // (only genuine VAAPI drivers are listed — NVIDIA proprietary and
+    // Raspberry Pi v3d/vc4 nodes are filtered out by driver name, so the card
+    // shows up as NVENC and the Pi never tries VAAPI). The entry's index is
+    // its position in the same sorted, filtered list `vaapi_device` resolves
+    // against, so the id's index always lands on the node the dropdown
+    // offered (see the index-consistency test).
+    devices.extend(vaapi_devices_from_nodes(
+        &detected_render_nodes(),
+        render_node_vendor,
+    ));
+
+    // macOS has exactly one VideoToolbox device, always present.
+    #[cfg(target_os = "macos")]
+    devices.push(DetectedDevice {
+        id: device_id(Mechanism::VideoToolbox, 0),
+        mechanism: Mechanism::VideoToolbox.label(),
+        index: 0,
+        name: "Apple VideoToolbox".to_owned(),
+        available: true,
+    });
+
+    devices
+}
+
+/// Build the VAAPI device entries for a set of render nodes (already filtered
+/// to genuine VAAPI drivers by the caller). Each entry's index is its
+/// position in the same list [`vaapi_device`] resolves against, so the id's
+/// index always lands on the node the dropdown offered.
+fn vaapi_devices_from_nodes(
+    nodes: &[std::path::PathBuf],
+    vendor: impl Fn(&std::path::Path) -> &'static str,
+) -> Vec<DetectedDevice> {
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let node_name = node
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let brand = vendor(node);
+            DetectedDevice {
+                id: device_id(Mechanism::Vaapi, index as u32),
+                mechanism: Mechanism::Vaapi.label(),
+                index: index as u32,
+                name: format!("{brand} GPU ({node_name})"),
+                available: true,
+            }
+        })
+        .collect()
+}
+
+/// The brand of a render-node path (the sysfs read in [`read_sysfs_vendor`]
+/// keyed by the node's file name).
+fn render_node_vendor(node: &std::path::Path) -> &'static str {
+    node.file_name()
+        .map(|name| read_sysfs_vendor(&name.to_string_lossy()))
+        .unwrap_or("Unknown")
+}
+
+/// The brand name for a render node's PCI vendor id (read from
+/// `/sys/class/drm/<node>/device/vendor`, e.g. `0x1002`). Unknown vendors
+/// fall back to a generic label rather than a fabricated name.
+fn read_sysfs_vendor(node_name: &str) -> &'static str {
+    let vendor = std::fs::read_to_string(format!("/sys/class/drm/{node_name}/device/vendor")).ok();
+    match vendor.as_deref().map(str::trim) {
+        Some("0x10de") => "NVIDIA",
+        Some("0x1002") => "AMD",
+        Some("0x8086") => "Intel",
+        Some("0x15ad") => "VMware",
+        Some("0x1af4") => "Virtio",
+        _ => "Unknown",
+    }
+}
+
+/// DRM driver names whose render nodes are genuine VAAPI devices. The list is
+/// deliberately conservative: AMD (`amdgpu`/`radeon`), Intel (`i915`/`xe`),
+/// and nouveau. NVIDIA's proprietary driver is NOT here (its acceleration
+/// path is NVENC, and the card is listed separately), and neither are
+/// Raspberry Pi (`v3d`/`vc4` — the video codec is v4l2m2m) or
+/// mobile/embedded GPUs (`panfrost`/`lima`/`msm`). New VAAPI-capable drivers
+/// are added here.
+fn is_known_vaapi_driver(driver: &str) -> bool {
+    matches!(driver, "amdgpu" | "radeon" | "i915" | "xe" | "nouveau")
+}
+
+/// The DRM driver bound to a render node, read from the device's uevent
+/// (`DRIVER=` line of `/sys/class/drm/<node>/device/uevent`). `None` when the
+/// path is unreadable — e.g. a container where only the device node is passed
+/// through, not sysfs.
+fn render_node_driver(node: &std::path::Path) -> Option<String> {
+    let node_name = node.file_name()?;
+    std::fs::read_to_string(format!(
+        "/sys/class/drm/{}/device/uevent",
+        node_name.to_string_lossy()
+    ))
+    .ok()?
+    .lines()
+    .find_map(|line| line.strip_prefix("DRIVER=").map(str::to_owned))
+}
+
+/// Whether a render node is a real VAAPI device: a known VAAPI driver is
+/// kept, a known non-VAAPI driver (NVIDIA proprietary, Raspberry Pi v3d/vc4,
+/// mobile GPUs) is excluded, and an undeterminable driver (no sysfs — the
+/// Docker passthrough case) is kept — excluding it would break the common
+/// container VAAPI setup, and the startup probe fail-closes if the device
+/// isn't actually usable.
+fn is_vaapi_node(node: &std::path::Path) -> bool {
+    match render_node_driver(node) {
+        Some(driver) => is_known_vaapi_driver(&driver),
+        None => true,
+    }
+}
+
+/// The NVIDIA card indices on this machine: `/proc/driver/nvidia/gpus/<n>`
+/// when the interface exists, else `/dev/nvidia{0,1,…}` nodes (a driver
+/// without the proc interface, or an unreadable procfs).
+fn nvidia_card_indices() -> Vec<u32> {
+    let mut indices: Vec<u32> = std::fs::read_dir("/proc/driver/nvidia/gpus")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_string_lossy().parse::<u32>().ok())
+        .collect();
+    if indices.is_empty() {
+        indices = std::fs::read_dir("/dev")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().to_string();
+                name.strip_prefix("nvidia")
+                    .and_then(|idx| idx.parse::<u32>().ok())
+            })
+            .collect();
+    }
+    indices.sort_unstable();
+    indices
 }
 
 /// Pure directory scan shared by [`detected_render_nodes`] (and tests).
@@ -432,7 +746,7 @@ fn probe_upload_graph(encoder: &H264Encoder) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::HardwareConfig;
+    use crate::config::HardwareAccelSelection;
 
     /// A fixture `/dev/dri`-style directory created for the duration of a
     /// test. Returns the path; unique per call so parallel tests don't
@@ -450,12 +764,10 @@ mod tests {
         dir
     }
 
-    fn cfg(accel: &str, device: u32, enabled: bool) -> HardwareConfig {
-        HardwareConfig {
+    fn sel(device: &str, enabled: bool) -> HardwareAccelSelection {
+        HardwareAccelSelection {
             enabled,
-            accel: accel.into(),
-            device,
-            probe: true,
+            device: device.into(),
         }
     }
 
@@ -499,23 +811,48 @@ mod tests {
     #[test]
     fn disabled_force_software() {
         assert_eq!(
-            h264_encoder(&cfg("nvenc", 0, false)),
+            h264_encoder(&sel("nvenc:0", false)),
             H264Encoder::software()
         );
     }
 
     #[test]
     fn none_and_vulkan_degrade_to_software() {
-        assert_eq!(h264_encoder(&cfg("none", 0, true)), H264Encoder::software());
+        assert_eq!(h264_encoder(&sel("none", true)), H264Encoder::software());
         assert_eq!(
-            h264_encoder(&cfg("vulkan", 0, true)),
+            h264_encoder(&sel("vulkan:0", true)),
             H264Encoder::software()
         );
     }
 
     #[test]
+    fn device_id_round_trips_through_parse() {
+        for (mech, index) in [
+            (Mechanism::Nvenc, 0u32),
+            (Mechanism::Vaapi, 1),
+            (Mechanism::Qsv, 2),
+            (Mechanism::VideoToolbox, 0),
+            (Mechanism::V4L2M2M, 3),
+        ] {
+            let id = device_id(mech, index);
+            assert_eq!(parse_device_id(&id), Some((mech, index)));
+        }
+    }
+
+    #[test]
+    fn parse_device_id_accepts_none_and_rejects_garbage() {
+        assert_eq!(parse_device_id("none"), None);
+        assert_eq!(parse_device_id("NONE"), None);
+        assert_eq!(parse_device_id(""), None);
+        assert_eq!(parse_device_id("nvenc"), None, "missing index");
+        assert_eq!(parse_device_id("nvenc:x"), None, "non-numeric index");
+        assert_eq!(parse_device_id("garbage:0"), None, "unknown mechanism");
+        assert_eq!(parse_device_id("none:0"), None, "none is not a device");
+    }
+
+    #[test]
     fn nvenc_maps_to_h264_nvenc_with_gpu_flag() {
-        let enc = h264_encoder(&cfg("nvenc", 3, true));
+        let enc = h264_encoder(&sel("nvenc:3", true));
         assert_eq!(enc.name, "h264_nvenc");
         assert_eq!(enc.flags, vec!["-gpu".to_string(), "3".to_string()]);
         assert!(enc.is_hardware());
@@ -523,7 +860,7 @@ mod tests {
 
     #[test]
     fn vaapi_maps_to_h264_vaapi_with_device_flag_input() {
-        let enc = h264_encoder(&cfg("vaapi", 1, true));
+        let enc = h264_encoder(&sel("vaapi:1", true));
         assert_eq!(enc.name, "h264_vaapi");
         // The path is resolved through `vaapi_device`; assert the wiring —
         // VAAPI's device flag must precede `-i` (input_flags), not ride the
@@ -539,13 +876,13 @@ mod tests {
     fn vaapi_filter_suffix_uploads_cpu_frames() {
         // h264_vaapi only accepts VAAPI hardware surfaces, so the ladder's
         // CPU-side frames must be uploaded; NVENC takes CPU frames directly.
-        let va = h264_encoder(&cfg("vaapi", 0, true));
+        let va = h264_encoder(&sel("vaapi:0", true));
         assert_eq!(va.filter_suffix(), ",format=nv12,hwupload");
         assert!(
             !va.allows_pixel_format_override(),
             "VAAPI must skip -pix_fmt"
         );
-        let nv = h264_encoder(&cfg("nvenc", 0, true));
+        let nv = h264_encoder(&sel("nvenc:0", true));
         assert_eq!(nv.filter_suffix(), "");
         assert!(
             nv.allows_pixel_format_override(),
@@ -558,13 +895,13 @@ mod tests {
     fn probe_upload_graph_is_standalone_graph_for_surface_encoders() {
         // VAAPI's suffix is comma-led (it appends to the ladder); standalone it
         // must get a base filter, else `No such filter: ''`.
-        let va = h264_encoder(&cfg("vaapi", 0, true));
+        let va = h264_encoder(&sel("vaapi:0", true));
         assert_eq!(
             probe_upload_graph(&va),
             Some("scale=320:180,format=yuv420p,format=nv12,hwupload".to_string())
         );
         // CPU-fed encoders skip the graph and use -pix_fmt instead.
-        let nv = h264_encoder(&cfg("nvenc", 0, true));
+        let nv = h264_encoder(&sel("nvenc:0", true));
         assert_eq!(probe_upload_graph(&nv), None);
         assert_eq!(probe_upload_graph(&H264Encoder::software()), None);
     }
@@ -586,6 +923,153 @@ mod tests {
             assert!(
                 h264_encoder_for(m, 0).is_hardware(),
                 "{m:?} maps to hardware"
+            );
+        }
+    }
+
+    #[test]
+    fn vaapi_driver_allowlist_is_fail_closed() {
+        // Known VAAPI-capable DRM drivers stay listed — AMD, Intel, nouveau.
+        for driver in ["amdgpu", "radeon", "i915", "xe", "nouveau"] {
+            assert!(
+                is_known_vaapi_driver(driver),
+                "{driver} must be offered as VAAPI"
+            );
+        }
+        // Everything else is excluded: NVIDIA proprietary (its path is NVENC),
+        // Raspberry Pi (v3d/vc4 — the video codec is v4l2m2m), and
+        // mobile/embedded GPUs. Unknown drivers are never assumed VAAPI.
+        for driver in [
+            "nvidia",
+            "nvidia-drm",
+            "v3d",
+            "vc4",
+            "panfrost",
+            "lima",
+            "msm",
+            "etnaviv",
+            "virtio_gpu",
+            "",
+        ] {
+            assert!(
+                !is_known_vaapi_driver(driver),
+                "{driver} must not be offered as VAAPI"
+            );
+        }
+    }
+
+    #[test]
+    fn accel_plan_resolves_disabled_auto_and_explicit() {
+        use crate::config::HardwareAccelSelection;
+
+        let plan = |device: &str, enabled: bool| {
+            accel_plan(&HardwareAccelSelection {
+                enabled,
+                device: device.into(),
+            })
+        };
+
+        // Disabled → software, no probe.
+        assert_eq!(
+            plan("nvenc:0", false),
+            AccelPlan {
+                enabled: false,
+                mechanism: Mechanism::None,
+                device: 0,
+                auto_detect: false,
+            }
+        );
+        // "none" + enabled → auto-detect.
+        assert_eq!(
+            plan("none", true),
+            AccelPlan {
+                enabled: true,
+                mechanism: Mechanism::None,
+                device: 0,
+                auto_detect: true,
+            }
+        );
+        // Explicit device id → that mechanism + device, no auto-detect.
+        assert_eq!(
+            plan("vaapi:2", true),
+            AccelPlan {
+                enabled: true,
+                mechanism: Mechanism::Vaapi,
+                device: 2,
+                auto_detect: false,
+            }
+        );
+    }
+
+    #[test]
+    fn decode_probe_plan_inherits_encode_mechanism_and_device() {
+        use crate::config::HardwareAccelSelection;
+        let auto = accel_plan(&HardwareAccelSelection {
+            enabled: true,
+            device: "none".into(),
+        });
+
+        // Regression: auto decode used to inherit the encode MECHANISM but
+        // fall back to device 0 — landing trickplay on the wrong GPU in
+        // multi-GPU VAAPI setups. It must inherit the encode device too.
+        let (candidates, device) = decode_probe_plan(auto, Mechanism::Vaapi, 2, true);
+        assert_eq!(candidates, vec![Mechanism::Vaapi]);
+        assert_eq!(device, 2);
+    }
+
+    #[test]
+    fn decode_probe_plan_falls_back_to_candidates_when_encode_unavailable() {
+        use crate::config::HardwareAccelSelection;
+        let auto = accel_plan(&HardwareAccelSelection {
+            enabled: true,
+            device: "none".into(),
+        });
+
+        // Encode disabled (or its probe failed) → probe the candidates.
+        let (candidates, device) = decode_probe_plan(auto, Mechanism::None, 0, false);
+        assert_eq!(candidates, AUTO_DETECT_CANDIDATES.to_vec());
+        assert_eq!(device, 0);
+    }
+
+    #[test]
+    fn decode_probe_plan_explicit_wins_and_disabled_is_empty() {
+        use crate::config::HardwareAccelSelection;
+        let explicit = accel_plan(&HardwareAccelSelection {
+            enabled: true,
+            device: "nvenc:3".into(),
+        });
+        let (candidates, device) = decode_probe_plan(explicit, Mechanism::Vaapi, 1, true);
+        assert_eq!(candidates, vec![Mechanism::Nvenc]);
+        assert_eq!(device, 3, "an explicit decode device keeps its own index");
+
+        let off = accel_plan(&HardwareAccelSelection {
+            enabled: false,
+            device: "none".into(),
+        });
+        let (candidates, _) = decode_probe_plan(off, Mechanism::Nvenc, 0, true);
+        assert!(candidates.is_empty(), "disabled decode → software");
+    }
+
+    #[test]
+    fn vaapi_device_indexes_match_the_list_they_were_enumerated_from() {
+        // The dropdown's VAAPI device index must resolve, through
+        // `resolve_vaapi_node`, to the exact node the entry was built from —
+        // the contract that keeps the UI pick and the runtime ffmpeg device
+        // in sync. (The same filtered list feeds both sides via
+        // `detected_render_nodes`; this pins the pure mapping.)
+        let nodes = vec![
+            "/dev/dri/renderD128".into(),
+            "/dev/dri/renderD129".into(),
+            "/dev/dri/renderD130".into(),
+        ];
+        let devices = vaapi_devices_from_nodes(&nodes, |_| "AMD");
+        for (i, device) in devices.iter().enumerate() {
+            assert_eq!(device.index, i as u32);
+            assert_eq!(device.mechanism, "vaapi");
+            assert_eq!(
+                resolve_vaapi_node(&nodes, device.index),
+                nodes[i].to_string_lossy(),
+                "device {i} must resolve back to its own node"
             );
         }
     }
@@ -656,10 +1140,10 @@ mod tests {
 
     #[test]
     fn qsv_and_videotoolbox_map_without_flags() {
-        assert_eq!(h264_encoder(&cfg("qsv", 0, true)).name, "h264_qsv");
-        assert!(h264_encoder(&cfg("qsv", 0, true)).flags.is_empty());
+        assert_eq!(h264_encoder(&sel("qsv:0", true)).name, "h264_qsv");
+        assert!(h264_encoder(&sel("qsv:0", true)).flags.is_empty());
         assert_eq!(
-            h264_encoder(&cfg("videotoolbox", 0, true)).name,
+            h264_encoder(&sel("videotoolbox:0", true)).name,
             "h264_videotoolbox"
         );
     }
@@ -671,7 +1155,7 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            probe_h264_encoder(&h264_encoder(&cfg("nvenc", 0, true)), false).await,
+            probe_h264_encoder(&h264_encoder(&sel("nvenc:0", true)), false).await,
             Ok(())
         );
     }

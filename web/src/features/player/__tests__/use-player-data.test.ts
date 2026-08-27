@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 
@@ -126,6 +126,47 @@ describe("useTrickplayManifest", () => {
 
     await waitFor(() => expect(result.current.data?.sprite_url).toBe("/sprites.jpg"));
     expect(trickplayGetMock).toHaveBeenCalledWith("item-1");
+  });
+
+  it("picks up a freshly generated sprite on the 5-second retry", async () => {
+    vi.useFakeTimers();
+    try {
+      // First attempt 404s — that kick-starts on-demand generation
+      // server-side; the 5-second retry then finds the manifest.
+      trickplayGetMock.mockResolvedValueOnce({
+        data: undefined,
+        error: { code: "not_found", message: "no trickplay" },
+      });
+      trickplayGetMock.mockResolvedValueOnce(
+        apiOk({
+          sprite_url: "/sprites.jpg",
+          frame_count: 20,
+          interval_seconds: 5,
+          thumb_width: 320,
+          thumb_height: 180,
+          tile_columns: 4,
+          tile_rows: 5,
+          frames: [{ t: 0, x: 0, y: 0 }],
+        }),
+      );
+      const { result } = renderHook(() => useTrickplayManifest("item-1"), {
+        wrapper: wrapper(),
+      });
+
+      // The initial attempt 404s; the 5-second retry is scheduled, not
+      // fired instantly.
+      await act(async () => {});
+      expect(trickplayGetMock).toHaveBeenCalledTimes(1);
+
+      // Five seconds later the retry lands on the freshly generated sprite.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(trickplayGetMock).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(result.current.data?.sprite_url).toBe("/sprites.jpg"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

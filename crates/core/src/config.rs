@@ -508,62 +508,73 @@ const fn default_hls_max_sessions_per_user() -> usize {
     1
 }
 
-/// Unified hardware-acceleration configuration (the `[hardware]` section).
+/// Hardware-acceleration selection for one direction (encoding or decoding).
 ///
-/// One selector drives both hardware encoding (HLS/transcode) and hardware
-/// decoding (trickplay) so a single admin toggle controls every accelerated
-/// operation. Each feature may still override its own mechanism (e.g.
-/// `[trickplay] hwaccel`) — `[hardware]` is the global default.
+/// The admin UI exposes this as one row: an enabled toggle plus a driver
+/// dropdown listing the **detected** devices ([`crate::hardware::detect_devices`]),
+/// so the user picks a GPU by name and Mariner resolves the device index — the
+/// raw index is never exposed. `device` stores the stable id
+/// `"<mechanism>:<index>"` (e.g. `"nvenc:0"`, `"vaapi:1"`).
 #[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct HardwareConfig {
-    /// Master switch. When false every accelerated operation falls back to
-    /// software. This is the single "hardware encoding" toggle the admin UI
-    /// exposes.
+pub struct HardwareAccelSelection {
+    /// Whether hardware acceleration is enabled for this direction. When
+    /// false the operation always runs in software.
     ///
     /// Default: `true` (auto-detect — the historical behaviour).
-    #[serde(default = "default_hardware_enabled")]
+    #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// The acceleration mechanism to prefer. One of:
-    /// `none`, `nvenc` (or `nvidia`/`cuda`), `vaapi`, `videotoolbox`, `qsv`,
-    /// `vulkan`, `v4l2m2m` (Raspberry Pi / ARM SoCs). `none` forces software.
-    /// Any mechanism that fails its startup probe degrades gracefully to
-    /// software for that operation.
+    /// The selected device id: `"none"` (auto-detect — Mariner probes the
+    /// candidate mechanisms at startup and picks the first that passes) or
+    /// `"<mechanism>:<index>"` for a specific detected device.
     ///
-    /// Default: `none` (software) — matching today's no-GPU default while the
-    /// master `enabled` switch decides whether to attempt hardware at all.
-    #[serde(default = "default_hardware_accel", alias = "hwaccel")]
-    pub accel: String,
+    /// Default: `"none"` (auto-detect).
+    #[serde(default = "default_hardware_device")]
+    pub device: String,
+}
 
-    /// Device index for multi-GPU / multi-card setups (default: 0). Only used
-    /// when `accel` is not `none`. Maps to ffmpeg `-gpu` for NVENC; for VAAPI
-    /// it indexes the sorted set of detected `/dev/dri/renderD*` nodes
-    /// (device 0 = first detected node, `renderD128`+ on real machines) — see
-    /// [`crate::hardware::vaapi_device`].
+/// Unified hardware-acceleration configuration (the `[hardware]` section).
+///
+/// One block owns every accelerated operation in Mariner: hardware encoding
+/// (HLS ladder, direct transcode) is [`encoding`](Self::encoding), hardware
+/// decoding (trickplay sprite generation) is [`decoding`](Self::decoding).
+/// There is no per-feature hwaccel config anymore — features read their
+/// direction's selection, so a single admin block controls the whole server.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct HardwareConfig {
+    /// Hardware-accelerated encoding (HLS ladder + direct transcode).
     #[serde(default)]
-    pub device: u32,
+    pub encoding: HardwareAccelSelection,
 
-    /// When true Mariner probes the selected mechanism once at startup and
-    /// only enables it if the probe passes (init-level, not just "compiled
+    /// Hardware-accelerated decoding (trickplay sprite generation).
+    #[serde(default)]
+    pub decoding: HardwareAccelSelection,
+
+    /// When true Mariner probes the selected mechanisms once at startup and
+    /// only enables them if the probe passes (init-level, not just "compiled
     /// in"). Default: `true`.
     #[serde(default = "default_true")]
     pub probe: bool,
 }
 
-fn default_hardware_enabled() -> bool {
-    true
+fn default_hardware_device() -> String {
+    "none".into()
 }
 
-fn default_hardware_accel() -> String {
-    "none".into()
+impl Default for HardwareAccelSelection {
+    fn default() -> Self {
+        Self {
+            enabled: default_true(),
+            device: default_hardware_device(),
+        }
+    }
 }
 
 impl Default for HardwareConfig {
     fn default() -> Self {
         Self {
-            enabled: default_hardware_enabled(),
-            accel: default_hardware_accel(),
-            device: 0,
+            encoding: HardwareAccelSelection::default(),
+            decoding: HardwareAccelSelection::default(),
             probe: default_true(),
         }
     }
@@ -592,18 +603,6 @@ pub struct TrickplayConfig {
     pub filter_threads: u32,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Hardware acceleration mode for trickplay sprite generation.
-    ///
-    /// "none" = software decode (default). Other values map to ffmpeg's
-    /// `-hwaccel` flag: "nvenc" (or "nvidia", "cuda") → cuda, "vaapi" → vaapi,
-    /// "videotoolbox", "qsv" → qsv, "vulkan", "v4l2m2m". Validation at startup
-    /// ensures the selected hwaccel is available on this machine.
-    #[serde(default = "default_trickplay_hwaccel")]
-    pub hwaccel: String,
-    /// Device index for multi-GPU setups (default: 0). Only used when
-    /// hwaccel is not "none".
-    #[serde(default)]
-    pub hwaccel_device: u32,
     /// Wall-clock budget (seconds) for one hardware-accelerated generation
     /// job. A hwaccel job that takes this long or longer is treated as
     /// pathologically slow: the circuit-breaker degrades the trickplay
@@ -627,8 +626,6 @@ impl Default for TrickplayConfig {
             ffmpeg_threads: default_trickplay_ffmpeg_threads(),
             filter_threads: default_trickplay_filter_threads(),
             enabled: default_true(),
-            hwaccel: default_trickplay_hwaccel(),
-            hwaccel_device: 0,
             hwaccel_time_budget_secs: default_trickplay_hwaccel_time_budget(),
         }
     }
@@ -674,11 +671,7 @@ const fn default_true() -> bool {
     true
 }
 
-fn default_trickplay_hwaccel() -> String {
-    "none".into()
-}
-
-fn default_trickplay_hwaccel_time_budget() -> u64 {
+const fn default_trickplay_hwaccel_time_budget() -> u64 {
     60
 }
 
@@ -1284,24 +1277,31 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Playback,
     },
     SettingDef {
-        key: "hardware.enabled",
+        key: "hardware.encoding.enabled",
         kind: SettingKind::Bool,
-        env_var: Some("MARINER_HARDWARE__ENABLED"),
-        hot: false, // HLS/trickplay services resolved at startup
+        env_var: Some("MARINER_HARDWARE__ENCODING__ENABLED"),
+        hot: false, // HLS/transcode services resolved at startup
         section: SettingSection::Hardware,
     },
     SettingDef {
-        key: "hardware.accel",
+        key: "hardware.encoding.device",
         kind: SettingKind::String,
-        env_var: Some("MARINER_HARDWARE__ACCEL"),
+        env_var: Some("MARINER_HARDWARE__ENCODING__DEVICE"),
         hot: false, // accel mechanism resolved/probed at startup
         section: SettingSection::Hardware,
     },
     SettingDef {
-        key: "hardware.device",
-        kind: SettingKind::U32,
-        env_var: Some("MARINER_HARDWARE__DEVICE"),
-        hot: false, // threaded into the ffmpeg encoders configured at startup
+        key: "hardware.decoding.enabled",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_HARDWARE__DECODING__ENABLED"),
+        hot: false, // trickplay runner resolved at startup
+        section: SettingSection::Hardware,
+    },
+    SettingDef {
+        key: "hardware.decoding.device",
+        kind: SettingKind::String,
+        env_var: Some("MARINER_HARDWARE__DECODING__DEVICE"),
+        hot: false, // trickplay runner resolved at startup
         section: SettingSection::Hardware,
     },
     SettingDef {
@@ -1346,9 +1346,9 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
             if s.trim().is_empty() {
                 return Err(err("must not be empty"));
             }
-            if def.key == "hardware.accel" && !valid_accel(s) {
+            if is_hardware_device_key(def.key) && !valid_device_id(s) {
                 return Err(err(
-                    "must be one of: none, nvenc, vaapi, videotoolbox, qsv, vulkan, v4l2m2m",
+                    "must be \"none\" or \"<mechanism>:<index>\" (e.g. \"nvenc:0\", \"vaapi:1\")",
                 ));
             }
             Ok(())
@@ -1382,7 +1382,6 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "trickplay.tile_columns" => (1, 20),
                 "trickplay.ffmpeg_threads" => (0, 64),
                 "trickplay.filter_threads" => (0, 64),
-                "hardware.device" => (0, 15),
                 "hls.segment_ttl_seconds" => (60, u64::MAX),
                 "hls.max_concurrent_sessions" => (1, 64),
                 "hls.max_sessions_per_user" => (1, 64),
@@ -1406,11 +1405,27 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
     }
 }
 
-/// Whether a `hardware.accel` string names a supported acceleration
-/// mechanism (the same set `hardware::Mechanism::from_config` accepts, so
+/// Whether a `hardware.*.device` string names a supported acceleration device:
+/// `"none"` (auto-detect) or `"<mechanism>:<index>"` where the mechanism is
+/// one of the active ones `hardware::Mechanism::from_config` accepts (so
 /// validation and runtime parsing can never drift apart).
-pub fn valid_accel(value: &str) -> bool {
-    crate::hardware::Mechanism::from_config(value).is_some()
+pub fn valid_device_id(value: &str) -> bool {
+    if value.trim().is_empty() || value.eq_ignore_ascii_case("none") {
+        return true;
+    }
+    match value.split_once(':') {
+        Some((mech, index)) => {
+            crate::hardware::Mechanism::from_config(mech).is_some_and(|m| m.is_active())
+                && index.parse::<u32>().is_ok()
+        }
+        None => false,
+    }
+}
+
+/// The editable registry keys that hold a hardware device id (`hardware.encoding.device`
+/// / `hardware.decoding.device`) — the ones validated by [`valid_device_id`].
+pub fn is_hardware_device_key(key: &str) -> bool {
+    matches!(key, "hardware.encoding.device" | "hardware.decoding.device")
 }
 
 /// Look up an editable setting definition by its dotted key.
@@ -1693,9 +1708,10 @@ impl Config {
             "trickplay.hwaccel_time_budget_secs" => {
                 serde_json::json!(self.trickplay.hwaccel_time_budget_secs)
             }
-            "hardware.enabled" => serde_json::json!(self.hardware.enabled),
-            "hardware.accel" => serde_json::json!(self.hardware.accel),
-            "hardware.device" => serde_json::json!(self.hardware.device),
+            "hardware.encoding.enabled" => serde_json::json!(self.hardware.encoding.enabled),
+            "hardware.encoding.device" => serde_json::json!(self.hardware.encoding.device),
+            "hardware.decoding.enabled" => serde_json::json!(self.hardware.decoding.enabled),
+            "hardware.decoding.device" => serde_json::json!(self.hardware.decoding.device),
             "enrichment.metadata_language" => serde_json::json!(self.enrichment.metadata_language),
             "enrichment.probe_enabled" => serde_json::json!(self.enrichment.probe_enabled),
             "enrichment.max_concurrent" => serde_json::json!(self.enrichment.max_concurrent),
@@ -1793,14 +1809,17 @@ impl Config {
             "trickplay.hwaccel_time_budget_secs" => {
                 self.trickplay.hwaccel_time_budget_secs = value.as_u64().unwrap_or(60);
             }
-            "hardware.enabled" => {
-                self.hardware.enabled = value.as_bool().unwrap_or(true);
+            "hardware.encoding.enabled" => {
+                self.hardware.encoding.enabled = value.as_bool().unwrap_or(true);
             }
-            "hardware.accel" => {
-                self.hardware.accel = value.as_str().unwrap_or("").to_owned();
+            "hardware.encoding.device" => {
+                self.hardware.encoding.device = value.as_str().unwrap_or("").to_owned();
             }
-            "hardware.device" => {
-                self.hardware.device = value.as_u64().unwrap_or(0) as u32;
+            "hardware.decoding.enabled" => {
+                self.hardware.decoding.enabled = value.as_bool().unwrap_or(true);
+            }
+            "hardware.decoding.device" => {
+                self.hardware.decoding.device = value.as_str().unwrap_or("").to_owned();
             }
             "enrichment.metadata_language" => {
                 self.enrichment.metadata_language = value.as_str().unwrap_or("").to_owned();
@@ -1852,12 +1871,18 @@ impl Config {
         overrides: &[crate::models::app_setting::AppSetting],
     ) -> Result<(), ConfigError> {
         for setting in overrides {
-            let def = find_setting_def(&setting.key).ok_or_else(|| {
-                ConfigError::InvalidConfig(format!(
-                    "unknown setting key in app_settings: {}",
-                    setting.key
-                ))
-            })?;
+            let Some(def) = find_setting_def(&setting.key) else {
+                // Stale row: the registry is the source of truth, and a key
+                // removed from it (e.g. the old `hardware.enabled`/`accel`/
+                // `device` trio before the unified `[hardware]` block) must
+                // not brick startup — warn and skip it.
+                tracing::warn!(
+                    key = %setting.key,
+                    "ignoring unknown setting key in app_settings — removed from the registry; \
+                     delete the row to silence this warning"
+                );
+                continue;
+            };
             let value: serde_json::Value = serde_json::from_str(&setting.value).map_err(|e| {
                 ConfigError::InvalidConfig(format!("invalid stored value for {}: {e}", setting.key))
             })?;
@@ -2162,19 +2187,6 @@ impl Config {
             self.trickplay.enabled = b;
         }
 
-        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__HWACCEL") {
-            self.trickplay.hwaccel = val;
-        }
-
-        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__HWACCEL_DEVICE") {
-            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
-                key: "MARINER_TRICKPLAY__HWACCEL_DEVICE".into(),
-                value: val,
-                detail: "expected non-negative integer".into(),
-            })?;
-            self.trickplay.hwaccel_device = n;
-        }
-
         // ── images (artwork cache, ADR-068) ──
         if let Ok(val) = std::env::var("MARINER_IMAGES__CACHE_DIR") {
             self.images.cache_dir = PathBuf::from(val);
@@ -2223,27 +2235,31 @@ impl Config {
             self.images.prefetch = b;
         }
 
-        // ── hardware (unified acceleration) ──
-        if let Ok(val) = std::env::var("MARINER_HARDWARE__ENABLED") {
+        // ── hardware (unified acceleration — one block owns encode + decode) ──
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__ENCODING__ENABLED") {
             let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
-                key: "MARINER_HARDWARE__ENABLED".into(),
+                key: "MARINER_HARDWARE__ENCODING__ENABLED".into(),
                 value: val,
                 detail: "expected true or false".into(),
             })?;
-            self.hardware.enabled = b;
+            self.hardware.encoding.enabled = b;
         }
 
-        if let Ok(val) = std::env::var("MARINER_HARDWARE__ACCEL") {
-            self.hardware.accel = val;
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__ENCODING__DEVICE") {
+            self.hardware.encoding.device = val;
         }
 
-        if let Ok(val) = std::env::var("MARINER_HARDWARE__DEVICE") {
-            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
-                key: "MARINER_HARDWARE__DEVICE".into(),
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__DECODING__ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HARDWARE__DECODING__ENABLED".into(),
                 value: val,
-                detail: "expected non-negative integer".into(),
+                detail: "expected true or false".into(),
             })?;
-            self.hardware.device = n;
+            self.hardware.decoding.enabled = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__DECODING__DEVICE") {
+            self.hardware.decoding.device = val;
         }
 
         if let Ok(val) = std::env::var("MARINER_HARDWARE__PROBE") {
@@ -2457,16 +2473,15 @@ mod tests {
         "MARINER_TRICKPLAY__FILTER_THREADS",
         "MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS",
         "MARINER_TRICKPLAY__ENABLED",
-        "MARINER_TRICKPLAY__HWACCEL",
-        "MARINER_TRICKPLAY__HWACCEL_DEVICE",
         "MARINER_IMAGES__CACHE_DIR",
         "MARINER_IMAGES__ENABLED",
         "MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS",
         "MARINER_IMAGES__MAX_CACHE_MB",
         "MARINER_IMAGES__PREFETCH",
-        "MARINER_HARDWARE__ENABLED",
-        "MARINER_HARDWARE__ACCEL",
-        "MARINER_HARDWARE__DEVICE",
+        "MARINER_HARDWARE__ENCODING__ENABLED",
+        "MARINER_HARDWARE__ENCODING__DEVICE",
+        "MARINER_HARDWARE__DECODING__ENABLED",
+        "MARINER_HARDWARE__DECODING__DEVICE",
         "MARINER_HARDWARE__PROBE",
         "MARINER_AUTH__SESSION_EXPIRY_HOURS",
         "MARINER_OIDC__ISSUER_URL",
@@ -2606,16 +2621,20 @@ mod tests {
 
             // [hardware] defaults.
             assert!(
-                config.hardware.enabled,
-                "default hardware.enabled should be true (auto-detect)"
+                config.hardware.encoding.enabled,
+                "default hardware.encoding.enabled should be true (auto-detect)"
             );
             assert_eq!(
-                config.hardware.accel, "none",
-                "default hardware.accel should be none (software unless overridden)"
+                config.hardware.encoding.device, "none",
+                "default hardware.encoding.device should be none (auto-detect)"
+            );
+            assert!(
+                config.hardware.decoding.enabled,
+                "default hardware.decoding.enabled should be true (auto-detect)"
             );
             assert_eq!(
-                config.hardware.device, 0,
-                "default hardware.device should be 0"
+                config.hardware.decoding.device, "none",
+                "default hardware.decoding.device should be none (auto-detect)"
             );
             assert!(
                 config.hardware.probe,
@@ -2969,22 +2988,6 @@ port = 8080
             );
         });
 
-        with_env_var("MARINER_TRICKPLAY__HWACCEL", "vaapi", || {
-            let config = Config::load(None).expect("load should succeed");
-            assert_eq!(
-                config.trickplay.hwaccel, "vaapi",
-                "MARINER_TRICKPLAY__HWACCEL should set trickplay.hwaccel"
-            );
-        });
-
-        with_env_var("MARINER_TRICKPLAY__HWACCEL_DEVICE", "1", || {
-            let config = Config::load(None).expect("load should succeed");
-            assert_eq!(
-                config.trickplay.hwaccel_device, 1,
-                "MARINER_TRICKPLAY__HWACCEL_DEVICE should set trickplay.hwaccel_device"
-            );
-        });
-
         with_env_var("MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS", "42", || {
             let config = Config::load(None).expect("load should succeed");
             assert_eq!(
@@ -2996,27 +2999,35 @@ port = 8080
 
     #[test]
     fn test_hardware_env_vars() {
-        with_env_var("MARINER_HARDWARE__ENABLED", "false", || {
+        with_env_var("MARINER_HARDWARE__ENCODING__ENABLED", "false", || {
             let config = Config::load(None).expect("load should succeed");
             assert!(
-                !config.hardware.enabled,
-                "MARINER_HARDWARE__ENABLED should disable hardware acceleration"
+                !config.hardware.encoding.enabled,
+                "MARINER_HARDWARE__ENCODING__ENABLED should disable hardware encoding"
             );
         });
 
-        with_env_var("MARINER_HARDWARE__ACCEL", "vaapi", || {
+        with_env_var("MARINER_HARDWARE__ENCODING__DEVICE", "vaapi:1", || {
             let config = Config::load(None).expect("load should succeed");
             assert_eq!(
-                config.hardware.accel, "vaapi",
-                "MARINER_HARDWARE__ACCEL should set hardware.accel"
+                config.hardware.encoding.device, "vaapi:1",
+                "MARINER_HARDWARE__ENCODING__DEVICE should set hardware.encoding.device"
             );
         });
 
-        with_env_var("MARINER_HARDWARE__DEVICE", "2", || {
+        with_env_var("MARINER_HARDWARE__DECODING__ENABLED", "false", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert!(
+                !config.hardware.decoding.enabled,
+                "MARINER_HARDWARE__DECODING__ENABLED should disable hardware decoding"
+            );
+        });
+
+        with_env_var("MARINER_HARDWARE__DECODING__DEVICE", "nvenc:0", || {
             let config = Config::load(None).expect("load should succeed");
             assert_eq!(
-                config.hardware.device, 2,
-                "MARINER_HARDWARE__DEVICE should set hardware.device"
+                config.hardware.decoding.device, "nvenc:0",
+                "MARINER_HARDWARE__DECODING__DEVICE should set hardware.decoding.device"
             );
         });
 
@@ -3169,8 +3180,6 @@ max_concurrent = 4
 ffmpeg_threads = 2
 filter_threads = 2
 enabled = false
-hwaccel = "nvenc"
-hwaccel_device = 1
 hwaccel_time_budget_secs = 45
 
 [images]
@@ -3181,10 +3190,15 @@ max_cache_mb = 4096
 prefetch = false
 
 [hardware]
-enabled = true
-accel = "vaapi"
-device = 2
 probe = false
+
+[hardware.encoding]
+enabled = true
+device = "vaapi:2"
+
+[hardware.decoding]
+enabled = false
+device = "none"
 
 [auth]
 session_expiry_hours = 168
@@ -3373,14 +3387,6 @@ field_enrichers = [{ name = "wikipedia" }]
                 "trickplay.enabled should come from the [trickplay] section"
             );
             assert_eq!(
-                config.trickplay.hwaccel, "nvenc",
-                "trickplay.hwaccel should come from the [trickplay] section"
-            );
-            assert_eq!(
-                config.trickplay.hwaccel_device, 1,
-                "trickplay.hwaccel_device should come from the [trickplay] section"
-            );
-            assert_eq!(
                 config.trickplay.hwaccel_time_budget_secs, 45,
                 "trickplay.hwaccel_time_budget_secs should come from the [trickplay] section"
             );
@@ -3408,18 +3414,22 @@ field_enrichers = [{ name = "wikipedia" }]
                 "images.prefetch should come from the [images] section"
             );
 
-            // [hardware] fields.
+            // [hardware] fields — the unified block owns encode + decode.
             assert!(
-                config.hardware.enabled,
-                "hardware.enabled should come from the [hardware] section"
+                config.hardware.encoding.enabled,
+                "hardware.encoding.enabled should come from the [hardware.encoding] section"
             );
             assert_eq!(
-                config.hardware.accel, "vaapi",
-                "hardware.accel should come from the [hardware] section"
+                config.hardware.encoding.device, "vaapi:2",
+                "hardware.encoding.device should come from the [hardware.encoding] section"
+            );
+            assert!(
+                !config.hardware.decoding.enabled,
+                "hardware.decoding.enabled should come from the [hardware.decoding] section"
             );
             assert_eq!(
-                config.hardware.device, 2,
-                "hardware.device should come from the [hardware] section"
+                config.hardware.decoding.device, "none",
+                "hardware.decoding.device should come from the [hardware.decoding] section"
             );
             assert!(
                 !config.hardware.probe,
@@ -3532,9 +3542,10 @@ field_enrichers = [{ name = "wikipedia" }]
                 ("trickplay.tile_columns", serde_json::json!(12)),
                 ("trickplay.ffmpeg_threads", serde_json::json!(4)),
                 ("trickplay.filter_threads", serde_json::json!(2)),
-                ("hardware.enabled", serde_json::json!(false)),
-                ("hardware.accel", serde_json::json!("vaapi")),
-                ("hardware.device", serde_json::json!(2)),
+                ("hardware.encoding.enabled", serde_json::json!(false)),
+                ("hardware.encoding.device", serde_json::json!("vaapi:2")),
+                ("hardware.decoding.enabled", serde_json::json!(false)),
+                ("hardware.decoding.device", serde_json::json!("none")),
                 ("hls.segment_ttl_seconds", serde_json::json!(7200)),
                 ("hls.max_concurrent_sessions", serde_json::json!(3)),
                 ("hls.max_sessions_per_user", serde_json::json!(2)),
@@ -3558,6 +3569,45 @@ field_enrichers = [{ name = "wikipedia" }]
                 );
             }
         });
+    }
+
+    #[test]
+    fn apply_db_overrides_skips_stale_keys_without_failing() {
+        // Regression: rows written by a previous registry (e.g. the old
+        // `hardware.enabled`/`accel`/`device` trio before the unified
+        // `[hardware]` block) are unknown now — they must be skipped with a
+        // warning, never crash startup (previously `apply_db_overrides`
+        // errored and `main` exited).
+        use crate::models::app_setting::AppSetting;
+        let overrides = vec![
+            AppSetting {
+                key: "hardware.enabled".into(),
+                value: "true".into(),
+                updated_at: 0,
+            },
+            AppSetting {
+                key: "hardware.accel".into(),
+                value: "\"vaapi\"".into(),
+                updated_at: 0,
+            },
+            AppSetting {
+                key: "server.name".into(),
+                value: "\"New Box\"".into(),
+                updated_at: 0,
+            },
+        ];
+        let mut config = Config::default();
+        config
+            .apply_db_overrides(&overrides)
+            .expect("stale keys must be skipped, valid keys still applied");
+        assert_eq!(
+            config.server.name, "New Box",
+            "known key must still be applied alongside stale ones"
+        );
+        assert!(
+            config.hardware.encoding.enabled && config.hardware.decoding.enabled,
+            "stale rows must not mutate the unified hardware block"
+        );
     }
 
     #[test]

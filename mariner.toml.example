@@ -267,15 +267,6 @@ filter_threads = 0
 # Default: true
 # Environment variable: MARINER_TRICKPLAY__ENABLED
 enabled = true
-# Hardware acceleration for video decode during sprite generation.
-# One of: none, nvenc (or nvidia, cuda), vaapi, videotoolbox, qsv, vulkan
-# Default: none (software decode)
-# Environment variable: MARINER_TRICKPLAY__HWACCEL
-hwaccel = "none"
-# Device index for multi-GPU setups (0 = first device).
-# Default: 0
-# Environment variable: MARINER_TRICKPLAY__HWACCEL_DEVICE
-hwaccel_device = 0
 # Wall-clock budget (seconds) for one hardware-accelerated generation job. A
 # hwaccel job that takes this long or longer degrades trickplay to software
 # decode for the rest of the run (circuit-breaker). 0 disables the slowness
@@ -285,38 +276,47 @@ hwaccel_device = 0
 hwaccel_time_budget_secs = 60
 
 # ── [hardware] ───────────────────────────────────────────────────────────────
-# Unified hardware acceleration for ALL operations (HLS transcode encode +
-# trickplay decode). One toggle + one mechanism selector so a single admin
-# setting controls every accelerated path. Per-feature settings (e.g.
-# [trickplay] hwaccel) still override these for that feature only.
-# Environment variables: MARINER_HARDWARE__ENABLED, ...ACCEL, ...DEVICE, ...PROBE
+# Unified hardware acceleration — ONE block owns every accelerated operation:
+# encoding (HLS streaming + direct transcode) and decoding (trickplay
+# thumbnail generation). Each direction is an enabled switch plus a driver
+# selection; there is no per-feature hwaccel config anymore. The admin UI
+# lists the GPUs Mariner detects (with names + availability) and writes the
+# chosen device's id here, so the device index is resolved automatically.
+# Environment variables: MARINER_HARDWARE__ENCODING__ENABLED,
+#   ...ENCODING__DEVICE, ...DECODING__ENABLED, ...DECODING__DEVICE, ...PROBE
 [hardware]
-# Master switch. When false, every accelerated operation falls back to
-# software (encoding AND trickplay decode).
-# Default: true (auto-detect — the historical behaviour)
-enabled = true
-# The acceleration mechanism to prefer. One of:
-#   none, nvenc (or nvidia/cuda), vaapi, videotoolbox, qsv, vulkan
-# "none" forces software. Any mechanism that fails its startup probe degrades
-# to software for that operation.
-# Default: none (software)
-# Environment variable: MARINER_HARDWARE__ACCEL
-accel = "none"
-# Device index for multi-GPU / multi-card setups (0 = first device). Maps to
-# ffmpeg -gpu for NVENC; for VAAPI it indexes the sorted set of detected
-# /dev/dri/renderD* nodes (device 0 = the first detected node, e.g.
-# renderD128 on real machines — not a literal renderD0). Auto-detected on
-# Linux via /dev/dri, so a single-GPU AMD/NAS box usually needs device = 0.
-# Default: 0
-# Environment variable: MARINER_HARDWARE__DEVICE
-device = 0
-# When true, Mariner probes the selected mechanism ONCE at startup (an init
-# probe, not just "is it compiled in") and only enables it if the probe
+# When true, Mariner probes the selected mechanisms ONCE at startup (an init
+# probe, not just "is it compiled in") and only enables them if the probe
 # passes. A broken GPU/driver shows up as a clear boot-time warning instead
 # of silent per-session CPU fallback.
 # Default: true
 # Environment variable: MARINER_HARDWARE__PROBE
 probe = true
+
+[hardware.encoding]
+# Hardware-accelerated encoding (HLS ladder + direct transcode).
+# Default: true (auto-detect — the historical behaviour)
+# Environment variable: MARINER_HARDWARE__ENCODING__ENABLED
+enabled = true
+# The selected device id: "none" (auto-detect — probe the candidate drivers
+# at startup and pick the first that passes) or "<mechanism>:<index>" from
+# the detected-device list (e.g. "nvenc:0", "vaapi:1"). Pick the id from the
+# admin Hardware card's driver dropdown — the index is resolved by Mariner.
+# Default: none (auto-detect)
+# Environment variable: MARINER_HARDWARE__ENCODING__DEVICE
+device = "none"
+
+[hardware.decoding]
+# Hardware-accelerated decoding (trickplay sprite generation).
+# Default: true (auto-detect; falls back to the encoding driver when that
+# passed its probe, else probes decode candidates itself)
+# Environment variable: MARINER_HARDWARE__DECODING__ENABLED
+enabled = true
+# Same shape as [hardware.encoding] device: "none" (auto-detect) or a
+# detected device id.
+# Default: none (auto-detect)
+# Environment variable: MARINER_HARDWARE__DECODING__DEVICE
+device = "none"
 
 # ── [enrichment] ────────────────────────────────────────────────────────────
 # Metadata enrichment pipeline configuration.

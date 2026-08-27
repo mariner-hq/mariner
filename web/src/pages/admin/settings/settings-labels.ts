@@ -33,9 +33,10 @@ export const SETTING_LABELS: Record<string, string> = {
   "enrichment.per_item_timeout_seconds": strings.settings.settings.enrichmentPerItemTimeout,
   "enrichment.probe_max_concurrent": strings.settings.settings.enrichmentProbeMaxConcurrent,
   "enrichment.probe_timeout_seconds": strings.settings.settings.enrichmentProbeTimeout,
-  "hardware.enabled": strings.settings.settings.hardwareEnabled,
-  "hardware.accel": strings.settings.settings.hardwareAccel,
-  "hardware.device": strings.settings.settings.hardwareDevice,
+  "hardware.encoding.enabled": strings.settings.settings.hardwareEncoding,
+  "hardware.encoding.device": strings.settings.settings.hardwareEncodeDriver,
+  "hardware.decoding.enabled": strings.settings.settings.hardwareDecoding,
+  "hardware.decoding.device": strings.settings.settings.hardwareDecodeDriver,
 };
 
 /** The human label for an editable setting key (search + field headings). */
@@ -72,7 +73,10 @@ export const SETTING_HINTS: Record<string, string> = {
   "enrichment.per_item_timeout_seconds": strings.settings.settings.enrichmentPerItemTimeoutHint,
   "enrichment.probe_max_concurrent": strings.settings.settings.enrichmentProbeMaxConcurrentHint,
   "enrichment.probe_timeout_seconds": strings.settings.settings.enrichmentProbeTimeoutHint,
-  "hardware.enabled": strings.settings.settings.hardwareHint,
+  "hardware.encoding.enabled": strings.settings.settings.hardwareEncodingHint,
+  "hardware.encoding.device": strings.settings.settings.hardwareDriverHint,
+  "hardware.decoding.enabled": strings.settings.settings.hardwareDecodingHint,
+  "hardware.decoding.device": strings.settings.settings.hardwareDriverHint,
 };
 
 /** Provenance label for the `source` field ("default" | "file" | "env" | "db"). */

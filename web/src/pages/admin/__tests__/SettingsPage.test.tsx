@@ -60,9 +60,10 @@ const SETTINGS: SettingsResponse = {
     { key: "enrichment.metadata_language", value: "en-US", source: "default", restart_required: true, kind: "string", section: "enrichment" },
     { key: "enrichment.probe_enabled", value: true, source: "default", restart_required: true, kind: "bool", section: "enrichment" },
     { key: "enrichment.max_concurrent", value: 1, source: "default", restart_required: true, kind: "usize", section: "enrichment" },
-    { key: "hardware.enabled", value: true, source: "file", restart_required: true, kind: "bool", section: "hardware" },
-    { key: "hardware.accel", value: "nvenc", source: "file", restart_required: true, kind: "string", section: "hardware" },
-    { key: "hardware.device", value: 0, source: "file", restart_required: true, kind: "u8", section: "hardware" },
+    { key: "hardware.encoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", section: "hardware" },
+    { key: "hardware.encoding.device", value: "nvenc:0", source: "file", restart_required: true, kind: "string", section: "hardware" },
+    { key: "hardware.decoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", section: "hardware" },
+    { key: "hardware.decoding.device", value: "vaapi:1", source: "file", restart_required: true, kind: "string", section: "hardware" },
     { key: "activity_feed.retention_days", value: 30, source: "default", restart_required: false, kind: "u32", section: "events" },
   ],
   read_only: [
@@ -75,6 +76,13 @@ const SETTINGS: SettingsResponse = {
     { key: "oidc.enabled", value: false },
     { key: "oidc.issuer_url", value: null },
     { key: "providers.configured", value: ["tmdb", "musicbrainz"] },
+    {
+      key: "hardware.devices",
+      value: [
+        { id: "nvenc:0", name: "NVIDIA GeForce RTX 3060", mechanism: "nvenc", index: 0, available: true },
+        { id: "vaapi:1", name: "AMD GPU (renderD129)", mechanism: "vaapi", index: 1, available: true },
+      ],
+    },
   ],
 };
 
@@ -160,36 +168,36 @@ describe("SettingsPage", () => {
   it("shows a restart badge only after saving a restart-required field", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     updatePutMock.mockResolvedValue(
-      apiOk({ key: "hardware.accel", value: "none", source: "db", restart_required: true, applied: true }),
+      apiOk({ key: "hardware.encoding.device", value: "none", source: "db", restart_required: true, applied: true }),
     );
     renderSettings();
 
     const hardwareCard = await screen.findByRole("region", { name: CARD_HARDWARE });
     expect(within(hardwareCard).queryByText(strings.settings.settings.restartRequired)).not.toBeInTheDocument();
 
-    const accelSelect = within(hardwareCard).getByLabelText(strings.settings.settings.hardwareAccel);
-    fireEvent.change(accelSelect, { target: { value: "none" } });
+    const driverSelect = within(hardwareCard).getByLabelText(strings.settings.settings.hardwareEncodeDriver);
+    fireEvent.change(driverSelect, { target: { value: "none" } });
     fireEvent.click(within(hardwareCard).getByRole("button", { name: strings.settings.save }));
 
-    await waitFor(() => expect(updatePutMock).toHaveBeenCalledWith("hardware.accel", { value: "none" }));
+    await waitFor(() => expect(updatePutMock).toHaveBeenCalledWith("hardware.encoding.device", { value: "none" }));
     expect(within(hardwareCard).getByText(strings.settings.settings.restartRequired)).toBeInTheDocument();
   });
 
   it("clears a restart badge when the saved field is edited again", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     updatePutMock.mockResolvedValue(
-      apiOk({ key: "hardware.accel", value: "none", source: "db", restart_required: true, applied: true }),
+      apiOk({ key: "hardware.encoding.device", value: "none", source: "db", restart_required: true, applied: true }),
     );
     renderSettings();
 
     const hardwareCard = await screen.findByRole("region", { name: CARD_HARDWARE });
-    const accelSelect = within(hardwareCard).getByLabelText(strings.settings.settings.hardwareAccel);
+    const driverSelect = within(hardwareCard).getByLabelText(strings.settings.settings.hardwareEncodeDriver);
 
-    fireEvent.change(accelSelect, { target: { value: "none" } });
+    fireEvent.change(driverSelect, { target: { value: "none" } });
     fireEvent.click(within(hardwareCard).getByRole("button", { name: strings.settings.save }));
     await waitFor(() => expect(within(hardwareCard).getByText(strings.settings.settings.restartRequired)).toBeInTheDocument());
 
-    fireEvent.change(accelSelect, { target: { value: "none" } });
+    fireEvent.change(driverSelect, { target: { value: "none" } });
     expect(within(hardwareCard).queryByText(strings.settings.settings.restartRequired)).not.toBeInTheDocument();
   });
 
