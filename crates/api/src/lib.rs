@@ -125,6 +125,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::images::get_item_image,
         routes::images::get_show_image,
         routes::images::get_season_image,
+        routes::images::get_person_image,
         routes::images::list_item_images,
         routes::images::get_item_image_variant,
         routes::images::select_item_image,
@@ -1146,6 +1147,13 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
         // origin (`/api/v1/docs/scalar.js`), so no remote script loading
         // happens at all. `font-src data:` covers the bundle's embedded
         // icon fonts.
+        // `img-src https:` covers the artwork that the image cache does not
+        // hold yet: the fetch-through proxy's 302-to-origin fallback (no row,
+        // fetch failure, or `[images] enabled = false`) and cast/crew
+        // headshots, which are hotlinked until they get a local route. The
+        // ADR-068 goal — serve from the local cache, don't hotlink — is a
+        // progressive cache fill, not a hard block; a strict `img-src 'self'`
+        // would render every uncached artwork as a broken image.
         // HSTS is added by the reverse proxy until direct TLS ships.
         .layer(
             tower_http::set_header::SetResponseHeaderLayer::overriding(
@@ -1169,7 +1177,7 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
             tower_http::set_header::SetResponseHeaderLayer::overriding(
                 axum::http::header::CONTENT_SECURITY_POLICY,
                 axum::http::HeaderValue::from_static(
-                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'",
+                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'",
                 ),
             ),
         )

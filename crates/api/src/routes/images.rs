@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use mariner_core::domain::{ImageId, ItemId, SeasonId, ShowId};
+use mariner_core::domain::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{CachedImage, ImageResolution, ImageService, OverrideService};
 
@@ -43,6 +43,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/shows/:id/images/:kind", get(get_show_image))
         .route("/api/v1/seasons/:id/images/:kind", get(get_season_image))
+        .route("/api/v1/people/:id/images/:kind", get(get_person_image))
 }
 
 /// The artwork kinds the image routes serve. `kind` is also a path segment in
@@ -52,12 +53,27 @@ pub fn router() -> Router<AppState> {
 /// is cheaper and clearer than a 404).
 const IMAGE_KINDS: [&str; 3] = ["poster", "backdrop", "still"];
 
+/// The artwork kinds the people image route serves. People carry a single
+/// headshot today; a fixed allowlist keeps the kind path segment from
+/// smuggling path separators (same defense-in-depth as [`IMAGE_KINDS`]).
+const PERSON_IMAGE_KINDS: [&str; 1] = ["headshot"];
+
 fn checked_kind(kind: &str) -> Result<(), ApiError> {
     if IMAGE_KINDS.contains(&kind) {
         Ok(())
     } else {
         Err(ApiError::BadRequest(format!(
             "unknown artwork kind '{kind}' — expected one of: poster, backdrop, still"
+        )))
+    }
+}
+
+fn checked_person_kind(kind: &str) -> Result<(), ApiError> {
+    if PERSON_IMAGE_KINDS.contains(&kind) {
+        Ok(())
+    } else {
+        Err(ApiError::BadRequest(format!(
+            "unknown person artwork kind '{kind}' — expected: headshot"
         )))
     }
 }
@@ -150,6 +166,39 @@ async fn get_season_image(
     checked_kind(&kind)?;
     let season_id = SeasonId::parse_str(&id)?;
     match service.resolve_season(&season_id, &kind).await {
+        Ok(resolution) => respond(resolution, &id, &kind).await,
+        Err(e) => Err(api_error(e, &id, &kind)),
+    }
+}
+
+/// Serve a person's headshot (ADR-068 people art) — cached bytes when the
+/// cache holds them, otherwise a fill-through fetch or a 302 to the stored
+/// origin URL. People carry a single `headshot` kind today.
+#[utoipa::path(
+    get,
+    path = "/api/v1/people/{id}/images/{kind}",
+    tag = "people",
+    params(
+        ("id" = String, Path, description = "Person id"),
+        ("kind" = String, Path, description = "Artwork kind: headshot"),
+    ),
+    responses(
+        (status = 200, description = "Image bytes (cached or freshly fetched)"),
+        (status = 302, description = "Redirect to the origin URL (no cached copy yet)"),
+        (status = 404, description = "No headshot for this person", body = ErrorBody),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+    )
+)]
+async fn get_person_image(
+    State(service): State<Option<ImageService>>,
+    _auth: AuthUser,
+    Path((id, kind)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let service =
+        service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
+    checked_person_kind(&kind)?;
+    let person_id = PersonId::parse_str(&id)?;
+    match service.resolve_person(&person_id).await {
         Ok(resolution) => respond(resolution, &id, &kind).await,
         Err(e) => Err(api_error(e, &id, &kind)),
     }
@@ -330,14 +379,13 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::domain::ImageId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::{
-        insert_media_metadata, now_secs, seed_library, seed_media_item, seed_media_metadata,
-        test_db, TestDb,
+        insert_media_metadata, now_secs, seed_item_image, seed_item_image_scored, seed_library,
+        seed_media_item, seed_media_metadata, seed_person, seed_person_image,
+        seed_person_with_headshot, test_db, TestDb,
     };
-    use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
     use tower::util::ServiceExt;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -367,85 +415,6 @@ mod tests {
             .await
             .expect("create session");
         (state, token, db, cache_dir)
-    }
-
-    /// Insert a `media_item_images` row through the write actor (ADR-014) —
-    /// the generic upsert, idempotent on `ON CONFLICT(media_item_id, kind, url)`.
-    /// Returns the row's id so tests can hit the variant/select routes directly.
-    async fn seed_item_image(db: &TestDb, item_id: &ItemId, kind: &str, url: &str) -> String {
-        let now = now_secs();
-        let id = ImageId::new();
-        db.handle
-            .upsert(
-                WritePriority::Low,
-                TableName::MediaItemImages,
-                vec![
-                    "id",
-                    "media_item_id",
-                    "kind",
-                    "provider",
-                    "url",
-                    "created_at",
-                    "updated_at",
-                ],
-                vec![
-                    SqlValue::text(id.to_string()),
-                    SqlValue::text(item_id.to_string()),
-                    SqlValue::text(kind),
-                    SqlValue::text("tmdb"),
-                    SqlValue::text(url),
-                    SqlValue::integer(now),
-                    SqlValue::integer(now),
-                ],
-                vec!["media_item_id", "kind", "url"],
-                vec!["updated_at"],
-            )
-            .await
-            .expect("upsert media_item_images row");
-        id.to_string()
-    }
-
-    /// Same as [`seed_item_image`] but with an explicit score — lets tests
-    /// choose which row is best-of-kind regardless of insertion order.
-    async fn seed_item_image_scored(
-        db: &TestDb,
-        item_id: &ItemId,
-        kind: &str,
-        url: &str,
-        score: f64,
-    ) -> String {
-        let now = now_secs();
-        let id = ImageId::new();
-        db.handle
-            .upsert(
-                WritePriority::Low,
-                TableName::MediaItemImages,
-                vec![
-                    "id",
-                    "media_item_id",
-                    "kind",
-                    "provider",
-                    "url",
-                    "score",
-                    "created_at",
-                    "updated_at",
-                ],
-                vec![
-                    SqlValue::text(id.to_string()),
-                    SqlValue::text(item_id.to_string()),
-                    SqlValue::text(kind),
-                    SqlValue::text("tmdb"),
-                    SqlValue::text(url),
-                    SqlValue::real(score),
-                    SqlValue::integer(now),
-                    SqlValue::integer(now),
-                ],
-                vec!["media_item_id", "kind", "url"],
-                vec!["updated_at"],
-            )
-            .await
-            .expect("upsert media_item_images row");
-        id.to_string()
     }
 
     /// GET `uri` with the session cookie; `None` token = no cookie at all.
@@ -506,7 +475,7 @@ mod tests {
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
         let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
         seed_media_metadata(&db.handle, &item.id, "Example Title").await;
-        seed_item_image(&db, &item.id, "poster", &origin).await;
+        seed_item_image(&db.handle, &item.id, "poster", &origin).await;
 
         let uri = format!("/api/v1/items/{}/images/poster", item.id);
 
@@ -622,21 +591,21 @@ mod tests {
         let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
         seed_media_metadata(&db.handle, &item.id, "Example Title").await;
         seed_item_image(
-            &db,
+            &db.handle,
             &item.id,
             "poster",
             "https://example.com/posters/example_title-1.jpg",
         )
         .await;
         seed_item_image(
-            &db,
+            &db.handle,
             &item.id,
             "poster",
             "https://example.com/posters/example_title-2.jpg",
         )
         .await;
         seed_item_image(
-            &db,
+            &db.handle,
             &item.id,
             "backdrop",
             "https://example.com/backdrops/example_title.jpg",
@@ -696,7 +665,7 @@ mod tests {
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
         let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
         seed_media_metadata(&db.handle, &item.id, "Example Title").await;
-        let image_id = seed_item_image(&db, &item.id, "poster", &origin).await;
+        let image_id = seed_item_image(&db.handle, &item.id, "poster", &origin).await;
 
         let uri = format!("/api/v1/items/{}/images/variant/{image_id}", item.id);
 
@@ -751,9 +720,9 @@ mod tests {
         let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
         seed_media_metadata(&db.handle, &item.id, "Example Title").await;
         let poster_url = "https://example.com/posters/example_title-2.jpg";
-        let poster_id = seed_item_image(&db, &item.id, "poster", poster_url).await;
+        let poster_id = seed_item_image(&db.handle, &item.id, "poster", poster_url).await;
         seed_item_image(
-            &db,
+            &db.handle,
             &item.id,
             "backdrop",
             "https://example.com/backdrops/example_title.jpg",
@@ -817,9 +786,9 @@ mod tests {
         // backdrop-override bug).
         let backdrop_url = "https://example.com/backdrops/example_title-pick.jpg";
         let backdrop_id =
-            seed_item_image_scored(&db, &item.id, "backdrop", backdrop_url, 5.0).await;
+            seed_item_image_scored(&db.handle, &item.id, "backdrop", backdrop_url, 5.0).await;
         seed_item_image_scored(
-            &db,
+            &db.handle,
             &item.id,
             "backdrop",
             "https://example.com/backdrops/example_title-best.jpg",
@@ -888,7 +857,7 @@ mod tests {
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
         let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
         let still_id = seed_item_image(
-            &db,
+            &db.handle,
             &item.id,
             "still",
             "https://example.com/stills/example_title-1.jpg",
@@ -929,7 +898,7 @@ mod tests {
         let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
         let other = seed_media_item(&db.handle, &lib.id, "/movies/dunkirk.mkv").await;
         let poster_id = seed_item_image(
-            &db,
+            &db.handle,
             &item.id,
             "poster",
             "https://example.com/posters/example_title.jpg",
@@ -943,5 +912,158 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    // -- people headshots (ADR-068 people art) ------------------------------
+
+    #[tokio::test]
+    async fn get_person_headshot_serves_cached_bytes_after_first_request_fills_cache() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/headshot.png"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(PNG_BYTES.to_vec(), "image/png"))
+            .expect(1) // the origin is hit once: the first request fills the cache
+            .mount(&server)
+            .await;
+        let origin = format!("{}{}", server.uri(), "/headshot.png");
+
+        let (state, token, db, _cache_dir) = state_with_images().await;
+        let app = router().with_state(state);
+
+        let person = seed_person_with_headshot(&db.handle, "Test Person", &origin).await;
+        seed_person_image(&db.handle, &person.id, &origin).await;
+
+        let uri = format!("/api/v1/people/{}/images/headshot", person.id);
+
+        // Miss → fetch, cache, serve.
+        let res = get(&app, &uri, Some(&token)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()
+                .get(header::CONTENT_TYPE)
+                .expect("content-type"),
+            "image/png"
+        );
+        assert_eq!(body_bytes(res).await, PNG_BYTES);
+
+        // Second request is a cache hit — the origin is not contacted again.
+        let res = get(&app, &uri, Some(&token)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_bytes(res).await, PNG_BYTES);
+    }
+
+    #[tokio::test]
+    async fn get_item_backdrop_serves_cached_bytes_after_first_request_fills_cache() {
+        // Regression (2026-08-27): the chain-to-poster check fired whenever
+        // the fallback was None — true for every rowed backdrop too — so
+        // backdrop requests redirected to the poster route and backdrops were
+        // never served. A backdrop row must fall through to the cache.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/backdrop.png"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(PNG_BYTES.to_vec(), "image/png"))
+            .expect(1) // the origin is hit once: the first request fills the cache
+            .mount(&server)
+            .await;
+        let origin = format!("{}{}", server.uri(), "/backdrop.png");
+
+        let (state, token, db, _cache_dir) = state_with_images().await;
+        let app = router().with_state(state);
+
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
+        seed_item_image(&db.handle, &item.id, "backdrop", &origin).await;
+
+        let uri = format!("/api/v1/items/{}/images/backdrop", item.id);
+
+        // Miss → fetch, cache, serve.
+        let res = get(&app, &uri, Some(&token)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()
+                .get(header::CONTENT_TYPE)
+                .expect("content-type"),
+            "image/png"
+        );
+        assert_eq!(body_bytes(res).await, PNG_BYTES);
+
+        // Second request is a cache hit — the origin is not contacted again.
+        let res = get(&app, &uri, Some(&token)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_bytes(res).await, PNG_BYTES);
+    }
+
+    #[tokio::test]
+    async fn get_person_headshot_without_row_redirects_to_stored_url() {
+        let (state, token, db, _cache_dir) = state_with_images().await;
+        let app = router().with_state(state);
+
+        // Legacy person: headshot_url column set, no `people_images` row —
+        // the route 302s to the stored origin URL.
+        let origin = "https://img.example/keanu.jpg";
+        let person = seed_person_with_headshot(&db.handle, "Test Person", origin).await;
+
+        let res = get(
+            &app,
+            &format!("/api/v1/people/{}/images/headshot", person.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::FOUND);
+        assert_eq!(
+            res.headers().get(header::LOCATION).expect("location"),
+            origin
+        );
+    }
+
+    #[tokio::test]
+    async fn get_person_headshot_on_person_without_headshot_returns_404() {
+        let (state, token, db, _cache_dir) = state_with_images().await;
+        let app = router().with_state(state);
+
+        // A person with no headshot anywhere: no row, no column URL — 404.
+        let person = seed_person(&db.handle, "No Photo").await;
+
+        let res = get(
+            &app,
+            &format!("/api/v1/people/{}/images/headshot", person.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn get_person_headshot_with_unknown_kind_returns_400() {
+        let (state, token, db, _cache_dir) = state_with_images().await;
+        let app = router().with_state(state);
+
+        let person =
+            seed_person_with_headshot(&db.handle, "Test Person", "https://img.example/keanu.jpg")
+                .await;
+        let res = get(
+            &app,
+            &format!("/api/v1/people/{}/images/poster", person.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn get_person_headshot_without_session_returns_401() {
+        let (state, _token, db, _cache_dir) = state_with_images().await;
+        let app = router().with_state(state);
+
+        let person =
+            seed_person_with_headshot(&db.handle, "Test Person", "https://img.example/keanu.jpg")
+                .await;
+        let res = get(
+            &app,
+            &format!("/api/v1/people/{}/images/headshot", person.id),
+            None,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 }

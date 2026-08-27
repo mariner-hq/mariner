@@ -421,6 +421,7 @@ pub enum TableName {
     MediaItemImages,
     TvShowImages,
     TvSeasonImages,
+    PeopleImages,
     Companies,
     MediaItemCompanies,
 }
@@ -464,6 +465,7 @@ impl TableName {
             TableName::MediaItemImages => "media_item_images",
             TableName::TvShowImages => "tv_show_images",
             TableName::TvSeasonImages => "tv_season_images",
+            TableName::PeopleImages => "people_images",
             TableName::Companies => "companies",
             TableName::MediaItemCompanies => "media_item_companies",
         }
@@ -1731,14 +1733,14 @@ impl WriteActor {
         Ok(())
     }
 
-    /// Upsert provider-returned image variants into one of the three image
-    /// tables (`media_item_images` / `tv_show_images` / `tv_season_images`) —
-    /// they share one column shape; only the owner key column differs
-    /// (ADR-068). All entries go in ONE multi-row upsert (conflict on
-    /// `(owner, kind, url)`), so a whole artwork set is a single statement on
-    /// the serial writer. Cache state (`content_type` / `cached_at` /
-    /// `cached_size`) is deliberately NOT touched here — it belongs to the
-    /// image-cache lifecycle, not enrichment.
+    /// Upsert provider-returned image variants into one of the image tables
+    /// (`media_item_images` / `tv_show_images` / `tv_season_images` /
+    /// `people_images`) — they share one column shape; only the owner key
+    /// column differs (ADR-068). All entries go in ONE multi-row upsert
+    /// (conflict on `(owner, kind, url)`), so a whole artwork set is a single
+    /// statement on the serial writer. Cache state (`content_type` /
+    /// `cached_at` / `cached_size`) is deliberately NOT touched here — it
+    /// belongs to the image-cache lifecycle, not enrichment.
     async fn insert_images(
         &mut self,
         table: TableName,
@@ -1747,7 +1749,25 @@ impl WriteActor {
         provider: &str,
         images: &[ProviderImage],
     ) -> Result<(), WriteError> {
-        if images.is_empty() {
+        let rows: Vec<(String, &ProviderImage)> = images
+            .iter()
+            .map(|img| (owner_id.to_owned(), img))
+            .collect();
+        self.insert_images_per_owner(table, owner_column, provider, &rows)
+            .await
+    }
+
+    /// The multi-owner form of [`Self::insert_images`]: each row carries its
+    /// own owner id. People headshots need this — one `people_images` row per
+    /// distinct person, all in one statement.
+    async fn insert_images_per_owner(
+        &mut self,
+        table: TableName,
+        owner_column: &str,
+        provider: &str,
+        rows: &[(String, &ProviderImage)],
+    ) -> Result<(), WriteError> {
+        if rows.is_empty() {
             return Ok(());
         }
         let now = crate::util::now_secs()
@@ -1758,10 +1778,10 @@ impl WriteActor {
               created_at, updated_at) ",
             table.as_str(),
         ));
-        qb.push_values(images.iter().enumerate(), |mut b, (i, img)| {
+        qb.push_values(rows.iter().enumerate(), |mut b, (i, (owner_id, img))| {
             let kind = img.image_type.as_deref().unwrap_or("poster");
             b.push_bind(ImageId::new().to_string())
-                .push_bind(owner_id)
+                .push_bind(owner_id.as_str())
                 .push_bind(kind)
                 .push_bind(provider)
                 .push_bind(&img.url)
@@ -2940,7 +2960,94 @@ impl WriteActor {
             qb.build().execute(&mut self.conn).await?;
         }
 
+        // Headshot rows + the people fast-path column (ADR-068 people art):
+        // every member that carries an image URL gets a `people_images` row —
+        // the cache index for the people headshot route — and
+        // `people.headshot_url` is refreshed, including REUSED people, whose
+        // rows the new-person insert above never touches (a person can gain
+        // a headshot on a later enrichment from another provider). Prune the
+        // stale rows, then one insert + one refresh statement, skipped when
+        // no member has an image.
+        let headshots: Vec<(PersonId, &str)> = members
+            .iter()
+            .zip(&person_ids)
+            .filter_map(|((_, _, image, _), person_id)| {
+                image.as_deref().map(|url| (person_id.clone(), url))
+            })
+            .collect();
+        if !headshots.is_empty() {
+            // Replace-per-person semantics for the single headshot kind: prune
+            // rows whose URL is NOT in this harvest BEFORE the upsert below, so
+            // `find_best_person_kind` can never keep serving an outdated photo
+            // while `people.headshot_url` points at the new one — the cache
+            // route and the DTO fast-path must agree. Rows whose URL is
+            // unchanged survive, preserving their row id + cached bytes (and
+            // pre-existing duplicates from older runs self-heal). One statement
+            // via a VALUES CTE + EXISTS (no UPDATE ... FROM, so it runs on
+            // SQLite < 3.33 too).
+            let mut prune = sqlx::QueryBuilder::<sqlx::Sqlite>::new("WITH nh(person_id, url) AS (");
+            prune.push_values(headshots.iter(), |mut b, (person_id, url)| {
+                b.push_bind(person_id.as_str()).push_bind(*url);
+            });
+            prune.push(
+                ") DELETE FROM people_images \
+                 WHERE kind = 'headshot' AND EXISTS ( \
+                     SELECT 1 FROM nh \
+                     WHERE nh.person_id = people_images.person_id \
+                       AND nh.url != people_images.url)",
+            );
+            prune.build().execute(&mut self.conn).await?;
+
+            let images: Vec<ProviderImage> = headshots
+                .iter()
+                .map(|(_, url)| ProviderImage::new(*url, "headshot"))
+                .collect();
+            let rows: Vec<(String, &ProviderImage)> = headshots
+                .iter()
+                .zip(&images)
+                .map(|((person_id, _), img)| (person_id.to_string(), img))
+                .collect();
+            self.insert_images_per_owner(TableName::PeopleImages, "person_id", provider, &rows)
+                .await?;
+            self.refresh_person_headshot_urls(&headshots).await?;
+        }
+
         Ok(person_ids)
+    }
+
+    /// Refresh `people.headshot_url` (the DTO's read fast-path) for the
+    /// headshotted persons above. One statement via a VALUES CTE; the
+    /// `updated_at` guard skips rows whose value is unchanged, so
+    /// re-enrichment never churns `updated_at` on no-op runs. Uses a scalar
+    /// subquery instead of `UPDATE ... FROM`, so it runs on system-linked
+    /// SQLite < 3.33 too.
+    async fn refresh_person_headshot_urls(
+        &mut self,
+        headshots: &[(PersonId, &str)],
+    ) -> Result<(), WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        // `push_values` emits the `VALUES` keyword + rows, so the prefix ends
+        // at the CTE's open paren. `push_bind` appends its own `?`, so the
+        // `updated_at` placeholder comes from the bind, not the raw SQL.
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("WITH nh(id, url) AS (");
+        qb.push_values(headshots.iter(), |mut b, (person_id, url)| {
+            b.push_bind(person_id.as_str()).push_bind(*url);
+        });
+        qb.push(
+            ") UPDATE people \
+             SET headshot_url = (SELECT url FROM nh WHERE nh.id = people.id), \
+                 updated_at = CASE \
+                     WHEN headshot_url IS (SELECT url FROM nh WHERE nh.id = people.id) \
+                     THEN updated_at ELSE ",
+        );
+        qb.push_bind(now);
+        qb.push(
+            " END \
+             WHERE EXISTS (SELECT 1 FROM nh WHERE nh.id = people.id)",
+        );
+        qb.build().execute(&mut self.conn).await?;
+        Ok(())
     }
 
     /// Reconcile a batch of genres to `genres` rows by provider id (see
@@ -3891,7 +3998,152 @@ mod tests {
         .execute(&mut actor.conn)
         .await
         .expect("create provider_ids table");
+        // Tables the people-reconcile path writes through (mirrors the real
+        // migrations 20260731000002 + 20260827000002): `people` and its
+        // headshot `people_images` cache rows.
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS people (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                provider_id TEXT,
+                headshot_url TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )",
+        )
+        .execute(&mut actor.conn)
+        .await
+        .expect("create people table");
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS people_images (
+                id TEXT PRIMARY KEY,
+                person_id TEXT NOT NULL REFERENCES people(id) ON DELETE RESTRICT,
+                kind TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                url TEXT NOT NULL,
+                width INTEGER,
+                height INTEGER,
+                language TEXT,
+                score REAL,
+                sort INTEGER,
+                content_type TEXT,
+                cached_at INTEGER,
+                cached_size INTEGER,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(person_id, kind, url)
+            )",
+        )
+        .execute(&mut actor.conn)
+        .await
+        .expect("create people_images table");
 
         (actor, handle)
+    }
+
+    /// Headshot rows are replace-per-person: a changed URL must supersede the
+    /// old `people_images` row (not accumulate beside it, where
+    /// `find_best_person_kind` keeps serving the stale photo), while an
+    /// unchanged URL keeps its row id + cached bytes. `people.headshot_url`
+    /// (the DTO fast-path) and the headshot route must agree at every step.
+    #[tokio::test]
+    async fn reconcile_people_headshots_replace_stale_urls() {
+        let (mut actor, _handle) = new_test_actor().await;
+
+        let members = |url: Option<&'static str>| -> Vec<PersonMember<'static>> {
+            vec![("Keanu Reeves", Some("tmdb-6384"), url, &[])]
+        };
+
+        // Harvest 1: person created WITH a headshot.
+        let ids = actor
+            .reconcile_people("tmdb", &members(Some("https://img.example/a.jpg")))
+            .await
+            .unwrap();
+        let person_id = ids[0].to_string();
+        let (count, url, fast_path) = sqlx::query_as::<_, (i64, String, String)>(
+            "SELECT COUNT(*), pi.url, p.headshot_url \
+                 FROM people_images pi JOIN people p ON p.id = pi.person_id \
+                 WHERE pi.person_id = ?1 AND pi.kind = 'headshot'",
+        )
+        .bind(&person_id)
+        .fetch_one(&mut actor.conn)
+        .await
+        .unwrap();
+        assert_eq!(
+            (count, url.as_str(), fast_path.as_str()),
+            (1, "https://img.example/a.jpg", "https://img.example/a.jpg")
+        );
+        let first_row_id: String = sqlx::query_scalar(
+            "SELECT id FROM people_images WHERE person_id = ?1 AND kind = 'headshot'",
+        )
+        .bind(&person_id)
+        .fetch_one(&mut actor.conn)
+        .await
+        .unwrap();
+
+        // Harvest 2: same person, NEW headshot URL — the old row is pruned.
+        actor
+            .reconcile_people("tmdb", &members(Some("https://img.example/b.jpg")))
+            .await
+            .unwrap();
+        let (count, url, fast_path) = sqlx::query_as::<_, (i64, String, String)>(
+            "SELECT COUNT(*), pi.url, p.headshot_url \
+                 FROM people_images pi JOIN people p ON p.id = pi.person_id \
+                 WHERE pi.person_id = ?1 AND pi.kind = 'headshot'",
+        )
+        .bind(&person_id)
+        .fetch_one(&mut actor.conn)
+        .await
+        .unwrap();
+        assert_eq!(
+            (count, url.as_str(), fast_path.as_str()),
+            (1, "https://img.example/b.jpg", "https://img.example/b.jpg")
+        );
+        let second_row_id: String = sqlx::query_scalar(
+            "SELECT id FROM people_images WHERE person_id = ?1 AND kind = 'headshot'",
+        )
+        .bind(&person_id)
+        .fetch_one(&mut actor.conn)
+        .await
+        .unwrap();
+        assert_ne!(
+            second_row_id, first_row_id,
+            "changed URL gets a fresh row after the stale one is pruned"
+        );
+
+        // Harvest 3: unchanged URL — same row id survives (cache preserved).
+        actor
+            .reconcile_people("tmdb", &members(Some("https://img.example/b.jpg")))
+            .await
+            .unwrap();
+        let (count, row_id) = sqlx::query_as::<_, (i64, String)>(
+            "SELECT COUNT(*), id FROM people_images \
+             WHERE person_id = ?1 AND kind = 'headshot'",
+        )
+        .bind(&person_id)
+        .fetch_one(&mut actor.conn)
+        .await
+        .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(
+            row_id, second_row_id,
+            "unchanged URL must not churn the row id"
+        );
+
+        // Harvest 4: person loses the headshot — no rows are touched, but a
+        // later re-appearance must not resurrect a stale URL either.
+        actor
+            .reconcile_people("tmdb", &members(None))
+            .await
+            .unwrap();
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM people_images \
+             WHERE person_id = ?1 AND kind = 'headshot'",
+        )
+        .bind(&person_id)
+        .fetch_one(&mut actor.conn)
+        .await
+        .unwrap();
+        assert_eq!(count, 1, "no headshot in harvest keeps the last known row");
     }
 }
