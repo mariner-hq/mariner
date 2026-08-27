@@ -15,6 +15,7 @@ import { useStartScan } from "@/hooks/use-scan";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { entryId, entryItem, entryPosterCard, isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
@@ -41,7 +42,7 @@ export function LibraryPage() {
   } = useLibraries();
   const current = libraries.find((l) => l.id === library) ?? (libraries.length > 0 ? libraries[0] : undefined);
   const libraryId = current?.id ?? "";
-  const { entries, total, hasMore, loadMore, isLoading, isError, refetch } =
+  const { entries, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } =
     useLibraryContent(libraryId, sort);
   const progressMap = useProgressMap();
   const { data: downloadOptions } = useDownloadOptions();
@@ -206,9 +207,7 @@ export function LibraryPage() {
 
       {hasMore && (
         <div className="mt-8 flex justify-center">
-          <Button variant="outline" onClick={loadMore} disabled={isLoading}>
-            {isLoading ? strings.library.loading : strings.library.loadMore}
-          </Button>
+          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
 

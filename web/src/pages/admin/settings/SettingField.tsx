@@ -31,9 +31,11 @@ export interface SettingFieldProps {
   options?: readonly SelectOption[];
 }
 
-/** One setting row: label + source badge (hint on an explainer tooltip next
- *  to the label, matching the server card's read-only rows), the kind-matched
- *  control (switch / select / number / text input), and inline error. */
+/** One setting row: label, hint tooltip, and source badge grouped together on
+ *  the left (hint on an explainer tooltip next to the label, matching the
+ *  server card's read-only rows), the kind-matched control (switch / select /
+ *  number / text input) on the right, and inline error. The simple-mode rows
+ *  use the same left-label / right-control arrangement. */
 export function SettingField({
   setting,
   draft,
@@ -48,8 +50,8 @@ export function SettingField({
   const value = valueString(draft);
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <label className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant" htmlFor={`setting-${key}`}>
             {label}
           </label>
@@ -64,58 +66,56 @@ export function SettingField({
               </button>
             </Tooltip>
           )}
+          <Badge variant="muted">{sourceText}</Badge>
         </div>
-        <Badge variant="muted">{sourceText}</Badge>
-      </div>
-      {setting.kind === "bool" ? (
-        <div className="flex justify-start">
+        {setting.kind === "bool" ? (
           <Switch checked={draft === true} onCheckedChange={onDraftChange} label={label} />
-        </div>
-      ) : setting.kind === "loglevel" ? (
-        <Select
-          id={`setting-${key}`}
-          aria-label={label}
-          className="w-full"
-          value={value}
-          onChange={(event) => onDraftChange(event.target.value)}
-          options={LOG_LEVEL_OPTIONS}
-        />
-      ) : setting.kind === "logformat" ? (
-        <Select
-          id={`setting-${key}`}
-          aria-label={label}
-          className="w-full"
-          value={value}
-          onChange={(event) => onDraftChange(event.target.value)}
-          options={LOG_FORMAT_OPTIONS}
-        />
-      ) : options !== undefined ? (
-        <Select
-          id={`setting-${key}`}
-          aria-label={label}
-          className="w-full"
-          value={value}
-          onChange={(event) => onDraftChange(event.target.value)}
-          options={options}
-        />
-      ) : NUMERIC_KINDS.some((numeric) => numeric === setting.kind) ? (
-        <Input
-          id={`setting-${key}`}
-          aria-label={label}
-          type="number"
-          className="w-full"
-          value={value}
-          onChange={(event) => onDraftChange(event.target.value)}
-        />
-      ) : (
-        <Input
-          id={`setting-${key}`}
-          aria-label={label}
-          className="w-full"
-          value={value}
-          onChange={(event) => onDraftChange(event.target.value)}
-        />
-      )}
+        ) : setting.kind === "loglevel" ? (
+          <Select
+            id={`setting-${key}`}
+            aria-label={label}
+            className="min-w-36 shrink-0"
+            value={value}
+            onChange={(event) => onDraftChange(event.target.value)}
+            options={LOG_LEVEL_OPTIONS}
+          />
+        ) : setting.kind === "logformat" ? (
+          <Select
+            id={`setting-${key}`}
+            aria-label={label}
+            className="min-w-36 shrink-0"
+            value={value}
+            onChange={(event) => onDraftChange(event.target.value)}
+            options={LOG_FORMAT_OPTIONS}
+          />
+        ) : options !== undefined ? (
+          <Select
+            id={`setting-${key}`}
+            aria-label={label}
+            className="min-w-36 shrink-0"
+            value={value}
+            onChange={(event) => onDraftChange(event.target.value)}
+            options={options}
+          />
+        ) : NUMERIC_KINDS.some((numeric) => numeric === setting.kind) ? (
+          <Input
+            id={`setting-${key}`}
+            aria-label={label}
+            type="number"
+            className="w-32 shrink-0"
+            value={value}
+            onChange={(event) => onDraftChange(event.target.value)}
+          />
+        ) : (
+          <Input
+            id={`setting-${key}`}
+            aria-label={label}
+            className="w-56 shrink-0"
+            value={value}
+            onChange={(event) => onDraftChange(event.target.value)}
+          />
+        )}
+      </div>
       {error ? (
         <p role="alert" className="text-xs text-error">
           {error}

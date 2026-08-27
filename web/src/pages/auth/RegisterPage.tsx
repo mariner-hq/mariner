@@ -116,14 +116,13 @@ export function RegisterPage() {
                   />
                 ))}
               </div>
-              <span
-                className={cn(
-                  "text-label-md uppercase tracking-wider",
-                  strengthMeta ? strengthMeta.labelClass : "text-on-surface-variant",
-                )}
-              >
-                {strengthMeta ? strengthMeta.label : strings.auth.passwordMinHint}
-              </span>
+              {strengthMeta ? (
+                <span className={cn("text-label-md uppercase tracking-wider", strengthMeta.labelClass)}>
+                  {strengthMeta.label}
+                </span>
+              ) : (
+                <span className="text-label-md text-on-surface-variant">{strings.auth.passwordMinHint}</span>
+              )}
               {strength === "weak" && (
                 <span className="text-label-md text-on-surface-variant">{strings.auth.passwordMinHint}</span>
               )}

@@ -231,9 +231,7 @@ describe("SetupWizardPage", () => {
     expect(screen.getByText(strings.setup.issuesSummary(1))).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
-    expect(screen.getByText(strings.setup.whoWatches)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: strings.setup.finish }));
-    expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
   });
 
   it("shows enrichment failure paths in a hoverable tooltip", async () => {
@@ -399,7 +397,7 @@ describe("SetupWizardPage", () => {
     await waitFor(() => expect(mocks("libraries.scan.cancel.post")).toHaveBeenCalledWith("lib-1"));
   });
 
-  it("auto-advances when cancel is clicked after scan completes", async () => {
+  it("continues home once the scan completes", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk(DETECTED));
     mocks("libraries.list.post").mockResolvedValue(apiOk(LIBRARY));
     mocks("libraries.scan.post").mockResolvedValue(apiOk({ library_id: "lib-1" }));
@@ -408,7 +406,7 @@ describe("SetupWizardPage", () => {
     view = renderWithProvider(<SetupWizardPage />);
     await goToScan();
 
-    // Simulate the scan completing before the user clicks cancel.
+    // Simulate the scan completing before the user clicks continue.
     emitScan("scan.completed", {
       library_id: "lib-1",
       duration_secs: 3,
@@ -419,9 +417,9 @@ describe("SetupWizardPage", () => {
     // The Continue button should appear now — click it.
     fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
 
-    // Cancel should never be called.
+    // Cancel should never be called; the wizard goes straight home — the
+    // scan step is its last step.
     expect(mocks("libraries.scan.cancel.post")).not.toHaveBeenCalled();
-    // The wizard advances to step 4 (profiles).
-    await waitFor(() => expect(screen.getByText(strings.setup.step(4, 4))).toBeTruthy());
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
   });
 });
