@@ -1842,11 +1842,30 @@ today and to the roadmap's scheduled-jobs runner later.
     auth-gated, OpenAPI-annotated, reusing the `serve.rs` helper. Cache
     hit → serve; miss → fetch the origin URL through the shared
     rate-limit-aware `HttpClient`, validate the content-type is an
-    image, store, serve; origin failure → 404 and the client falls back
-    to the DTO's origin URL. A bounded semaphore caps concurrent origin
+    image, store, serve; origin failure → 302 to the origin (the client's
+    fallback). A bounded semaphore caps concurrent origin
     fetches; per-key in-flight dedupe prevents double-fetch. The web
-    client points `ArtImage` at the local route and the CSP is tightened
-    to `img-src 'self' data:`.
+    client points `ArtImage` at the local route and the CSP is
+    `img-src 'self' https: data:` — `https:` is required so the proxy's
+    302-to-origin fallback (no row, fetch failure, `enabled = false`)
+    and the still-hotlinked cast/crew headshots render instead of
+    showing as broken images; the local cache is a progressive fill, not
+    a hard block.
+-   **People headshots (regression fix, 2026-08-27):** the one image
+    class the proxy did not serve was people — `headshot_url` hotlinked
+    and blocked by the strict CSP. `people_images` (migration
+    `20260827000002_people_images.sql`) gives people the same
+    variant-row shape as the three owner tables (only the owner key
+    column differs); `GET /api/v1/people/{id}/images/headshot` serves
+    through the cache (fill-through on miss, 302 to the stored URL for
+    legacy people), the DTOs rewrite `headshot_url` to the local route,
+    and the write path (reconcile_people, covering cast + crew) upserts
+    a `headshot` row per headshotted member AND refreshes
+    `people.headshot_url` — including REUSED people, so a person who
+    a headshot on a later enrichment is healed (a single
+    VALUES-CTE update, guarded to skip no-ops; scalar subqueries rather
+    than `UPDATE ... FROM` so system-linked SQLite < 3.33 works).
+    `ImageMaintenance` sweeps people rows like the other three tables.
 -   **Config (A7):** new `[images]` section — `cache_dir`, `enabled`
     (false → DTOs return origin URLs and the proxy 302s to origin),
     `max_concurrent_downloads`, `max_cache_mb`, `prefetch` — following

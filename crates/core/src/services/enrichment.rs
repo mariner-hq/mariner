@@ -2391,7 +2391,7 @@ mod tests {
             "cast billing_order must round-trip the provider's order"
         );
 
-        let crew = person::find_crew_for_item(&pool, item.id)
+        let crew = person::find_crew_for_item(&pool, item.id.clone())
             .await
             .expect("find crew");
         assert_eq!(crew.len(), 1, "one crew member persisted");
@@ -2399,6 +2399,98 @@ mod tests {
             crew[0].headshot_url.as_deref(),
             Some("https://img.example/director.jpg"),
             "crew headshot_url must round-trip"
+        );
+
+        // ADR-068 people art: every headshotted member gets a `people_images`
+        // row — the cache index for the people headshot route.
+        let headshot_rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT kind, url FROM people_images ORDER BY url")
+                .fetch_all(&pool)
+                .await
+                .expect("people_images rows");
+        assert_eq!(
+            headshot_rows,
+            vec![
+                (
+                    "headshot".to_owned(),
+                    "https://img.example/actor.jpg".to_owned()
+                ),
+                (
+                    "headshot".to_owned(),
+                    "https://img.example/director.jpg".to_owned()
+                ),
+            ],
+            "cast + crew headshots must both land as people_images rows"
+        );
+
+        // Re-running enrichment reuses the same people (provider-id reconcile)
+        // and must stay idempotent — no duplicate headshot rows.
+        service
+            .enrich_item(item.id.clone(), None)
+            .await
+            .expect("re-enrich");
+        let again: Vec<(String, String)> =
+            sqlx::query_as("SELECT kind, url FROM people_images ORDER BY url")
+                .fetch_all(&pool)
+                .await
+                .expect("people_images rows after re-enrich");
+        assert_eq!(
+            again, headshot_rows,
+            "re-enrichment must not duplicate headshot rows"
+        );
+
+        // A person whose headshot is missing (pre-people-image-table rows)
+        // is healed on re-enrichment: the people fast-path column AND the
+        // cache row are both restored.
+        let person_id = cast[0].person_id.clone();
+        handle
+            .update(
+                WritePriority::Low,
+                TableName::People,
+                vec!["headshot_url", "updated_at"],
+                vec![
+                    SqlValue::null(),
+                    SqlValue::integer(test_support::now_secs()),
+                ],
+                vec!["id"],
+                vec![SqlValue::text(person_id.to_string())],
+            )
+            .await
+            .expect("clear person headshot column");
+        handle
+            .delete(
+                WritePriority::Low,
+                TableName::PeopleImages,
+                vec!["person_id"],
+                vec![SqlValue::text(person_id.to_string())],
+            )
+            .await
+            .expect("clear person headshot row");
+        service
+            .enrich_item(item.id.clone(), None)
+            .await
+            .expect("re-enrich after heal");
+        let healed = person::find_by_id(&pool, person_id.clone())
+            .await
+            .expect("find person");
+        assert_eq!(
+            healed.headshot_url.as_deref(),
+            Some("https://img.example/actor.jpg"),
+            "re-enrichment must restore the headshot fast-path column"
+        );
+        let healed_rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT kind, url FROM people_images WHERE person_id = ?1 ORDER BY url")
+                .bind(person_id.as_str())
+                .fetch_all(&pool)
+                .await
+                .expect("healed headshot rows");
+        assert_eq!(
+            healed_rows,
+            vec![(
+                "headshot".to_owned(),
+                "https://img.example/actor.jpg".to_owned()
+            )],
+            "re-enrichment must restore the people_images row"
         );
     }
 

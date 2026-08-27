@@ -1,5 +1,5 @@
 use super::model::{CachedImageRow, MediaImage};
-use crate::domain::{ImageId, ItemId, SeasonId, ShowId};
+use crate::domain::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::write_actor::TableName;
 use sqlx::SqlitePool;
@@ -126,6 +126,29 @@ pub async fn find_best_season_kind(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// The best image of a kind for a person — the cache/proxy route's origin-URL
+/// source for people (headshots, ADR-068). People carry a single headshot
+/// today; the same best-of-kind ordering keeps future variant kinds working.
+pub async fn find_best_person_kind(
+    pool: &SqlitePool,
+    person_id: PersonId,
+    kind: &str,
+) -> Result<Option<MediaImage>, ModelError> {
+    sqlx::query_as::<_, MediaImage>(
+        "SELECT id, kind, provider, url, width, height, language, score, sort, \
+                content_type, cached_at, cached_size, created_at, updated_at \
+         FROM people_images \
+         WHERE person_id = ?1 AND kind = ?2 \
+         ORDER BY score IS NULL, score DESC, width IS NULL, width DESC, sort, created_at \
+         LIMIT 1",
+    )
+    .bind(person_id)
+    .bind(kind)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// A media item's image row by row id — the art-picker variant routes verify
 /// the row belongs to the item before serving/promoting it (ADR-068 Phase 5).
 pub async fn find_by_id_and_item(
@@ -158,6 +181,7 @@ pub async fn find_content_type(
         TableName::MediaItemImages => "SELECT content_type FROM media_item_images WHERE id = ?1",
         TableName::TvShowImages => "SELECT content_type FROM tv_show_images WHERE id = ?1",
         TableName::TvSeasonImages => "SELECT content_type FROM tv_season_images WHERE id = ?1",
+        TableName::PeopleImages => "SELECT content_type FROM people_images WHERE id = ?1",
         _ => return Ok(None),
     };
     sqlx::query_as::<_, (Option<String>,)>(sql)
@@ -200,6 +224,18 @@ pub async fn find_cached_seasons(pool: &SqlitePool) -> Result<Vec<CachedImageRow
     sqlx::query_as::<_, CachedImageRow>(
         "SELECT id, season_id AS owner_id, kind, cached_at, cached_size \
          FROM tv_season_images WHERE cached_at IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Every cached `people_images` row — the maintenance sweep's fourth table
+/// (headshots, ADR-068).
+pub async fn find_cached_people(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
+    sqlx::query_as::<_, CachedImageRow>(
+        "SELECT id, person_id AS owner_id, kind, cached_at, cached_size \
+         FROM people_images WHERE cached_at IS NOT NULL",
     )
     .fetch_all(pool)
     .await

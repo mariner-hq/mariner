@@ -357,6 +357,12 @@ export const client = {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/people/{id}", { params: { path: { id } }, ...init }),
     },
+    images: {
+      getById: {
+        get: (id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/people/{id}/images/{kind}", { params: { path: { id, kind } }, ...init }),
+      },
+    },
     list: {
       get: (query: paths["/api/v1/people"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/people", { params: { query }, ...init }),

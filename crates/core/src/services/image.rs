@@ -7,10 +7,10 @@
 //! semaphore, reusing the shared `HttpClient`), stores it, and marks the row
 //! cached via the WriteActor (ADR-014: writes stay in `write_actor.rs`).
 
-use crate::domain::{ItemId, SeasonId, ShowId};
+use crate::domain::{ItemId, PersonId, SeasonId, ShowId};
 use crate::metadata::{build_http_client, HttpClient};
 use crate::models::media_image::{self, MediaImage};
-use crate::models::{tv_season, tv_show};
+use crate::models::{person, tv_season, tv_show};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
@@ -188,9 +188,12 @@ impl ImageService {
                 origin_for_kind(Some((poster, backdrop)), kind)
             }
         };
-        // No backdrop anywhere: chain to the poster route (poster → still →
-        // origin) so a backdrop URL always resolves instead of 404-ing.
-        if kind == "backdrop" && fallback.is_none() {
+        // No backdrop anywhere — no row AND no stored/or override URL: chain
+        // to the poster route (poster → still → origin) so a backdrop URL
+        // always resolves instead of 404-ing. A backdrop ROW must fall
+        // through to `resolve` (cache/fetch-through), never chain — fallback
+        // is None whenever a row exists, so the row check is the guard.
+        if kind == "backdrop" && row.is_none() && fallback.is_none() {
             return Ok(ImageResolution::Redirect(format!(
                 "/api/v1/items/{}/images/poster",
                 item_id
@@ -229,9 +232,11 @@ impl ImageService {
                 )
             }
         };
-        // No backdrop anywhere: chain to the poster route so the hero wash
-        // always resolves (poster → origin) instead of 404-ing.
-        if kind == "backdrop" && fallback.is_none() {
+        // No backdrop anywhere — no row AND no stored URL: chain to the
+        // poster route so the hero wash always resolves (poster → origin)
+        // instead of 404-ing. A backdrop ROW falls through to `resolve`
+        // (fallback is None whenever a row exists, so the row check guards).
+        if kind == "backdrop" && row.is_none() && fallback.is_none() {
             return Ok(ImageResolution::Redirect(format!(
                 "/api/v1/shows/{}/images/poster",
                 show_id
@@ -271,9 +276,11 @@ impl ImageService {
                 )
             }
         };
-        // No backdrop anywhere: chain to the poster route so the hero wash
-        // always resolves (poster → origin) instead of 404-ing.
-        if kind == "backdrop" && fallback.is_none() {
+        // No backdrop anywhere — no row AND no stored URL: chain to the
+        // poster route so the hero wash always resolves (poster → origin)
+        // instead of 404-ing. A backdrop ROW falls through to `resolve`
+        // (fallback is None whenever a row exists, so the row check guards).
+        if kind == "backdrop" && row.is_none() && fallback.is_none() {
             return Ok(ImageResolution::Redirect(format!(
                 "/api/v1/seasons/{}/images/poster",
                 season_id
@@ -291,6 +298,36 @@ impl ImageService {
     }
 
     // -- shared resolution ----------------------------------------------------
+
+    /// Resolve a person's headshot through the cache (ADR-068 people art).
+    ///
+    /// The headshot row is authoritative; when no row exists yet (a person
+    /// seeded before the people image table, or an unreconciled legacy row)
+    /// the person's stored `headshot_url` column becomes the 302 fallback.
+    pub async fn resolve_person(
+        &self,
+        person_id: &PersonId,
+    ) -> Result<ImageResolution, ImageServiceError> {
+        let row =
+            media_image::find_best_person_kind(&self.pool, person_id.clone(), "headshot").await?;
+        let fallback = match row {
+            Some(_) => None,
+            None => match person::find_by_id(&self.pool, person_id.clone()).await {
+                Ok(p) => p.headshot_url,
+                Err(crate::models::error::ModelError::PersonNotFound(_)) => None,
+                Err(e) => return Err(e.into()),
+            },
+        };
+        self.resolve(
+            row,
+            "headshot",
+            fallback,
+            "person",
+            person_id.as_str(),
+            TableName::PeopleImages,
+        )
+        .await
+    }
 
     /// Resolve a specific variant row (the art picker's thumbnails and the
     /// promote flow) — the row is authoritative: no kind fallback chain, no
@@ -560,8 +597,9 @@ mod tests {
     use crate::models::library::LibraryType;
     use crate::models::media_metadata::NewMediaMetadata;
     use crate::test_support::{
-        insert_media_metadata, now_secs, seed_library, seed_media_item, seed_media_metadata,
-        seed_metadata_override, test_db, TestDb,
+        insert_media_metadata, now_secs, seed_item_image, seed_item_image_scored, seed_library,
+        seed_media_item, seed_media_metadata, seed_metadata_override, seed_person,
+        seed_person_image, seed_person_with_headshot, seed_tv_show, test_db, TestDb,
     };
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -595,80 +633,6 @@ mod tests {
         item.id
     }
 
-    /// Insert a `media_item_images` row through the write actor (ADR-014) —
-    /// the generic upsert, idempotent on `ON CONFLICT(media_item_id, kind, url)`.
-    async fn seed_item_image(db: &TestDb, item_id: &ItemId, kind: &str, url: &str) {
-        let now = now_secs();
-        db.handle
-            .upsert(
-                WritePriority::Low,
-                TableName::MediaItemImages,
-                vec![
-                    "id",
-                    "media_item_id",
-                    "kind",
-                    "provider",
-                    "url",
-                    "created_at",
-                    "updated_at",
-                ],
-                vec![
-                    SqlValue::text(ImageId::new().to_string()),
-                    SqlValue::text(item_id.to_string()),
-                    SqlValue::text(kind),
-                    SqlValue::text("tmdb"),
-                    SqlValue::text(url),
-                    SqlValue::integer(now),
-                    SqlValue::integer(now),
-                ],
-                vec!["media_item_id", "kind", "url"],
-                vec!["updated_at"],
-            )
-            .await
-            .expect("upsert media_item_images row");
-    }
-
-    /// Same as [`seed_item_image`] but with an explicit score — lets tests
-    /// pick which row is best-of-kind regardless of insertion order.
-    async fn seed_item_image_scored(
-        db: &TestDb,
-        item_id: &ItemId,
-        kind: &str,
-        url: &str,
-        score: f64,
-    ) {
-        let now = now_secs();
-        db.handle
-            .upsert(
-                WritePriority::Low,
-                TableName::MediaItemImages,
-                vec![
-                    "id",
-                    "media_item_id",
-                    "kind",
-                    "provider",
-                    "url",
-                    "score",
-                    "created_at",
-                    "updated_at",
-                ],
-                vec![
-                    SqlValue::text(ImageId::new().to_string()),
-                    SqlValue::text(item_id.to_string()),
-                    SqlValue::text(kind),
-                    SqlValue::text("tmdb"),
-                    SqlValue::text(url),
-                    SqlValue::real(score),
-                    SqlValue::integer(now),
-                    SqlValue::integer(now),
-                ],
-                vec!["media_item_id", "kind", "url"],
-                vec!["updated_at"],
-            )
-            .await
-            .expect("upsert media_item_images row");
-    }
-
     #[tokio::test]
     async fn cache_miss_fills_cache_and_serves_without_refetching() {
         let (_server, origin) = mock_png_origin(1).await;
@@ -679,7 +643,7 @@ mod tests {
                 .with_write_actor(db.handle.clone());
 
         let item_id = seed_item(&db).await;
-        seed_item_image(&db, &item_id, "poster", &origin).await;
+        seed_item_image(&db.handle, &item_id, "poster", &origin).await;
 
         // First resolution is a cache miss: fetch from the origin, write the
         // file, mark the row cached, and serve the bytes.
@@ -732,7 +696,7 @@ mod tests {
             ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), false);
 
         let item_id = seed_item(&db).await;
-        seed_item_image(&db, &item_id, "poster", &origin).await;
+        seed_item_image(&db.handle, &item_id, "poster", &origin).await;
 
         let resolution = service
             .resolve_item(&item_id, "poster")
@@ -793,7 +757,7 @@ mod tests {
         // A poster row exists, but no backdrop row anywhere (and no metadata
         // backdrop_url): the backdrop must chain to the poster route so the
         // hero wash always resolves instead of 404-ing.
-        seed_item_image(&db, &item_id, "poster", &origin).await;
+        seed_item_image(&db.handle, &item_id, "poster", &origin).await;
 
         let resolution = service
             .resolve_item(&item_id, "backdrop")
@@ -808,6 +772,116 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn backdrop_row_fills_cache_and_serves() {
+        // Regression: the chain-to-poster check fired whenever the fallback
+        // was None — which is ALSO true when a backdrop ROW exists — so every
+        // item with a backdrop redirected to its poster and backdrops were
+        // never served. A backdrop row must fall through to the cache.
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true)
+                .with_write_actor(db.handle.clone());
+        let (server, origin) = mock_png_origin(1).await;
+
+        let item_id = seed_item(&db).await;
+        seed_item_image(&db.handle, &item_id, "backdrop", &origin).await;
+
+        let cached = match service
+            .resolve_item(&item_id, "backdrop")
+            .await
+            .expect("resolve")
+        {
+            ImageResolution::Cached(c) => c,
+            other => panic!("expected Cached backdrop bytes, got {other:?}"),
+        };
+        assert_eq!(cached.content_type, "image/png");
+        assert_eq!(
+            tokio::fs::read(&cached.path)
+                .await
+                .expect("read cached file"),
+            PNG_BYTES
+        );
+        // Second resolution is a cache hit — the origin is not contacted again
+        // (the mock expects exactly one request, verified on shutdown).
+        let cached = match service
+            .resolve_item(&item_id, "backdrop")
+            .await
+            .expect("resolve again")
+        {
+            ImageResolution::Cached(c) => c,
+            other => panic!("expected Cached, got {other:?}"),
+        };
+        assert_eq!(
+            tokio::fs::read(&cached.path)
+                .await
+                .expect("read cached file again"),
+            PNG_BYTES
+        );
+        drop(server);
+    }
+
+    #[tokio::test]
+    async fn show_backdrop_row_fills_cache_and_serves() {
+        // Same regression as [`backdrop_row_fills_cache_and_serves`], on the
+        // show resolver — the chain check was duplicated across all three.
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true)
+                .with_write_actor(db.handle.clone());
+        let (server, origin) = mock_png_origin(1).await;
+
+        let lib = seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+        let show = seed_tv_show(&db.handle, &lib.id, "Inception TV", None).await;
+        let now = now_secs();
+        db.handle
+            .upsert(
+                WritePriority::Low,
+                TableName::TvShowImages,
+                vec![
+                    "id",
+                    "show_id",
+                    "kind",
+                    "provider",
+                    "url",
+                    "created_at",
+                    "updated_at",
+                ],
+                vec![
+                    SqlValue::text(ImageId::new().to_string()),
+                    SqlValue::text(show.id.to_string()),
+                    SqlValue::text("backdrop"),
+                    SqlValue::text("tmdb"),
+                    SqlValue::text(&origin),
+                    SqlValue::integer(now),
+                    SqlValue::integer(now),
+                ],
+                vec!["show_id", "kind", "url"],
+                vec!["updated_at"],
+            )
+            .await
+            .expect("upsert tv_show_images row");
+
+        let cached = match service
+            .resolve_show(&show.id, "backdrop")
+            .await
+            .expect("resolve")
+        {
+            ImageResolution::Cached(c) => c,
+            other => panic!("expected Cached backdrop bytes, got {other:?}"),
+        };
+        assert_eq!(cached.content_type, "image/png");
+        assert_eq!(
+            tokio::fs::read(&cached.path)
+                .await
+                .expect("read cached file"),
+            PNG_BYTES
+        );
+        drop(server);
+    }
+
+    #[tokio::test]
     async fn poster_missing_falls_back_to_still_row() {
         let (_server, origin) = mock_png_origin(1).await;
         let db = test_db().await;
@@ -819,7 +893,7 @@ mod tests {
         let item_id = seed_item(&db).await;
         // Episodes keep their landscape still as a "still" row; a missing
         // "poster" row falls back to it and serves its bytes.
-        seed_item_image(&db, &item_id, "still", &origin).await;
+        seed_item_image(&db.handle, &item_id, "still", &origin).await;
 
         let cached = match service
             .resolve_item(&item_id, "poster")
@@ -861,7 +935,7 @@ mod tests {
                 .with_write_actor(db.handle.clone());
 
         let item_id = seed_item(&db).await;
-        seed_item_image(&db, &item_id, "poster", &origin).await;
+        seed_item_image(&db.handle, &item_id, "poster", &origin).await;
 
         // A non-success origin response is never cached — the client redirects
         // to the origin URL and fails there the same way it would have on a
@@ -885,7 +959,7 @@ mod tests {
 
         let item_id = seed_item(&db).await;
         let row_url = "https://example.test/posters/inception-row.jpg";
-        seed_item_image(&db, &item_id, "poster", row_url).await;
+        seed_item_image(&db.handle, &item_id, "poster", row_url).await;
         // A promoted poster (metadata override) must win over the cached
         // provider row even though the row itself still exists.
         let pick_url = "https://example.test/posters/inception-pick.jpg";
@@ -913,9 +987,9 @@ mod tests {
         // NOT the best-of-kind row the proxy would otherwise serve — the pick
         // must win, not the provider default (the backdrop-override bug).
         let pick_url = "https://example.test/backdrops/inception-pick.jpg";
-        seed_item_image_scored(&db, &item_id, "backdrop", pick_url, 5.0).await;
+        seed_item_image_scored(&db.handle, &item_id, "backdrop", pick_url, 5.0).await;
         seed_item_image_scored(
-            &db,
+            &db.handle,
             &item_id,
             "backdrop",
             "https://example.test/backdrops/inception-best.jpg",
@@ -932,5 +1006,95 @@ mod tests {
             ImageResolution::Redirect(url) => assert_eq!(url, pick_url),
             other => panic!("expected Redirect to the promoted url, got {other:?}"),
         }
+    }
+
+    // -- people headshots (ADR-068 people art) ------------------------------
+
+    #[tokio::test]
+    async fn person_headshot_caches_and_serves_without_refetching() {
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true)
+                .with_write_actor(db.handle.clone());
+        let (_server, origin) = mock_png_origin(1).await;
+
+        let person = seed_person_with_headshot(&db.handle, "Test Person", &origin).await;
+        seed_person_image(&db.handle, &person.id, &origin).await;
+
+        // Miss → fetch, cache, serve.
+        let cached = match service.resolve_person(&person.id).await.expect("resolve") {
+            ImageResolution::Cached(c) => c,
+            other => panic!("expected Cached, got {other:?}"),
+        };
+        assert_eq!(cached.content_type, "image/png");
+        assert!(cached.path.starts_with(
+            cache_dir
+                .path()
+                .join(person.id.to_string())
+                .join("headshot")
+        ));
+        assert_eq!(
+            tokio::fs::read(&cached.path)
+                .await
+                .expect("read cached file"),
+            PNG_BYTES
+        );
+
+        // Second resolution is a cache hit — the origin is not contacted again
+        // (the mock expects exactly one request, verified on shutdown).
+        let cached = match service
+            .resolve_person(&person.id)
+            .await
+            .expect("resolve again")
+        {
+            ImageResolution::Cached(c) => c,
+            other => panic!("expected Cached, got {other:?}"),
+        };
+        assert_eq!(
+            tokio::fs::read(&cached.path)
+                .await
+                .expect("read cached file again"),
+            PNG_BYTES
+        );
+    }
+
+    #[tokio::test]
+    async fn person_without_row_redirects_to_stored_headshot_url() {
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true);
+
+        // Legacy person: `headshot_url` column set, no `people_images` row —
+        // the route must 302 to the stored origin URL.
+        let origin = "https://img.example/keanu.jpg";
+        let person = seed_person_with_headshot(&db.handle, "Test Person", origin).await;
+
+        let resolution = service.resolve_person(&person.id).await.expect("resolve");
+        match resolution {
+            ImageResolution::Redirect(url) => assert_eq!(url, origin),
+            other => panic!("expected Redirect, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn person_without_headshot_is_not_found() {
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true);
+
+        // A person with no headshot anywhere: no row, no column URL — NotFound.
+        let person = seed_person(&db.handle, "No Photo").await;
+
+        let err = service
+            .resolve_person(&person.id)
+            .await
+            .expect_err("no headshot");
+        assert!(
+            matches!(err, ImageServiceError::NotFound { .. }),
+            "expected NotFound, got {err:?}"
+        );
     }
 }

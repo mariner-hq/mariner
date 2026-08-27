@@ -3,6 +3,7 @@
 //! These are distinct from internal domain structs so that future schema
 //! changes to the database or domain model don't become API-breaking changes.
 
+use mariner_core::domain::PersonId;
 use mariner_core::models::album::Album;
 use mariner_core::models::artist::Artist;
 use mariner_core::models::collection::Collection;
@@ -52,6 +53,14 @@ impl GenreSummary {
     }
 }
 
+/// Local cache route for a person's headshot — presence
+/// in a DTO means "this person has a headshot", not "this is the origin URL";
+/// the route serves cached bytes, fills itself on miss, or 302s to the
+/// stored origin URL (same contract as item/show/season artwork).
+fn person_headshot_route(person_id: &PersonId) -> String {
+    format!("/api/v1/people/{person_id}/images/headshot")
+}
+
 /// Lightweight cast reference for embedding in item responses.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CastSummary {
@@ -71,7 +80,10 @@ impl CastSummary {
             person_id: c.person_id.to_string(),
             name: c.name.clone(),
             character_name: c.character_name.clone(),
-            headshot_url: c.headshot_url.clone(),
+            headshot_url: c
+                .headshot_url
+                .clone()
+                .map(|_| person_headshot_route(&c.person_id)),
             billing_order: c.billing_order,
         }
     }
@@ -85,7 +97,10 @@ impl CastSummary {
             person_id: c.person_id.to_string(),
             name: c.name.clone(),
             character_name: c.characters.clone(),
-            headshot_url: c.headshot_url.clone(),
+            headshot_url: c
+                .headshot_url
+                .clone()
+                .map(|_| person_headshot_route(&c.person_id)),
             billing_order: None,
         }
     }
@@ -109,7 +124,10 @@ impl CrewSummary {
             person_id: c.person_id.to_string(),
             name: c.name.clone(),
             job: c.job.clone(),
-            headshot_url: c.headshot_url.clone(),
+            headshot_url: c
+                .headshot_url
+                .clone()
+                .map(|_| person_headshot_route(&c.person_id)),
         }
     }
 
@@ -121,7 +139,10 @@ impl CrewSummary {
             person_id: c.person_id.to_string(),
             name: c.name.clone(),
             job: c.job.clone(),
-            headshot_url: c.headshot_url.clone(),
+            headshot_url: c
+                .headshot_url
+                .clone()
+                .map(|_| person_headshot_route(&c.person_id)),
         }
     }
 }
@@ -563,7 +584,10 @@ impl PersonResponse {
             id: person.id.to_string(),
             name: person.name.clone(),
             provider_id: person.provider_id.clone(),
-            headshot_url: person.headshot_url.clone(),
+            headshot_url: person
+                .headshot_url
+                .clone()
+                .map(|_| person_headshot_route(&person.id)),
             credit_count,
             created_at: person.created_at,
             updated_at: person.updated_at,

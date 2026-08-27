@@ -221,6 +221,10 @@ impl ImageMaintenance {
             Ok(rows) => cached.extend(rows.into_iter().map(|r| (TableName::TvSeasonImages, r))),
             Err(e) => tracing::warn!(error = %e, "image maintenance: season rows unreadable"),
         }
+        match media_image::find_cached_people(&self.pool).await {
+            Ok(rows) => cached.extend(rows.into_iter().map(|r| (TableName::PeopleImages, r))),
+            Err(e) => tracing::warn!(error = %e, "image maintenance: person rows unreadable"),
+        }
 
         // 2. Reconcile disk with rows: drop rows whose file vanished
         //    (self-heal), collect the live ones for eviction.

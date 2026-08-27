@@ -43,7 +43,7 @@ export function DetailHero({
           alt=""
           loading="eager"
           fallback={<MissingArtwork className="h-full w-full" />}
-          className="h-full w-full scale-105 object-cover opacity-40"
+          className="h-full w-full object-fill opacity-40"
         />
         <div className="absolute inset-0 bg-linear-to-t from-background via-background/40 to-transparent" />
       </div>

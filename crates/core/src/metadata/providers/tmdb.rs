@@ -31,6 +31,7 @@
 //! Source: <https://developer.themoviedb.org/reference/tv-series-content-ratings>
 
 use async_trait::async_trait;
+use futures_util::stream::{self, StreamExt};
 use reqwest::StatusCode;
 use serde::Deserialize;
 use std::time::Duration;
@@ -736,24 +737,29 @@ impl TmdbProvider {
     /// person id seen in a credits block.
     ///
     /// TMDb credits only carry TMDb's own person `id`; the IMDb bridge lives on
-    /// `GET /person/{id}`. One serial, lenient call per distinct person id
-    /// (deduped within the call so repeated cast credits don't multiply the
-    /// HTTP fan-out), cached per person so a franchise's shared cast is fetched
-    /// once per process, not once per enriched item. On any error the person
+    /// `GET /person/{id}`. The distinct ids are fetched **concurrently** with a
+    /// small bounded fan-out — a 30–60-person cast makes the IMDb harvest the
+    /// dominant per-item cost, and a serial loop cost every movie/show N
+    /// sequential round trips (a 40-person cast at ~300ms per call ≈ 12s per
+    /// item, which throttled whole-library enrichment to ~1 item/s). The bound
+    /// stays well under TMDb's ~40 req/s soft ceiling; failures are lenient.
+    /// Results are cached per person so a franchise's shared cast is fetched
+    /// once per process, not once per enriched item; on any error the person
     /// simply yields no `remote_ids` rather than failing the whole fetch.
     async fn people_remote_ids(
         &self,
         person_ids: impl IntoIterator<Item = i64>,
         language: &str,
     ) -> std::collections::HashMap<i64, Vec<ProviderRemoteId>> {
+        /// Cap on concurrent `person/{id}` fetches per harvest call — polite
+        /// to TMDb (soft ceiling ~40 req/s) while still parallelizing the
+        /// dominant per-item latency.
+        const FANOUT: usize = 8;
+
         let mut ids_by_person: std::collections::HashMap<i64, Vec<ProviderRemoteId>> =
             std::collections::HashMap::new();
-        let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
-
+        let mut uncached: Vec<i64> = Vec::new();
         for id in person_ids {
-            if !seen.insert(id) {
-                continue;
-            }
             // Cache hit: reuse the harvested ids (or the empty-ids entry) and
             // skip the HTTP call entirely.
             if let Some(cached) = self
@@ -764,29 +770,50 @@ impl TmdbProvider {
                 .cloned()
             {
                 ids_by_person.insert(id, cached);
-                continue;
+            } else if !uncached.contains(&id) {
+                uncached.push(id);
             }
-            if let Ok(detail) = self
-                .get_json::<TmdbPersonDetail>(&format!("person/{id}"), &[("language", language)])
-                .await
-            {
-                let ids = detail
-                    .imdb_id
-                    .map(|imdb_id| {
+        }
+        if uncached.is_empty() {
+            return ids_by_person;
+        }
+
+        let lang = language.to_owned();
+        let fetched: Vec<(i64, Result<TmdbPersonDetail, ProviderError>)> =
+            stream::iter(uncached.iter().copied())
+                .map(|id| {
+                    let lang = lang.clone();
+                    async move {
+                        let detail = self
+                            .get_json::<TmdbPersonDetail>(
+                                &format!("person/{id}"),
+                                &[("language", lang.as_str())],
+                            )
+                            .await;
+                        (id, detail)
+                    }
+                })
+                .buffer_unordered(FANOUT)
+                .collect()
+                .await;
+
+        for (id, detail) in fetched {
+            let ids = detail
+                .ok()
+                .and_then(|d| {
+                    d.imdb_id.map(|imdb_id| {
                         vec![ProviderRemoteId {
                             source: "imdb".to_owned(),
                             id: imdb_id,
                         }]
                     })
-                    .unwrap_or_default();
-                self.person_ids_cache
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(id, ids.clone());
-                ids_by_person.insert(id, ids);
-            }
-            // A failed/unmocked person endpoint is just left out — empty ids,
-            // retried on the next item (lenient).
+                })
+                .unwrap_or_default();
+            self.person_ids_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id, ids.clone());
+            ids_by_person.insert(id, ids);
         }
         ids_by_person
     }
@@ -2236,6 +2263,66 @@ mod tests {
         );
         assert_eq!(meta.genres.len(), 1);
         assert!(meta.genres[0].remote_ids.is_empty());
+    }
+
+    #[tokio::test]
+    async fn tmdb_person_harvest_is_concurrent_not_serial() {
+        let (server, provider) = mock_setup().await;
+
+        // A movie with a large cast; every person endpoint sleeps 250ms. The
+        // old serial harvest took N sequential round trips (~4s for 16
+        // people); the bounded fan-out must finish in ~2 rounds (~500ms). The
+        // generous 2.5s bound keeps slow CI from flaking while still failing
+        // a serial regression (which would take ≥ 4s).
+        let cast: Vec<serde_json::Value> = (0..16)
+            .map(|i| {
+                serde_json::json!({
+                    "id": i,
+                    "name": format!("Person {i}"),
+                    "character": "Role",
+                    "order": i
+                })
+            })
+            .collect();
+        Mock::given(method("GET"))
+            .and(path("/3/movie/999999"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "title": "Ensemble",
+                "release_date": "2020-01-01",
+                "genres": [],
+                "credits": {"cast": cast, "crew": []}
+            })))
+            .mount(&server)
+            .await;
+        for i in 0..16 {
+            Mock::given(method("GET"))
+                .and(path(format!("/3/person/{i}")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_delay(Duration::from_millis(250))
+                        .set_body_json(serde_json::json!({
+                            "id": i,
+                            "imdb_id": format!("tt0000{i:04}")
+                        })),
+                )
+                .mount(&server)
+                .await;
+        }
+
+        let start = std::time::Instant::now();
+        let meta = provider
+            .fetch_details("tmdb-movie-999999")
+            .await
+            .expect("fetch_details should succeed");
+        let elapsed = start.elapsed();
+
+        assert_eq!(meta.cast.len(), 16);
+        assert_eq!(meta.cast[0].remote_ids[0].id, "tt00000000");
+        assert_eq!(meta.cast[15].remote_ids[0].id, "tt00000015");
+        assert!(
+            elapsed < Duration::from_millis(2500),
+            "16 person fetches at 250ms each must run concurrently (bounded fan-out) — serial would take ~4s, took {elapsed:?}"
+        );
     }
 
     // -- trait-object tests -------------------------------------------------

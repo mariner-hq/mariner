@@ -31,6 +31,7 @@
 //! Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
 
 use async_trait::async_trait;
+use futures_util::stream::{self, StreamExt};
 use reqwest::StatusCode;
 use serde::Deserialize;
 use std::sync::Mutex;
@@ -625,24 +626,25 @@ impl TvdbProvider {
     /// distinct person id seen in a details fetch.
     ///
     /// The series/movie `characters[]` only carries TVDb's own `peopleId`; the
-    /// IMDb bridge lives on `GET /people/{id}/extended`. One serial, lenient
-    /// call per distinct person id (deduped within the call so repeated cast
-    /// credits don't multiply the HTTP fan-out), cached per person so a
-    /// franchise's shared cast is fetched once per process, not once per
-    /// enriched item. On any error the person simply yields no `remote_ids`
+    /// IMDb bridge lives on `GET /people/{id}/extended`. The distinct ids are
+    /// fetched **concurrently** with a small bounded fan-out — a 30–60-person
+    /// cast makes the IMDb harvest the dominant per-item cost, and a serial
+    /// loop cost every show/movie N sequential round trips. The bound stays
+    /// polite to the API; failures are lenient. Results are cached per person
+    /// so a franchise's shared cast is fetched once per process, not once per
+    /// enriched item; on any error the person simply yields no `remote_ids`
     /// rather than failing the whole fetch.
     async fn people_remote_ids(
         &self,
         people_ids: impl IntoIterator<Item = i64>,
     ) -> std::collections::HashMap<i64, Vec<ProviderRemoteId>> {
+        /// Cap on concurrent `people/{id}/extended` fetches per harvest call.
+        const FANOUT: usize = 8;
+
         let mut ids_by_person: std::collections::HashMap<i64, Vec<ProviderRemoteId>> =
             std::collections::HashMap::new();
-        let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
-
+        let mut uncached: Vec<i64> = Vec::new();
         for id in people_ids {
-            if !seen.insert(id) {
-                continue;
-            }
             // Cache hit: reuse the harvested ids and skip the HTTP call.
             if let Some(cached) = self
                 .person_ids_cache
@@ -652,30 +654,45 @@ impl TvdbProvider {
                 .cloned()
             {
                 ids_by_person.insert(id, cached);
-                continue;
+            } else if !uncached.contains(&id) {
+                uncached.push(id);
             }
-            if let Ok(detail) = self
-                .get_json::<TvdbPeopleExtendedDetail>(&format!("people/{id}/extended"), &[])
-                .await
-            {
-                let ids: Vec<ProviderRemoteId> = detail
-                    .remote_ids
-                    .into_iter()
-                    .filter_map(|r| {
-                        r.source_name.map(|source_name| ProviderRemoteId {
-                            source: source_name,
-                            id: r.id,
+        }
+        if uncached.is_empty() {
+            return ids_by_person;
+        }
+
+        let fetched: Vec<(i64, Result<TvdbPeopleExtendedDetail, ProviderError>)> =
+            stream::iter(uncached.iter().copied())
+                .map(|id| async move {
+                    let detail = self
+                        .get_json::<TvdbPeopleExtendedDetail>(&format!("people/{id}/extended"), &[])
+                        .await;
+                    (id, detail)
+                })
+                .buffer_unordered(FANOUT)
+                .collect()
+                .await;
+
+        for (id, detail) in fetched {
+            let ids: Vec<ProviderRemoteId> = detail
+                .map(|d| {
+                    d.remote_ids
+                        .into_iter()
+                        .filter_map(|r| {
+                            r.source_name.map(|source_name| ProviderRemoteId {
+                                source: source_name,
+                                id: r.id,
+                            })
                         })
-                    })
-                    .collect();
-                self.person_ids_cache
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(id, ids.clone());
-                ids_by_person.insert(id, ids);
-            }
-            // A failed/unmocked person endpoint is just left out — empty ids,
-            // retried on the next item (lenient).
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.person_ids_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id, ids.clone());
+            ids_by_person.insert(id, ids);
         }
         ids_by_person
     }

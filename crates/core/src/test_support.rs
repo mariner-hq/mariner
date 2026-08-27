@@ -150,7 +150,7 @@ pub fn now_secs() -> i64 {
 // ---------------------------------------------------------------------------
 
 use crate::domain::{
-    ActivityFeedId, AlbumId, ArtistId, CompanyId, DownloadId, GenreId, ItemId, LibraryId,
+    ActivityFeedId, AlbumId, ArtistId, CompanyId, DownloadId, GenreId, ImageId, ItemId, LibraryId,
     MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId,
     PersonId, SeasonId, ShowId, UserId, WebhookConfigId,
 };
@@ -477,6 +477,170 @@ pub async fn seed_person(handle: &crate::write_actor::WriteActorHandle, name: &s
         created_at: now,
         updated_at: now,
     }
+}
+
+/// Seed a person with a stored headshot URL — the legacy shape (the people
+/// fast-path column exists; no `people_images` row yet).
+pub async fn seed_person_with_headshot(
+    handle: &crate::write_actor::WriteActorHandle,
+    name: &str,
+    headshot_url: &str,
+) -> Person {
+    let now = now_secs();
+    let id = PersonId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::People,
+            vec![
+                "id",
+                "name",
+                "provider_id",
+                "headshot_url",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(name),
+                SqlValue::null(),
+                SqlValue::text(headshot_url),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_person_with_headshot: insert must succeed");
+    Person {
+        id,
+        name: name.to_owned(),
+        provider_id: None,
+        headshot_url: Some(headshot_url.to_owned()),
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// Insert a `people_images` headshot row through the write actor —
+/// idempotent on `ON CONFLICT(person_id, kind, url)`. Returns the row's id.
+pub async fn seed_person_image(
+    handle: &crate::write_actor::WriteActorHandle,
+    person_id: &PersonId,
+    url: &str,
+) -> String {
+    let now = now_secs();
+    let id = ImageId::new();
+    handle
+        .upsert(
+            WritePriority::Low,
+            TableName::PeopleImages,
+            vec![
+                "id",
+                "person_id",
+                "kind",
+                "provider",
+                "url",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(person_id.to_string()),
+                SqlValue::text("headshot"),
+                SqlValue::text("tmdb"),
+                SqlValue::text(url),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+            vec!["person_id", "kind", "url"],
+            vec!["updated_at"],
+        )
+        .await
+        .expect("seed_person_image: upsert must succeed");
+    id.to_string()
+}
+
+/// Insert a `media_item_images` row through the write actor — idempotent on
+/// `ON CONFLICT(media_item_id, kind, url)`. Returns the row's id.
+pub async fn seed_item_image(
+    handle: &crate::write_actor::WriteActorHandle,
+    item_id: &ItemId,
+    kind: &str,
+    url: &str,
+) -> String {
+    let now = now_secs();
+    let id = ImageId::new();
+    handle
+        .upsert(
+            WritePriority::Low,
+            TableName::MediaItemImages,
+            vec![
+                "id",
+                "media_item_id",
+                "kind",
+                "provider",
+                "url",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(item_id.to_string()),
+                SqlValue::text(kind),
+                SqlValue::text("tmdb"),
+                SqlValue::text(url),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+            vec!["media_item_id", "kind", "url"],
+            vec!["updated_at"],
+        )
+        .await
+        .expect("seed_item_image: upsert must succeed");
+    id.to_string()
+}
+
+/// Same as [`seed_item_image`] but with an explicit score — lets tests choose
+/// which row is best-of-kind regardless of insertion order.
+pub async fn seed_item_image_scored(
+    handle: &crate::write_actor::WriteActorHandle,
+    item_id: &ItemId,
+    kind: &str,
+    url: &str,
+    score: f64,
+) -> String {
+    let now = now_secs();
+    let id = ImageId::new();
+    handle
+        .upsert(
+            WritePriority::Low,
+            TableName::MediaItemImages,
+            vec![
+                "id",
+                "media_item_id",
+                "kind",
+                "provider",
+                "url",
+                "score",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(item_id.to_string()),
+                SqlValue::text(kind),
+                SqlValue::text("tmdb"),
+                SqlValue::text(url),
+                SqlValue::real(score),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+            vec!["media_item_id", "kind", "url"],
+            vec!["updated_at"],
+        )
+        .await
+        .expect("seed_item_image_scored: upsert must succeed");
+    id.to_string()
 }
 
 /// Seed a genre with sensible defaults.

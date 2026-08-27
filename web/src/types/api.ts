@@ -992,9 +992,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List every artwork variant of an item — the art picker's grid. `selected`
-         *     marks the provider's best-of-kind row (the one the detail pages serve when
-         *     no override exists; a user override makes none selected).
+         * List every artwork variant of an item — the art picker's grid.
+         *     `selected` marks the current effective art: a promoted variant
+         *     (metadata override) even when it is not the provider's best-of-kind
+         *     row; without an override, the best-of-kind row the detail pages serve.
          */
         get: operations["list_item_images"];
         put?: never;
@@ -1538,6 +1539,27 @@ export interface paths {
          *     combined items+shows union.
          */
         get: operations["get_person_credits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/people/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Serve a person's headshot (ADR-068 people art) — cached bytes when the
+         *     cache holds them, otherwise a fill-through fetch or a 302 to the stored
+         *     origin URL. People carry a single `headshot` kind today.
+         */
+        get: operations["get_person_image"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8159,6 +8181,54 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_person_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Person id */
+                id: string;
+                /** @description Artwork kind: headshot */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Image bytes (cached or freshly fetched) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Redirect to the origin URL (no cached copy yet) */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No headshot for this person */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
