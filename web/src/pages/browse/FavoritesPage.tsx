@@ -5,6 +5,7 @@ import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Button } from "@/components/ui/Button";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { useFavorites } from "@/hooks/use-items";
 import { POSTER_ASPECTS } from "@/lib/constants";
 import { strings } from "@/lib/strings";
@@ -12,7 +13,7 @@ import { strings } from "@/lib/strings";
 /** Favorites/watchlist — the user's marked items, newest first. */
 export function FavoritesPage() {
   const navigate = useNavigate();
-  const { items, total, hasMore, loadMore, isPending, isError, refetch } = useFavorites();
+  const { items, total, hasMore, loadMore, isPending, isFetching, isError, refetch } = useFavorites();
 
   // The ambient backdrop echoes the first favorited item with art.
   usePosterDefault(items.find((item) => item.poster_url)?.poster_url ?? null);
@@ -77,9 +78,7 @@ export function FavoritesPage() {
       </div>
       {hasMore && (
         <div className="mt-8 flex justify-center">
-          <Button variant="outline" onClick={loadMore}>
-            {strings.library.loadMore}
-          </Button>
+          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
     </div>

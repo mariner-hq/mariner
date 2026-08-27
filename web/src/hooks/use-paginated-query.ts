@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery, type QueryKey } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, type QueryKey } from "@tanstack/react-query";
 
 /** One server-paginated page — every paginated browse endpoint exposes
  *  `{ items, total, offset }` (map `shows`/… onto `items` in the caller). */
@@ -37,6 +37,15 @@ export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = Pa
     queryKey: [...queryKey, offset] as const,
     queryFn: async () => queryFn(offset),
     enabled,
+    // Keep the previous page's response as `data` while the next page
+    // fetches. Without this, TanStack Query v5 drops `data` the moment the
+    // offset key changes: `hasMore` flips false and `isPending`/`isLoading`
+    // flip true during a load-more fetch, so every page unmounts its grid
+    // for a skeleton — the page collapses and the browser clamps the scroll
+    // position (the jump-to-top on "Load more"). The merge effect below
+    // already guards on `data.offset === offset`, so the placeholder (old
+    // page) is never merged into the accumulator.
+    placeholderData: keepPreviousData,
   });
 
   // Reset the accumulator + offset when the page series changes. Compared by

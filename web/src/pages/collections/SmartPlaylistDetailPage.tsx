@@ -9,6 +9,7 @@ import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import {
   useDeleteSmartPlaylist,
   useSmartPlaylist,
@@ -77,7 +78,7 @@ export function SmartPlaylistDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/smart-playlists/$id" });
   const navigate = useNavigate();
   const { data: playlist, isPending } = useSmartPlaylist(id);
-  const { items, total, hasMore, loadMore, isLoading, isError, refetch } = useSmartPlaylistItems(id);
+  const { items, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } = useSmartPlaylistItems(id);
   const deletePlaylist = useDeleteSmartPlaylist();
   const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -171,9 +172,7 @@ export function SmartPlaylistDetailPage() {
 
       {hasMore && (
         <div className="mt-8 flex justify-center">
-          <Button variant="outline" onClick={loadMore}>
-            {strings.library.loadMore}
-          </Button>
+          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
 

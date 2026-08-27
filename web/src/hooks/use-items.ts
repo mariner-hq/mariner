@@ -326,6 +326,7 @@ export function useLibraryContent(libraryId: string, sort: SortMode) {
     hasMore: items.hasMore,
     loadMore: items.loadMore,
     isLoading: items.isLoading || !library,
+    isFetching: items.isFetching,
     isError: items.isError,
     refetch: items.refetch,
     view: "items" as const,

@@ -8,18 +8,18 @@ import { useDetectedFolders, useLibraries } from "@/hooks/use-libraries";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { FoldersStep } from "./components/FoldersStep";
-import { ProfilesStep } from "./components/ProfilesStep";
 import { useWizardFolders } from "./use-wizard-folders";
 import { useWizardScan } from "./use-wizard-scan";
 import { ScanStep } from "./ScanStep";
 
-const TOTAL_STEPS = 4;
+const TOTAL_STEPS = 3;
 
 /**
- * First-run setup wizard — welcome → folders → scan → profiles (15, MAR-101).
- * Coordinates hooks and mutations; delegates each step's UI to a dedicated
- * component under `./components/` and each step's state to a dedicated hook
- * (`use-wizard-folders` / `use-wizard-scan`) (ADR-033/034).
+ * First-run setup wizard — welcome → folders → scan (15, MAR-101). The scan
+ * step is the finish line: once it completes, the wizard lands straight on
+ * the home page. Coordinates hooks and mutations; delegates each step's UI to
+ * a dedicated component under `./components/` and each step's state to a
+ * dedicated hook (`use-wizard-folders` / `use-wizard-scan`) (ADR-033/034).
  */
 export function SetupWizardPage() {
   const navigate = useNavigate();
@@ -63,9 +63,11 @@ export function SetupWizardPage() {
   }
 
   /** Cancel only libraries that are still scanning — completed scans
-   *  are skipped (the hook reports nothing left to cancel). */
+   *  are skipped (the hook reports nothing left to cancel). With the scan
+   *  step the wizard's last, nothing-left-to-cancel means the run is over:
+   *  go straight home. */
   function handleCancelScans() {
-    if (!cancelScans()) setStep(4);
+    if (!cancelScans()) void navigate({ to: "/" });
   }
 
   return (
@@ -121,11 +123,9 @@ export function SetupWizardPage() {
             startFailures={startFailureMessages}
             cancelling={cancelling}
             onCancel={handleCancelScans}
-            onContinue={() => setStep(4)}
+            onContinue={() => void navigate({ to: "/" })}
           />
         )}
-
-        {step === 4 && <ProfilesStep onFinish={() => { /* setup-complete hook reserved for MAR-091 */ }} />}
 
         {/* P15.1: the wizard is skippable to the app at any step. */}
         <button

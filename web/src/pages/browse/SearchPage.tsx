@@ -6,6 +6,7 @@ import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { PersonCard } from "@/components/media/PersonCard";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { Button } from "@/components/ui/Button";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { type MediaFilter } from "@/lib/constants";
@@ -52,7 +53,7 @@ export function SearchPage() {
     return () => clearTimeout(timer);
   }, [trimmed]);
 
-  const { items, people, isLoading, isError, hasMore, loadMore, data: page } =
+  const { items, people, isLoading, isFetching, isError, hasMore, loadMore, data: page } =
     useSearchResults(debouncedQuery);
 
   // Tabs filter the single response client-side — switching never refetches.
@@ -166,9 +167,7 @@ export function SearchPage() {
             title={strings.search.noResultsTabYet(TAB_LABELS[filter])}
             body={strings.search.noResultsTabYetBody}
             action={
-              <Button variant="outline" onClick={loadMore}>
-                {strings.library.loadMore}
-              </Button>
+              <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
             }
           />
         ) : (
@@ -196,9 +195,7 @@ export function SearchPage() {
           </div>
           {hasMore && (
             <div className="flex justify-center">
-              <Button variant="outline" onClick={loadMore}>
-                {strings.library.loadMore}
-              </Button>
+              <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
             </div>
           )}
         </div>

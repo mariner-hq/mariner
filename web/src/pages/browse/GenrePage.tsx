@@ -2,6 +2,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { PosterCard } from "@/components/media/PosterCard";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
@@ -14,7 +15,7 @@ export function GenrePage() {
   const { id } = useParams({ from: "/auth-guard/shell/genre/$id" });
   const navigate = useNavigate();
   const { data: genre, isLoading: genreLoading } = useGenre(id);
-  const { items, hasMore, loadMore, isLoading, isError, refetch } = useGenreItems(id);
+  const { items, hasMore, loadMore, isLoading, isFetching, isError, refetch } = useGenreItems(id);
 
   // The ambient backdrop echoes the first tagged item with art (never blank
   // while this page has any poster-bearing entry).
@@ -83,9 +84,7 @@ export function GenrePage() {
 
       {hasMore && (
         <div className="mt-8 flex justify-center">
-          <Button variant="outline" onClick={loadMore}>
-            {strings.library.loadMore}
-          </Button>
+          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
     </div>

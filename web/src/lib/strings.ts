@@ -120,7 +120,6 @@ export const strings = {
     emptyNoLibrariesTitle: "No libraries yet",
     emptyNoLibrariesBody: "When the server owner grants you access to a library, your media will show up here.",
     loadMore: "Load more",
-    loading: "Loading…",
     shows: (n: number) => `${n} shows`,
   },
   detail: {
@@ -1120,11 +1119,6 @@ export const strings = {
     addFolder: "Add folder",
     continue: "Continue",
     scanning: "Scanning your library…",
-    whoWatches: "Who watches here?",
-    adminProfile: "Admin",
-    addProfile: "Add Profile",
-    inviteByLink: "Invite by link",
-    finish: "Finish setup",
     back: "Back",
     skipForNow: "Skip for now",
     folderPlaceholder: "/mnt/media",
@@ -1197,7 +1191,7 @@ export const strings = {
      *  tick arrives — the persisted probe snapshot is the enqueue snapshot
      *  (done=0), so "0 processed" would be misleading on a fresh mount. */
     probing: "Reading codec info…",
-    backgroundTooltip: "Metadata, codec info, and seek previews will keep loading in the background.",
+    backgroundTooltip: "Metadata and codec info will keep loading in the background.",
     /** Shown when a re-scan processes fewer items than the library contains —
      *  the rest already have metadata from a previous scan. */
     bgMetadataPartial: "Items that previously failed or are awaiting review are re-processed. Successfully enriched items are skipped.",

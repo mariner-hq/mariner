@@ -7,6 +7,7 @@ import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import {
   useCollection,
   useCollectionItems,
@@ -22,7 +23,7 @@ export function CollectionDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/collections/$id" });
   const navigate = useNavigate();
   const { data: collection, isPending } = useCollection(id);
-  const { items, hasMore, loadMore, isLoading, isError: itemsError, refetch: refetchItems } = useCollectionItems(id);
+  const { items, hasMore, loadMore, isLoading, isFetching, isError: itemsError, refetch: refetchItems } = useCollectionItems(id);
   const removeFromCollection = useRemoveFromCollection();
   const deleteCollection = useDeleteCollection();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -129,9 +130,7 @@ export function CollectionDetailPage() {
 
       {hasMore && (
         <div className="mt-8 flex justify-center">
-          <Button variant="outline" onClick={loadMore}>
-            {strings.library.loadMore}
-          </Button>
+          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
 

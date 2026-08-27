@@ -4,6 +4,7 @@ import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Button } from "@/components/ui/Button";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { usePeopleList } from "@/hooks/use-people";
 import { strings } from "@/lib/strings";
 
@@ -18,6 +19,7 @@ export function PeopleListPage() {
     hasMore,
     loadMore,
     isLoading,
+    isFetching,
     isError,
     refetch,
   } = usePeopleList();
@@ -68,9 +70,7 @@ export function PeopleListPage() {
       </div>
       {hasMore && (
         <div className="mt-8 flex justify-center">
-          <Button variant="outline" onClick={loadMore}>
-            {strings.library.loadMore}
-          </Button>
+          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
     </div>
