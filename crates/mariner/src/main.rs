@@ -268,7 +268,7 @@ async fn main() {
     } else {
         H264Encoder::software()
     };
-    // MAR-121: HLS also decodes the SOURCE on the same GPU — decode is the
+    // HLS also decodes the SOURCE on the same GPU — decode is the
     // CPU-heavy part of a session, and the encode probe only proves the
     // encoder path. A GPU can encode yet fail decode (the trickplay VAAPI
     // outage class), so run a separate decode probe; on failure keep the

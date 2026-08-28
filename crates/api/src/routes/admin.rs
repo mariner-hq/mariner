@@ -463,7 +463,7 @@ async fn search_show_metadata(
 
 /// Persist a provider entry (fetched by its provider id) for a whole TV show —
 /// the health page's manual-resolve confirm step for an unresolved show. Admin
-/// only. Reports the show's remaining metadata gaps (A3b) instead of a bare
+/// only. Reports the show's remaining metadata gaps instead of a bare
 /// 204, so the admin learns what still needs work without re-checking health.
 #[utoipa::path(
     post,
@@ -513,7 +513,7 @@ async fn apply_show_metadata(
         .apply_provider_metadata_for_show(show_id.clone(), &req.provider, &req.provider_id)
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
-    // A3b: report what the show still needs after the apply — the admin's old
+    // Report what the show still needs after the apply — the admin's old
     // "204 but still unresolved" loop closed in one round trip.
     let gaps = service
         .show_remaining_gaps(&show_id)
@@ -710,9 +710,10 @@ mod tests {
         .await
         .expect("insert season");
 
-        // Three episodes in the same show, each with a metadata row flagged
-        // `needs_review`; two of them also carry a fallback provider. Episodes
-        // must NOT surface individually — the show rolls up once per bucket.
+        // Three episodes in the same show: two with a plain fallback row
+        // (provider='fallback', needs_review=0 — the failed-enrichment shape)
+        // and one flagged needs_review (the ambiguous-match shape). The
+        // buckets are mutually exclusive, so each flags the show once.
         for i in 0..3 {
             let ep = mariner_core::models::media_item::insert(
                 &handle,
@@ -736,18 +737,8 @@ mod tests {
                 &format!("Review S1E{}", i + 1),
             )
             .await;
-            db.handle
-                .update(
-                    WritePriority::Low,
-                    TableName::MediaMetadata,
-                    vec!["needs_review"],
-                    vec![SqlValue::integer(1)],
-                    vec!["media_item_id"],
-                    vec![SqlValue::text(ep.id.to_string())],
-                )
-                .await
-                .expect("flag episode needs_review");
             if i < 2 {
+                // Plain fallback (failed enrichment): provider='fallback'.
                 db.handle
                     .update(
                         WritePriority::Low,
@@ -759,6 +750,19 @@ mod tests {
                     )
                     .await
                     .expect("mark episode fallback");
+            } else {
+                // Ambiguous match: flagged for review (canonical bucket).
+                db.handle
+                    .update(
+                        WritePriority::Low,
+                        TableName::MediaMetadata,
+                        vec!["needs_review"],
+                        vec![SqlValue::integer(1)],
+                        vec!["media_item_id"],
+                        vec![SqlValue::text(ep.id.to_string())],
+                    )
+                    .await
+                    .expect("flag episode needs_review");
             }
         }
 
@@ -784,7 +788,10 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
 
-        // 3 needs-review episodes roll into exactly ONE show row, not three.
+        // 3 flagged episodes (2 fallback + 1 review) roll into exactly ONE
+        // show row per bucket — and the review-flagged episode is NOT
+        // double-counted in the fallback bucket (buckets are mutually
+        // exclusive; needs-review is canonical).
         assert_eq!(
             body["needs_review"]["shows"]["count"], 1,
             "all needs-review episodes roll into one show"
@@ -794,10 +801,9 @@ mod tests {
             "Review Show"
         );
 
-        // 2 fallback episodes roll into exactly ONE show row, not two.
         assert_eq!(
             body["fallback"]["shows"]["count"], 1,
-            "all fallback episodes roll into one show"
+            "fallback episodes roll into one show; review-flagged is excluded"
         );
         assert_eq!(
             body["fallback"]["shows"]["items"][0]["title"],

@@ -166,7 +166,7 @@ pub async fn count_fallback_metadata(pool: &SqlitePool) -> Result<i64, ModelErro
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM media_metadata mm \
          JOIN media_items mi ON mi.id = mm.media_item_id \
-         WHERE mm.provider = 'fallback' AND mi.season_id IS NULL",
+         WHERE mm.provider = 'fallback' AND mi.season_id IS NULL AND mm.needs_review = 0",
     )
     .fetch_one(pool)
     .await

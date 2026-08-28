@@ -2372,8 +2372,8 @@ pub struct MetadataHealthItemResponse {
     /// Lets the manual-resolve dialog preselect the right default provider.
     pub media_type: String,
     /// Why a TV show is in its bucket — e.g. "missing poster",
-    /// "3 episodes without metadata", "2 episodes flagged for review"
-    /// (A3). `null` for media items (their bucket implies the reason).
+    /// "3 episodes without metadata", "2 episodes flagged for review".
+    /// `null` for media items (their bucket implies the reason).
     pub reason: Option<String>,
 }
 
@@ -2554,7 +2554,7 @@ pub struct ProviderApplyRequest {
     pub provider_id: String,
 }
 
-/// What a show still needs after a manual metadata apply (A3b) — the apply
+/// What a show still needs after a manual metadata apply — the apply
 /// endpoint reports this instead of a bare 204, so the admin doesn't have to
 /// re-check the health page to see whether the show cleared.
 #[derive(Debug, Serialize, ToSchema)]

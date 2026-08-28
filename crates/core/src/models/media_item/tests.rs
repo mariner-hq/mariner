@@ -1433,10 +1433,27 @@ async fn find_fallback_metadata_finds_filename_title_fallback_rows() {
     let enriched = seed_probed_item(&db, &lib, "/movies/good.mkv", 1, 1.0).await;
     test_support::seed_media_metadata(&db.handle, &enriched, "Good (2020)").await;
 
+    // An AMBIGUOUS item (A1: fallback row + needs_review) belongs to the
+    // needs-review bucket only — the fallback bucket excludes it so the same
+    // item isn't listed (and counted) in two health sections.
+    let ambiguous = seed_probed_item(&db, &lib, "/movies/ambiguous.mkv", 1, 1.0).await;
+    test_support::seed_media_metadata(&db.handle, &ambiguous, "Ambiguous (2001)").await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["provider", "needs_review"],
+            vec![SqlValue::text("fallback"), SqlValue::integer(1)],
+            vec!["media_item_id"],
+            vec![SqlValue::text(ambiguous.to_string())],
+        )
+        .await
+        .expect("mark ambiguous row");
+
     let rows = find_fallback_metadata(&db.pool, 50)
         .await
         .expect("fallback rows");
-    assert_eq!(rows.len(), 1, "only the fallback item is surfaced");
+    assert_eq!(rows.len(), 1, "only the plain fallback item is surfaced");
     assert_eq!(rows[0].id, fallback_item);
     assert_eq!(rows[0].title.as_deref(), Some("Stuck (2010)"));
 
@@ -1444,6 +1461,11 @@ async fn find_fallback_metadata_finds_filename_title_fallback_rows() {
         .await
         .expect("count");
     assert_eq!(count, 1, "fallback count matches the row list");
+
+    // The ambiguous item lands exactly once — in the needs-review bucket.
+    let review_rows = find_needs_review(&db.pool, 50).await.expect("review rows");
+    assert_eq!(review_rows.len(), 1);
+    assert_eq!(review_rows[0].id, ambiguous);
 }
 
 #[tokio::test]

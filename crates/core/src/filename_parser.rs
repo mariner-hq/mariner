@@ -530,11 +530,10 @@ fn try_sxxeyy(input: &str) -> Option<(&str, i64, Vec<i64>)> {
 fn regex_find_se(input: &str) -> Option<(usize, i64, Vec<i64>)> {
     let bytes = input.as_bytes();
     for i in 0..bytes.len().saturating_sub(3) {
-        // Match 'S' or 's' followed by digits
-        if (bytes[i] == b'S' || bytes[i] == b's')
-            && bytes[i + 1].is_ascii_digit()
-            && bytes[i + 2].is_ascii_digit()
-        {
+        // Match 'S' or 's' followed by ONE OR MORE digits — both the common
+        // "S01E02" and single-digit "S1E02" seasons parse (the season-number
+        // reader below takes every consecutive digit).
+        if (bytes[i] == b'S' || bytes[i] == b's') && bytes[i + 1].is_ascii_digit() {
             // Read season number
             let s_start = i + 1;
             let mut s_end = s_start;
@@ -1104,6 +1103,30 @@ mod tests {
         assert_eq!(result.title, "Show Name");
         assert_eq!(result.season, Some(1));
         assert_eq!(result.episodes, vec![2]);
+    }
+
+    #[test]
+    fn tv_single_digit_season_parses() {
+        // "S1E02" (one-digit season) is a common convention that previously
+        // fell through the SxxEyy matcher's two-digit gate.
+        let result = parse_filename(
+            Path::new("/tv/Show Name/Show.Name.S1E02.720p.mkv"),
+            &LibraryType::Tv,
+        )
+        .expect("should parse");
+        assert_eq!(result.title, "Show Name");
+        assert_eq!(result.season, Some(1));
+        assert_eq!(result.episodes, vec![2]);
+        // A single-digit season must still not swallow a plain "S1" with no
+        // episode marker (e.g. a season-pack folder name).
+        assert!(
+            parse_filename(
+                Path::new("/tv/Show Name/Show Name S1.mkv"),
+                &LibraryType::Tv
+            )
+            .is_none(),
+            "S1 without an episode marker is not an SxxEyy match"
+        );
     }
 
     #[test]

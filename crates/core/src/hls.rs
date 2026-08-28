@@ -452,7 +452,7 @@ fn build_hls_command(
     cmd.arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")
-        // Hardware source decode (MAR-121): decode on the same GPU that
+        // Hardware source decode: decode on the same GPU that
         // encodes the ladder, offloading the CPU-heavy part of a session.
         // Must precede `-i`. VAAPI's `-vaapi_device` (in `input_flags`)
         // doubles as the decode device init.

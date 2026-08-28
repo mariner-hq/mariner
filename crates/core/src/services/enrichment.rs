@@ -194,6 +194,11 @@ pub struct EnrichmentQueue {
     semaphore: tokio::sync::Semaphore,
 }
 
+/// Cap on the incomplete-episode paths the show apply endpoint returns in one
+/// response (a show with hundreds of gaps reports the first page plus the
+/// true count).
+const APPLY_GAPS_PATH_LIMIT: i64 = 20;
+
 impl EnrichmentQueue {
     /// Create a queue with the given maximum concurrency.
     pub fn new(max_concurrent: usize) -> Self {
@@ -614,15 +619,16 @@ impl EnrichmentService {
         &self.pool
     }
 
-    /// Remaining metadata gaps for a show after a manual apply (A3b) — what
+    /// Remaining metadata gaps for a show after a manual apply — what
     /// the metadata-apply endpoint reports, so the admin learns what the show
     /// still needs instead of re-checking the health page. Delegates to the
-    /// tv_show repo health query (paths capped at 20).
+    /// tv_show repo health query (paths capped at
+    /// [`APPLY_GAPS_PATH_LIMIT`]).
     pub async fn show_remaining_gaps(
         &self,
         show_id: &ShowId,
     ) -> Result<crate::models::tv_show::ShowMetadataGaps, EnrichmentError> {
-        crate::models::tv_show::show_metadata_gaps(&self.pool, show_id, 20)
+        crate::models::tv_show::show_metadata_gaps(&self.pool, show_id, APPLY_GAPS_PATH_LIMIT)
             .await
             .map_err(EnrichmentError::Repository)
     }
@@ -1179,7 +1185,7 @@ impl EnrichmentService {
         };
         // On any provider/gateway/NFO failure, write a filename-title fallback
         // (best effort) before reporting the item as failed. An AMBIGUOUS
-        // match flags the fallback for review (A1: never store a maybe-wrong
+        // match flags the fallback for review (never store a maybe-wrong
         // match — the admin resolves it).
         let (provider_metadata, needs_review) = match resolve {
             Ok(resolved) => resolved,
@@ -1259,7 +1265,7 @@ impl EnrichmentService {
     /// generic upsert command (ADR-014): `ON CONFLICT(media_item_id)` so a
     /// later real enrich (also an upsert) or a repeated failure overwrites it.
     ///
-    /// `needs_review` is true when the failure was an AMBIGUOUS match (A1) —
+    /// `needs_review` is true when the failure was an AMBIGUOUS match —
     /// the row then lands in the health page's needs-review bucket so the
     /// admin resolves it manually instead of a maybe-wrong match being stored.
     async fn note_fallback_title(&self, item_id: ItemId, title: String, needs_review: bool) {
@@ -1299,7 +1305,7 @@ impl EnrichmentService {
         }
     }
 
-    /// True when an enrichment failure was an ambiguous match (A1) — those
+    /// True when an enrichment failure was an ambiguous match — those
     /// items get a needs-review fallback row instead of silent no-metadata.
     fn is_ambiguous(e: &EnrichmentError) -> bool {
         matches!(e, EnrichmentError::Gateway(GatewayError::Ambiguous))
@@ -1697,7 +1703,7 @@ impl EnrichmentService {
                 .await
             {
                 Ok(resolved) => resolved,
-                // A1: an ambiguous match stores nothing — write a needs-review
+                // An ambiguous match stores nothing — write a needs-review
                 // fallback row (health page → admin manual resolve) instead of
                 // a maybe-wrong provider match. Other failures keep the plain
                 // fallback (missing-metadata bucket).
