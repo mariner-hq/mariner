@@ -134,6 +134,13 @@ pub struct H264Encoder {
     /// filter graph has a device to upload into; NVENC's `-gpu` is a
     /// per-encoder option and belongs in [`flags`](Self::flags).
     pub input_flags: Vec<String>,
+    /// Whether the HLS pipeline also decodes the SOURCE on hardware (MAR-121):
+    /// `decode_flags()` emits a `-hwaccel` arg before `-i` unless this is
+    /// false. Disabled when the startup decode probe fails (a broken decoder
+    /// must not cost every session a failed spawn + software retry) or for
+    /// software encoding. The per-session software fallback in the HLS
+    /// service still covers sporadic per-file decode failures.
+    pub decode_hw: bool,
 }
 
 impl H264Encoder {
@@ -144,6 +151,7 @@ impl H264Encoder {
             name: "libx264",
             flags: Vec::new(),
             input_flags: Vec::new(),
+            decode_hw: false,
         }
     }
 
@@ -177,6 +185,45 @@ impl H264Encoder {
     pub fn is_hardware(&self) -> bool {
         !matches!(self.mechanism, H264EncoderMechanism::Software)
     }
+
+    /// Whether the HLS pipeline decodes the source on hardware (MAR-121) —
+    /// false for software encoders and when the startup decode probe failed.
+    pub fn hw_decode_enabled(&self) -> bool {
+        self.decode_hw && self.is_hardware()
+    }
+
+    /// Disable/enable hardware source decode for the HLS pipeline. Called
+    /// from the binary when the startup decode probe fails (keep the hardware
+    /// ENCODER, decode on CPU instead of failing sessions).
+    pub fn with_hw_decode(mut self, on: bool) -> Self {
+        self.decode_hw = on;
+        self
+    }
+
+    /// The ffmpeg `-hwaccel` args that decode the source on the same GPU that
+    /// encodes the ladder (MAR-121), placed before `-i`. Empty for software
+    /// or when [`Self::hw_decode_enabled`] is false. VAAPI's `-vaapi_device`
+    /// (in `input_flags`) doubles as the decode device init; every other
+    /// mechanism needs no decode-side device flag (mirrors trickplay's
+    /// `HwAccel::extra_flags`).
+    ///
+    /// `-hwaccel_output_format` is deliberately omitted: the ladder's filter
+    /// chain (scale/pad/format) is CPU-side, so frames are auto-downloaded
+    /// after decode — the same proven shape as trickplay's generation path.
+    pub fn decode_flags(&self) -> Vec<String> {
+        let flag = match self.mechanism {
+            H264EncoderMechanism::Software => return Vec::new(),
+            H264EncoderMechanism::Nvenc => "cuda",
+            H264EncoderMechanism::Vaapi => "vaapi",
+            H264EncoderMechanism::Qsv => "qsv",
+            H264EncoderMechanism::VideoToolbox => "videotoolbox",
+            H264EncoderMechanism::V4L2M2M => "v4l2m2m",
+        };
+        if !self.decode_hw {
+            return Vec::new();
+        }
+        vec!["-hwaccel".to_string(), flag.to_string()]
+    }
 }
 
 /// Build the H.264 encoder for a mechanism + device index.
@@ -195,30 +242,35 @@ fn encoder_for_mechanism(mechanism: Mechanism, device: u32) -> H264Encoder {
             name: "h264_nvenc",
             flags: vec!["-gpu".into(), device.to_string()],
             input_flags: Vec::new(),
+            decode_hw: true,
         },
         Mechanism::Vaapi => H264Encoder {
             mechanism: H264EncoderMechanism::Vaapi,
             name: "h264_vaapi",
             flags: Vec::new(),
             input_flags: vec!["-vaapi_device".into(), vaapi_device(device)],
+            decode_hw: true,
         },
         Mechanism::Qsv => H264Encoder {
             mechanism: H264EncoderMechanism::Qsv,
             name: "h264_qsv",
             flags: Vec::new(),
             input_flags: Vec::new(),
+            decode_hw: true,
         },
         Mechanism::VideoToolbox => H264Encoder {
             mechanism: H264EncoderMechanism::VideoToolbox,
             name: "h264_videotoolbox",
             flags: Vec::new(),
             input_flags: Vec::new(),
+            decode_hw: true,
         },
         Mechanism::V4L2M2M => H264Encoder {
             mechanism: H264EncoderMechanism::V4L2M2M,
             name: "h264_v4l2m2m",
             flags: Vec::new(),
             input_flags: Vec::new(),
+            decode_hw: true,
         },
     }
 }
@@ -729,6 +781,36 @@ pub async fn probe_h264_encoder(encoder: &H264Encoder, probe: bool) -> Result<()
     }
 }
 
+/// Probe that the HLS pipeline's hardware DECODE path works on this machine
+/// (MAR-121): encode a tiny H.264 clip with software `libx264`, then decode
+/// it with the exact `-hwaccel` flags the HLS ladder uses. A stable decode
+/// failure (GPU broken, driver mismatch, missing device passthrough) fails
+/// the probe so the binary keeps the hardware ENCODER but drops the decode
+/// flags (`H264Encoder::with_hw_decode(false)`) — sessions then decode on
+/// CPU instead of every session paying a failed spawn + software retry.
+/// Mirrors trickplay's `HwAccel::validate` (same encode-clip + hwaccel-decode
+/// shape, including the `-skip_frame nokey` fast path). Sporadic per-file
+/// decode failures can't be predicted here; the per-session software
+/// fallback in `HlsService::start_session` covers those.
+///
+/// Returns `Ok(())` when there is nothing to probe (software mechanism, or
+/// `probe` disabled) or the decode succeeds.
+pub async fn probe_h264_decode(
+    mechanism: Mechanism,
+    device: u32,
+    probe: bool,
+) -> Result<(), String> {
+    use crate::trickplay::HwAccel;
+    if !probe {
+        return Ok(());
+    }
+    let hw = HwAccel::from_config(mechanism.label());
+    if !hw.is_active() {
+        return Ok(());
+    }
+    hw.validate(crate::trickplay::FFMPEG, device).await
+}
+
 /// The `-vf` filter graph for the startup probe, or `None` when the encoder
 /// takes CPU frames directly (then a `-pix_fmt yuv420p` override is applied).
 /// `filter_suffix()` is comma-led because it appends to the HLS ladder's
@@ -822,6 +904,42 @@ mod tests {
         assert_eq!(
             h264_encoder(&sel("vulkan:0", true)),
             H264Encoder::software()
+        );
+    }
+
+    #[test]
+    fn decode_flags_map_mechanism_to_hwaccel_and_respect_disabled() {
+        // MAR-121: the HLS pipeline decodes the source with the same
+        // mechanism that encodes; software and probe-failed encoders emit
+        // nothing.
+        assert_eq!(H264Encoder::software().decode_flags(), Vec::<String>::new());
+
+        let nv = h264_encoder(&sel("nvenc:0", true));
+        assert_eq!(
+            nv.decode_flags(),
+            vec!["-hwaccel".to_string(), "cuda".to_string()]
+        );
+        assert!(nv.hw_decode_enabled());
+
+        let va = h264_encoder(&sel("vaapi:0", true));
+        assert_eq!(
+            va.decode_flags(),
+            vec!["-hwaccel".to_string(), "vaapi".to_string()]
+        );
+
+        let qsv = h264_encoder(&sel("qsv:0", true));
+        assert_eq!(
+            qsv.decode_flags(),
+            vec!["-hwaccel".to_string(), "qsv".to_string()]
+        );
+
+        // A failed startup decode probe keeps the encoder, drops the flag.
+        let probe_failed = va.clone().with_hw_decode(false);
+        assert_eq!(probe_failed.decode_flags(), Vec::<String>::new());
+        assert!(!probe_failed.hw_decode_enabled());
+        assert!(
+            probe_failed.is_hardware(),
+            "encoder survives a failed decode probe"
         );
     }
 

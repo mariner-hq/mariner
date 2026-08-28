@@ -188,7 +188,7 @@ async fn main() {
         .with_events(events.clone());
 
     let enrichment =
-        build_enrichment_service(pool.clone(), &config, &events, write_actor_handle.clone());
+        build_enrichment_service(pool.clone(), &config, &events, write_actor_handle.clone()).await;
     if enrichment.is_some() {
         tracing::info!(
             max_concurrent = config.enrichment.max_concurrent,
@@ -268,6 +268,34 @@ async fn main() {
     } else {
         H264Encoder::software()
     };
+    // MAR-121: HLS also decodes the SOURCE on the same GPU — decode is the
+    // CPU-heavy part of a session, and the encode probe only proves the
+    // encoder path. A GPU can encode yet fail decode (the trickplay VAAPI
+    // outage class), so run a separate decode probe; on failure keep the
+    // hardware ENCODER but drop the `-hwaccel` flag so sessions decode on
+    // CPU instead of every session paying a failed spawn + software retry.
+    let mut hls_encoder = hls_encoder;
+    if hls_encoder.hw_decode_enabled() {
+        match hardware::probe_h264_decode(encode_mechanism, encode_device, config.hardware.probe)
+            .await
+        {
+            Ok(()) => {
+                tracing::info!(
+                    mechanism = encode_mechanism.label(),
+                    device = encode_device,
+                    "HLS hardware decode available"
+                );
+            }
+            Err(reason) => {
+                tracing::warn!(
+                    mechanism = encode_mechanism.label(),
+                    error = %reason,
+                    "hardware decode unavailable for HLS — decoding on CPU (encoding stays hardware)"
+                );
+                hls_encoder = hls_encoder.with_hw_decode(false);
+            }
+        }
+    }
     // The direct-transcode/download path keys off the resolved encode
     // mechanism and supports every mechanism with an encoder mapping — NVENC
     // and VAAPI today (VAAPI emits `-vaapi_device` before `-i` + a
@@ -863,7 +891,7 @@ fn print_external_tools_error(err: &mariner_core::external::ExternalToolsError) 
 
 // ── Enrichment service builder ──────────────────────────────────────────────
 
-fn build_enrichment_service(
+async fn build_enrichment_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     events: &EventBus,
@@ -874,6 +902,7 @@ fn build_enrichment_service(
         ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider, WikipediaEnricher,
     };
     use mariner_core::metadata::traits::{FieldEnricher, MatchProvider};
+    use mariner_core::metadata::ProviderError;
     use mariner_core::models::LibraryType;
     use std::collections::HashMap;
 
@@ -904,11 +933,31 @@ fn build_enrichment_service(
     if let Some(key) = resolve_key(config, "tmdb") {
         match TmdbProvider::new(key, Some(config.enrichment.metadata_language.clone())) {
             Ok(p) => {
-                tracing::info!(
-                    "TMDb provider configured (language={})",
-                    config.enrichment.metadata_language
-                );
-                match_registry.insert("tmdb", Arc::new(p));
+                // Issue 1: validate the key at boot — a bad token used to
+                // surface only on the first enrichment run (and abort the
+                // whole match chain). A definite rejection disables the
+                // provider so the chain falls through; a transient probe
+                // failure keeps it (requests retry naturally).
+                match p.validate_credentials().await {
+                    Ok(()) => {
+                        tracing::info!(
+                            "TMDb provider configured (language={})",
+                            config.enrichment.metadata_language
+                        );
+                        match_registry.insert("tmdb", Arc::new(p));
+                    }
+                    Err(ProviderError::InvalidCredentials(msg)) => {
+                        tracing::warn!(
+                            "TMDb key rejected at startup — provider disabled ({msg}); movie/TV enrichment falls through to remaining providers"
+                        );
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "TMDb credential probe failed (transient?) — keeping provider: {e}"
+                        );
+                        match_registry.insert("tmdb", Arc::new(p));
+                    }
+                }
             }
             Err(e) => tracing::warn!("TMDb provider init failed — skipped: {e}"),
         }
@@ -920,10 +969,23 @@ fn build_enrichment_service(
 
     if let Some(key) = resolve_key(config, "tvdb") {
         match TvdbProvider::new(key) {
-            Ok(p) => {
-                tracing::info!("TVDb provider configured");
-                match_registry.insert("tvdb", Arc::new(p));
-            }
+            Ok(p) => match p.validate_credentials().await {
+                Ok(()) => {
+                    tracing::info!("TVDb provider configured");
+                    match_registry.insert("tvdb", Arc::new(p));
+                }
+                Err(ProviderError::InvalidCredentials(msg)) => {
+                    tracing::warn!(
+                        "TVDb key rejected at startup — provider disabled ({msg}); TV enrichment falls through to TMDb"
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "TVDb credential probe failed (transient?) — keeping provider: {e}"
+                    );
+                    match_registry.insert("tvdb", Arc::new(p));
+                }
+            },
             Err(e) => tracing::warn!("TVDb provider init failed — skipped: {e}"),
         }
     } else {
@@ -1073,6 +1135,9 @@ async fn build_trickplay_service(
             config.trickplay.max_concurrent,
         )
         .with_hwaccel_time_budget(config.trickplay.hwaccel_time_budget_secs)
+        .with_hwaccel_recovery_grace(std::time::Duration::from_secs(
+            config.trickplay.hwaccel_recovery_grace_secs,
+        ))
         .with_config_store(config_store.clone()),
     );
 

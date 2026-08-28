@@ -231,7 +231,21 @@ function MetadataBucket({
         <ul className="mt-3 space-y-1.5">
           {group.items.map((entry) => (
             <li key={entry.id} className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-sm text-on-surface">{entry.title}</span>
+              <div className="min-w-0">
+                <p className="truncate text-sm text-on-surface" title={entry.path ?? entry.title}>
+                  {entry.path ?? entry.title}
+                </p>
+                {entry.path !== null && entry.title !== entry.path && (
+                  <p className="truncate text-xs text-on-surface-variant" title={entry.title}>
+                    {entry.title}
+                  </p>
+                )}
+                {entry.path === null && entry.reason !== undefined && entry.reason !== null && (
+                  <p className="truncate text-xs text-on-surface-variant" title={entry.reason}>
+                    {entry.reason}
+                  </p>
+                )}
+              </div>
               {actionLabel !== undefined && onAction !== undefined && (
                 <Button
                   variant="ghost"

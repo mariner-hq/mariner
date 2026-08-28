@@ -37,6 +37,13 @@ pub enum GatewayError {
     #[error("all match providers exhausted for query")]
     Exhausted,
 
+    /// A provider returned candidates but none could be confidently selected
+    /// (multiple equally-plausible results, no year-unique pick). A1 policy:
+    /// never present a maybe-wrong match as correct — no metadata is stored
+    /// and the item is left for the admin's manual resolve.
+    #[error("ambiguous match — no metadata stored; resolve manually")]
+    Ambiguous,
+
     /// A match provider failed with a non-transient error mid-pipeline
     /// (ProviderFailure, RateLimited, InvalidCredentials, AmbiguousMatch).
     /// The gateway aborted — no further providers were tried.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { keepPreviousData, useQuery, type QueryKey } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 /** One server-paginated page — every paginated browse endpoint exposes
  *  `{ items, total, offset }` (map `shows`/… onto `items` in the caller). */
@@ -31,7 +31,18 @@ export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = Pa
   queryFn: (offset: number) => Promise<TPage>;
 }) {
   const [offset, setOffset] = useState(0);
-  const [allItems, setAllItems] = useState<TItem[]>([]);
+  const queryClient = useQueryClient();
+  // Seed the accumulator from the cached page-0 response so a remount with a
+  // warm cache skips the one-frame EMPTY grid (Issue 11): the merge effect
+  // below would otherwise fill the accumulator a frame after first paint,
+  // while the page's loading gate (keyed on the query status) already
+  // resolved instantly from cache. A genuinely empty series seeds `[]` — the
+  // page's empty state still renders. Stale cache is fine: the refetch lands
+  // via the merge effect (offset 0 replaces the whole list).
+  const [allItems, setAllItems] = useState<TItem[]>(() => {
+    const cached = queryClient.getQueryData<TPage>([...queryKey, 0]);
+    return cached && cached.offset === 0 ? cached.items : [];
+  });
 
   const query = useQuery<TPage>({
     queryKey: [...queryKey, offset] as const,

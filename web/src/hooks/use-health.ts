@@ -3,6 +3,7 @@ import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { healthKeys } from "@/lib/query-keys";
 import { useRemoveItem } from "@/hooks/use-remove-item";
+import type { components } from "@/types/api";
 
 /** The aggregate media health report (missing items, needs-review items,
  *  missing-metadata buckets, per-library pipeline status) — the admin Health
@@ -101,8 +102,9 @@ export function useSearchShowProvider() {
 }
 
 /** Persist a provider entry (fetched by provider id) for a whole TV show — the
- *  manual-resolve confirm step. Refetches the health report so the resolved
- *  show leaves its bucket. */
+ *  manual-resolve confirm step. Returns the remaining-gaps report (A3b) so the
+ *  dialog can tell the admin what the show still needs. Refetches the health
+ *  report so the resolved show leaves its bucket. */
 export function useApplyShowMetadata() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -114,9 +116,13 @@ export function useApplyShowMetadata() {
       showId: string;
       provider: string;
       providerId: string;
-    }) => {
-      const result = await client.admin.shows.metadata.apply.post(showId, { provider, provider_id: providerId });
+    }): Promise<components["schemas"]["ApplyShowMetadataResponse"] | undefined> => {
+      const result = await client.admin.shows.metadata.apply.post(showId, {
+        provider,
+        provider_id: providerId,
+      });
       if (result.error) throw result.error;
+      return result.data;
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: healthKeys.all });

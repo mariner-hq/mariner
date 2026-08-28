@@ -155,7 +155,7 @@ function ScanStatusSection({
         <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
         {hasLiveEnrichment
           ? showFirstRun
-            ? strings.scan.bgEpisodes(enrichEpisodesWritten ?? 0, enrichElapsed)
+            ? strings.scan.bgEpisodes(enrichEpisodesWritten ?? 0, enrichElapsed, ticker?.enrichShowsFailed)
             : strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)
           : strings.scan.enriching}
       </p>

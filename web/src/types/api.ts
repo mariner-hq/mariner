@@ -169,7 +169,8 @@ export interface paths {
         /**
          * Persist a provider entry (fetched by its provider id) for a whole TV show —
          *     the health page's manual-resolve confirm step for an unresolved show. Admin
-         *     only.
+         *     only. Reports the show's remaining metadata gaps (A3b) instead of a bare
+         *     204, so the admin learns what still needs work without re-checking health.
          */
         post: operations["apply_show_metadata"];
         delete?: never;
@@ -2322,6 +2323,16 @@ export interface components {
             /** @description The value to override with; `year`/`runtime` must be integers. */
             value: string;
         };
+        /**
+         * @description The metadata-apply response for a whole show: confirmation plus the
+         *     remaining gaps.
+         */
+        ApplyShowMetadataResponse: {
+            /** @description Always true when the body is present (a body means the apply succeeded). */
+            applied: boolean;
+            /** @description Remaining gaps after the apply. */
+            remaining: components["schemas"]["ShowMetadataGapsResponse"];
+        };
         /** @description An artist with their albums attached — the artist-detail response. */
         ArtistDetailResponse: {
             albums: components["schemas"]["AlbumResponse"][];
@@ -2937,6 +2948,18 @@ export interface components {
              *     Lets the manual-resolve dialog preselect the right default provider.
              */
             media_type: string;
+            /**
+             * @description Full library path of the media item, original file name included — the
+             *     reliable identity when the matched title is wrong. `null` for TV shows,
+             *     which have no single file.
+             */
+            path?: string | null;
+            /**
+             * @description Why a TV show is in its bucket — e.g. "missing poster",
+             *     "3 episodes without metadata", "2 episodes flagged for review"
+             *     (A3). `null` for media items (their bucket implies the reason).
+             */
+            reason?: string | null;
             /** @description Display label — the file path for media items, the show title for shows. */
             title: string;
         };
@@ -3101,6 +3124,7 @@ export interface components {
         /**
          * @description Body for `POST /admin/metadata/{item_id}/apply` — persist the provider
          *     entry identified by its provider id.
+         *     Persist a provider entry (fetched by its provider id) for a media item.
          */
         ProviderApplyRequest: {
             /** @description Provider display name (case-insensitive), e.g. "tmdb". */
@@ -3360,6 +3384,23 @@ export interface components {
             show: components["schemas"]["ShowResponse"];
             /** @description Show-level trailers. */
             trailers: components["schemas"]["TrailerSummary"][];
+        };
+        /**
+         * @description What a show still needs after a manual metadata apply (A3b) — the apply
+         *     endpoint reports this instead of a bare 204, so the admin doesn't have to
+         *     re-check the health page to see whether the show cleared.
+         */
+        ShowMetadataGapsResponse: {
+            /** @description Those episodes' paths (capped) — the actionable list. */
+            episodes: string[];
+            /**
+             * Format: int64
+             * @description Present episodes still without real metadata (missing row / fallback /
+             *     needs-review flag).
+             */
+            incomplete_episodes: number;
+            /** @description The show has no poster. */
+            missing_poster: boolean;
         };
         /** @description A TV show as exposed over the API — includes episode count for UI badges. */
         ShowResponse: {
@@ -4155,12 +4196,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Metadata applied */
-            204: {
+            /** @description Metadata applied, with remaining gaps */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ApplyShowMetadataResponse"];
+                };
             };
             /** @description Authentication required */
             401: {

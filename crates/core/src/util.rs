@@ -4,6 +4,60 @@
 //! small, reusable functions that multiple modules need, avoiding duplication.
 
 use crate::models::ModelError;
+use std::path::Path;
+
+/// Best-effort page-cache eviction for a file whose contents were just read
+/// in one pass (trickplay sprite decode, ffprobe probing).
+///
+/// cgroup memory accounting charges file-backed pages to the container that
+/// read them, and the kernel keeps them until memory pressure arrives. A
+/// full-library trickplay pass decodes whole video files end-to-end, so
+/// without this the container shows as holding gigabytes of "memory" long
+/// after the work finished — reclaimable, but indistinguishable from a leak
+/// in `docker stats`/Grafana (this was a real production complaint: 3.58 GiB
+/// idle, 16 h after a scan, of which 3.38 GiB was `file` cache and 144 MiB
+/// was anonymous). Dropping the pages after a one-shot bulk read keeps the
+/// idle footprint honest.
+///
+/// `posix_fadvise(POSIX_FADV_DONTNEED)` is a hint: a failure to open or
+/// advise is logged at debug and ignored — never an error the caller must
+/// handle. Playback reads (direct play / HLS) deliberately do NOT call this —
+/// the cache is useful there (seek + repeat watch of recent items).
+#[cfg(unix)]
+pub fn drop_file_page_cache(path: &Path) {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::debug!(
+                path = %path.display(),
+                error = %e,
+                "page-cache drop skipped (unopenable)"
+            );
+            return;
+        }
+    };
+    // SAFETY: the fd is valid for the duration of the call; posix_fadvise is
+    // async-signal-safe and never blocks on I/O. len 0 = advise the whole file.
+    let rc = unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+    if rc != 0 {
+        tracing::debug!(
+            path = %path.display(),
+            errno = rc,
+            "page-cache drop failed (filesystem may not support fadvise)"
+        );
+    }
+}
+
+/// Non-Unix builds have no page-cache control — no-op.
+#[cfg(not(unix))]
+pub fn drop_file_page_cache(_path: &Path) {}
 
 /// Truncate a string to at most `max_chars` characters on a UTF-8 char
 /// boundary (so multi-byte characters are never split). Used to cap unbounded
@@ -218,6 +272,33 @@ mod tests {
         assert_eq!(format_utc_timestamp(951_782_400), "2000-02-29_00-00-00");
         // Pre-epoch clamps to the epoch.
         assert_eq!(format_utc_timestamp(-5), "1970-01-01_00-00-00");
+    }
+
+    #[test]
+    fn drop_file_page_cache_is_lenient_on_missing_file() {
+        // Must never panic or propagate an error for a path that doesn't exist
+        // — it's a best-effort hint on a one-shot bulk read.
+        drop_file_page_cache(Path::new("/nonexistent/mariner-fadvise-test"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drop_file_page_cache_accepts_existing_file() {
+        // Read a real file (populating the page cache), then drop — the call
+        // must succeed without error. The syscall semantics themselves are
+        // kernel-guaranteed; this guards the open/advise plumbing.
+        let path = std::env::temp_dir().join(format!(
+            "mariner-fadvise-test-{}-{}",
+            std::process::id(),
+            std::thread::current()
+                .name()
+                .unwrap_or("t")
+                .replace(':', "-")
+        ));
+        std::fs::write(&path, vec![0u8; 4096]).expect("write fixture");
+        let _ = std::fs::read(&path).expect("read fixture");
+        drop_file_page_cache(&path);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

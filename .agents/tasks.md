@@ -89,7 +89,6 @@
 - MAR-086: Photo-based cast recognition browsing (face recognition)
 
 ## Done
-- MAR-100: Artwork variants + first-class local image cache (ADR-068) — backdrop harvesting + persistence, fetch-through proxy routes, enrichment prefetch, `MaintenanceTask` seam + `ImageMaintenance` (eviction/orphan/self-heal; no backfill — pre-alpha), art picker (list/variant/select via metadata overrides). `docs/plans/artwork-and-image-cache.md` + ADR-068 + architecture + example config synced. Deferred to backlog: `ArtworkFetcher` refresh, local asset files, MAR-101 scheduled runner.
 - MAR-001: Project scaffolding and repo structure
 - MAR-002: Core configuration system
 - MAR-003: SQLite schema design (media, users, libraries)

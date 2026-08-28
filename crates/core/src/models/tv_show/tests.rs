@@ -468,7 +468,11 @@ async fn find_missing_metadata_rolls_up_season_and_episode_incompleteness() {
     .await
     .expect("insert show");
 
-    // --- Show with a season missing `name` (poster present). ---
+    // --- Show with a season missing `name` (poster present). Tolerated since
+    //     Issue 5: TVDb ships null season names for many shows, the mapper
+    //     falls back to "Season N" at write time, and a null name must not
+    //     flag the show as unresolved forever (mirrors the episode-title
+    //     "unnamed" treatment).
     let (_no_season_name, s_no_name) =
         seed_show_with_enriched_season(&db.handle, &lib_id, "Season Missing Name").await;
     set_season_metadata(
@@ -551,7 +555,6 @@ async fn find_missing_metadata_rolls_up_season_and_episode_incompleteness() {
 
     for title in [
         "No Poster",
-        "Season Missing Name",
         "Episode No Meta",
         "Episode Fallback",
         "Episode Needs Review",
@@ -568,6 +571,7 @@ async fn find_missing_metadata_rolls_up_season_and_episode_incompleteness() {
     for (label, show_id) in [
         ("fully-enriched show", fully_enriched.id.clone()),
         ("season missing only poster", season_poster_only.id.clone()),
+        ("season missing only name", _no_season_name.id.clone()),
     ] {
         assert!(
             !ids.contains(show_id.as_str()),
@@ -580,6 +584,117 @@ async fn find_missing_metadata_rolls_up_season_and_episode_incompleteness() {
         .await
         .expect("count_missing_metadata");
     assert_eq!(count as usize, ids.len());
+
+    // A3: rows carry a per-show reason — the specific gap, not just
+    // bucket membership ("missing poster" vs "N episodes without metadata").
+    let by_title = |title: &str| {
+        missing
+            .iter()
+            .find(|s| s.title == title)
+            .expect("show in missing bucket")
+    };
+    assert_eq!(by_title("No Poster").reason, "missing poster");
+    for title in [
+        "Episode No Meta",
+        "Episode Fallback",
+        "Episode Needs Review",
+    ] {
+        assert_eq!(
+            by_title(title).reason,
+            "1 episode without metadata",
+            "reason for '{title}'"
+        );
+    }
+}
+
+/// A3: the needs-review / fallback buckets carry their own reasons, and
+/// `show_metadata_gaps` reports per-show gaps (count + paths) for the apply
+/// endpoint.
+#[tokio::test]
+async fn health_show_reasons_and_per_show_gaps() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib_id = seed_library(&db.handle).await;
+
+    // Show with one fallback + one needs-review episode → both buckets.
+    // (Two seasons so the (season_id, episode_number) unique key allows both
+    // episodes — `insert_episode` hardcodes episode_number 1.)
+    let (show, season) = seed_show_with_enriched_season(&db.handle, &lib_id, "Reason Show").await;
+    let fallback_ep =
+        insert_episode(&db.handle, &lib_id, &season.id, "/tv/reasons/s01e01.mkv").await;
+    test_support::seed_media_metadata(&db.handle, &fallback_ep.id, "Reason Show").await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["provider"],
+            vec![SqlValue::text("fallback")],
+            vec!["media_item_id"],
+            vec![SqlValue::text(fallback_ep.id.to_string())],
+        )
+        .await
+        .expect("mark episode fallback");
+    let season2 = test_support::insert_tv_season(
+        &db.handle,
+        &NewTvSeason {
+            show_id: show.id.clone(),
+            season_number: 2,
+            provider_id: Some("tmdb-s2".to_owned()),
+            created_at: now(),
+            updated_at: now(),
+        },
+    )
+    .await
+    .expect("insert season 2");
+    let review_ep =
+        insert_episode(&db.handle, &lib_id, &season2.id, "/tv/reasons/s01e02.mkv").await;
+    test_support::seed_media_metadata(&db.handle, &review_ep.id, "Reason Show").await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["needs_review"],
+            vec![SqlValue::integer(1)],
+            vec!["media_item_id"],
+            vec![SqlValue::text(review_ep.id.to_string())],
+        )
+        .await
+        .expect("flag episode needs_review");
+
+    let review_rows = find_needs_review_shows(&pool, 50)
+        .await
+        .expect("needs-review rows");
+    let r = review_rows
+        .iter()
+        .find(|s| s.id == show.id)
+        .expect("show in needs-review bucket");
+    assert_eq!(r.reason, "1 episode flagged for review");
+
+    let fallback_rows = find_fallback_shows(&pool, 50).await.expect("fallback rows");
+    let f = fallback_rows
+        .iter()
+        .find(|s| s.id == show.id)
+        .expect("show in fallback bucket");
+    assert_eq!(f.reason, "1 episode on filename fallback");
+
+    // Per-show gaps: two incomplete episodes with their paths (the apply
+    // endpoint's remaining-gaps report).
+    let gaps = show_metadata_gaps(&pool, &show.id, 20)
+        .await
+        .expect("show gaps");
+    assert_eq!(gaps.incomplete_episodes, 2);
+    assert_eq!(gaps.incomplete_episode_paths.len(), 2);
+    assert!(
+        !gaps.missing_poster,
+        "enriched show has a poster — only the episodes are incomplete"
+    );
+
+    // Nonexistent show → zeroed gaps (the apply endpoint's missing-show case).
+    let none = show_metadata_gaps(&pool, &ShowId::new(), 20)
+        .await
+        .expect("missing show gaps");
+    assert_eq!(none.incomplete_episodes, 0);
+    assert!(none.incomplete_episode_paths.is_empty());
 }
 
 /// H3 regression: after a completed enrichment run, a NEWLY ADDED episode file

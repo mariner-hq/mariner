@@ -133,6 +133,10 @@ fn map_enrichment_error(inner: EnrichmentError) -> ApiError {
         EnrichmentError::Gateway(e) => match e {
             GatewayError::NoMatchProvider(_) => ApiError::ServiceUnavailable(e.to_string()),
             GatewayError::Exhausted => ApiError::Internal(e.to_string()),
+            // A1: ambiguous matches are never auto-stored — surface 409 so a
+            // direct enrich trigger tells the client to resolve manually
+            // (mirrors `ProviderError::AmbiguousMatch`).
+            GatewayError::Ambiguous => ApiError::Conflict(e.to_string()),
             // The named provider isn't a match provider for this library type —
             // a client mistake in the manual-resolve modal, so 422.
             GatewayError::ProviderNotConfigured(name) => {
@@ -418,7 +422,11 @@ impl IntoResponse for ApiError {
             ApiError::Provider(e) => match e {
                 ProviderError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ProviderError::AmbiguousMatch(_) => (StatusCode::CONFLICT, "conflict"),
-                ProviderError::InvalidCredentials(_) => (StatusCode::UNAUTHORIZED, "unauthorized"),
+                // A provider rejecting our credentials is an UPSTREAM failure
+                // (bad gateway), not a session-auth failure — a 401 here made
+                // the client treat a dead TVDb/TMDb key as "logged out"
+                // (Issue 2). The detail is server-logged per the 5xx policy.
+                ProviderError::InvalidCredentials(_) => (StatusCode::BAD_GATEWAY, "bad_gateway"),
                 ProviderError::ProviderFailure(_) => (StatusCode::BAD_GATEWAY, "bad_gateway"),
                 ProviderError::RateLimited(_) => {
                     (StatusCode::TOO_MANY_REQUESTS, "too_many_requests")
@@ -693,10 +701,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn provider_invalid_credentials_returns_401() {
+    async fn provider_invalid_credentials_returns_502() {
         let err = ApiError::Provider(ProviderError::InvalidCredentials("expired".into()));
         let (status, _body) = response_for(err).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
     }
 
     #[tokio::test]

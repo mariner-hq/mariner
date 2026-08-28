@@ -2364,9 +2364,17 @@ pub struct MetadataHealthItemResponse {
     pub id: String,
     /// Display label — the file path for media items, the show title for shows.
     pub title: String,
+    /// Full library path of the media item, original file name included — the
+    /// reliable identity when the matched title is wrong. `null` for TV shows,
+    /// which have no single file.
+    pub path: Option<String>,
     /// The item's media type — `"movie"` or `"music"` (a track has an album).
     /// Lets the manual-resolve dialog preselect the right default provider.
     pub media_type: String,
+    /// Why a TV show is in its bucket — e.g. "missing poster",
+    /// "3 episodes without metadata", "2 episodes flagged for review"
+    /// (A3). `null` for media items (their bucket implies the reason).
+    pub reason: Option<String>,
 }
 
 impl MetadataHealthItemResponse {
@@ -2376,16 +2384,20 @@ impl MetadataHealthItemResponse {
         MetadataHealthItemResponse {
             id: i.id.to_string(),
             title: i.title.clone().unwrap_or_else(|| i.path.clone()),
+            path: Some(i.path.clone()),
             media_type: if i.is_track { "music" } else { "movie" }.to_owned(),
+            reason: None,
         }
     }
 
-    /// Show missing metadata — the show title.
+    /// Show missing metadata — the show title, plus why it's flagged.
     pub fn from_missing_show(s: &mariner_core::models::tv_show::ShowHealthItem) -> Self {
         MetadataHealthItemResponse {
             id: s.id.to_string(),
             title: s.title.clone(),
+            path: None,
             media_type: "tv".to_owned(),
+            reason: (!s.reason.is_empty()).then(|| s.reason.clone()),
         }
     }
 }
@@ -2533,12 +2545,51 @@ pub struct ProviderSearchRequest {
 
 /// Body for `POST /admin/metadata/{item_id}/apply` — persist the provider
 /// entry identified by its provider id.
+/// Persist a provider entry (fetched by its provider id) for a media item.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ProviderApplyRequest {
     /// Provider display name (case-insensitive), e.g. "tmdb".
     pub provider: String,
     /// Provider-specific identifier returned by the search step.
     pub provider_id: String,
+}
+
+/// What a show still needs after a manual metadata apply (A3b) — the apply
+/// endpoint reports this instead of a bare 204, so the admin doesn't have to
+/// re-check the health page to see whether the show cleared.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShowMetadataGapsResponse {
+    /// The show has no poster.
+    pub missing_poster: bool,
+    /// Present episodes still without real metadata (missing row / fallback /
+    /// needs-review flag).
+    pub incomplete_episodes: i64,
+    /// Those episodes' paths (capped) — the actionable list.
+    pub episodes: Vec<String>,
+}
+
+/// The metadata-apply response for a whole show: confirmation plus the
+/// remaining gaps.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ApplyShowMetadataResponse {
+    /// Always true when the body is present (a body means the apply succeeded).
+    pub applied: bool,
+    /// Remaining gaps after the apply.
+    pub remaining: ShowMetadataGapsResponse,
+}
+
+impl ApplyShowMetadataResponse {
+    /// Map the core repo's per-show gaps into the response body.
+    pub fn from_gaps(gaps: mariner_core::models::tv_show::ShowMetadataGaps) -> Self {
+        ApplyShowMetadataResponse {
+            applied: true,
+            remaining: ShowMetadataGapsResponse {
+                missing_poster: gaps.missing_poster,
+                incomplete_episodes: gaps.incomplete_episodes,
+                episodes: gaps.incomplete_episode_paths,
+            },
+        }
+    }
 }
 
 /// One candidate returned by a provider search (the manual-resolve modal's

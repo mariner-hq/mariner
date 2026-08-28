@@ -839,6 +839,11 @@ export const strings = {
       apply: "Apply metadata",
       applying: "Applying…",
       applied: "Metadata applied — the item leaves this list after refresh.",
+      /** Show apply (A3b) — the remaining-gaps report after a successful apply. */
+      remainingGaps: "Still missing after apply",
+      remainingGapsCount: (count: number) =>
+        `${count} episode${count === 1 ? "" : "s"} still without metadata`,
+      remainingGapsPoster: "The show still has no poster.",
       /** Provider search/apply failures — user-facing, no internals leaked. */
       searchFailed: "Couldn't reach the metadata provider",
       searchFailedBody: "The provider couldn't be contacted right now. Try again in a moment, or pick a different provider.",
@@ -1169,18 +1174,21 @@ export const strings = {
     },
     /** Live line for show-first (TV) runs: a TV library enqueues one Show task
      *  per show and zero episode Item tasks, so the item counters stay 0 and
-     *  `episodes_written` is the run's real signal (D7). */
-    bgEpisodes: (done: number, elapsed?: string) => {
+     *  `episodes_written` is the run's real signal (D7). A non-zero
+     *  `showsFailed` appends the real failure rate (Issue 4). */
+    bgEpisodes: (done: number, elapsed?: string, showsFailed?: number) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      return `Metadata · ${done} episodes written${tail}`;
+      const failed = showsFailed && showsFailed > 0 ? ` · ${showsFailed} shows failed` : "";
+      return `Metadata · ${done} episodes written${failed}${tail}`;
     },
     /** Completed line for a show-first (TV) run — the persisted
      *  `enrichment_episodes_written` counter, shown once the run is done. The
      *  elapsed tail mirrors the other pool lines (seconds appended once the
      *  phase has begun). */
-    bgEpisodesComplete: (done: number, elapsed?: string) => {
+    bgEpisodesComplete: (done: number, elapsed?: string, showsFailed?: number) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      return `Metadata · ${done} episodes written · ✓ Complete${tail}`;
+      const failed = showsFailed && showsFailed > 0 ? ` · ${showsFailed} shows failed` : "";
+      return `Metadata · ${done} episodes written${failed} · ✓ Complete${tail}`;
     },
     /** Generic "enrichment is running" line for show-only runs, where the
      *  item counter string ("0 processed · Fetching posters…") would be

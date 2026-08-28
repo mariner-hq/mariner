@@ -672,6 +672,16 @@ impl TmdbProvider {
         Self::pick_tv_rating(&body.results)
     }
 
+    /// Startup credential probe — one authenticated request so a bad read
+    /// access token is caught at boot (Issue 1), not on the first enrichment
+    /// run. `InvalidCredentials` → the service builder disables the provider;
+    /// transient failures keep it (requests retry naturally).
+    pub async fn validate_credentials(&self) -> Result<(), ProviderError> {
+        self.get_json::<serde_json::Value>("configuration", &[])
+            .await
+            .map(|_| ())
+    }
+
     /// Send a GET request to TMDb, check for known error status codes, and
     /// deserialize the response body.
     async fn get_json<T: for<'de> Deserialize<'de>>(
@@ -1758,6 +1768,49 @@ mod tests {
             matches!(&err, ProviderError::InvalidCredentials(msg) if msg.contains("authentication")),
             "expected InvalidCredentials(auth), got {err:?}"
         );
+    }
+
+    /// Issue 1: the startup credential probe hits a cheap authenticated
+    /// endpoint — a 401 must surface as InvalidCredentials so the service
+    /// builder can disable the provider at boot.
+    #[tokio::test]
+    async fn tmdb_validate_credentials_rejects_bad_token() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/3/configuration"))
+            .respond_with(
+                ResponseTemplate::new(401).set_body_json(error_body(7, "Invalid API key")),
+            )
+            .mount(&server)
+            .await;
+
+        let err = provider
+            .validate_credentials()
+            .await
+            .expect_err("bad token must fail the probe");
+        assert!(
+            matches!(&err, ProviderError::InvalidCredentials(_)),
+            "expected InvalidCredentials, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tmdb_validate_credentials_accepts_valid_token() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/3/configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "images": { "base_url": "http://image.tmdb.org/t/p/" }
+            })))
+            .mount(&server)
+            .await;
+
+        provider
+            .validate_credentials()
+            .await
+            .expect("valid token must pass the probe");
     }
 
     #[tokio::test]

@@ -42,6 +42,15 @@ const HW_DEGRADED: u8 = 1;
 /// outage class. Overridable via `trickplay.hwaccel_time_budget_secs`.
 const DEFAULT_HWACCEL_TIME_BUDGET_SECS: u64 = 60;
 
+/// Default auto-heal grace period (seconds) after a hwaccel degrade before
+/// the circuit-breaker re-probes and re-arms even with an unchanged device
+/// set (B1: a transient driver/GPU hiccup must not stick the pipeline on
+/// software forever). 15 min: long enough that a genuinely broken GPU isn't
+/// hammered by a probe every few minutes, short enough that a one-off flake
+/// self-heals within a trickplay run. Overridable via
+/// `trickplay.hwaccel_recovery_grace_secs`; `0` disables auto-heal.
+const DEFAULT_HWACCEL_RECOVERY_GRACE_SECS: u64 = 900;
+
 // ---------------------------------------------------------------------------
 // Hardware acceleration
 // ---------------------------------------------------------------------------
@@ -364,6 +373,13 @@ pub struct FfmpegTrickplayRunner {
     /// device hot-plug / substitution can be detected (and the breaker
     /// re-armed) instead of staying stuck on software. Shared via `Arc`.
     degraded_device: Arc<std::sync::Mutex<String>>,
+    /// Monotonic timestamp of the degrade — the auto-heal window starts here
+    /// (B1): after [`Self::hwaccel_recovery_grace`] the breaker re-probes and
+    /// re-arms even with an unchanged device set, so a transient driver/GPU
+    /// hiccup can't stick the pipeline on software forever.
+    degraded_at: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    /// Grace period after a degrade before the breaker auto-re-probes.
+    hwaccel_recovery_grace: Duration,
     /// Wall-clock budget for one hwaccel generation job. A job that completes
     /// at or beyond this is treated as pathologically slow and degrades the
     /// pipeline (the AMD/VAAPI case: 100-200 s hwaccel vs seconds software).
@@ -400,6 +416,8 @@ impl FfmpegTrickplayRunner {
             config_store: None,
             degraded: Arc::new(AtomicU8::new(HW_GRADED)),
             degraded_device: Arc::new(std::sync::Mutex::new(String::new())),
+            degraded_at: Arc::new(std::sync::Mutex::new(None)),
+            hwaccel_recovery_grace: Duration::from_secs(DEFAULT_HWACCEL_RECOVERY_GRACE_SECS),
             hwaccel_time_budget: Duration::from_secs(DEFAULT_HWACCEL_TIME_BUDGET_SECS),
         }
     }
@@ -424,6 +442,14 @@ impl FfmpegTrickplayRunner {
         } else {
             Duration::from_secs(secs)
         };
+        self
+    }
+
+    /// Set the auto-heal grace period: how long the circuit-breaker stays
+    /// degraded before it re-probes and re-arms (B1). `0` disables auto-heal
+    /// (device-change re-arming only, the original behavior).
+    pub fn with_hwaccel_recovery_grace(mut self, grace: Duration) -> Self {
+        self.hwaccel_recovery_grace = grace;
         self
     }
 
@@ -454,10 +480,12 @@ impl FfmpegTrickplayRunner {
             .is_ok();
         if first {
             *self.degraded_device.lock().unwrap() = fingerprint.to_owned();
+            *self.degraded_at.lock().unwrap() = Some(std::time::Instant::now());
             tracing::warn!(
                 hwaccel = ?self.hwaccel,
                 cause,
-                "hardware acceleration unreliable for trickplay — disabling for this run; using software decode (auto re-probed on device change or restart)"
+                recovery_grace_s = self.hwaccel_recovery_grace.as_secs(),
+                "hardware acceleration unreliable for trickplay — disabling for this run; using software decode (auto re-probed on device change, after the recovery grace, or restart)"
             );
         }
         first
@@ -480,15 +508,37 @@ impl FfmpegTrickplayRunner {
         let live = crate::hardware::device_fingerprint().await;
         let recorded = self.degraded_device.lock().unwrap().clone();
         if !recorded.is_empty() && live == recorded {
-            return false;
+            // Device set unchanged — B1 auto-heal: a transient driver/GPU
+            // hiccup must not stick the pipeline on software forever. Re-probe
+            // once the recovery grace has elapsed (0 grace = disabled).
+            let grace_elapsed = self
+                .degraded_at
+                .lock()
+                .unwrap()
+                .is_some_and(|t| t.elapsed() >= self.hwaccel_recovery_grace);
+            if !grace_elapsed {
+                return false;
+            }
         }
-        // Device set changed (or no fingerprint was recorded): re-arm and
-        // re-probe once. If the probe passes, this item retries hwaccel.
-        self.reset_degraded();
-        self.hwaccel
+        // Device set changed, or the recovery grace elapsed: re-arm and
+        // re-probe once. If the probe passes, this item retries hwaccel. A
+        // FAILED re-probe re-opens the breaker (restarting the grace window)
+        // so a genuinely broken GPU isn't re-probed on every item — the
+        // device-change path shares this guard.
+        let was_degraded = self.reset_degraded();
+        let probe_ok = self
+            .hwaccel
             .validate(&self.ffmpeg, self.hwaccel_device)
             .await
-            .is_ok()
+            .is_ok();
+        if !probe_ok && was_degraded {
+            tracing::warn!(
+                hwaccel = ?self.hwaccel,
+                "hwaccel re-probe failed after recovery grace — staying on software until the next grace window"
+            );
+            self.degrade("hwaccel re-probe failed", &live);
+        }
+        probe_ok
     }
 
     /// The effective jpeg quality at this moment: the hot DB override when
@@ -605,6 +655,8 @@ impl FfmpegTrickplayRunner {
             config_store: None,
             degraded: Arc::new(AtomicU8::new(HW_GRADED)),
             degraded_device: Arc::new(std::sync::Mutex::new(String::new())),
+            degraded_at: Arc::new(std::sync::Mutex::new(None)),
+            hwaccel_recovery_grace: Duration::from_secs(DEFAULT_HWACCEL_RECOVERY_GRACE_SECS),
             hwaccel_time_budget: Duration::from_secs(DEFAULT_HWACCEL_TIME_BUDGET_SECS),
         }
     }
@@ -637,6 +689,11 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
                             &crate::hardware::device_fingerprint().await,
                         );
                     }
+                    // The decode read the whole file in one pass — don't leave
+                    // its pages pinned in the cgroup's file cache (cgroup memory
+                    // accounting counts them; a full-library pass would otherwise
+                    // show as multi-GB "memory" long after the work finished).
+                    crate::util::drop_file_page_cache(input);
                     return Ok(true);
                 }
                 Err(e) => {
@@ -661,7 +718,12 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
             hwaccel: HwAccel::None,
             ..self.clone()
         };
-        generate_sprite_with_ffmpeg(&sw_runner, input, output_path, tile_rows).await?;
+        let result = generate_sprite_with_ffmpeg(&sw_runner, input, output_path, tile_rows).await;
+        // Same one-pass full-file decode — drop the source's pages even when
+        // the software retry failed (it may have read most of the file before
+        // erroring). Best-effort: never masks the generation error.
+        crate::util::drop_file_page_cache(input);
+        result?;
         Ok(false)
     }
 
@@ -1283,5 +1345,145 @@ esac
 
         // Calling can_attempt_hw with no device change stays false (degraded).
         assert!(!runner.can_attempt_hw().await);
+    }
+
+    #[tokio::test]
+    async fn auto_heal_reprobes_after_grace_even_with_unchanged_device() {
+        // B1: with the recovery grace configured, a degraded breaker re-probes
+        // after the grace elapses even when the device set never changed — so
+        // a one-off driver/GPU hiccup can't stick trickplay on software
+        // forever. The stub still fails, so the re-probe fails and the breaker
+        // re-opens (the grace window restarts).
+        let dir = test_tmp("breaker_autoheal");
+        let log = dir.join("log");
+        let stub = write_stub_ffmpeg(&dir, &log, "fail");
+        let runner = FfmpegTrickplayRunner::with_executable(
+            stub,
+            10,
+            320,
+            180,
+            10,
+            3,
+            1,
+            1,
+            HwAccel::Vaapi,
+            0,
+        )
+        .with_hwaccel_recovery_grace(Duration::from_millis(50));
+        let input = dir.join("in.mkv");
+        std::fs::write(&input, b"bytes").unwrap();
+
+        // Item 1: hwaccel fails → degrade → software fallback.
+        runner
+            .generate_sprite(&input, &dir.join("out1.jpg"), 1)
+            .await
+            .expect("generates");
+        assert!(runner.is_degraded());
+
+        // Item 2 (same device set, within the grace): no re-probe.
+        runner
+            .generate_sprite(&input, &dir.join("out2.jpg"), 1)
+            .await
+            .expect("generates");
+        let hwaccel_calls = || read_log(&log).iter().filter(|c| *c == "hwaccel").count();
+        assert_eq!(hwaccel_calls(), 1, "within grace: no re-probe");
+
+        // Past the grace: the next item re-probes (unchanged device set).
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        runner
+            .generate_sprite(&input, &dir.join("out3.jpg"), 1)
+            .await
+            .expect("generates");
+        assert_eq!(
+            hwaccel_calls(),
+            2,
+            "after the grace: exactly one re-probe attempt, unchanged device"
+        );
+        assert!(
+            runner.is_degraded(),
+            "failed re-probe re-opens the breaker (grace restarts)"
+        );
+    }
+
+    #[tokio::test]
+    async fn auto_heal_rearms_and_retries_hwaccel_after_grace() {
+        // B1 happy path: a stub that fails the FIRST hwaccel call then
+        // succeeds. After the recovery grace, the runner re-probes, the probe
+        // passes, the breaker re-arms, and the next item runs on hwaccel
+        // again.
+        let dir = test_tmp("breaker_autoheal_ok");
+        let log = dir.join("log");
+        let script = format!(
+            r#"#!/bin/sh
+out=""
+for a in "$@"; do out="$a"; done
+case "$*" in
+  *-hwaccel*)
+    echo "hwaccel" >> "{log}"
+    if [ -f "{dir}/failed-once" ]; then touch "$out"; exit 0; fi
+    touch "{dir}/failed-once"
+    echo "os_same_file_description" >&2; exit 1;;
+  *)
+    echo "other" >> "{log}"
+    touch "$out"
+    exit 0;;
+esac
+"#,
+            log = log.display(),
+            dir = dir.display()
+        );
+        let stub = dir.join("ffmpeg-flaky.sh");
+        std::fs::write(&stub, script).unwrap();
+        let mut perms = std::fs::metadata(&stub).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(&stub, perms).unwrap();
+
+        let runner = FfmpegTrickplayRunner::with_executable(
+            stub.to_string_lossy().into_owned(),
+            10,
+            320,
+            180,
+            10,
+            3,
+            1,
+            1,
+            HwAccel::Vaapi,
+            0,
+        )
+        .with_hwaccel_recovery_grace(Duration::from_millis(50));
+        let input = dir.join("in.mkv");
+        std::fs::write(&input, b"bytes").unwrap();
+
+        // Item 1: first hwaccel call fails → degrade → software fallback.
+        let first = runner
+            .generate_sprite(&input, &dir.join("out1.jpg"), 1)
+            .await
+            .expect("generates");
+        assert!(!first, "first item falls back to software");
+        assert!(runner.is_degraded());
+
+        // Item 2 (within grace): stays on software.
+        let second = runner
+            .generate_sprite(&input, &dir.join("out2.jpg"), 1)
+            .await
+            .expect("generates");
+        assert!(!second);
+        assert_eq!(
+            read_log(&log).iter().filter(|c| *c == "hwaccel").count(),
+            1,
+            "within grace: no re-probe"
+        );
+
+        // Past the grace: re-probe passes → re-armed → hwaccel runs again.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let third = runner
+            .generate_sprite(&input, &dir.join("out3.jpg"), 1)
+            .await
+            .expect("generates");
+        assert!(third, "after the grace, hwaccel is retried and succeeds");
+        assert!(
+            !runner.is_degraded(),
+            "successful re-probe re-arms the breaker"
+        );
     }
 }

@@ -7,11 +7,11 @@
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
-    BucketSplitResponse, DuplicateGroupResponse, HealthGroupResponse, HealthItemResponse,
-    HealthReason, HealthReportResponse, LibraryPipelineStatusResponse, MetadataCandidateResponse,
-    MetadataHealthGroupResponse, MetadataHealthItemResponse, MetadataProviderDefaults,
-    MetadataProvidersResponse, MissingMetadataResponse, ProviderApplyRequest,
-    ProviderSearchRequest, TrickplayGenerateResponse,
+    ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse, HealthGroupResponse,
+    HealthItemResponse, HealthReason, HealthReportResponse, LibraryPipelineStatusResponse,
+    MetadataCandidateResponse, MetadataHealthGroupResponse, MetadataHealthItemResponse,
+    MetadataProviderDefaults, MetadataProvidersResponse, MissingMetadataResponse,
+    ProviderApplyRequest, ProviderSearchRequest, TrickplayGenerateResponse,
 };
 use axum::extract::{Path, State};
 use axum::routing::get;
@@ -463,7 +463,8 @@ async fn search_show_metadata(
 
 /// Persist a provider entry (fetched by its provider id) for a whole TV show —
 /// the health page's manual-resolve confirm step for an unresolved show. Admin
-/// only.
+/// only. Reports the show's remaining metadata gaps (A3b) instead of a bare
+/// 204, so the admin learns what still needs work without re-checking health.
 #[utoipa::path(
     post,
     path = "/api/v1/admin/shows/{show_id}/metadata/apply",
@@ -472,7 +473,7 @@ async fn search_show_metadata(
         ("show_id" = String, Path, description = "TV show id"),
     ),
     responses(
-        (status = 204, description = "Metadata applied"),
+        (status = 200, description = "Metadata applied, with remaining gaps", body = ApplyShowMetadataResponse),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
         (status = 404, description = "Show or provider not found"),
@@ -486,7 +487,7 @@ async fn apply_show_metadata(
     auth: AuthUser,
     Path(show_id): Path<String>,
     Json(req): Json<ProviderApplyRequest>,
-) -> Result<axum::http::StatusCode, ApiError> {
+) -> Result<Json<ApplyShowMetadataResponse>, ApiError> {
     require_admin(&auth)?;
     let service = service.ok_or_else(|| {
         ApiError::ServiceUnavailable("no metadata providers configured on this server".to_owned())
@@ -507,15 +508,18 @@ async fn apply_show_metadata(
             },
         ));
     }
+    let show_id = ShowId::parse_str(&show_id)?;
     service
-        .apply_provider_metadata_for_show(
-            ShowId::parse_str(&show_id)?,
-            &req.provider,
-            &req.provider_id,
-        )
+        .apply_provider_metadata_for_show(show_id.clone(), &req.provider, &req.provider_id)
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
-    Ok(axum::http::StatusCode::NO_CONTENT)
+    // A3b: report what the show still needs after the apply — the admin's old
+    // "204 but still unresolved" loop closed in one round trip.
+    let gaps = service
+        .show_remaining_gaps(&show_id)
+        .await
+        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
+    Ok(Json(ApplyShowMetadataResponse::from_gaps(gaps)))
 }
 
 #[cfg(test)]
@@ -1068,7 +1072,8 @@ mod tests {
             "search should return at least one candidate"
         );
 
-        // Apply persists the chosen provider entry to the whole show.
+        // Apply persists the chosen provider entry to the whole show and
+        // reports the remaining gaps (A3b) — 200 with a body, not a bare 204.
         let res = app
             .oneshot(
                 Request::builder()
@@ -1083,7 +1088,17 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["applied"], true, "apply response confirms success");
+        assert_eq!(
+            body["remaining"]["incomplete_episodes"], 0,
+            "the bare test show has no episodes to leave unmatched"
+        );
+        assert_eq!(
+            body["remaining"]["episodes"].as_array().map(Vec::len),
+            Some(0)
+        );
 
         let updated = mariner_core::models::tv_show::find_by_id(&db.pool, show.id)
             .await
