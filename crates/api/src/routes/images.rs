@@ -246,6 +246,12 @@ fn api_error(e: mariner_core::services::ImageServiceError, owner_id: &str, kind:
                 "origin {url} returned {content_type}, not an image"
             ))
         }
+        // The origin (provider CDN) is unreachable or the stored URL is
+        // unusable — an UPSTREAM failure, not a server bug: 502, mirroring
+        // NotAnImage. Previously this fell into Internal → 500 (Issue 7).
+        mariner_core::services::ImageServiceError::FetchFailed { url, detail } => {
+            ApiError::BadGateway(format!("origin fetch failed for {url}: {detail}"))
+        }
         other => ApiError::Internal(other.to_string()),
     }
 }

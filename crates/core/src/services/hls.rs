@@ -41,8 +41,9 @@ pub struct HlsSessionInfo {
     pub session_dir: PathBuf,
     /// Absolute path to the master playlist.
     pub master_playlist_path: PathBuf,
-    /// The active rendition tiers for this session (capped at source resolution).
-    pub tiers: Vec<&'static RenditionTier>,
+    /// The active rendition tiers for this session (capped at source
+    /// resolution; a single "source" passthrough tier below the ladder floor).
+    pub tiers: Vec<RenditionTier>,
 }
 
 /// Who wants to play what — the request context for
@@ -423,8 +424,17 @@ impl HlsService {
             .and_then(|t| t.resolution_height)
             .map(|h| h as u32)
             .unwrap_or(0);
+        let source_width = tech_info
+            .as_ref()
+            .and_then(|t| t.resolution_width)
+            .map(|w| w as u32)
+            .unwrap_or(0);
 
-        let tiers = hls::active_tiers(source_height);
+        // Downscale tiers that fit the source — or, when the source is below
+        // the ladder floor (SD content, e.g. a 720×404 FLV), a passthrough
+        // tier at source resolution so the session always has at least one
+        // rung (Issue 10). Unknown source height keeps the old NoActiveTiers.
+        let tiers = hls::resolve_tiers(source_width, source_height);
         if tiers.is_empty() {
             return Err(HlsServiceError::NoActiveTiers);
         }
@@ -493,11 +503,13 @@ impl HlsService {
         // an NVENC session a short grace period: if the transcode dies before
         // producing anything, retry once with software in a fresh session dir
         // so the client's session stays valid.
+        let mut fell_back_to_software = false;
         if video_enc != sw_video_enc
             && hls::exited_early(&mut handle, HW_STARTUP_GRACE)
                 .await
                 .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?
         {
+            fell_back_to_software = true;
             let exit_code = handle.try_wait().ok().flatten();
             let stderr = handle
                 .stderr_tail_settled(std::time::Duration::from_secs(2))
@@ -506,7 +518,7 @@ impl HlsService {
                 session_id = %session_id,
                 exit_code = ?exit_code,
                 stderr = %stderr,
-                "hardware encoder failed at startup; retrying HLS session with software encoding"
+                "hardware encoder/decode failed at startup; retrying HLS session with software (encode and decode)"
             );
             drop(handle); // kills the child and releases the session dir
             if let Err(e) = tokio::fs::remove_dir_all(&session_dir).await {
@@ -532,6 +544,23 @@ impl HlsService {
             )
             .await?;
         }
+
+        // Effective decode mode for this session — the per-session confirmation
+        // that MAR-121's hardware decode is in play (or that a startup failure
+        // dropped the whole session to software). The boot log's "HLS hardware
+        // decode available" gates the pipeline; this line proves the running
+        // session actually uses it.
+        let (session_encoder, session_hwdecode) = if fell_back_to_software {
+            (sw_video_enc, false)
+        } else {
+            (encoder.name, encoder.hw_decode_enabled())
+        };
+        tracing::info!(
+            session_id = %session_id,
+            encoder = session_encoder,
+            hwdecode = session_hwdecode,
+            "HLS session started"
+        );
 
         // Clone for the background task before the string is consumed by the return value.
         let bg_session_id = session_id.clone();
@@ -566,6 +595,9 @@ impl HlsService {
             );
         }
         let sessions_registry = self.sessions.clone();
+        // The source path is read by the transcode; the cleanup task drops its
+        // pages at session end (the spawn closure below is `move`).
+        let bg_file_path = file_path.to_path_buf();
 
         tokio::spawn(async move {
             // The transcode slot stays held for the session's whole life: the
@@ -679,6 +711,11 @@ impl HlsService {
                     false
                 }
             };
+            // The transcode read the whole source (or a long prefix); evict
+            // its pages from the cgroup's file cache so an evening of
+            // playback doesn't leave multi-GB of reclaimable-but-counted
+            // memory behind (same rationale as the probe/trickplay drops).
+            crate::util::drop_file_page_cache(&bg_file_path);
             if drop_entry {
                 sessions_registry.lock().await.remove(&bg_session_id);
             } else {

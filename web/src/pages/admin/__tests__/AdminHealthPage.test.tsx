@@ -40,20 +40,29 @@ const REPORT: HealthReportResponse = {
   needs_review: {
     items: {
       count: 1,
-      items: [{ id: "nr-item-1", title: "Odd (2010)", media_type: "movie" }],
+      items: [
+        {
+          id: "nr-item-1",
+          title: "Odd (2010)",
+          path: "/media/movies/Odd File (2010).mkv",
+          media_type: "movie",
+        },
+      ],
     },
     shows: { count: 0, items: [] },
   },
   fallback: {
     items: {
       count: 1,
-      items: [{ id: "fb-1", title: "Stuck (2010)", media_type: "movie" }],
+      items: [
+        { id: "fb-1", title: "Stuck (2010)", path: "/media/movies/Stuck File.mkv", media_type: "movie" },
+      ],
     },
     shows: { count: 0, items: [] },
   },
   missing_metadata: {
     items: { count: 0, items: [] },
-    shows: { count: 1, items: [{ id: "show-1", title: "New Show", media_type: "tv" }] },
+    shows: { count: 1, items: [{ id: "show-1", title: "New Show", path: null, media_type: "tv" }] },
   },
   libraries: [
     {
@@ -98,6 +107,9 @@ describe("AdminHealthPage", () => {
     expect(await screen.findByText(strings.admin.healthReal.attention)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.missing })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.needsReview })).toBeInTheDocument();
+    // Needs-review rows lead with the full file path (the matched title is
+    // secondary — it can be wrong), and shows keep their title.
+    expect(screen.getByText("/media/movies/Odd File (2010).mkv")).toBeInTheDocument();
     expect(screen.getByText("Odd (2010)")).toBeInTheDocument();
     // The two old sections are merged into one "Unresolved metadata" section.
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.unresolvedMetadata })).toBeInTheDocument();
@@ -110,6 +122,7 @@ describe("AdminHealthPage", () => {
     expect(screen.getAllByText(strings.admin.healthReal.metadataItems).length).toBe(2);
 
     // Fallback + missing-metadata rows consolidate into the merged section.
+    expect(screen.getByText("/media/movies/Stuck File.mkv")).toBeInTheDocument();
     expect(screen.getByText("Stuck (2010)")).toBeInTheDocument();
     expect(screen.getByText("New Show")).toBeInTheDocument();
 

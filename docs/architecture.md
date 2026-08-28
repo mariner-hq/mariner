@@ -1062,6 +1062,7 @@ Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the li
 | `filter_threads` | `u32` | `0` | ffmpeg `-filter_threads` per job; 0 = auto (same division); env `MARINER_TRICKPLAY__FILTER_THREADS` |
 | `enabled` | `bool` | `true` | Global trickplay on/off; env `MARINER_TRICKPLAY__ENABLED` |
 | `hwaccel_time_budget_secs` | `u64` | `60` | Wall-clock budget (s) for one hwaccel generation job — a job at/over this degrades trickplay to software for the run (circuit-breaker; hard failures also degrade); `0` disables the slowness guard; restart-gated; env `MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS` |
+| `hwaccel_recovery_grace_secs` | `u64` | `900` | Auto-heal grace (s) after a hwaccel degrade: once elapsed, trickplay re-probes and re-arms even with an unchanged device set (a one-off driver flake can't stick on software until restart); a failed re-probe re-opens the breaker (grace restarts); `0` disables auto-heal (device-change re-arming only); restart-gated; env `MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS` |
 
 **`[hardware]` section (unified acceleration, 2026-08-27):** ONE block owns
 **every** accelerated operation. `[hardware.encoding]` selects the hardware

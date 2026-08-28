@@ -115,6 +115,9 @@ impl Gateway {
                     break;
                 }
                 Ok(None) => continue,
+                // Ambiguous: don't retry a less-specific query — it can only
+                // be MORE ambiguous (A1: never auto-pick a maybe-wrong match).
+                Err(GatewayError::Ambiguous) => return Err(GatewayError::Ambiguous),
                 Err(e) => return Err(e),
             }
         }
@@ -236,6 +239,7 @@ impl Gateway {
         library_type: &LibraryType,
         query: &str,
     ) -> Result<Option<(ProviderMetadata, bool)>, GatewayError> {
+        let mut saw_ambiguous = false;
         for mp in match_providers {
             self.pace(mp.name()).await;
 
@@ -254,17 +258,28 @@ impl Gateway {
             let results = mp.search(query, library_type).await;
 
             match results {
-                Ok(results) if !results.is_empty() => {
-                    let selection = select_best(results, parsed)?;
-
-                    self.pace(mp.name()).await;
-                    let meta = mp.fetch_details(&selection.provider_id).await?;
-
-                    return Ok(Some((meta, selection.needs_review)));
-                }
+                Ok(results) if !results.is_empty() => match select_best(results, parsed) {
+                    Ok(selection) => {
+                        self.pace(mp.name()).await;
+                        let meta = mp.fetch_details(&selection.provider_id).await?;
+                        return Ok(Some((meta, selection.needs_review)));
+                    }
+                    // Ambiguous (multiple equally-plausible candidates) — do
+                    // NOT auto-pick (A1). The next provider may have a cleaner
+                    // catalog, so keep walking; if every provider is
+                    // ambiguous we surface `GatewayError::Ambiguous` below.
+                    Err(ProviderError::AmbiguousMatch(_)) => {
+                        saw_ambiguous = true;
+                        continue;
+                    }
+                    Err(e) => return Err(GatewayError::from(e)),
+                },
                 Ok(_) | Err(ProviderError::NotFound(_)) => continue,
                 Err(e) => return Err(GatewayError::from(e)),
             }
+        }
+        if saw_ambiguous {
+            return Err(GatewayError::Ambiguous);
         }
         Ok(None)
     }
@@ -299,6 +314,15 @@ struct SearchSelection {
     needs_review: bool,
 }
 
+impl std::fmt::Debug for SearchSelection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SearchSelection")
+            .field("provider_id", &self.provider_id)
+            .field("needs_review", &self.needs_review)
+            .finish()
+    }
+}
+
 /// Select the best result from a search, tracking ambiguity.
 fn select_best(
     mut results: Vec<ProviderSearchResult>,
@@ -331,11 +355,14 @@ fn select_best(
         }
     }
 
-    // Multiple results, couldn't disambiguate — auto-select first, flag.
-    Ok(SearchSelection {
-        provider_id: results.remove(0).provider_id,
-        needs_review: true,
-    })
+    // Multiple results, couldn't disambiguate — do NOT auto-pick (A1: never
+    // present a maybe-wrong match as correct). The caller surfaces this as
+    // `GatewayError::Ambiguous` and stores nothing; the admin resolves it.
+    Err(ProviderError::AmbiguousMatch(format!(
+        "{} candidates for '{}', none year-unique",
+        results.len(),
+        parsed.title
+    )))
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -916,7 +943,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn select_best_ambiguous_flags_needs_review() {
+    async fn select_best_ambiguous_returns_ambiguous_match_error() {
+        // A1: an ambiguous selection must NOT auto-pick — it surfaces as an
+        // error so nothing is stored for the admin to resolve.
         let results = vec![
             ProviderSearchResult {
                 provider_id: "a".into(),
@@ -932,8 +961,11 @@ mod tests {
             },
         ];
         let parsed = parsed("Movie", None);
-        let sel = select_best(results, &parsed).unwrap();
-        assert!(sel.needs_review);
+        let err = select_best(results, &parsed).expect_err("ambiguous must not pick");
+        assert!(
+            matches!(err, ProviderError::AmbiguousMatch(_)),
+            "expected AmbiguousMatch, got {err:?}"
+        );
     }
 
     // ── default provider + provider-id canonicalization ─────────────────────

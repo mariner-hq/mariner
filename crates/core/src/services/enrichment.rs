@@ -59,6 +59,11 @@ struct EnrichmentCounters {
     /// Episodes written by show-first runs (D7) — surfaced on the progress
     /// event so a TV-only run reports meaningful episode progress.
     episodes_written: AtomicU64,
+    /// Shows successfully enriched (Issue 4 — show outcomes were previously
+    /// invisible in the item counters).
+    shows_done: AtomicU64,
+    /// Shows whose enrichment failed or timed out (Issue 4).
+    shows_failed: AtomicU64,
     /// Whether the current run has been stamped 'running' (via
     /// [`EnrichmentWorkerPool::note_run_started`]) and awaits finalization.
     run_active: AtomicBool,
@@ -78,6 +83,8 @@ impl Default for EnrichmentCounters {
             generation: AtomicU64::new(0),
             pending_shows: AtomicU64::new(0),
             episodes_written: AtomicU64::new(0),
+            shows_done: AtomicU64::new(0),
+            shows_failed: AtomicU64::new(0),
             run_active: AtomicBool::new(false),
             failed_paths: Mutex::new(Vec::new()),
         }
@@ -344,6 +351,8 @@ async fn maybe_finalize(
             skipped: 0,
             failed: c.failed.load(Ordering::Relaxed),
             episodes_written: c.episodes_written.load(Ordering::Relaxed),
+            shows_done: c.shows_done.load(Ordering::Relaxed),
+            shows_failed: c.shows_failed.load(Ordering::Relaxed),
             failed_paths,
             run_complete: true,
         })
@@ -598,6 +607,26 @@ impl EnrichmentService {
         }
     }
 
+    /// The underlying DB pool — lets API handlers run repo queries (e.g. the
+    /// apply endpoint's remaining-gaps check) against the same pool the
+    /// enrichment writes go through.
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    /// Remaining metadata gaps for a show after a manual apply (A3b) — what
+    /// the metadata-apply endpoint reports, so the admin learns what the show
+    /// still needs instead of re-checking the health page. Delegates to the
+    /// tv_show repo health query (paths capped at 20).
+    pub async fn show_remaining_gaps(
+        &self,
+        show_id: &ShowId,
+    ) -> Result<crate::models::tv_show::ShowMetadataGaps, EnrichmentError> {
+        crate::models::tv_show::show_metadata_gaps(&self.pool, show_id, 20)
+            .await
+            .map_err(EnrichmentError::Repository)
+    }
+
     /// Attach the local artwork cache for post-enrichment prefetch (ADR-068).
     pub fn with_image_prefetch(mut self, service: ImageService) -> Self {
         self.image_prefetch = Some(service);
@@ -798,17 +827,19 @@ impl EnrichmentService {
                                     svc.enrich_show_full(show_id.clone()),
                                 )
                                 .await;
+                                let c = enrichment_counters_for(&counters, &lid2);
                                 match timed {
                                     Ok(Ok(res)) => {
                                         // Surface episodes written on the
                                         // progress event (D7) — a TV-only run
                                         // has zeros in the item counters, so
                                         // the episode count is its real signal.
-                                        let c = enrichment_counters_for(&counters, &lid2);
                                         c.episodes_written
                                             .fetch_add(res.episodes_written, Ordering::Relaxed);
+                                        c.shows_done.fetch_add(1, Ordering::Relaxed);
                                     }
                                     Ok(Err(e)) => {
+                                        c.shows_failed.fetch_add(1, Ordering::Relaxed);
                                         tracing::warn!(
                                             show_id = %show_id,
                                             error = %e,
@@ -816,6 +847,7 @@ impl EnrichmentService {
                                         );
                                     }
                                     Err(_elapsed) => {
+                                        c.shows_failed.fetch_add(1, Ordering::Relaxed);
                                         tracing::warn!(
                                             show_id = %show_id,
                                             timeout_s = svc.per_item_timeout.as_secs() * 4,
@@ -842,6 +874,8 @@ impl EnrichmentService {
                                     skipped: 0,
                                     failed: c.failed.load(Ordering::Relaxed),
                                     episodes_written: c.episodes_written.load(Ordering::Relaxed),
+                                    shows_done: c.shows_done.load(Ordering::Relaxed),
+                                    shows_failed: c.shows_failed.load(Ordering::Relaxed),
                                     failed_paths: Vec::new(),
                                     run_complete: false,
                                 })
@@ -885,6 +919,8 @@ impl EnrichmentService {
                                         episodes_written: c
                                             .episodes_written
                                             .load(Ordering::Relaxed),
+                                        shows_done: c.shows_done.load(Ordering::Relaxed),
+                                        shows_failed: c.shows_failed.load(Ordering::Relaxed),
                                         failed_paths: paths,
                                         run_complete: false,
                                     })
@@ -1119,7 +1155,7 @@ impl EnrichmentService {
                     .and_then(|s| s.to_str())
                     .map(|s| s.to_owned())
                     .unwrap_or_else(|| item.path.clone());
-                self.note_fallback_title(item_id.clone(), stem).await;
+                self.note_fallback_title(item_id.clone(), stem, false).await;
                 return Err(EnrichmentError::UnparseableFilename(item.path.clone()));
             }
         };
@@ -1142,11 +1178,14 @@ impl EnrichmentService {
                 .await
         };
         // On any provider/gateway/NFO failure, write a filename-title fallback
-        // (best effort) before reporting the item as failed.
+        // (best effort) before reporting the item as failed. An AMBIGUOUS
+        // match flags the fallback for review (A1: never store a maybe-wrong
+        // match — the admin resolves it).
         let (provider_metadata, needs_review) = match resolve {
             Ok(resolved) => resolved,
             Err(e) => {
-                self.note_fallback_title(item_id.clone(), parsed.title.clone())
+                let ambiguous = Self::is_ambiguous(&e);
+                self.note_fallback_title(item_id.clone(), parsed.title.clone(), ambiguous)
                     .await;
                 return Err(e);
             }
@@ -1219,7 +1258,11 @@ impl EnrichmentService {
     /// original enrichment error — failures here are only logged. Uses the
     /// generic upsert command (ADR-014): `ON CONFLICT(media_item_id)` so a
     /// later real enrich (also an upsert) or a repeated failure overwrites it.
-    async fn note_fallback_title(&self, item_id: ItemId, title: String) {
+    ///
+    /// `needs_review` is true when the failure was an AMBIGUOUS match (A1) —
+    /// the row then lands in the health page's needs-review bucket so the
+    /// admin resolves it manually instead of a maybe-wrong match being stored.
+    async fn note_fallback_title(&self, item_id: ItemId, title: String, needs_review: bool) {
         let now = crate::util::now_secs();
         let Ok(now) = now else {
             return;
@@ -1243,7 +1286,7 @@ impl EnrichmentService {
                     SqlValue::Text(item_id.to_string()),
                     SqlValue::Text(title),
                     SqlValue::Text("fallback".to_string()),
-                    SqlValue::Integer(0),
+                    SqlValue::Integer(i64::from(needs_review)),
                     SqlValue::Integer(now),
                     SqlValue::Integer(now),
                 ],
@@ -1254,6 +1297,12 @@ impl EnrichmentService {
         {
             tracing::debug!(id = %item_id, error = %e, "fallback title write failed");
         }
+    }
+
+    /// True when an enrichment failure was an ambiguous match (A1) — those
+    /// items get a needs-review fallback row instead of silent no-metadata.
+    fn is_ambiguous(e: &EnrichmentError) -> bool {
+        matches!(e, EnrichmentError::Gateway(GatewayError::Ambiguous))
     }
 
     /// The distinct match-provider display names configured on this server —
@@ -1626,7 +1675,7 @@ impl EnrichmentService {
                     .and_then(|s| s.to_str())
                     .map(|s| s.to_owned())
                     .unwrap_or_else(|| item.path.clone());
-                self.note_fallback_title(item_id.clone(), stem).await;
+                self.note_fallback_title(item_id.clone(), stem, false).await;
                 return Err(EnrichmentError::UnparseableFilename(item.path.clone()));
             }
         };
@@ -1635,15 +1684,30 @@ impl EnrichmentService {
             let this = self.clone();
             let path = item.path.clone();
             let parsed = parsed.clone();
+            let fallback_title = parsed.title.clone();
             let lt = library_type;
-            self.queue
+            match self
+                .queue
                 .run(move || {
                     let this = this.clone();
                     let path = path.clone();
                     let parsed = parsed.clone();
                     async move { this.resolve_metadata_by_path(&path, &parsed, &lt).await }
                 })
-                .await?
+                .await
+            {
+                Ok(resolved) => resolved,
+                // A1: an ambiguous match stores nothing — write a needs-review
+                // fallback row (health page → admin manual resolve) instead of
+                // a maybe-wrong provider match. Other failures keep the plain
+                // fallback (missing-metadata bucket).
+                Err(e) => {
+                    let ambiguous = Self::is_ambiguous(&e);
+                    self.note_fallback_title(item_id.clone(), fallback_title, ambiguous)
+                        .await;
+                    return Err(e);
+                }
+            }
         };
 
         let (tx, rx) = oneshot::channel();
@@ -1785,6 +1849,8 @@ impl EnrichmentService {
                         skipped: report.items_skipped as u64,
                         failed: report.items_failed as u64,
                         episodes_written: 0,
+                        shows_done: 0,
+                        shows_failed: 0,
                         failed_paths: Vec::new(),
                         // The loop's last tick is the run's terminal event
                         // (the direct-enrich path has no pool finalize step).
@@ -2042,7 +2108,11 @@ mod tests {
     // ---- Provider precedence tests ----
 
     #[tokio::test]
-    async fn ambiguous_match_is_auto_resolved_and_flagged_needs_review() {
+    async fn ambiguous_match_stores_nothing_and_flags_for_review() {
+        // A1: never present a maybe-wrong match as correct — an ambiguous
+        // match stores NO provider metadata; the item gets a fallback-title
+        // row flagged needs_review so the health page's needs-review bucket
+        // surfaces it for the admin's manual resolve.
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
         let handle = db.handle.clone();
@@ -2054,17 +2124,23 @@ mod tests {
             setup_library_with_item(&handle, LibraryType::Movie, &dir, "Matrix.mkv").await;
 
         let service = enrichment_service(pool.clone(), handle.clone()).await;
-        service
+        let err = service
             .enrich_item(item.id.clone(), None)
             .await
-            .expect("enrichment should succeed");
+            .expect_err("ambiguous match must fail enrichment");
+        assert!(
+            matches!(err, EnrichmentError::Gateway(GatewayError::Ambiguous)),
+            "expected Gateway(Ambiguous), got {err:?}"
+        );
 
+        // No provider metadata — only the needs-review fallback title row.
         let meta = media_metadata::find_by_media_item_id(&pool, item.id)
             .await
-            .expect("metadata should exist");
+            .expect("fallback row should exist");
+        assert_eq!(meta.provider.as_deref(), Some("fallback"));
         assert!(
             meta.needs_review,
-            "ambiguous match should be flagged needs_review"
+            "ambiguous match must be flagged for admin review"
         );
     }
 

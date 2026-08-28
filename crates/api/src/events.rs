@@ -119,7 +119,12 @@ fn log_library_scanned(e: &LibraryScanned) {
 
 /// Log bulk enrichment progress: debug ticks, info on the final tick.
 fn log_bulk_enrichment_progress(e: &BulkEnrichmentProgress) {
-    if e.done >= e.total {
+    // Only the terminal event (run_complete) is a real "finished". The item
+    // counters can reach done == total while show tasks are still running
+    // (TV-first runs publish a tick after every show carrying the item
+    // counters), so `done >= total` alone would log "finished" on every
+    // intermediate tick (Issue 8). Intermediate ticks stay at debug.
+    if e.run_complete {
         tracing::info!(
             event = BulkEnrichmentProgress::EVENT_NAME,
             library_id = %e.library_id,
@@ -129,6 +134,8 @@ fn log_bulk_enrichment_progress(e: &BulkEnrichmentProgress) {
             skipped = e.skipped,
             failed = e.failed,
             episodes_written = e.episodes_written,
+            shows_done = e.shows_done,
+            shows_failed = e.shows_failed,
             run_complete = e.run_complete,
             "bulk enrichment finished"
         );
@@ -142,6 +149,8 @@ fn log_bulk_enrichment_progress(e: &BulkEnrichmentProgress) {
             skipped = e.skipped,
             failed = e.failed,
             episodes_written = e.episodes_written,
+            shows_done = e.shows_done,
+            shows_failed = e.shows_failed,
             "enrichment progress"
         );
     }
@@ -388,6 +397,8 @@ mod tests {
             skipped: 0,
             failed: 0,
             episodes_written: 0,
+            shows_done: 0,
+            shows_failed: 0,
             failed_paths: vec![],
             run_complete: false,
         })
@@ -406,6 +417,8 @@ mod tests {
             skipped: 0,
             failed: 1,
             episodes_written: 0,
+            shows_done: 0,
+            shows_failed: 0,
             failed_paths: vec![],
             run_complete: true,
         })
@@ -432,6 +445,8 @@ mod tests {
                 skipped: 0,
                 failed: 0,
                 episodes_written: 0,
+                shows_done: 0,
+                shows_failed: 0,
                 failed_paths: vec![],
                 run_complete: false,
             })
@@ -439,6 +454,35 @@ mod tests {
 
         let out = cap.output();
         assert!(out.contains("enrichment progress"), "missing tick: {out}");
+    }
+
+    /// Issue 8: a TV run's item counters reach done == total while show tasks
+    /// are still running — those intermediate ticks must NOT log
+    /// "bulk enrichment finished" at INFO (only the run_complete event may).
+    #[tokio::test(flavor = "current_thread")]
+    async fn enrichment_progress_done_equals_total_but_run_incomplete_stays_debug() {
+        let cap = Capture::install(tracing::Level::INFO);
+        bus_with_logging_subscriber()
+            .publish(&BulkEnrichmentProgress {
+                library_id: LibraryId::parse_str("55555555-5555-4555-8555-555555555555").unwrap(),
+                done: 345,
+                total: 345,
+                enriched: 0,
+                skipped: 0,
+                failed: 345,
+                episodes_written: 2900,
+                shows_done: 0,
+                shows_failed: 0,
+                failed_paths: vec![],
+                run_complete: false,
+            })
+            .await;
+
+        let out = cap.output();
+        assert!(
+            !out.contains("bulk enrichment finished"),
+            "intermediate tick with done==total must not log 'finished': {out}"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -215,9 +215,9 @@ cache_dir = "./data/images"
 enabled = true
 
 # Cap on concurrent origin fetches (proxy misses + prefetch).
-# Default: 4
+# Default: 8
 # Environment variable: MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS
-max_concurrent_downloads = 4
+max_concurrent_downloads = 8
 
 # Eviction budget for the image cache in megabytes. Oldest-cached files are
 # removed past this cap by the maintenance pass; 0 disables size eviction.
@@ -274,6 +274,14 @@ enabled = true
 # Default: 60
 # Environment variable: MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS
 hwaccel_time_budget_secs = 60
+# Auto-heal grace period (seconds) after a hwaccel degrade: once it elapses,
+# trickplay re-probes the GPU and re-arms hardware decode even if the device
+# set never changed — so a one-off driver/GPU hiccup doesn't stick trickplay
+# on software decode until restart. 0 disables auto-heal (device-change
+# re-arming only). Applies after a restart.
+# Default: 900
+# Environment variable: MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS
+hwaccel_recovery_grace_secs = 900
 
 # ── [hardware] ───────────────────────────────────────────────────────────────
 # Unified hardware acceleration — ONE block owns every accelerated operation:

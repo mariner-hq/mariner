@@ -92,6 +92,14 @@ const QUALITY_TOKENS: &[&str] = &[
     "ws",
     "dubbed",
     "subbed",
+    // Fused codec+channel tokens from scene rips ("AAC5.1" splits into
+    // "AAC5" + "1" on the dot) — without these the channel digit and codec
+    // junk leak into the search title (production: "Bad Boys AAC5 1 [YTS MX]").
+    "aac5",
+    "ac35",
+    "dts5",
+    "dd5",
+    "eac35",
 ];
 
 /// Strip common release-group tags from the beginning of a stem.
@@ -106,18 +114,41 @@ fn strip_group_tags(stem: &str) -> String {
     s.to_string()
 }
 
+/// Strip a trailing release-group tag: `...-[YTS.MX]`, `... [YIFY]` → `...`.
+/// Scene rips put the group at the END of the filename; the existing
+/// [`strip_group_suffix`] (rfind `-`, alphanumeric-only suffix) rejects it
+/// because the group contains brackets/dots, leaving junk in the search title
+/// (production: `Bad.Boys.1995.1080p.BluRay.x264.AAC5.1-[YTS.MX].mp4`).
+fn strip_trailing_group_tag(stem: &str) -> String {
+    if let Some(start) = stem.rfind('[') {
+        let before = stem[..start].trim_end();
+        return before.trim_end_matches(['-', ' ', '.', '_']).to_string();
+    }
+    stem.to_string()
+}
+
 /// Remove known quality/encoding tokens (case-insensitive) from a string.
 fn strip_quality_tokens(input: &str) -> String {
     // Split on dots, dashes, spaces, and underscores to tokenize.
     let normalized = input.replace([' ', '-', '_'], ".");
     let tokens: Vec<&str> = normalized.split('.').filter(|t| !t.is_empty()).collect();
 
-    // Rebuild: keep only tokens that are NOT quality tokens.
+    // Rebuild: keep only tokens that are NOT quality tokens. A lone digit
+    // immediately after a removed token is a channel count from a fused
+    // codec+channel token ("AAC5.1" → "AAC5" + "1") — drop it too, but only
+    // there (a digit after a real title word, e.g. "Mission Impossible 2",
+    // is kept).
+    let mut prev_removed = false;
     let filtered: Vec<&str> = tokens
         .into_iter()
         .filter(|t| {
             let lower = t.to_lowercase();
-            !QUALITY_TOKENS.iter().any(|qt| qt.to_lowercase() == lower)
+            let is_quality = QUALITY_TOKENS.iter().any(|qt| qt.to_lowercase() == lower);
+            let is_channel_digit =
+                prev_removed && t.len() == 1 && t.chars().all(|c| c.is_ascii_digit());
+            let drop = is_quality || is_channel_digit;
+            prev_removed = drop;
+            !drop
         })
         .collect();
 
@@ -210,6 +241,7 @@ fn parse_movie(path: &Path) -> Option<ParsedFilename> {
     }
 
     let cleaned = strip_group_tags(stem);
+    let cleaned = strip_trailing_group_tag(&cleaned);
     let cleaned = strip_group_suffix(&cleaned);
     let cleaned = strip_quality_tokens(&cleaned);
     let cleaned = normalize_spaces(&cleaned);
@@ -257,6 +289,7 @@ fn parse_tv(path: &Path) -> Option<ParsedFilename> {
     }
 
     let cleaned = strip_group_tags(stem);
+    let cleaned = strip_trailing_group_tag(&cleaned);
     let cleaned = strip_quality_tokens(&cleaned);
 
     // Try SxxEyy pattern (case-insensitive)
@@ -372,6 +405,111 @@ fn parse_tv(path: &Path) -> Option<ParsedFilename> {
         }
     }
 
+    // Flat layout with an episode-prefixed stem and no season marker:
+    // "Show/EP01.Title.mkv", "Show/1 - Title.mkv" — the show comes from the
+    // parent directory and the season defaults to 1 (Issue 9: Tom & Jerry
+    // shorts, The Arrivals episodes were landing as unparsed files).
+    if let Some(ep) = extract_flat_episode(stem) {
+        let show_name_raw = path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())?;
+        // A special/extras subfolder is never a show root — an "E01.mkv"
+        // under "Vikings/Specials/" must not scaffold a fake show named
+        // "Specials" (specials/extras handling is a separate future feature).
+        if is_non_show_dir(show_name_raw) {
+            return None;
+        }
+        let dir_year = extract_year_from_dir(show_name_raw);
+        let show_name = strip_dir_year_suffix(show_name_raw);
+        if show_name.is_empty() {
+            return None;
+        }
+        return Some(ParsedFilename {
+            title: show_name,
+            year: dir_year,
+            season: Some(1),
+            episodes: vec![ep],
+            album_hint: None,
+            artist_hint: None,
+            track_number: None,
+        });
+    }
+
+    None
+}
+
+/// Directory names that are never a show root — files directly under them
+/// ("Specials/", "DVD Extras/", …) are extras, not flat episodes of a fake
+/// show. Season-numbered subdirs are handled by the season-dir branch above;
+/// this guard covers the named extras dirs for the flat branch only.
+fn is_non_show_dir(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    matches!(
+        lower.as_str(),
+        "specials"
+            | "extras"
+            | "dvd extras"
+            | "bonus"
+            | "bonus features"
+            | "features"
+            | "behind the scenes"
+            | "deleted scenes"
+            | "interviews"
+            | "trailers"
+            | "special features"
+            | "the movie"
+            | "movie"
+            | "seasons"
+    )
+}
+
+/// Extract an episode number from a FLAT-layout stem that has no SxxEyy /
+/// NxMM / season-dir marker (the show name comes from the parent dir and
+/// the season defaults to 1). Operates on the RAW stem (before quality-token
+/// stripping, which normalizes away the separators). Handles the real-world
+/// Handles the real-world
+/// patterns that produced unparsed files in production (Issue 9):
+///   - "EP01.Puss.Gets.the.Boot.1940"  (EP/ep prefix, any separator)
+///   - "1 - Proof from the Holy Quran"  (leading number + " - " separator)
+///
+/// The strict separators keep plain-numbered titles ("2001", "2 Broke
+/// Girls") from being misread as episodes.
+fn extract_flat_episode(stem: &str) -> Option<i64> {
+    let trimmed = stem.trim();
+
+    // "EP" / "Ep" / "ep" prefix: "EP01...", "EP 1 ...", "ep1...".
+    let lower = trimmed.to_lowercase();
+    if let Some(rest) = lower.strip_prefix("ep") {
+        let rest = rest.trim_start_matches([' ', '.', '-', '_']);
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            return digits.parse::<i64>().ok();
+        }
+    }
+
+    // Bare "E##"/"e##" prefix ("E01.Pilot.mkv"): mirrors the EP form; safe
+    // because a following non-digit ("Elementary", "E.T.") yields no match.
+    if let Some(rest) = lower.strip_prefix('e') {
+        let rest = rest.trim_start_matches([' ', '.', '-', '_']);
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            return digits.parse::<i64>().ok();
+        }
+    }
+
+    // Leading number + dash/dot separator: "1 - Title", "01.Title" (the
+    // space before the dash is trimmed). "2001" (4 digits) and "2 Broke
+    // Girls" (space after digits, no dash) are NOT episode markers.
+    let digits_end = trimmed.chars().take_while(|c| c.is_ascii_digit()).count();
+    if (1..=3).contains(&digits_end) {
+        let after = &trimmed[digits_end..];
+        if after.trim_start().starts_with(['-', '.']) {
+            return trimmed[..digits_end].parse::<i64>().ok();
+        }
+    }
+
     None
 }
 
@@ -405,10 +543,22 @@ fn regex_find_se(input: &str) -> Option<(usize, i64, Vec<i64>)> {
             }
             let s_num: i64 = input[s_start..s_end].parse().ok()?;
 
+            // Allow ONE separator between the season digits and the 'E'
+            // (scene convention: "S01.E01", "S01-E01") — the common
+            // dot-separated form previously went unparsed.
+            let mut e_pos = s_end;
+            if e_pos < bytes.len()
+                && matches!(bytes[e_pos], b'-' | b'.' | b'_' | b' ')
+                && e_pos + 1 < bytes.len()
+                && (bytes[e_pos + 1] == b'E' || bytes[e_pos + 1] == b'e')
+            {
+                e_pos += 1;
+            }
+
             // Expect 'E' or 'e' after season digits
-            if s_end < bytes.len() && (bytes[s_end] == b'E' || bytes[s_end] == b'e') {
+            if e_pos < bytes.len() && (bytes[e_pos] == b'E' || bytes[e_pos] == b'e') {
                 let mut eps = Vec::new();
-                let mut pos = s_end + 1;
+                let mut pos = e_pos + 1;
                 while pos < bytes.len() && bytes[pos].is_ascii_digit() {
                     let ep_start = pos;
                     while pos < bytes.len() && bytes[pos].is_ascii_digit() {
@@ -823,6 +973,33 @@ mod tests {
     use std::path::Path;
 
     // ---- Movie parsing ----
+
+    /// Scene-rip movie names (production: `Bad.Boys.1995.1080p.BluRay.x264.
+    /// AAC5.1-[YTS.MX].mp4` landed with NO metadata — the trailing group tag
+    /// and the fused codec+channel tokens polluted the search title).
+    #[test]
+    fn movie_scene_rip_with_trailing_group_and_codec_channels() {
+        let result = parse_filename(
+            Path::new(
+                "/movies/Bad Boys (1995)/Bad.Boys.1995.1080p.BluRay.x264.AAC5.1-[YTS.MX].mp4",
+            ),
+            &LibraryType::Movie,
+        )
+        .expect("should parse");
+        assert_eq!(result.title, "Bad Boys");
+        assert_eq!(result.year, Some(1995));
+    }
+
+    #[test]
+    fn movie_scene_rip_spaced_group_tag() {
+        let result = parse_filename(
+            Path::new("/movies/The Matrix (1999)/The.Matrix.1999.720p [YIFY].mkv"),
+            &LibraryType::Movie,
+        )
+        .expect("should parse");
+        assert_eq!(result.title, "The Matrix");
+        assert_eq!(result.year, Some(1999));
+    }
 
     #[test]
     fn movie_clean_name_with_parenthesized_year() {
@@ -1277,6 +1454,40 @@ mod tests {
         assert_eq!(result.year, Some(2005));
     }
 
+    /// Scene convention: a dot/dash between the season and episode markers
+    /// ("S01.E01") previously fell through the SxxEyy matcher.
+    #[test]
+    fn tv_separated_sxxeyy_parses() {
+        let result = parse_filename(
+            Path::new("/tv/Show Name (2020)/Show.Name.S01.E01.720p.WEB.x264.mkv"),
+            &LibraryType::Tv,
+        )
+        .expect("should parse");
+        assert_eq!(result.title, "Show Name");
+        assert_eq!(result.season, Some(1));
+        assert_eq!(result.episodes, vec![1]);
+    }
+
+    /// Flat bare "E##" mirrors the "EP##" form.
+    #[test]
+    fn tv_flat_bare_e_prefix_parses() {
+        let result = parse_filename(Path::new("/tv/Show/E01.Pilot.mkv"), &LibraryType::Tv)
+            .expect("should parse");
+        assert_eq!(result.title, "Show");
+        assert_eq!(result.season, Some(1));
+        assert_eq!(result.episodes, vec![1]);
+    }
+
+    /// "Elementary" must not be misread as episode "E" + number.
+    #[test]
+    fn tv_flat_e_prefix_without_digits_is_not_an_episode() {
+        let result = parse_filename(Path::new("/tv/Show/Elementary.mkv"), &LibraryType::Tv);
+        assert!(
+            result.is_none(),
+            "'Elementary' must not parse as an episode"
+        );
+    }
+
     #[test]
     fn tv_ep_prefix_in_season_dir() {
         let result = parse_filename(
@@ -1286,6 +1497,57 @@ mod tests {
         .expect("should parse");
         assert_eq!(result.season, Some(3));
         assert_eq!(result.episodes, vec![1]);
+    }
+
+    // Issue 9: flat layouts with episode-prefixed stems (no SxxEyy / season
+    // dir) — Tom & Jerry shorts and The Arrivals episodes were landing as
+    // unparsed files in production.
+    #[test]
+    fn tv_flat_ep_prefix_stem_parses_with_parent_show() {
+        // EP01.Puss.Gets.the.Boot.1940.mkv flat under the show dir.
+        let result = parse_filename(
+            Path::new("/tv/Tom and Jerry/EP01.Puss.Gets.the.Boot.1940.mkv"),
+            &LibraryType::Tv,
+        )
+        .expect("should parse");
+        assert_eq!(result.title, "Tom and Jerry");
+        assert_eq!(result.season, Some(1));
+        assert_eq!(result.episodes, vec![1]);
+    }
+
+    #[test]
+    fn tv_flat_numbered_dash_stem_parses_with_parent_show() {
+        // "1 - Proof from the Holy Quran.MKV" — leading number + " - ".
+        let result = parse_filename(
+            Path::new("/tv/The Arrivals (2008)/1 - Proof from the Holy Quran.MKV"),
+            &LibraryType::Tv,
+        )
+        .expect("should parse");
+        assert_eq!(result.title, "The Arrivals");
+        assert_eq!(result.year, Some(2008));
+        assert_eq!(result.season, Some(1));
+        assert_eq!(result.episodes, vec![1]);
+    }
+
+    #[test]
+    fn tv_flat_two_digit_numbered_stem_parses() {
+        let result = parse_filename(
+            Path::new("/tv/The Arrivals (2008)/12 - Light up the darkness.MKV"),
+            &LibraryType::Tv,
+        )
+        .expect("should parse");
+        assert_eq!(result.episodes, vec![12]);
+    }
+
+    #[test]
+    fn tv_flat_plain_numbered_title_is_not_an_episode() {
+        // "2 Broke Girls" — digits followed by a space are not an episode
+        // marker (regression guard against the new flat pattern).
+        let result = parse_filename(
+            Path::new("/tv/2 Broke Girls/2 Broke Girls.mkv"),
+            &LibraryType::Tv,
+        );
+        assert!(result.is_none(), "space-separated number must not parse");
     }
 
     // ------------------------------------------------------------------

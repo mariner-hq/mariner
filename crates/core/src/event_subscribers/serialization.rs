@@ -136,6 +136,8 @@ mod tests {
                 skipped: 0,
                 failed: 0,
                 episodes_written: 0,
+                shows_done: 0,
+                shows_failed: 0,
                 failed_paths: vec![],
                 run_complete: false,
             }),

@@ -264,6 +264,12 @@ pub struct BulkEnrichmentProgress {
     /// `done`/`total` so a show-driven run reports meaningful progress without
     /// inflating the per-item counters (D7).
     pub episodes_written: u64,
+    /// Shows successfully enriched by show-first runs (TV libraries). Show
+    /// tasks are excluded from the per-item counters, so a TV run's real
+    /// failure rate lives here + `shows_failed` (Issue 4).
+    pub shows_done: u64,
+    /// Shows whose full-harvest enrichment failed or timed out (Issue 4).
+    pub shows_failed: u64,
     /// Filesystem paths of items that failed (empty when none).
     pub failed_paths: Vec<String>,
     /// Terminal marker: `true` ONLY on the event published when the run

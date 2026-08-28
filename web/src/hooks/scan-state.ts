@@ -25,6 +25,11 @@ export interface ScanProgressState {
    *  enqueues one Show task per show and zero episode Item tasks, so
    *  `enrichTotal` stays 0 — this count is the run's real signal. */
   enrichEpisodesWritten?: number;
+  /** Shows successfully enriched by a show-first run (Issue 4 — show
+   *  outcomes were previously invisible in the item counters). */
+  enrichShowsDone?: number;
+  /** Shows whose full-harvest enrichment failed or timed out (Issue 4). */
+  enrichShowsFailed?: number;
   /** Terminal marker: `true` once the enrichment run published its final
    *  event (`run_complete` on `enrichment.progress`). A show-first (TV) run
    *  reports `done=0/total=0` on every tick, so without this flag the UI
@@ -195,6 +200,8 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
         enrichTotal: num(payload.total),
         enrichFailed: num(payload.failed),
         enrichEpisodesWritten: num(payload.episodes_written),
+        enrichShowsDone: num(payload.shows_done),
+        enrichShowsFailed: num(payload.shows_failed),
         enrichRunComplete: payload.run_complete === true,
         enrichmentFailedPaths: parseStringArray(payload.failed_paths),
       };

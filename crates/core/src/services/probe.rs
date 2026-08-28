@@ -608,6 +608,10 @@ async fn probe_one(
     }
 
     let probe_result = timeout(per_timeout, runner.probe(Path::new(&input.path))).await;
+    // ffprobe read the file (header/partial pass); drop its pages so a
+    // full-library probe pass doesn't leave file-backed cache behind in the
+    // cgroup (cgroup memory accounting counts it; see util::drop_file_page_cache).
+    crate::util::drop_file_page_cache(Path::new(&input.path));
 
     match probe_result {
         Ok(Ok(probed)) => {

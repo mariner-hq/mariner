@@ -40,6 +40,7 @@
 //! | `MARINER_TRICKPLAY__FFMPEG_THREADS` | [`TrickplayConfig::ffmpeg_threads`] |
 //! | `MARINER_TRICKPLAY__FILTER_THREADS` | [`TrickplayConfig::filter_threads`] |
 //! | `MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS` | [`TrickplayConfig::hwaccel_time_budget_secs`] |
+//! | `MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS` | [`TrickplayConfig::hwaccel_recovery_grace_secs`] |
 //! | `MARINER_TRICKPLAY__ENABLED` | [`TrickplayConfig::enabled`] |
 //! | `MARINER_IMAGES__CACHE_DIR` | [`ImagesConfig::cache_dir`] |
 //! | `MARINER_IMAGES__ENABLED` | [`ImagesConfig::enabled`] |
@@ -611,6 +612,14 @@ pub struct TrickplayConfig {
     /// degrade). Applied at startup — changes need a restart.
     #[serde(default = "default_trickplay_hwaccel_time_budget")]
     pub hwaccel_time_budget_secs: u64,
+    /// Auto-heal grace period (seconds) after a hwaccel degrade: once this
+    /// elapses the circuit-breaker re-probes and re-arms even with an
+    /// unchanged device set, so a transient driver/GPU hiccup can't stick
+    /// trickplay on software decode forever (B1). `0` disables auto-heal
+    /// (device-change re-arming only). Applied at startup — changes need a
+    /// restart.
+    #[serde(default = "default_trickplay_hwaccel_recovery_grace")]
+    pub hwaccel_recovery_grace_secs: u64,
 }
 
 impl Default for TrickplayConfig {
@@ -627,6 +636,7 @@ impl Default for TrickplayConfig {
             filter_threads: default_trickplay_filter_threads(),
             enabled: default_true(),
             hwaccel_time_budget_secs: default_trickplay_hwaccel_time_budget(),
+            hwaccel_recovery_grace_secs: default_trickplay_hwaccel_recovery_grace(),
         }
     }
 }
@@ -673,6 +683,10 @@ const fn default_true() -> bool {
 
 const fn default_trickplay_hwaccel_time_budget() -> u64 {
     60
+}
+
+const fn default_trickplay_hwaccel_recovery_grace() -> u64 {
+    900
 }
 
 // ---------------------------------------------------------------------------
@@ -753,7 +767,7 @@ fn default_images_cache_dir() -> PathBuf {
 }
 
 const fn default_images_max_concurrent() -> usize {
-    4
+    8
 }
 
 const fn default_images_max_cache_mb() -> u64 {
@@ -1277,6 +1291,13 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Playback,
     },
     SettingDef {
+        key: "trickplay.hwaccel_recovery_grace_secs",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS"),
+        hot: false, // runner resolved at startup; 0 disables auto-heal
+        section: SettingSection::Playback,
+    },
+    SettingDef {
         key: "hardware.encoding.enabled",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_HARDWARE__ENCODING__ENABLED"),
@@ -1708,6 +1729,9 @@ impl Config {
             "trickplay.hwaccel_time_budget_secs" => {
                 serde_json::json!(self.trickplay.hwaccel_time_budget_secs)
             }
+            "trickplay.hwaccel_recovery_grace_secs" => {
+                serde_json::json!(self.trickplay.hwaccel_recovery_grace_secs)
+            }
             "hardware.encoding.enabled" => serde_json::json!(self.hardware.encoding.enabled),
             "hardware.encoding.device" => serde_json::json!(self.hardware.encoding.device),
             "hardware.decoding.enabled" => serde_json::json!(self.hardware.decoding.enabled),
@@ -1774,7 +1798,7 @@ impl Config {
                 self.images.prefetch = value.as_bool().unwrap_or(true);
             }
             "images.max_concurrent_downloads" => {
-                self.images.max_concurrent_downloads = value.as_u64().unwrap_or(4) as usize;
+                self.images.max_concurrent_downloads = value.as_u64().unwrap_or(8) as usize;
             }
             "images.max_cache_mb" => {
                 self.images.max_cache_mb = value.as_u64().unwrap_or(2048);
@@ -1808,6 +1832,9 @@ impl Config {
             }
             "trickplay.hwaccel_time_budget_secs" => {
                 self.trickplay.hwaccel_time_budget_secs = value.as_u64().unwrap_or(60);
+            }
+            "trickplay.hwaccel_recovery_grace_secs" => {
+                self.trickplay.hwaccel_recovery_grace_secs = value.as_u64().unwrap_or(900);
             }
             "hardware.encoding.enabled" => {
                 self.hardware.encoding.enabled = value.as_bool().unwrap_or(true);
@@ -2178,6 +2205,15 @@ impl Config {
             self.trickplay.hwaccel_time_budget_secs = n;
         }
 
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS".into(),
+                value: val,
+                detail: "expected non-negative integer (seconds; 0 disables auto-heal)".into(),
+            })?;
+            self.trickplay.hwaccel_recovery_grace_secs = n;
+        }
+
         if let Ok(val) = std::env::var("MARINER_TRICKPLAY__ENABLED") {
             let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_TRICKPLAY__ENABLED".into(),
@@ -2472,6 +2508,7 @@ mod tests {
         "MARINER_TRICKPLAY__FFMPEG_THREADS",
         "MARINER_TRICKPLAY__FILTER_THREADS",
         "MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS",
+        "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS",
         "MARINER_TRICKPLAY__ENABLED",
         "MARINER_IMAGES__CACHE_DIR",
         "MARINER_IMAGES__ENABLED",
@@ -2995,6 +3032,18 @@ port = 8080
                 "MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS should set trickplay.hwaccel_time_budget_secs"
             );
         });
+
+        with_env_var(
+            "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS",
+            "300",
+            || {
+                let config = Config::load(None).expect("load should succeed");
+                assert_eq!(
+                config.trickplay.hwaccel_recovery_grace_secs, 300,
+                "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS should set trickplay.hwaccel_recovery_grace_secs"
+            );
+            },
+        );
     }
 
     #[test]
@@ -3181,6 +3230,7 @@ ffmpeg_threads = 2
 filter_threads = 2
 enabled = false
 hwaccel_time_budget_secs = 45
+hwaccel_recovery_grace_secs = 900
 
 [images]
 cache_dir = "./data/images"
@@ -3389,6 +3439,10 @@ field_enrichers = [{ name = "wikipedia" }]
             assert_eq!(
                 config.trickplay.hwaccel_time_budget_secs, 45,
                 "trickplay.hwaccel_time_budget_secs should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.hwaccel_recovery_grace_secs, 900,
+                "trickplay.hwaccel_recovery_grace_secs should come from the [trickplay] section"
             );
 
             // [images] fields (ADR-068).

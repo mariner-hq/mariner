@@ -18,6 +18,7 @@ import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
 type MetadataCandidateResponse = components["schemas"]["MetadataCandidateResponse"];
+type ApplyShowMetadataResponse = components["schemas"]["ApplyShowMetadataResponse"];
 
 /** The target of a manual metadata resolve — either a media item or a whole
  *  TV show. `kind` selects the API family (item vs show endpoints). */
@@ -64,6 +65,8 @@ export function ResolveMetadataDialog({
   const [providerId, setProviderId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [applied, setApplied] = useState(false);
+  /** The apply response for shows (A3b) — remaining gaps, when any. */
+  const [applyResult, setApplyResult] = useState<ApplyShowMetadataResponse | null>(null);
 
   // Preselect the default provider for this media type once the list arrives
   // (never hardcoded — read from the API's per-type defaults). Fall back to
@@ -110,7 +113,10 @@ export function ResolveMetadataDialog({
   function apply() {
     if (!provider || !providerId.trim()) return;
     setError(null);
-    const onSuccess = () => setApplied(true);
+    const onSuccess = (data?: ApplyShowMetadataResponse) => {
+      setApplied(true);
+      setApplyResult(data ?? null);
+    };
     // ADR-051: apply failure is distinct from a failed search — its own copy.
     const onError = () => setError(strings.admin.healthReal.applyFailedBody);
     if (item.kind === "show") {
@@ -121,7 +127,13 @@ export function ResolveMetadataDialog({
     } else {
       applyProvider.mutate(
         { itemId: item.id, provider, providerId: providerId.trim() },
-        { onSuccess, onError },
+        {
+          onSuccess: () => {
+            setApplied(true);
+            setApplyResult(null);
+          },
+          onError,
+        },
       );
     }
   }
@@ -142,6 +154,30 @@ export function ResolveMetadataDialog({
             <Check className="h-4 w-4" aria-hidden="true" />
             {strings.admin.healthReal.applied}
           </p>
+          {item.kind === "show" &&
+            applyResult &&
+            (applyResult.remaining.incomplete_episodes > 0 || applyResult.remaining.missing_poster) && (
+              <div className="space-y-1.5 rounded-lg border border-outline-variant/30 bg-surface-container p-3 text-sm">
+                <p className="font-medium text-on-surface">{strings.admin.healthReal.remainingGaps}</p>
+                {applyResult.remaining.missing_poster && (
+                  <p className="text-xs text-on-surface-variant">{strings.admin.healthReal.remainingGapsPoster}</p>
+                )}
+                {applyResult.remaining.incomplete_episodes > 0 && (
+                  <>
+                    <p className="text-xs text-on-surface-variant">
+                      {strings.admin.healthReal.remainingGapsCount(applyResult.remaining.incomplete_episodes)}
+                    </p>
+                    <ul className="max-h-28 space-y-0.5 overflow-y-auto text-xs text-on-surface-variant">
+                      {applyResult.remaining.episodes.map((path) => (
+                        <li key={path} className="truncate" title={path}>
+                          {path}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+            )}
           <div className="flex justify-end">
             <Button variant="accent" onClick={onClose}>
               {strings.common.close}

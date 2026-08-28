@@ -53,6 +53,10 @@ use crate::models::LibraryType;
 /// Base URL for the TVDb v4 API.
 const TVDB_API_BASE: &str = "https://api4.thetvdb.com/v4";
 
+/// Artwork CDN — the v4 API's `image` values are relative to this host
+/// (e.g. `/banners/...`); see [`TvdbProvider::absolutize_image_url`].
+const TVDB_ARTWORK_BASE: &str = "https://artworks.thetvdb.com";
+
 /// Prefix for movie-type provider IDs stored internally.
 ///
 /// Example: `tvdb-movie-12345` represents a TVDb movie ID.
@@ -604,6 +608,15 @@ impl TvdbProvider {
         Ok(())
     }
 
+    /// Startup credential probe — performs the lazy login and surfaces a bad
+    /// API key immediately (Issue 1: the key was previously never validated
+    /// at boot, so a dead TVDb key silently starved TV enrichment). The
+    /// caller (service builder) disables the provider on `InvalidCredentials`;
+    /// transient failures keep it (the login retries lazily on first use).
+    pub async fn validate_credentials(&self) -> Result<(), ProviderError> {
+        self.ensure_token().await
+    }
+
     /// Send a GET request, handling auth and auto-refresh on 401.
     async fn get_json<T: for<'de> Deserialize<'de>>(
         &self,
@@ -748,7 +761,7 @@ impl TvdbProvider {
         artworks
             .into_iter()
             .filter_map(|art| {
-                let url = art.image.filter(|u| !u.is_empty())?;
+                let url = Self::absolutize_image_url(art.image.filter(|u| !u.is_empty()))?;
                 let kind = art
                     .art_type
                     .as_ref()
@@ -780,6 +793,21 @@ impl TvdbProvider {
             "still" | "thumbnail" => Some("still"),
             _ => None,
         }
+    }
+
+    /// The v4 API returns artwork `image` values as paths RELATIVE to the
+    /// artwork CDN (e.g. `/banners/episodes/72227/78314.jpg`). Mariner stores
+    /// and fetches absolute URLs — a relative URL fails reqwest with "builder
+    /// error" in the image service and 500s every episode poster (Issue 7).
+    /// Prefix the CDN when the value is a path; absolute URLs pass through.
+    fn absolutize_image_url(url: Option<String>) -> Option<String> {
+        url.map(|u| {
+            if u.starts_with('/') {
+                format!("{TVDB_ARTWORK_BASE}{u}")
+            } else {
+                u
+            }
+        })
     }
 
     /// Send a GET request without token refresh (used for the retry).
@@ -971,7 +999,7 @@ impl MatchProvider for TvdbProvider {
                             name: c.person_name.unwrap_or_default(),
                             character: c.name,
                             order: c.sort,
-                            image_url: c.image,
+                            image_url: Self::absolutize_image_url(c.image),
                             remote_ids: person_ids,
                         }
                     })
@@ -989,7 +1017,7 @@ impl MatchProvider for TvdbProvider {
                     media_type: ProviderMediaType::Movie,
                     runtime: detail.runtime.map(|r| r as i64),
                     overview: detail.overview,
-                    poster_url: detail.image,
+                    poster_url: Self::absolutize_image_url(detail.image),
                     provider: "tvdb".to_string(),
                     release_date: None,
                     vote_average: detail.score,
@@ -1055,7 +1083,7 @@ impl MatchProvider for TvdbProvider {
                             name: c.person_name.unwrap_or_default(),
                             character: c.name,
                             order: c.sort,
-                            image_url: c.image,
+                            image_url: Self::absolutize_image_url(c.image),
                             remote_ids: person_ids,
                         }
                     })
@@ -1082,7 +1110,7 @@ impl MatchProvider for TvdbProvider {
                             name: ep.name,
                             overview: ep.overview,
                             air_date: ep.aired,
-                            still_url: ep.image,
+                            still_url: Self::absolutize_image_url(ep.image),
                             runtime: ep.runtime.map(|r| r as i64),
                             vote_average: None,
                             vote_count: None,
@@ -1111,7 +1139,7 @@ impl MatchProvider for TvdbProvider {
                             ),
                             provider_id: Some(s.id.to_string()),
                             name: s.name,
-                            poster_url: s.image,
+                            poster_url: Self::absolutize_image_url(s.image),
                             overview: None,
                             episodes: episodes_by_show.remove(&s.number).unwrap_or_default(),
                             ..Default::default()
@@ -1210,7 +1238,7 @@ impl MatchProvider for TvdbProvider {
                     media_type: ProviderMediaType::Tv,
                     runtime: detail.average_runtime.map(|r| r as i64),
                     overview: detail.overview,
-                    poster_url: detail.image,
+                    poster_url: Self::absolutize_image_url(detail.image),
                     provider: "tvdb".to_string(),
                     release_date: detail.first_aired.as_deref().map(str::to_owned),
                     vote_average: detail.score,
@@ -1406,6 +1434,26 @@ mod tests {
         })
     }
 
+    /// Issue 7: the v4 API returns artwork paths RELATIVE to the CDN
+    /// (`/banners/...`) — they must be absolutized before storage or the
+    /// image service's fetch fails with a reqwest "builder error" (500s on
+    /// every TVDb-enriched episode poster).
+    #[test]
+    fn absolutize_image_url_prefixes_relative_cdn_paths() {
+        assert_eq!(
+            TvdbProvider::absolutize_image_url(Some("/banners/episodes/72227/78314.jpg".into())),
+            Some("https://artworks.thetvdb.com/banners/episodes/72227/78314.jpg".into())
+        );
+        // Absolute URLs (the existing fixtures' shape) pass through unchanged.
+        assert_eq!(
+            TvdbProvider::absolutize_image_url(Some(
+                "https://artworks.thetvdb.com/poster.jpg".into()
+            )),
+            Some("https://artworks.thetvdb.com/poster.jpg".into())
+        );
+        assert_eq!(TvdbProvider::absolutize_image_url(None), None);
+    }
+
     /// Set up a mock server and a `TvdbProvider` pointed at it.
     ///
     /// The mock server URI is used as-is so that `api_url("search")` produces
@@ -1530,6 +1578,47 @@ mod tests {
             matches!(&err, ProviderError::InvalidCredentials(msg) if msg.contains("invalid API key")),
             "expected InvalidCredentials, got {err:?}"
         );
+    }
+
+    /// Issue 1: the startup credential probe must surface a bad key as
+    /// `InvalidCredentials` (so the service builder can disable the provider
+    /// and warn) rather than letting it fail lazily on the first enrichment.
+    #[tokio::test]
+    async fn tvdb_validate_credentials_rejects_bad_key() {
+        let (server, provider) = mock_setup_unauthenticated().await;
+
+        Mock::given(method("POST"))
+            .and(path("/v4/login"))
+            .and(body_json(serde_json::json!({"apikey": "test-api-key"})))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+
+        let err = provider
+            .validate_credentials()
+            .await
+            .expect_err("bad key must fail the probe");
+        assert!(
+            matches!(&err, ProviderError::InvalidCredentials(_)),
+            "expected InvalidCredentials, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tvdb_validate_credentials_accepts_valid_key() {
+        let (server, provider) = mock_setup_unauthenticated().await;
+
+        Mock::given(method("POST"))
+            .and(path("/v4/login"))
+            .and(body_json(serde_json::json!({"apikey": "test-api-key"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(login_success_body()))
+            .mount(&server)
+            .await;
+
+        provider
+            .validate_credentials()
+            .await
+            .expect("valid key must pass the probe");
     }
 
     // -- search tests -------------------------------------------------------

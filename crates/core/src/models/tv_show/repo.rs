@@ -353,32 +353,94 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), Mo
     Ok(())
 }
 
-/// A health-check row for a TV show: the show id and its title.
+/// A health-check row for a TV show: the show id, its title, and why it's
+/// flagged. The bucket-specific raw columns (`incomplete_episodes`,
+/// `missing_poster`, `flagged_episodes`) are selected by whichever bucket
+/// query produced the row (the others stay at their defaults) and folded into
+/// the human-readable `reason` — the surface the API/web render.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct ShowHealthItem {
     pub id: ShowId,
     pub title: String,
+    /// Short human-readable reason the show is in its health bucket — e.g.
+    /// "missing poster", "3 episodes without metadata",
+    /// "2 episodes flagged for review". Empty when no specific reason applies.
+    #[sqlx(default)]
+    pub reason: String,
+    /// Present episodes with missing/fallback/needs-review metadata
+    /// (missing-metadata bucket only).
+    #[sqlx(default)]
+    incomplete_episodes: i64,
+    /// The show has no poster (missing-metadata bucket only).
+    #[sqlx(default)]
+    missing_poster: bool,
+    /// Episodes flagged needs-review or on filename fallback (those buckets).
+    #[sqlx(default)]
+    flagged_episodes: i64,
+}
+
+impl ShowHealthItem {
+    /// Fold the missing-metadata bucket's raw columns into `reason` — both
+    /// poster and episode gaps can hold a show in this bucket, so the line
+    /// carries whichever apply.
+    fn fold_missing_reason(&mut self) {
+        let mut parts: Vec<String> = Vec::new();
+        if self.missing_poster {
+            parts.push("missing poster".to_owned());
+        }
+        if self.incomplete_episodes > 0 {
+            parts.push(format!(
+                "{} episode{} without metadata",
+                self.incomplete_episodes,
+                if self.incomplete_episodes == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ));
+        }
+        self.reason = parts.join(" · ");
+    }
+
+    /// Fold the needs-review / fallback buckets' `flagged_episodes` into
+    /// `reason` with the given verb ("flagged for review" / "on filename
+    /// fallback").
+    fn fold_flagged_reason(&mut self, verb: &str) {
+        if self.flagged_episodes > 0 {
+            self.reason = format!(
+                "{} episode{} {verb}",
+                self.flagged_episodes,
+                if self.flagged_episodes == 1 { "" } else { "s" }
+            );
+        }
+    }
 }
 
 /// Shows that are missing enrichment — the health page's shows bucket. A show
 /// counts as missing enrichment when any part of its metadata is incomplete:
-/// the show has no poster, any of its seasons lacks a `name`, or any present
-/// episode has no metadata row / a bare fallback / a review flag. TV shows roll
-/// up their seasons and episodes so the admin manages enrichment at the show
-/// level. Season completeness is deliberately `name`-only: providers routinely
-/// omit per-season posters, so requiring one would leave a show permanently in
-/// this bucket with no way to clear it via the Enrich flow. Ordered newest
-/// first, capped like the other buckets.
+/// the show has no poster, or any present episode has no metadata row / a bare
+/// fallback / a review flag. TV shows roll up their seasons and episodes so
+/// the admin manages enrichment at the show level. (Null season names are
+/// deliberately tolerated — Issue 5A: providers routinely omit them, and
+/// requiring one would leave a show permanently in this bucket.) Ordered
+/// newest first, capped like the other buckets.
 pub async fn find_missing_metadata(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<ShowHealthItem>, ModelError> {
-    sqlx::query_as::<_, ShowHealthItem>(
-        "SELECT s.id AS id, s.title AS title \
+    let mut rows = sqlx::query_as::<_, ShowHealthItem>(
+        "SELECT s.id AS id, s.title AS title, \
+                (s.poster_url IS NULL) AS missing_poster, \
+                (SELECT COUNT(*) FROM tv_seasons tvs \
+                   JOIN media_items mi ON mi.season_id = tvs.id \
+                   LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                  WHERE tvs.show_id = s.id \
+                    AND mi.missing_since IS NULL \
+                    AND (mm.media_item_id IS NULL \
+                         OR mm.provider = 'fallback' \
+                         OR mm.needs_review = 1)) AS incomplete_episodes \
          FROM tv_shows s \
          WHERE s.poster_url IS NULL \
-            OR EXISTS (SELECT 1 FROM tv_seasons tvs \
-                       WHERE tvs.show_id = s.id AND tvs.name IS NULL) \
             OR EXISTS (SELECT 1 FROM tv_seasons tvs \
                        JOIN media_items mi ON mi.season_id = tvs.id \
                        LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
@@ -392,7 +454,11 @@ pub async fn find_missing_metadata(
     .bind(limit)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    for row in &mut rows {
+        row.fold_missing_reason();
+    }
+    Ok(rows)
 }
 
 /// Count shows missing enrichment (same predicate as
@@ -401,8 +467,6 @@ pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM tv_shows s \
          WHERE s.poster_url IS NULL \
-            OR EXISTS (SELECT 1 FROM tv_seasons tvs \
-                       WHERE tvs.show_id = s.id AND tvs.name IS NULL) \
             OR EXISTS (SELECT 1 FROM tv_seasons tvs \
                        JOIN media_items mi ON mi.season_id = tvs.id \
                        LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
@@ -428,8 +492,12 @@ pub async fn find_needs_review_shows(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<ShowHealthItem>, ModelError> {
-    sqlx::query_as::<_, ShowHealthItem>(
-        "SELECT s.id AS id, s.title AS title \
+    let mut rows = sqlx::query_as::<_, ShowHealthItem>(
+        "SELECT s.id AS id, s.title AS title, \
+                (SELECT COUNT(*) FROM tv_seasons tvs \
+                   JOIN media_items mi ON mi.season_id = tvs.id \
+                   JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                  WHERE tvs.show_id = s.id AND mm.needs_review = 1) AS flagged_episodes \
          FROM tv_shows s \
          WHERE EXISTS (SELECT 1 FROM tv_seasons tvs \
                        JOIN media_items mi ON mi.season_id = tvs.id \
@@ -440,7 +508,11 @@ pub async fn find_needs_review_shows(
     .bind(limit)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    for row in &mut rows {
+        row.fold_flagged_reason("flagged for review");
+    }
+    Ok(rows)
 }
 
 /// Count shows with at least one episode flagged `needs_review` (same predicate
@@ -468,8 +540,12 @@ pub async fn find_fallback_shows(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<ShowHealthItem>, ModelError> {
-    sqlx::query_as::<_, ShowHealthItem>(
-        "SELECT s.id AS id, s.title AS title \
+    let mut rows = sqlx::query_as::<_, ShowHealthItem>(
+        "SELECT s.id AS id, s.title AS title, \
+                (SELECT COUNT(*) FROM tv_seasons tvs \
+                   JOIN media_items mi ON mi.season_id = tvs.id \
+                   JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                  WHERE tvs.show_id = s.id AND mm.provider = 'fallback') AS flagged_episodes \
          FROM tv_shows s \
          WHERE EXISTS (SELECT 1 FROM tv_seasons tvs \
                        JOIN media_items mi ON mi.season_id = tvs.id \
@@ -480,7 +556,11 @@ pub async fn find_fallback_shows(
     .bind(limit)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    for row in &mut rows {
+        row.fold_flagged_reason("on filename fallback");
+    }
+    Ok(rows)
 }
 
 /// Count shows with at least one episode carrying a fallback row (same predicate
@@ -497,4 +577,66 @@ pub async fn count_fallback_shows(pool: &SqlitePool) -> Result<i64, ModelError> 
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
+}
+
+/// Remaining metadata gaps for ONE show — what the metadata-apply endpoint
+/// reports after a manual apply (A3b), so the admin learns what the show still
+/// needs instead of a bare 204. Same predicates as the missing-metadata health
+/// bucket: `missing_poster` (show-level) and the present episodes with no real
+/// metadata (missing row / fallback / needs-review).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ShowMetadataGaps {
+    pub missing_poster: bool,
+    /// Present episodes still without real metadata.
+    pub incomplete_episodes: i64,
+    /// Those episodes' paths (capped by the caller's `path_limit`) — the
+    /// actionable list the admin resolves next.
+    pub incomplete_episode_paths: Vec<String>,
+}
+
+/// Compute [`ShowMetadataGaps`] for one show. Returns zeroed gaps when the
+/// show doesn't exist (the caller treats a missing show as no remaining gaps;
+/// the apply route already validated the id).
+pub async fn show_metadata_gaps(
+    pool: &SqlitePool,
+    show_id: &ShowId,
+    path_limit: i64,
+) -> Result<ShowMetadataGaps, ModelError> {
+    let (poster_missing, incomplete): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE((SELECT (s.poster_url IS NULL) FROM tv_shows s WHERE s.id = ?1), 0), \
+                (SELECT COUNT(*) FROM tv_seasons tvs \
+                   JOIN media_items mi ON mi.season_id = tvs.id \
+                   LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                  WHERE tvs.show_id = ?1 \
+                    AND mi.missing_since IS NULL \
+                    AND (mm.media_item_id IS NULL \
+                         OR mm.provider = 'fallback' \
+                         OR mm.needs_review = 1))",
+    )
+    .bind(show_id)
+    .bind(show_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let paths: Vec<String> = sqlx::query_scalar(
+        "SELECT mi.path FROM tv_seasons tvs \
+           JOIN media_items mi ON mi.season_id = tvs.id \
+           LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+          WHERE tvs.show_id = ?1 \
+            AND mi.missing_since IS NULL \
+            AND (mm.media_item_id IS NULL \
+                 OR mm.provider = 'fallback' \
+                 OR mm.needs_review = 1) \
+          ORDER BY mi.path LIMIT ?2",
+    )
+    .bind(show_id)
+    .bind(path_limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(ShowMetadataGaps {
+        missing_poster: poster_missing != 0,
+        incomplete_episodes: incomplete,
+        incomplete_episode_paths: paths,
+    })
 }

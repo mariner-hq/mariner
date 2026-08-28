@@ -50,7 +50,7 @@ const REPORT: HealthReportResponse = {
   needs_review: {
     items: {
       count: 1,
-      items: [{ id: "item-2", title: "Odd", media_type: "movie" }],
+      items: [{ id: "item-2", title: "Odd", path: "/media/movies/odd.mkv", media_type: "movie" }],
     },
     shows: { count: 0, items: [] },
   },

@@ -1224,6 +1224,16 @@ impl WriteActor {
                 .collect();
         for s in &metadata.seasons {
             if let Some(season) = by_number.get(&s.season_number) {
+                // Season names must never land NULL: TVDb ships null season
+                // names for many shows, and a NULL name flagged the show as
+                // unresolved forever (Issue 5). Fall back to "Season N" —
+                // mirrors the episode-title "unnamed" marker.
+                let season_name = s
+                    .name
+                    .as_deref()
+                    .filter(|n| !n.trim().is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("Season {}", s.season_number));
                 self.execute_generic_update(
                     TableName::TvSeasons,
                     &[
@@ -1237,7 +1247,7 @@ impl WriteActor {
                     &[
                         SqlValue::opt_text(s.poster_url.as_deref()),
                         SqlValue::opt_text(s.overview.as_deref()),
-                        SqlValue::opt_text(s.name.as_deref()),
+                        SqlValue::opt_text(Some(season_name.as_str())),
                         SqlValue::opt_integer(s.year),
                         SqlValue::opt_integer(crate::util::iso_date_to_epoch(
                             s.air_date.as_deref(),
@@ -1376,6 +1386,31 @@ impl WriteActor {
                     .await?;
                 }
             }
+        }
+
+        // Reverse-direction completeness (Issue 5B): local episode files the
+        // provider's episode list doesn't cover keep their metadata NULL
+        // silently — count and warn once per show (mirrors the per-episode D3
+        // warn for provider episodes without a local file).
+        let covered: std::collections::HashSet<(i64, i64)> = metadata
+            .seasons
+            .iter()
+            .flat_map(|s| {
+                s.episodes
+                    .iter()
+                    .map(move |ep| (s.season_number, ep.episode_number))
+            })
+            .collect();
+        let unmatched: usize = local_episodes
+            .keys()
+            .filter(|(s, e)| !covered.contains(&(*s, *e)))
+            .count();
+        if unmatched > 0 {
+            tracing::warn!(
+                show_id = %show_id,
+                unmatched,
+                "enrich_show_full: {unmatched} local episode files have no provider episode — left unenriched (Issue 5B)"
+            );
         }
 
         // 5. Show-level trailers → `tv_show_trailers` (multi-value, keyed by

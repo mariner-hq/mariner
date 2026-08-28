@@ -276,6 +276,32 @@ describe("scanReducer", () => {
     expect(state.enrichRunComplete).toBe(false);
   });
 
+  it("captures shows_done and shows_failed from a show-first run (Issue 4)", () => {
+    // A TV run's real failure rate lives on the show counters, not the item
+    // counters (which stay 0 for a show-first run).
+    const state = scanReducer(INITIAL_SCAN_STATE, {
+      event: "enrichment.progress",
+      done: 0,
+      total: 0,
+      failed: 0,
+      episodes_written: 120,
+      shows_done: 14,
+      shows_failed: 2,
+    });
+    expect(state.enrichShowsDone).toBe(14);
+    expect(state.enrichShowsFailed).toBe(2);
+  });
+
+  it("leaves shows counters undefined when the payload omits them", () => {
+    const state = scanReducer(INITIAL_SCAN_STATE, {
+      event: "enrichment.progress",
+      done: 3,
+      total: 17,
+      failed: 0,
+    });
+    expect(state.enrichShowsFailed).toBeUndefined();
+  });
+
   it("captures the run_complete terminal marker from a final enrichment tick", () => {
     // The finalize path publishes ONE terminal tick (run_complete=true) so a
     // show-first run can flip from active to done without item counters.

@@ -96,6 +96,39 @@ pub fn active_tiers(source_height: u32) -> Vec<&'static RenditionTier> {
         .collect()
 }
 
+/// A passthrough rendition at the source's own resolution — used when the
+/// source is below the ladder floor (Issue 10: a 720×404 FLV has no
+/// downscale tier, but must still stream). The scale filter at source dims is
+/// a no-op; dims are rounded down to even for `yuv420p`/`nv12` (the
+/// encoder formats). Bitrate scales with pixel area relative to the 480p rung,
+/// clamped to a sane range.
+pub fn source_tier(width: u32, height: u32) -> RenditionTier {
+    let w = width.max(2) - (width.max(2) % 2);
+    let h = height.max(2) - (height.max(2) % 2);
+    let area = (w * h) as f64;
+    let bitrate = ((1400.0 * (area / (854.0 * 480.0))).round() as u32).clamp(400, 1400);
+    RenditionTier {
+        name: "source",
+        width: w,
+        height: h,
+        video_bitrate_kbps: bitrate,
+        // video + audio + ~10% overhead (mirrors the ladder's bandwidth math)
+        bandwidth: bitrate * 1000 + 250_000,
+    }
+}
+
+/// Resolve the ladder for a source: the downscale tiers that fit, or — when
+/// the source is below the ladder floor (SD content) — a single passthrough
+/// tier at the source's own resolution so the session always has at least one
+/// rung. An unknown source height (no tech info) yields an empty set.
+pub fn resolve_tiers(source_width: u32, source_height: u32) -> Vec<RenditionTier> {
+    let mut tiers: Vec<RenditionTier> = active_tiers(source_height).into_iter().cloned().collect();
+    if tiers.is_empty() && source_height > 0 {
+        tiers.push(source_tier(source_width, source_height));
+    }
+    tiers
+}
+
 // ---------------------------------------------------------------------------
 // Session handle
 // ---------------------------------------------------------------------------
@@ -268,7 +301,7 @@ fn encoder_preset_args(video_encoder: &str) -> &'static [&'static str] {
 pub async fn start_hls_transcode(
     input: &Path,
     output_dir: &Path,
-    tiers: &[&RenditionTier],
+    tiers: &[RenditionTier],
     video_enc: &crate::hardware::H264Encoder,
     audio_encoder: &str,
     start_seconds: f64,
@@ -400,7 +433,7 @@ fn input_arg(input: &Path) -> String {
 fn build_hls_command(
     input: &Path,
     output_dir: &Path,
-    tiers: &[&RenditionTier],
+    tiers: &[RenditionTier],
     video_enc: &crate::hardware::H264Encoder,
     audio_encoder: &str,
     start_seconds: f64,
@@ -419,6 +452,11 @@ fn build_hls_command(
     cmd.arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")
+        // Hardware source decode (MAR-121): decode on the same GPU that
+        // encodes the ladder, offloading the CPU-heavy part of a session.
+        // Must precede `-i`. VAAPI's `-vaapi_device` (in `input_flags`)
+        // doubles as the decode device init.
+        .args(video_enc.decode_flags())
         // Device-init flags (VAAPI `-vaapi_device`) must precede `-i` so the
         // filter graph's `hwupload` has a device to upload into.
         .args(&video_enc.input_flags)
@@ -734,6 +772,45 @@ mod tests {
         assert!(tiers.is_empty());
     }
 
+    /// Issue 10: a source below the ladder floor gets a passthrough tier at
+    /// its own resolution instead of an empty ladder (which 422'd every SD
+    /// stream, e.g. a 720×404 FLV).
+    #[test]
+    fn resolve_tiers_below_floor_returns_source_passthrough() {
+        // The production repro: 720×404 FLV episode — 404p is under the 480p
+        // floor, so the ladder is empty and a source tier takes over.
+        let tiers = resolve_tiers(720, 404);
+        assert_eq!(tiers.len(), 1, "exactly one passthrough tier expected");
+        assert_eq!(tiers[0].name, "source");
+        assert_eq!(tiers[0].width, 720);
+        assert_eq!(tiers[0].height, 404);
+    }
+
+    #[test]
+    fn resolve_tiers_rounds_odd_dims_down_to_even() {
+        // yuv420p/nv12 need even dims — 721×405 becomes 720×404.
+        let tiers = resolve_tiers(721, 405);
+        assert_eq!(tiers.len(), 1);
+        assert_eq!(tiers[0].width, 720);
+        assert_eq!(tiers[0].height, 404);
+    }
+
+    #[test]
+    fn resolve_tiers_keeps_downscale_ladder_when_it_fits() {
+        // A 720p source keeps the normal downscale tiers — no passthrough.
+        let tiers = resolve_tiers(1280, 720);
+        assert_eq!(tiers.len(), 2);
+        assert_eq!(tiers[0].name, "720p");
+        assert_eq!(tiers[1].name, "480p");
+    }
+
+    #[test]
+    fn resolve_tiers_unknown_source_height_stays_empty() {
+        // No tech info → same NoActiveTiers behavior as before (nothing to
+        // encode against).
+        assert!(resolve_tiers(0, 0).is_empty());
+    }
+
     #[test]
     fn active_tiers_1080p_source_gets_all_three() {
         let tiers = active_tiers(1080);
@@ -873,10 +950,13 @@ mod tests {
             "a 720p source should produce at least two active tiers"
         );
 
+        // Convert the static ladder refs to owned tiers for the call — the
+        // `tiers` refs are still needed below for the variant-dir loop.
+        let tier_owned: Vec<RenditionTier> = tiers.iter().map(|t| (**t).clone()).collect();
         let mut handle = start_hls_transcode(
             &input,
             &output_dir,
-            &tiers,
+            &tier_owned,
             &crate::hardware::H264Encoder::software(),
             "aac",
             0.0,
@@ -949,7 +1029,7 @@ mod tests {
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
-            &[&RENDITION_LADDER[0]],
+            &RENDITION_LADDER[0..1],
             &crate::hardware::H264Encoder::software(),
             "aac",
             0.0,
@@ -969,7 +1049,7 @@ mod tests {
         let args: Vec<String> = build_hls_command(
             Path::new("-media/movies/in.mkv"),
             Path::new("/cache/sess"),
-            &[&RENDITION_LADDER[0]],
+            &RENDITION_LADDER[0..1],
             &crate::hardware::H264Encoder::software(),
             "aac",
             0.0,
@@ -988,7 +1068,7 @@ mod tests {
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
-            &[&RENDITION_LADDER[0]],
+            &RENDITION_LADDER[0..1],
             &crate::hardware::H264Encoder::software(),
             "aac",
             4440.0,
@@ -1015,7 +1095,7 @@ mod tests {
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
-            &[&RENDITION_LADDER[0], &RENDITION_LADDER[1]],
+            &RENDITION_LADDER[0..2],
             &crate::hardware::H264Encoder::software(),
             "aac",
             0.0,
@@ -1060,7 +1140,7 @@ mod tests {
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
-            &[&RENDITION_LADDER[0], &RENDITION_LADDER[1]],
+            &RENDITION_LADDER[0..2],
             &crate::hardware::H264Encoder::software(),
             "aac",
             0.0,
@@ -1096,11 +1176,12 @@ mod tests {
             name: "h264_nvenc",
             flags: vec!["-gpu".to_string(), "0".to_string()],
             input_flags: Vec::new(),
+            decode_hw: true,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
-            &[&RENDITION_LADDER[0], &RENDITION_LADDER[1]],
+            &RENDITION_LADDER[0..2],
             &enc,
             "aac",
             0.0,
@@ -1143,11 +1224,12 @@ mod tests {
             name: "h264_vaapi",
             flags: Vec::new(),
             input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
+            decode_hw: true,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
-            &[&RENDITION_LADDER[0]],
+            &RENDITION_LADDER[0..1],
             &enc,
             "aac",
             0.0,
@@ -1182,6 +1264,97 @@ mod tests {
         // The CPU->GPU upload suffix is applied by the tier-chain builder
         // (start_hls_transcode) via `H264Encoder::filter_suffix`; that wiring
         // is pinned separately in hardware.rs.
+    }
+
+    #[test]
+    fn build_hls_command_emits_hwaccel_decode_before_input_for_hardware() {
+        // MAR-121: a hardware encoder also decodes the source on the GPU —
+        // `-hwaccel <mech>` must precede `-i` (decode flags are global/input
+        // options), before the device-init flags.
+        let enc = crate::hardware::H264Encoder {
+            mechanism: crate::hardware::H264EncoderMechanism::Vaapi,
+            name: "h264_vaapi",
+            flags: Vec::new(),
+            input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
+            decode_hw: true,
+        };
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..1],
+            &enc,
+            "aac",
+            0.0,
+            "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        let input_pos = args.iter().position(|a| a == "-i").expect("-i present");
+        let hw_pos = args
+            .iter()
+            .position(|a| a == "-hwaccel")
+            .expect("-hwaccel present");
+        let va_pos = args
+            .iter()
+            .position(|a| a == "-vaapi_device")
+            .expect("-vaapi_device present");
+        assert!(hw_pos < input_pos, "-hwaccel precedes -i");
+        assert_eq!(args[hw_pos + 1], "vaapi", "VAAPI decode mechanism");
+        assert!(hw_pos < va_pos, "-hwaccel precedes the device-init flags");
+    }
+
+    #[test]
+    fn build_hls_command_omits_hwaccel_for_software_or_disabled_decode() {
+        // Software encoder: no -hwaccel at all.
+        let sw = crate::hardware::H264Encoder::software();
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..1],
+            &sw,
+            "aac",
+            0.0,
+            "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        assert!(
+            !args.iter().any(|a| a == "-hwaccel"),
+            "software encode must not emit -hwaccel"
+        );
+
+        // Hardware encoder whose startup decode probe FAILED (decode_hw=false):
+        // keep the encoder, drop the decode flag.
+        let probe_failed = crate::hardware::H264Encoder {
+            mechanism: crate::hardware::H264EncoderMechanism::Vaapi,
+            name: "h264_vaapi",
+            flags: Vec::new(),
+            input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
+            decode_hw: false,
+        };
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..1],
+            &probe_failed,
+            "aac",
+            0.0,
+            "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        assert!(
+            !args.iter().any(|a| a == "-hwaccel"),
+            "failed decode probe must drop -hwaccel but keep h264_vaapi"
+        );
+        assert!(
+            args.iter().any(|a| a == "h264_vaapi"),
+            "the hardware encoder survives a failed decode probe"
+        );
     }
 
     /// Generate a short h264+aac test input. Returns `None` when ffmpeg is
@@ -1249,8 +1422,10 @@ mod tests {
             name: "no-such-encoder",
             flags: Vec::new(),
             input_flags: Vec::new(),
+            decode_hw: false,
         };
-        let mut handle = start_hls_transcode(&input, &output_dir, &tiers, &broken, "aac", 0.0)
+        let tier_owned: Vec<RenditionTier> = tiers.iter().map(|t| (**t).clone()).collect();
+        let mut handle = start_hls_transcode(&input, &output_dir, &tier_owned, &broken, "aac", 0.0)
             .await
             .expect("HLS transcode should start");
 
