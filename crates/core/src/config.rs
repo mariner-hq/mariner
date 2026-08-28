@@ -725,7 +725,7 @@ pub struct ImagesConfig {
     /// Cap on concurrent origin fetches (proxy misses + prefetch) — a small
     /// semaphore so a burst of cache misses can't hammer provider CDNs.
     ///
-    /// Default: `4`.
+    /// Default: `8`.
     #[serde(default = "default_images_max_concurrent")]
     pub max_concurrent_downloads: usize,
 

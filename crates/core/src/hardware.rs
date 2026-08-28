@@ -134,7 +134,7 @@ pub struct H264Encoder {
     /// filter graph has a device to upload into; NVENC's `-gpu` is a
     /// per-encoder option and belongs in [`flags`](Self::flags).
     pub input_flags: Vec<String>,
-    /// Whether the HLS pipeline also decodes the SOURCE on hardware (MAR-121):
+    /// Whether the HLS pipeline also decodes the SOURCE on hardware:
     /// `decode_flags()` emits a `-hwaccel` arg before `-i` unless this is
     /// false. Disabled when the startup decode probe fails (a broken decoder
     /// must not cost every session a failed spawn + software retry) or for
@@ -186,8 +186,8 @@ impl H264Encoder {
         !matches!(self.mechanism, H264EncoderMechanism::Software)
     }
 
-    /// Whether the HLS pipeline decodes the source on hardware (MAR-121) —
-    /// false for software encoders and when the startup decode probe failed.
+    /// Whether the HLS pipeline decodes the source on hardware — false for
+    /// software encoders and when the startup decode probe failed.
     pub fn hw_decode_enabled(&self) -> bool {
         self.decode_hw && self.is_hardware()
     }
@@ -201,8 +201,8 @@ impl H264Encoder {
     }
 
     /// The ffmpeg `-hwaccel` args that decode the source on the same GPU that
-    /// encodes the ladder (MAR-121), placed before `-i`. Empty for software
-    /// or when [`Self::hw_decode_enabled`] is false. VAAPI's `-vaapi_device`
+    /// encodes the ladder, placed before `-i`. Empty for software or when
+    /// [`Self::hw_decode_enabled`] is false. VAAPI's `-vaapi_device`
     /// (in `input_flags`) doubles as the decode device init; every other
     /// mechanism needs no decode-side device flag (mirrors trickplay's
     /// `HwAccel::extra_flags`).
@@ -781,9 +781,9 @@ pub async fn probe_h264_encoder(encoder: &H264Encoder, probe: bool) -> Result<()
     }
 }
 
-/// Probe that the HLS pipeline's hardware DECODE path works on this machine
-/// (MAR-121): encode a tiny H.264 clip with software `libx264`, then decode
-/// it with the exact `-hwaccel` flags the HLS ladder uses. A stable decode
+/// Probe that the HLS pipeline's hardware DECODE path works on this machine:
+/// encode a tiny H.264 clip with software `libx264`, then decode it with the
+/// exact `-hwaccel` flags the HLS ladder uses. A stable decode
 /// failure (GPU broken, driver mismatch, missing device passthrough) fails
 /// the probe so the binary keeps the hardware ENCODER but drops the decode
 /// flags (`H264Encoder::with_hw_decode(false)`) — sessions then decode on

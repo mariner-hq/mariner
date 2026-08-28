@@ -1488,7 +1488,7 @@ pub async fn find_fallback_metadata(
              CASE WHEN mi.album_id IS NOT NULL THEN 1 ELSE 0 END AS is_track \
          FROM media_metadata mm \
          JOIN media_items mi ON mi.id = mm.media_item_id \
-         WHERE mm.provider = 'fallback' AND mi.season_id IS NULL \
+         WHERE mm.provider = 'fallback' AND mi.season_id IS NULL AND mm.needs_review = 0 \
          ORDER BY mm.updated_at DESC LIMIT ?1",
     )
     .bind(limit)

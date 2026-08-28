@@ -133,7 +133,7 @@ fn map_enrichment_error(inner: EnrichmentError) -> ApiError {
         EnrichmentError::Gateway(e) => match e {
             GatewayError::NoMatchProvider(_) => ApiError::ServiceUnavailable(e.to_string()),
             GatewayError::Exhausted => ApiError::Internal(e.to_string()),
-            // A1: ambiguous matches are never auto-stored — surface 409 so a
+            // Ambiguous matches are never auto-stored — surface 409 so a
             // direct enrich trigger tells the client to resolve manually
             // (mirrors `ProviderError::AmbiguousMatch`).
             GatewayError::Ambiguous => ApiError::Conflict(e.to_string()),

@@ -123,7 +123,7 @@ fn log_bulk_enrichment_progress(e: &BulkEnrichmentProgress) {
     // counters can reach done == total while show tasks are still running
     // (TV-first runs publish a tick after every show carrying the item
     // counters), so `done >= total` alone would log "finished" on every
-    // intermediate tick (Issue 8). Intermediate ticks stay at debug.
+    // intermediate tick. Intermediate ticks stay at debug.
     if e.run_complete {
         tracing::info!(
             event = BulkEnrichmentProgress::EVENT_NAME,

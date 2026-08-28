@@ -116,7 +116,7 @@ impl Gateway {
                 }
                 Ok(None) => continue,
                 // Ambiguous: don't retry a less-specific query — it can only
-                // be MORE ambiguous (A1: never auto-pick a maybe-wrong match).
+                // be MORE ambiguous (never auto-pick a maybe-wrong match).
                 Err(GatewayError::Ambiguous) => return Err(GatewayError::Ambiguous),
                 Err(e) => return Err(e),
             }
@@ -355,7 +355,7 @@ fn select_best(
         }
     }
 
-    // Multiple results, couldn't disambiguate — do NOT auto-pick (A1: never
+    // Multiple results, couldn't disambiguate — do NOT auto-pick (never
     // present a maybe-wrong match as correct). The caller surfaces this as
     // `GatewayError::Ambiguous` and stores nothing; the admin resolves it.
     Err(ProviderError::AmbiguousMatch(format!(

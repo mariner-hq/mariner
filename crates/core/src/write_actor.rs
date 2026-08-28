@@ -1226,8 +1226,8 @@ impl WriteActor {
             if let Some(season) = by_number.get(&s.season_number) {
                 // Season names must never land NULL: TVDb ships null season
                 // names for many shows, and a NULL name flagged the show as
-                // unresolved forever (Issue 5). Fall back to "Season N" —
-                // mirrors the episode-title "unnamed" marker.
+                // unresolved forever. Fall back to "Season N" — mirrors the
+                // episode-title "unnamed" marker.
                 let season_name = s
                     .name
                     .as_deref()
@@ -1388,7 +1388,7 @@ impl WriteActor {
             }
         }
 
-        // Reverse-direction completeness (Issue 5B): local episode files the
+        // Reverse-direction completeness: local episode files the
         // provider's episode list doesn't cover keep their metadata NULL
         // silently — count and warn once per show (mirrors the per-episode D3
         // warn for provider episodes without a local file).
@@ -1409,7 +1409,7 @@ impl WriteActor {
             tracing::warn!(
                 show_id = %show_id,
                 unmatched,
-                "enrich_show_full: {unmatched} local episode files have no provider episode — left unenriched (Issue 5B)"
+                "enrich_show_full: {unmatched} local episode files have no provider episode — left unenriched"
             );
         }
 

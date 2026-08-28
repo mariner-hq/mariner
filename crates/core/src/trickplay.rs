@@ -44,7 +44,7 @@ const DEFAULT_HWACCEL_TIME_BUDGET_SECS: u64 = 60;
 
 /// Default auto-heal grace period (seconds) after a hwaccel degrade before
 /// the circuit-breaker re-probes and re-arms even with an unchanged device
-/// set (B1: a transient driver/GPU hiccup must not stick the pipeline on
+/// set (a transient driver/GPU hiccup must not stick the pipeline on
 /// software forever). 15 min: long enough that a genuinely broken GPU isn't
 /// hammered by a probe every few minutes, short enough that a one-off flake
 /// self-heals within a trickplay run. Overridable via
@@ -373,8 +373,8 @@ pub struct FfmpegTrickplayRunner {
     /// device hot-plug / substitution can be detected (and the breaker
     /// re-armed) instead of staying stuck on software. Shared via `Arc`.
     degraded_device: Arc<std::sync::Mutex<String>>,
-    /// Monotonic timestamp of the degrade — the auto-heal window starts here
-    /// (B1): after [`Self::hwaccel_recovery_grace`] the breaker re-probes and
+    /// Monotonic timestamp of the degrade — the auto-heal window starts here:
+    /// after [`Self::hwaccel_recovery_grace`] the breaker re-probes and
     /// re-arms even with an unchanged device set, so a transient driver/GPU
     /// hiccup can't stick the pipeline on software forever.
     degraded_at: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
@@ -446,7 +446,7 @@ impl FfmpegTrickplayRunner {
     }
 
     /// Set the auto-heal grace period: how long the circuit-breaker stays
-    /// degraded before it re-probes and re-arms (B1). `0` disables auto-heal
+    /// degraded before it re-probes and re-arms. `0` disables auto-heal
     /// (device-change re-arming only, the original behavior).
     pub fn with_hwaccel_recovery_grace(mut self, grace: Duration) -> Self {
         self.hwaccel_recovery_grace = grace;
@@ -508,7 +508,7 @@ impl FfmpegTrickplayRunner {
         let live = crate::hardware::device_fingerprint().await;
         let recorded = self.degraded_device.lock().unwrap().clone();
         if !recorded.is_empty() && live == recorded {
-            // Device set unchanged — B1 auto-heal: a transient driver/GPU
+            // Device set unchanged — auto-heal: a transient driver/GPU
             // hiccup must not stick the pipeline on software forever. Re-probe
             // once the recovery grace has elapsed (0 grace = disabled).
             let grace_elapsed = self

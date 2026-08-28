@@ -421,8 +421,8 @@ impl ShowHealthItem {
 /// the show has no poster, or any present episode has no metadata row / a bare
 /// fallback / a review flag. TV shows roll up their seasons and episodes so
 /// the admin manages enrichment at the show level. (Null season names are
-/// deliberately tolerated — Issue 5A: providers routinely omit them, and
-/// requiring one would leave a show permanently in this bucket.) Ordered
+/// deliberately tolerated — providers routinely omit them, and requiring one
+/// would leave a show permanently in this bucket.) Ordered
 /// newest first, capped like the other buckets.
 pub async fn find_missing_metadata(
     pool: &SqlitePool,
@@ -545,12 +545,12 @@ pub async fn find_fallback_shows(
                 (SELECT COUNT(*) FROM tv_seasons tvs \
                    JOIN media_items mi ON mi.season_id = tvs.id \
                    JOIN media_metadata mm ON mm.media_item_id = mi.id \
-                  WHERE tvs.show_id = s.id AND mm.provider = 'fallback') AS flagged_episodes \
+                  WHERE tvs.show_id = s.id AND mm.provider = 'fallback' AND mm.needs_review = 0) AS flagged_episodes \
          FROM tv_shows s \
          WHERE EXISTS (SELECT 1 FROM tv_seasons tvs \
                        JOIN media_items mi ON mi.season_id = tvs.id \
                        JOIN media_metadata mm ON mm.media_item_id = mi.id \
-                       WHERE tvs.show_id = s.id AND mm.provider = 'fallback') \
+                       WHERE tvs.show_id = s.id AND mm.provider = 'fallback' AND mm.needs_review = 0) \
          ORDER BY s.updated_at DESC LIMIT ?1",
     )
     .bind(limit)
@@ -571,7 +571,7 @@ pub async fn count_fallback_shows(pool: &SqlitePool) -> Result<i64, ModelError> 
          WHERE EXISTS (SELECT 1 FROM tv_seasons tvs \
                        JOIN media_items mi ON mi.season_id = tvs.id \
                        JOIN media_metadata mm ON mm.media_item_id = mi.id \
-                       WHERE tvs.show_id = s.id AND mm.provider = 'fallback')",
+                       WHERE tvs.show_id = s.id AND mm.provider = 'fallback' AND mm.needs_review = 0)",
     )
     .fetch_one(pool)
     .await
@@ -580,7 +580,7 @@ pub async fn count_fallback_shows(pool: &SqlitePool) -> Result<i64, ModelError> 
 }
 
 /// Remaining metadata gaps for ONE show — what the metadata-apply endpoint
-/// reports after a manual apply (A3b), so the admin learns what the show still
+/// reports after a manual apply, so the admin learns what the show still
 /// needs instead of a bare 204. Same predicates as the missing-metadata health
 /// bucket: `missing_poster` (show-level) and the present episodes with no real
 /// metadata (missing row / fallback / needs-review).

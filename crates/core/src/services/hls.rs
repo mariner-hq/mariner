@@ -546,10 +546,10 @@ impl HlsService {
         }
 
         // Effective decode mode for this session — the per-session confirmation
-        // that MAR-121's hardware decode is in play (or that a startup failure
-        // dropped the whole session to software). The boot log's "HLS hardware
-        // decode available" gates the pipeline; this line proves the running
-        // session actually uses it.
+        // that hardware decode is in play (or that a startup failure dropped
+        // the whole session to software). The boot log's "HLS hardware decode
+        // available" gates the pipeline; this line proves the running session
+        // actually uses it.
         let (session_encoder, session_hwdecode) = if fell_back_to_software {
             (sw_video_enc, false)
         } else {
