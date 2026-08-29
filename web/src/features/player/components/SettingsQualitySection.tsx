@@ -2,12 +2,13 @@ import { Check, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { QualityOption } from "@/features/player/hooks/use-player";
+import type { PlaybackMode } from "@/features/player/lib/direct-play";
 
 export interface SettingsQualitySectionProps {
   /** How this item is playing — decided under the hood; the tab reads it to
-   *  describe the experience honestly without exposing the direct/HLS
+   *  describe the experience honestly without exposing the direct/remux/HLS
    *  mechanics. */
-  mode: "direct" | "hls" | null;
+  mode: PlaybackMode;
   /** Quality tiers from the parsed HLS renditions, Auto first. */
   qualities: QualityOption[];
   activeQuality: string;
@@ -29,14 +30,20 @@ export function SettingsQualitySection({
 }: SettingsQualitySectionProps) {
   return (
     <section aria-label={strings.player.quality}>
-      {/* Direct play needs no ladder — the note is plain-language
+      {/* Direct play and remux need no ladder — the note is plain-language
           transparency, never a choice (design 07 P7.6). HLS always
           transcodes with the fixed rendition ladder. */}
       <div className="mb-3 flex items-start gap-2 rounded-lg border border-outline-variant/40 bg-surface-container p-3 text-sm text-on-surface-variant">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent-sea-glass" aria-hidden="true" />
-        <span>{mode === "direct" ? strings.player.directPlayNote : strings.player.transcodeReason}</span>
+        <span>
+          {mode === "direct"
+            ? strings.player.directPlayNote
+            : mode === "remux"
+              ? strings.player.remuxNote
+              : strings.player.transcodeReason}
+        </span>
       </div>
-      {mode !== "direct" && (
+      {mode !== "direct" && mode !== "remux" && (
         <>
           {/* Safari plays HLS natively — the browser picks the rendition; the
               ladder below is for transparency, not interaction. */}

@@ -260,6 +260,13 @@ async fn serve_hls_file(
         );
     }
 
+    // Fix A (pause watchdog): only `.ts` segment requests advance the pause
+    // clock and resume a suspended transcode — playlist polls don't count (a
+    // paused hls.js client polls the playlist, and must not defeat the pause).
+    if file_path.ends_with(".ts") {
+        hls.note_segment_request(&session_id).await;
+    }
+
     match tokio::fs::File::open(&resolved).await {
         Ok(file) => {
             let metadata = file
@@ -564,8 +571,7 @@ mod tests {
             resolution_width: Some(1280),
             resolution_height: Some(720),
             duration_seconds: Some(2.0),
-            audio_tracks: vec![],
-            subtitle_tracks: vec![],
+            ..ProbedTechnicalInfo::default()
         };
         store_probe_result(&db.pool, &db.handle, item.id.clone(), &probe)
             .await

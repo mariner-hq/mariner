@@ -20,8 +20,21 @@ pub struct MediaTechnicalInfo {
     pub container: Option<String>,
     /// Codec of the primary (first) video stream, e.g. "h264".
     pub video_codec: Option<String>,
+    /// Profile of the primary video stream, e.g. "High", "Main 10" (10-bit).
+    pub video_profile: Option<String>,
+    /// Pixel format of the primary video stream, e.g. "yuv420p", "yuv420p10le".
+    pub video_pix_fmt: Option<String>,
+    /// HDR transfer characteristic of the primary video stream
+    /// ("smpte2084"/"arib-std-b67" = HDR), when reported.
+    pub color_transfer: Option<String>,
+    /// Color primaries of the primary video stream, when reported.
+    pub color_primaries: Option<String>,
     /// Codec of the primary (first) audio stream, e.g. "aac".
     pub audio_codec: Option<String>,
+    /// Channel count of the primary audio stream, e.g. 6 for 5.1.
+    pub audio_channels: Option<i64>,
+    /// Sample rate (Hz) of the primary audio stream, e.g. 48000.
+    pub audio_sample_rate: Option<i64>,
     /// Width of the primary video stream in pixels.
     pub resolution_width: Option<i64>,
     /// Height of the primary video stream in pixels.

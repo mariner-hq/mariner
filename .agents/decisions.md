@@ -1928,3 +1928,132 @@ single-writer architecture keeps the new table's writes inside the
 WriteActor (ADR-014), and the `MaintenanceTask` seam means the roadmap's
 scheduler finds the work already defined and tested rather than
 inventing it.
+
+## ADR-069: Playback serving — three-way plan, remux cache, HLS session lifecycle, audio passthrough & output codec
+
+Playback is a three-way serving ladder — **direct play → remux (Direct
+Stream) → transcode** — decided once in core and mapped to HTTP by the
+API layer. `StreamService::serving_plan` (`crates/core/src/services/stream.rs`)
+takes a `ServingRequest` (item, probed technical info, requested profile,
+source identity, anchor) and returns a `MediaServePlan` — `Direct` (serve
+the source file, Range-able), `RemuxComplete { path }` (serve the finalized
+fMP4 through Range), `RemuxGrowing { handle }` (stream the still-growing
+file chunked; `None` on a HEAD probe for an unbuilt target), or
+`Transcode { profile }`. The `/items/{id}/stream` handler (and the guest
+`/share/{token}/items/{id}/stream` variant) is a thin plan-mapper —
+headers, Range responses, and body streaming only.
+
+### Decisions
+
+-   **The three-way decision lives in core (ADR-022):** direct play is the
+    default when the browser can play the source; a profile-carrying request
+    whose codecs are playable but whose container isn't (e.g. h264/aac in
+    matroska) routes to remux; everything else — unplayable codecs, a
+    `.failed` tombstone, an absent probe — falls to the transcode ladder.
+    The plan is a core domain type: no HTTP/transport types cross into
+    `crates/core` (the ADR-021/022 boundary).
+-   **ADR-021 exception — `tokio_util::sync::CancellationToken` in the
+    `RemuxRunner` core trait:** `RemuxRunner::remux` takes a
+    `tokio_util::sync::CancellationToken` rather than a hand-rolled core
+    type, so the re-anchor/shutdown cancellation wiring is the standard
+    tokio idiom. Accepted and recorded here: tokio-util is a
+    transport-neutral async utility (not HTTP/Axum), tokio is already a core
+    dependency, and a bespoke cancellation type would add ceremony without
+    value.
+-   **The remux cache is anchor-keyed (MAR-119):** the key is
+    `(item_id, source mtime, source size, start_seconds)` →
+    `<remux.cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>.mp4`. A
+    changed source file gets a fresh key, and a resume/far-seek anchored at
+    `start_seconds` is a distinct entry from a full play — ffmpeg fast-seeks
+    to the anchor and the mp4 muxer rebases timestamps to ~0, so media time
+    0 IS the resume point.
+-   **Stream-then-finalize contract (WI-5 v2):** a first play spawns the
+    remux as a background job and returns a `GrowingRemux` handle
+    immediately — the route streams the partial file (chunked, no Range) and
+    flips the SAME URL to Range serving once the `.done` marker appears (the
+    player polls HEAD). A stale partial (file, no marker, no job — a crashed
+    process) is never served; it is deleted and re-run. A re-anchor
+    (different `start_seconds`) cancels the in-flight job; a closed player
+    does NOT cancel its job — it finishes and becomes a rewatch cache-hit.
+-   **`.failed` tombstone → transcode fallback:** a failed remux run writes a
+    `.failed` marker beside the target; the decision layer routes those
+    targets straight to transcode instead of re-spawning a doomed ffmpeg on
+    every request. The tombstone is swept by the TTL cleanup pass (and, on a
+    ~1 h cadence, so a transient failure retries the remux instead of
+    languishing in the fallback).
+-   **Guests consume, never build (share-token flows, 2026-08-29):** a guest
+    stream request may use an existing cache entry (completed, or a job a
+    privileged user already started) but never spawns a remux job
+    (`may_build=false`) — an attacker holding a share link must not be able
+    to mint anchor-keyed cache files or drive ffmpeg churn. An unbuilt target
+    falls back to transcode (bounded by the transcode semaphore and the
+    per-token guest stream rate limit, 120/min), and the per-item anchor cap
+    (newest 3 completed entries) bounds disk growth for everyone.
+-   **`[remux]` config + cleanup:** `cache_dir` (`./data/remux`),
+    `max_concurrent` (2 — a semaphore bounds parallel subprocesses,
+    ADR-015 surface), and `ttl_seconds` (7 days — the second-line eviction
+    bounding disk growth, since a remuxed fMP4 is ~1× the source size). An
+    in-flight map dedupes concurrent first-requests for the same target so
+    two tabs on the same movie never remux twice.
+-   **HLS pause watchdog (MAR-124):** when no `.ts` segment has been
+    requested for `hls.pause_grace_seconds` (default 20 s), the session task
+    SIGSTOPs the transcode (5 s tick). Playlist polls deliberately do NOT
+    count as activity: a paused hls.js client keeps polling the playlist,
+    and that must not defeat the pause. The next segment request SIGCONTs
+    the transcode. Safe by construction: with `-hls_list_size 0` referenced
+    segments are immutable, so a mid-write SIGSTOP can never serve a partial
+    segment.
+-   **Slot semantics + teardown grace (MAR-123, amended 2026-08-29 for M5):**
+    the global and per-user transcode permits are held by the session task
+    and released when the transcode ends or the watchdog tears the session
+    down. While the transcode is SUSPENDED (pause watchdog, WI-2) the permits
+    are RELEASED — a paused tab must not pin the single global slot
+    (forty-five-fc Medium: with the default `max_concurrent_sessions = 1` one
+    paused tab previously blocked every other HLS session). On the next `.ts`
+    request the session task re-acquires both permits (bounded 5 s per pause
+    tick, retried) and only then SIGCONTs — a running transcode always holds
+    its permits. An abandoned paused session is torn down after
+    `teardown_grace_seconds` (default 180 s), releasing its slot, so a paused
+    tab can delay but never permanently pin the single transcode slot (the
+    bounded slot wait + per-user caps bound the rest).
+-   **Completed-session reaping (MAR-123, Fix D):** the session task
+    outlives the transcode; a completed session's dir is reaped after
+    `teardown_grace_seconds` instead of lingering until the TTL cleanup, and
+    the task exits only via a watchdog abort (idle or cancelled).
+    `end_session` removes the session dir itself (no task delegation, Fix
+    E). Teardown always drops the segment-dir + source-file page caches
+    first (Fix B), then removes the dir and deregisters.
+-   **Audio passthrough (MAR-127):** when the source's primary audio codec
+    is in `hls.audio_passthrough_codecs` (default `["ac3", "eac3"]`,
+    verified against ffmpeg 8/9), the ladder emits per-variant `-c:a copy`
+    instead of a 128k AAC stereo re-encode, preserving the original 5.1
+    bitstream. The auto-generated master playlist's `CODECS` attribute
+    advertises the real codec (ac-3/ec-3), so hls.js and other players
+    filter out variants they can't decode — no client-side codec list to
+    keep in sync. dts/truehd stay AAC (no browser MSE support; TrueHD can't
+    mux to TS). New `SettingKind::StringList` (comma-separated admin text
+    field; env var / JSON value as an array).
+-   **Output video codec (MAR-128):** the ladder's encoder follows
+    `hls.output_video_codec` — `h264` (always-available default), `hevc`, or
+    `av1`. HEVC/AV1 are hardware-only (the artifact's software encoders are
+    far too slow for a live ladder) and gated by a per-codec startup probe;
+    any failure — no mechanism, unsupported codec×mechanism pair, or failed
+    probe (e.g. av1_vaapi on the NAS's VCN-2) — fails CLOSED to the H.264
+    ladder. `hot: false` — restart to apply. Full-GPU VAAPI ladders
+    (`-hwaccel_output_format vaapi` + `scale_vaapi` per tier, MAR-125) are
+    gated by `hls.full_gpu_ladder` (default true), retrying down to the CPU
+    chain (same encoder, auto-download) then software at startup.
+
+### Rationale
+
+The three-way ladder spends CPU only when the browser can't play the source
+itself: direct play stays the zero-cost default, remux covers the common
+"codecs playable, container not" case with `-c copy` (no re-encode), and
+transcode is the universal fallback. Making the remux cache a pure function
+of (source identity, anchor) turns every rewatch/resume into an instant cache
+hit while the TTL bounds disk growth, and putting the decision in core keeps
+the HTTP layer a dumb plan-mapper (ADR-021/022). The HLS lifecycle work turns
+a fire-and-forget transcode into a supervised, reaped session: the pause
+watchdog stops burning CPU for a paused tab, teardown grace bounds how long
+completed/abandoned sessions hold the single slot, and the per-codec output
+probes make the new config surface fail-closed.

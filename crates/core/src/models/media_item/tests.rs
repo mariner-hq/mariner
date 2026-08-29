@@ -70,8 +70,7 @@ async fn find_probe_needing_filters_by_freshness() {
                 resolution_width: Some(1920),
                 resolution_height: Some(1080),
                 duration_seconds: Some(600.0),
-                audio_tracks: vec![],
-                subtitle_tracks: vec![],
+                ..ProbedTechnicalInfo::default()
             }),
             reply: tx,
         })
@@ -127,8 +126,7 @@ async fn probe_item(
                 resolution_width: video_codec.map(|_| 1920),
                 resolution_height: video_codec.map(|_| 1080),
                 duration_seconds: Some(600.0),
-                audio_tracks: vec![],
-                subtitle_tracks: vec![],
+                ..ProbedTechnicalInfo::default()
             }),
             reply: tx,
         })
@@ -1309,8 +1307,7 @@ async fn seed_probed_item(
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(duration),
-            audio_tracks: vec![],
-            subtitle_tracks: vec![],
+            ..ProbedTechnicalInfo::default()
         },
     )
     .await

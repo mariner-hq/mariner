@@ -34,7 +34,7 @@ pub const TRANSCODER: &str = "ffmpeg";
 /// (a library path like `-media/movies` is legal today). Anchor such paths
 /// with `./`; absolute paths are already unambiguous. Mirrors the HLS
 /// command's `input_arg`.
-fn anchored_input(input: &Path) -> String {
+pub(crate) fn anchored_input(input: &Path) -> String {
     let s = input.to_string_lossy();
     if !input.is_absolute() && s.starts_with('-') {
         format!("./{s}")
@@ -54,6 +54,7 @@ fn anchored_input(input: &Path) -> String {
 /// and [`crate::probe::ProbeRunner`]. The default implementation is
 /// [`FfmpegRunner`].
 #[async_trait]
+#[allow(clippy::too_many_arguments)]
 pub trait TranscodeRunner: Send + Sync {
     /// Spawn a transcode for `input` targeting `profile`.
     ///
@@ -62,7 +63,9 @@ pub trait TranscodeRunner: Send + Sync {
     /// are emitted BEFORE `-i` (ffmpeg global/device init) — VAAPI needs its
     /// `-vaapi_device` up front so the filter graph's `hwupload` has a device;
     /// the per-mechanism `extra_flags` (e.g. `-gpu`, a `-vf` upload graph) ride
-    /// the output section.
+    /// the output section. `start_seconds` > 0 fast-seeks the input before `-i`
+    /// so a resumed/anchored session starts at the playhead (WI-5 v2 contract,
+    /// honored by the remux→transcode fallback).
     async fn run(
         &self,
         input: &Path,
@@ -71,6 +74,7 @@ pub trait TranscodeRunner: Send + Sync {
         audio_encoder: &str,
         container_format: &str,
         extra_flags: &[&str],
+        start_seconds: f64,
     ) -> Result<TranscodeSession, TranscodeError>;
 }
 
@@ -98,6 +102,7 @@ impl FfmpegRunner {
 }
 
 #[async_trait]
+#[allow(clippy::too_many_arguments)]
 impl TranscodeRunner for FfmpegRunner {
     async fn run(
         &self,
@@ -107,14 +112,20 @@ impl TranscodeRunner for FfmpegRunner {
         audio_encoder: &str,
         container_format: &str,
         extra_flags: &[&str],
+        start_seconds: f64,
     ) -> Result<TranscodeSession, TranscodeError> {
         let mut cmd = tokio::process::Command::new(&self.executable);
         cmd.arg("-hide_banner")
             .arg("-loglevel")
             .arg("error")
             // Device-init flags (e.g. VAAPI `-vaapi_device`) must precede `-i`.
-            .args(pre_input_flags)
-            .arg("-i")
+            .args(pre_input_flags);
+        // An anchored request fast-seeks the input so the fallback honors the
+        // playhead (WI-5 v2) instead of restarting from 0.
+        if start_seconds > 0.0 {
+            cmd.arg("-ss").arg(format!("{start_seconds:.3}"));
+        }
+        cmd.arg("-i")
             // Anchor a relative dash-prefixed path so it can't be parsed as
             // an ffmpeg option (same hardening as the HLS command).
             .arg(anchored_input(input));
@@ -244,6 +255,7 @@ pub struct StubTranscodeRunner;
 
 #[cfg(any(test, feature = "test-utils"))]
 #[async_trait]
+#[allow(clippy::too_many_arguments)]
 impl TranscodeRunner for StubTranscodeRunner {
     async fn run(
         &self,
@@ -253,6 +265,7 @@ impl TranscodeRunner for StubTranscodeRunner {
         _audio_encoder: &str,
         _container_format: &str,
         _extra_flags: &[&str],
+        _start_seconds: f64,
     ) -> Result<TranscodeSession, TranscodeError> {
         let child = tokio::process::Command::new("cat")
             .arg(input)

@@ -681,6 +681,12 @@ impl ProbeRunner for OkProbeRunner {
             container: Some("matroska,webm".into()),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
+            video_profile: None,
+            video_pix_fmt: None,
+            color_transfer: None,
+            color_primaries: None,
+            audio_channels: Some(2),
+            audio_sample_rate: None,
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(5400.0),
@@ -1116,8 +1122,7 @@ mod tests {
                     resolution_width: None,
                     resolution_height: None,
                     duration_seconds: None,
-                    audio_tracks: vec![],
-                    subtitle_tracks: vec![],
+                    ..ProbedTechnicalInfo::default()
                 })
             }
         }

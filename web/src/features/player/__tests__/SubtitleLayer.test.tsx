@@ -35,7 +35,7 @@ function subtitleMock() {
  *  context and `position` from the high-frequency telemetry context. */
 function renderLayer(position: number, subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE) {
   const value = { state: { subtitleStyle } } as unknown as PlayerContextValue;
-  const positionValue = { position, buffered: 0, duration: 0, sessionStart: 0 };
+  const positionValue = { position, buffered: 0, duration: 0, sessionStart: 0, seekingDisabled: false };
   return render(
     <PlayerPositionContext.Provider value={positionValue}>
       <PlayerContext.Provider value={value}>
@@ -137,7 +137,7 @@ describe("SubtitleLayer", () => {
 
     rerender(
       <PlayerPositionContext.Provider
-        value={{ position: 2, buffered: 0, duration: 0, sessionStart: 0 }}
+        value={{ position: 2, buffered: 0, duration: 0, sessionStart: 0, seekingDisabled: false }}
       >
         <PlayerContext.Provider value={{ state: { subtitleStyle: DEFAULT_SUBTITLE_STYLE } } as unknown as PlayerContextValue}>
           <SubtitleLayer itemId="item-1" trackId={null} offset={0} />

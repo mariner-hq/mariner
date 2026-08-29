@@ -1263,8 +1263,7 @@ mod tests {
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(duration),
-            audio_tracks: vec![],
-            subtitle_tracks: vec![],
+            ..ProbedTechnicalInfo::default()
         };
         technical_info::store_probe_result(pool, handle, item_id, &probed)
             .await
@@ -1286,8 +1285,7 @@ mod tests {
             resolution_width: None,
             resolution_height: None,
             duration_seconds: Some(duration),
-            audio_tracks: vec![],
-            subtitle_tracks: vec![],
+            ..ProbedTechnicalInfo::default()
         };
         technical_info::store_probe_result(pool, handle, item_id, &probed)
             .await

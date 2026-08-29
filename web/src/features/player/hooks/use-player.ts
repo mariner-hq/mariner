@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { RefObject } from "react";
 import type { components } from "@/types/api";
+import type { PlaybackMode } from "@/features/player/lib/direct-play";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
@@ -102,7 +103,7 @@ export interface PlayerContextValue {
     isMini: boolean;
     /** How this item is being played — decided under the hood from the
      *  browser's codec support; users never choose it. `null` = undecided. */
-    mode: "direct" | "hls" | null;
+    mode: PlaybackMode;
   };
 
   /* ---- Derived ---- */
@@ -170,6 +171,10 @@ export interface PlayerPositionContextValue {
    *  beginning). Media-element time is relative to the session window, so
    *  every position read/write is offset by this. */
   sessionStart: number;
+  /** Whether the seek bar is inert: true while a remux (Direct Stream) is
+   *  still growing — the file isn't seekable until the background job
+   *  finishes (WI-5 v2), so scrubbing is disabled with a "~1 min" hint. */
+  seekingDisabled: boolean;
 }
 
 export const PlayerContext = createContext<PlayerContextValue | null>(null);

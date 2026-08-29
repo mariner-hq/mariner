@@ -9,7 +9,7 @@
 
 use crate::domain::{ItemId, LibraryId, UserId};
 use crate::events::{EventBus, StreamStarted};
-use crate::hardware::H264Encoder;
+use crate::hardware::LadderEncoder;
 use crate::hls::{self, HlsError, RenditionTier};
 use crate::models::error::ModelError;
 use crate::models::{media_item, technical_info};
@@ -152,15 +152,49 @@ const HW_STARTUP_GRACE: std::time::Duration = std::time::Duration::from_secs(4);
 /// 30s keepalive while open), so this only fires for abandoned players and
 /// crashed tabs — without it a stuck transcode would hold the single
 /// transcode slot and block every new playback.
-const IDLE_SESSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+///
+/// Replaced by the configurable `teardown_grace_seconds` (Fix D); kept as
+/// the default for non-config callers.
+const DEFAULT_TEARDOWN_GRACE_SECONDS: u64 = 180;
+
+/// How long a paused player may go without a segment request before the
+/// transcode is suspended (SIGSTOP, Fix A). Default matches the config
+/// default; the pause watchdog (WI-2) consumes it.
+const DEFAULT_PAUSE_GRACE_SECONDS: u64 = 20;
+
+/// Source audio codecs the ladder copies instead of re-encoding to AAC
+/// (WI-6 / MAR-127) — mirrors the config default; verified on ffmpeg 8/9
+/// that the TS muxer accepts per-variant `-c:a copy` and browsers play
+/// ac3/eac3 in TS MSE.
+fn default_hls_audio_passthrough_codecs() -> Vec<String> {
+    vec!["ac3".to_owned(), "eac3".to_owned()]
+}
 
 /// How often the session-lifetime task checks the dir mtime for idleness.
 const IDLE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How often the pause watchdog checks whether the transcode should be
+/// suspended (SIGSTOP). Finer than the idle check on purpose: a 20 s pause
+/// grace needs a ~5 s tick, and the 30 s idle tick would detect it too late.
+const PAUSE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How long a session request waits for the single transcode slot before
 /// failing with [`HlsServiceError::Busy`] — a bounded wait beats an
 /// unbounded one when another session is actively playing.
 const SESSION_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// How often a live session's MAR-033 library grant is re-checked against
+/// the DB. The re-check stays (revocation must cut an ongoing session off),
+/// but the indexed roundtrip — the only DB touch on the hottest serving
+/// path — runs at most once per window per session instead of once per
+/// segment/playlist request (~1–2 reads/s) (sonic M6).
+const GRANT_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long a suspended session waits to re-acquire the transcode slot on
+/// resume (M5). Bounded per pause tick so the loop stays responsive to
+/// cancel/idle; the next tick retries while the client's fragment loader
+/// does the same.
+const RESUME_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Why the session-lifetime task killed a transcode before it finished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +233,25 @@ struct SessionEntry {
     client_id: Option<String>,
     /// Set to `true` to ask the session task to kill the transcode.
     cancel: watch::Sender<bool>,
+    /// The transcode's OS pid — the pause watchdog SIGSTOPs it, the serving
+    /// route SIGCONTs it on the next `.ts` request. `None` once the transcode
+    /// has finished (Fix A / WI-2).
+    transcode_pid: Option<u32>,
+    /// Whether the transcode is currently suspended (SIGSTOPped). The pause
+    /// watchdog sets it; the session task clears it on resume. While
+    /// suspended, the transcode slot is RELEASED (M5) — a paused tab can't
+    /// pin the single global slot — and re-acquired before the transcode is
+    /// resumed (SIGCONT) on the next `.ts` request.
+    paused: bool,
+    /// When the last `.ts` segment was requested — the pause watchdog's
+    /// clock. Playlist polls never touch it, so a paused hls.js client
+    /// (which keeps polling playlists) still gets suspended.
+    last_segment_request: std::time::Instant,
+    /// When the MAR-033 library grant was last re-checked (sonic M6 — the
+    /// serving route throttles the per-request DB roundtrip to this window).
+    /// Initialized stale so the FIRST request always performs a real check
+    /// (a session must not serve on a cached grant it never verified).
+    last_grant_check: std::time::Instant,
 }
 
 /// Per-session start options (ADR-020: a cohesive parameter object instead
@@ -237,13 +290,26 @@ pub struct HlsService {
     /// The resolved video encoder for the HLS ladder (software `libx264` by
     /// default, or a hardware mechanism from `[hardware]`), including its
     /// per-mechanism device flags.
-    encoder: H264Encoder,
+    encoder: LadderEncoder,
+    /// How long a paused player may go without a segment request before the
+    /// transcode is suspended (SIGSTOP, Fix A). Config `hls.pause_grace_seconds`.
+    pause_grace: Duration,
+    /// How long a session (live or completed) may go without any request
+    /// before its transcode is killed and the session dir removed (Fix D).
+    /// Config `hls.teardown_grace_seconds`; replaces the old hardcoded
+    /// `IDLE_SESSION_TIMEOUT`.
+    teardown_grace: Duration,
     /// Sessions by id — `end_session` cancels a specific transcode, and
     /// each session task deregisters itself when it exits. Completed sessions
     /// keep their entry for serving/ownership checks until the TTL cleanup;
     /// `active_sessions()`/`is_item_active()` count only live (non-completed)
     /// entries.
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
+    /// Source audio codecs whose bitstream the ladder copies instead of
+    /// re-encoding to AAC (`-c:a copy`, WI-6 / MAR-127). Config
+    /// `hls.audio_passthrough_codecs`; ac3/eac3 by default (verified: the TS
+    /// muxer accepts per-variant copy and browsers play ac3/eac3 in TS MSE).
+    audio_passthrough_codecs: Vec<String>,
 }
 
 impl HlsService {
@@ -294,14 +360,49 @@ impl HlsService {
             max_concurrent,
             max_per_user,
             per_user: Arc::new(Mutex::new(HashMap::new())),
-            encoder: H264Encoder::software(),
+            encoder: LadderEncoder::software(),
+            pause_grace: Duration::from_secs(DEFAULT_PAUSE_GRACE_SECONDS),
+            teardown_grace: Duration::from_secs(DEFAULT_TEARDOWN_GRACE_SECONDS),
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            audio_passthrough_codecs: default_hls_audio_passthrough_codecs(),
         }
+    }
+
+    /// Set the source audio codecs whose bitstream the ladder copies instead
+    /// of re-encoding to AAC (WI-6 / MAR-127). Config
+    /// `hls.audio_passthrough_codecs` — call with the resolved config; the
+    /// constructor defaults to `["ac3", "eac3"]` (verified working).
+    pub fn with_audio_passthrough(mut self, codecs: Vec<String>) -> Self {
+        self.audio_passthrough_codecs = codecs;
+        self
+    }
+
+    /// Override the grace periods (Fix A pause watchdog + Fix D completed-
+    /// session teardown) with the configured `[hls]` values. Defaults match
+    /// the config defaults (20 s / 180 s) — call with the resolved config.
+    pub fn with_grace_periods(
+        mut self,
+        pause_grace_seconds: u64,
+        teardown_grace_seconds: u64,
+    ) -> Self {
+        self.pause_grace = Duration::from_secs(pause_grace_seconds);
+        self.teardown_grace = Duration::from_secs(teardown_grace_seconds);
+        self
+    }
+
+    /// Enable/disable the full-GPU ladder (Fix F / WI-3): VAAPI sessions keep
+    /// frames on the GPU end-to-end (`scale_vaapi`, no download → CPU scale →
+    /// `hwupload` round-trip). Only takes effect for the VAAPI mechanism; a
+    /// GPU-ladder session that fails at startup falls back to the CPU chain,
+    /// then software. Config `hls.full_gpu_ladder`.
+    pub fn with_gpu_ladder(mut self, on: bool) -> Self {
+        self.encoder = self.encoder.with_gpu_ladder(on);
+        self
     }
 
     /// Select the video encoder for the HLS ladder from a resolved hardware
     /// profile (called after startup detection).
-    pub fn with_encoder(mut self, encoder: H264Encoder) -> Self {
+    pub fn with_encoder(mut self, encoder: LadderEncoder) -> Self {
         self.encoder = encoder;
         self
     }
@@ -374,16 +475,22 @@ impl HlsService {
         &self,
         user_id: &str,
     ) -> Result<OwnedSemaphorePermit, HlsServiceError> {
-        let semaphore = {
-            let mut map = self.per_user.lock().await;
-            map.entry(user_id.to_string())
-                .or_insert_with(|| Arc::new(Semaphore::new(self.max_per_user)))
-                .clone()
-        };
+        let semaphore = self.per_user_semaphore(user_id).await;
         tokio::time::timeout(SESSION_SLOT_WAIT, semaphore.acquire_owned())
             .await
             .map_err(|_| HlsServiceError::Busy)?
             .map_err(|_| HlsError::SpawnError("HLS per-user semaphore closed".into()).into())
+    }
+
+    /// The per-user semaphore for `user_id` (created on first use; one entry
+    /// per user who ever streamed, bounded by the user table). Exposed for
+    /// the session task, which re-acquires it when a suspended session
+    /// resumes (M5).
+    async fn per_user_semaphore(&self, user_id: &str) -> Arc<Semaphore> {
+        let mut map = self.per_user.lock().await;
+        map.entry(user_id.to_string())
+            .or_insert_with(|| Arc::new(Semaphore::new(self.max_per_user)))
+            .clone()
     }
 
     /// Start an HLS transcoding session for a media item.
@@ -446,11 +553,21 @@ impl HlsService {
         let sw_video_enc: &str = video_encoder_for("h264")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("h264".into()))?;
         let encoder = self.encoder.clone();
-        let video_enc = encoder.name;
 
-        // Audio encoder: AAC for HLS (required by the spec for wide compatibility).
+        // Audio: AAC re-encode by default (required for wide HLS compatibility)
+        // — or bitstream passthrough (`-c:a copy`, WI-6 / MAR-127) when the
+        // source's primary audio codec is in the configured whitelist (ac3/eac3
+        // by default), preserving 5.1 instead of downconverting to 128k AAC
+        // stereo. hls.js reads the master playlist's CODECS (auto-generated by
+        // ffmpeg) for capability filtering, so an engine that can't play ac3
+        // in TS simply won't select these variants.
         let audio_enc = audio_encoder_for("aac")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("aac".into()))?;
+        let audio_mode = hls::audio_mode_for(
+            tech_info.as_ref().and_then(|t| t.audio_codec.as_deref()),
+            &self.audio_passthrough_codecs,
+            audio_enc,
+        );
 
         // A new session replaces the same client's previous session (quick
         // back/forward navigation re-opens the same tab) before waiting for
@@ -493,23 +610,35 @@ impl HlsService {
             &session_dir,
             &tiers,
             &encoder,
-            audio_enc,
+            audio_mode,
             options.start_seconds,
         )
         .await?;
 
-        // A hardware encoder can fail at process start even when startup
-        // detection listed it (GPU/driver mismatch inside a container). Give
-        // an NVENC session a short grace period: if the transcode dies before
-        // producing anything, retry once with software in a fresh session dir
-        // so the client's session stays valid.
+        // A hardware ladder can fail at process start even when startup
+        // detection listed it (GPU/driver mismatch inside a container, or a
+        // GPU-ladder graph the driver refuses). Give each stage a short grace
+        // period and retry down the chain — GPU ladder (`scale_vaapi`) → CPU
+        // chain (same encoder, auto-download decode) → software — in a fresh
+        // session dir so the client's session stays valid. Pure-software
+        // sessions have an empty chain and skip the loop entirely.
+        let sw_encoder = crate::hardware::LadderEncoder::software();
+        let mut fallbacks: Vec<crate::hardware::LadderEncoder> = Vec::new();
+        if encoder.uses_gpu_ladder() {
+            fallbacks.push(encoder.without_gpu_ladder());
+        }
+        if encoder.name != sw_video_enc {
+            fallbacks.push(sw_encoder.clone());
+        }
+        let mut active_encoder = encoder;
         let mut fell_back_to_software = false;
-        if video_enc != sw_video_enc
-            && hls::exited_early(&mut handle, HW_STARTUP_GRACE)
+        for next in fallbacks {
+            let early = hls::exited_early(&mut handle, HW_STARTUP_GRACE)
                 .await
-                .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?
-        {
-            fell_back_to_software = true;
+                .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
+            if !early {
+                break; // the current stage is healthy — done
+            }
             let exit_code = handle.try_wait().ok().flatten();
             let stderr = handle
                 .stderr_tail_settled(std::time::Duration::from_secs(2))
@@ -518,7 +647,8 @@ impl HlsService {
                 session_id = %session_id,
                 exit_code = ?exit_code,
                 stderr = %stderr,
-                "hardware encoder/decode failed at startup; retrying HLS session with software (encode and decode)"
+                fallback = next.name,
+                "HLS ladder stage failed at startup; retrying with fallback"
             );
             drop(handle); // kills the child and releases the session dir
             if let Err(e) = tokio::fs::remove_dir_all(&session_dir).await {
@@ -538,11 +668,15 @@ impl HlsService {
                 file_path,
                 &session_dir,
                 &tiers,
-                &crate::hardware::H264Encoder::software(),
-                audio_enc,
+                &next,
+                audio_mode,
                 options.start_seconds,
             )
             .await?;
+            active_encoder = next;
+            if active_encoder.name == sw_video_enc {
+                fell_back_to_software = true;
+            }
         }
 
         // Effective decode mode for this session — the per-session confirmation
@@ -553,7 +687,7 @@ impl HlsService {
         let (session_encoder, session_hwdecode) = if fell_back_to_software {
             (sw_video_enc, false)
         } else {
-            (encoder.name, encoder.hw_decode_enabled())
+            (active_encoder.name, active_encoder.hw_decode_enabled())
         };
         tracing::info!(
             session_id = %session_id,
@@ -580,6 +714,7 @@ impl HlsService {
         // deregisters itself on any exit path. `library_id` is stored so the
         // serving route can re-check the MAR-033 grant on every request.
         let (cancel_tx, cancel_rx) = watch::channel(false);
+        let transcode_pid = handle.pid();
         {
             let mut sessions = self.sessions.lock().await;
             sessions.insert(
@@ -591,6 +726,10 @@ impl HlsService {
                     library_id: owner.library_id,
                     client_id: options.client_id,
                     cancel: cancel_tx,
+                    transcode_pid,
+                    paused: false,
+                    last_segment_request: std::time::Instant::now(),
+                    last_grant_check: std::time::Instant::now() - GRANT_RECHECK_INTERVAL,
                 },
             );
         }
@@ -598,26 +737,130 @@ impl HlsService {
         // The source path is read by the transcode; the cleanup task drops its
         // pages at session end (the spawn closure below is `move`).
         let bg_file_path = file_path.to_path_buf();
+        let teardown_grace = self.teardown_grace;
+        let pause_grace = self.pause_grace;
+        // M5: the task re-acquires the slot when a suspended session resumes
+        // — capture the semaphores here (the per-user one is the same Arc
+        // `acquire_per_user` resolved, so the cap is shared).
+        let global_sem = self.semaphore.clone();
+        let per_user_sem = self.per_user_semaphore(owner.user_id.as_str()).await;
 
         tokio::spawn(async move {
-            // The transcode slot stays held for the session's whole life: the
-            // permits live here, not in `start_session`, so concurrent
-            // sessions are actually capped at MAX_CONCURRENT_HLS (global) and
-            // at `max_sessions_per_user` (per user). They are released when
-            // the transcode ends or the watchdog kills it.
-            let _user_permit = user_permit;
-            let _permit = permit;
+            // The transcode slot lives HERE, not in `start_session`, so
+            // concurrent sessions are actually capped at MAX_CONCURRENT_HLS
+            // (global) and at `max_sessions_per_user` (per user). It is
+            // released when the transcode ends or the watchdog kills the
+            // session — AND while the transcode is suspended (M5): a paused
+            // tab must not pin the single global slot, so the pause arm
+            // drops the permits and the resume arm re-acquires them before
+            // SIGCONT.
+            let mut user_permit = Some(user_permit);
+            let mut permit = Some(permit);
             let mut cancel_rx = Some(cancel_rx);
 
             let mut idle_check = tokio::time::interval(IDLE_CHECK_INTERVAL);
             idle_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // `Err(Abort::…)` marks a watchdog kill; `Ok` carries the wait outcome.
-            let outcome = loop {
+            let mut pause_check = tokio::time::interval(PAUSE_CHECK_INTERVAL);
+            pause_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // Fix D: the task outlives the transcode. `transcode_outcome`
+            // records the exit the first time `wait` returns, then the loop
+            // keeps ticking the idle check so a COMPLETED session's dir is
+            // reaped after `teardown_grace` instead of lingering until the
+            // TTL cleanup. The loop only exits via a watchdog abort
+            // (idle/cancelled).
+            let mut transcode_outcome: Option<std::io::Result<std::process::ExitStatus>> = None;
+            let abort = loop {
                 let cancelled = tokio::select! {
-                    status = handle.wait() => break Ok(status),
+                    status = async {
+                        match transcode_outcome {
+                            Some(_) => std::future::pending().await,
+                            None => handle.wait().await,
+                        }
+                    } => {
+                        match &status {
+                            Ok(ok) if ok.success() => {
+                                tracing::info!(
+                                    session_id = %bg_session_id,
+                                    "HLS transcode completed successfully"
+                                );
+                            }
+                            Ok(status) => {
+                                let stderr = handle
+                                    .stderr_tail_settled(std::time::Duration::from_secs(2))
+                                    .await;
+                                tracing::warn!(
+                                    session_id = %bg_session_id,
+                                    exit_code = %status,
+                                    stderr = %stderr,
+                                    "HLS transcode exited with non-zero status"
+                                );
+                            }
+                            Err(e) => {
+                                tracing::error!(
+                                    session_id = %bg_session_id,
+                                    error = %e,
+                                    "HLS transcode process error"
+                                );
+                            }
+                        }
+                        transcode_outcome = Some(status);
+                        // Playback is over — stop counting the session as
+                        // active (trickplay politeness gate) while the task
+                        // lingers for teardown, and clear the pause watchdog's
+                        // pid (the process is gone).
+                        if let Some(entry) =
+                            sessions_registry.lock().await.get_mut(&bg_session_id)
+                        {
+                            entry.completed = true;
+                            entry.transcode_pid = None;
+                        }
+                        continue;
+                    }
                     _ = idle_check.tick() => {
-                        if session_dir_idle(&bg_session_dir, IDLE_SESSION_TIMEOUT).await {
-                            break Err(Abort::Idle);
+                        if session_dir_idle(&bg_session_dir, teardown_grace).await {
+                            break Abort::Idle;
+                        }
+                        continue;
+                    }
+                    _ = pause_check.tick() => {
+                        if maybe_pause_transcode(&sessions_registry, &bg_session_id, pause_grace)
+                            .await
+                        {
+                            // M5: just suspended — release the slot so a
+                            // paused tab can't pin it (forty-five-fc Medium).
+                            // Re-acquired below when the client resumes.
+                            drop(user_permit.take());
+                            drop(permit.take());
+                            tracing::info!(
+                                session_id = %bg_session_id,
+                                "HLS transcode slot released while suspended"
+                            );
+                            continue;
+                        }
+                        // Resume: a suspended session whose client is
+                        // requesting segments again must re-acquire the slot
+                        // BEFORE SIGCONT, so a running transcode always holds
+                        // a permit. Bounded per tick (the next tick retries
+                        // while the client's fragment loader does the same).
+                        if permit.is_none()
+                            && session_wants_resume(
+                                &sessions_registry,
+                                &bg_session_id,
+                                pause_grace,
+                            )
+                            .await
+                        {
+                            if let Some((up, gp)) = resume_suspended_transcode(
+                                &sessions_registry,
+                                &bg_session_id,
+                                &global_sem,
+                                &per_user_sem,
+                            )
+                            .await
+                            {
+                                user_permit = Some(up);
+                                permit = Some(gp);
+                            }
                         }
                         continue;
                     }
@@ -641,94 +884,50 @@ impl HlsService {
                     } => changed,
                 };
                 if let Some(true) = cancelled {
-                    break Err(Abort::Cancelled);
+                    break Abort::Cancelled;
                 }
             };
 
-            // The registry entry outlives the task for COMPLETED sessions:
-            // the serving route checks ownership against it while the dir is
-            // still servable (seek-back after the transcode finishes), and
-            // `cleanup_expired` removes dir + entry together when the TTL
-            // passes. Killed sessions (idle/cancelled) drop the entry right
-            // after their dir is gone.
-            let drop_entry = match outcome {
-                Err(Abort::Idle) => {
+            // Every exit path is a teardown: kill the (possibly already
+            // finished) transcode, drop the segment page cache, remove the
+            // dir, and deregister. Completed sessions keep their entry only
+            // while the dir is servable — once it's gone, ownership checks
+            // are moot.
+            match abort {
+                Abort::Idle => {
                     tracing::info!(
                         session_id = %bg_session_id,
-                        idle_timeout_s = IDLE_SESSION_TIMEOUT.as_secs(),
-                        "HLS session idle; killing transcode"
+                        idle_timeout_s = teardown_grace.as_secs(),
+                        "HLS session idle; tearing down"
                     );
-                    drop(handle); // Drop kills the child process.
-                    if let Err(e) = tokio::fs::remove_dir_all(&bg_session_dir).await {
-                        tracing::warn!(
-                            session_id = %bg_session_id,
-                            error = %e,
-                            "failed to clean up idle HLS session dir"
-                        );
-                    }
-                    true
                 }
-                Err(Abort::Cancelled) => {
+                Abort::Cancelled => {
                     tracing::info!(
                         session_id = %bg_session_id,
-                        "HLS session ended by client; killing transcode"
+                        "HLS session ended by client; tearing down"
                     );
-                    drop(handle); // Drop kills the child process.
-                    if let Err(e) = tokio::fs::remove_dir_all(&bg_session_dir).await {
-                        tracing::warn!(
-                            session_id = %bg_session_id,
-                            error = %e,
-                            "failed to clean up ended HLS session dir"
-                        );
-                    }
-                    true
                 }
-                Ok(Ok(status)) if status.success() => {
-                    tracing::info!(
-                        session_id = %bg_session_id,
-                        "HLS transcode completed successfully"
-                    );
-                    false
-                }
-                Ok(Ok(status)) => {
-                    let stderr = handle
-                        .stderr_tail_settled(std::time::Duration::from_secs(2))
-                        .await;
+            }
+            drop(handle); // Drop kills the child process (no-op if already exited).
+                          // Fix B: evict the segment files' pages BEFORE unlink so the
+                          // container's counted memory drops immediately (the pages were
+                          // reclaimable but nothing was dropping them).
+            crate::util::drop_dir_page_cache(&bg_session_dir).await;
+            if let Err(e) = tokio::fs::remove_dir_all(&bg_session_dir).await {
+                if e.kind() != std::io::ErrorKind::NotFound {
                     tracing::warn!(
                         session_id = %bg_session_id,
-                        exit_code = %status,
-                        stderr = %stderr,
-                        "HLS transcode exited with non-zero status"
-                    );
-                    false
-                }
-                Ok(Err(e)) => {
-                    tracing::error!(
-                        session_id = %bg_session_id,
                         error = %e,
-                        "HLS transcode process error"
+                        "failed to clean up HLS session dir"
                     );
-                    false
                 }
-            };
+            }
             // The transcode read the whole source (or a long prefix); evict
             // its pages from the cgroup's file cache so an evening of
             // playback doesn't leave multi-GB of reclaimable-but-counted
             // memory behind (same rationale as the probe/trickplay drops).
             crate::util::drop_file_page_cache(&bg_file_path);
-            if drop_entry {
-                sessions_registry.lock().await.remove(&bg_session_id);
-            } else {
-                // The entry outlives the task (serving/ownership checks), but
-                // playback is over — mark it completed so `active_sessions` /
-                // `is_item_active` stop counting it: the trickplay politeness
-                // gate must not keep deferring generation (including the
-                // just-finished item's own regeneration) until the TTL
-                // cleanup removes the entry.
-                if let Some(entry) = sessions_registry.lock().await.get_mut(&bg_session_id) {
-                    entry.completed = true;
-                }
-            }
+            sessions_registry.lock().await.remove(&bg_session_id);
         });
 
         let master_playlist_path = session_dir.join("master.m3u8");
@@ -892,28 +1091,43 @@ impl HlsService {
         user_id: &UserId,
         is_admin: bool,
     ) -> Result<(), HlsServiceError> {
-        let mut sessions = self.sessions.lock().await;
-        // Look up WITHOUT removing first: a foreign caller must not drop the
-        // entry, because dropping it closes the session task's cancel channel
-        // — and a closed channel re-arms the task's select as always-Ready,
-        // busy-spinning a core for the rest of the transcode. The endpoint
-        // still 404s so it never confirms whether the session exists.
-        let Some(entry) = sessions.get(session_id) else {
-            return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
-        };
-        if !is_admin && entry.user_id != user_id.as_str() {
-            return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
-        }
-        // Observed by the session task, which kills the transcode, removes
-        // the dir, and drops its permit. (The mutex is held across get and
-        // remove, so the entry cannot vanish in between.)
-        match sessions.remove(session_id) {
-            Some(entry) => {
-                let _ = entry.cancel.send(true);
-                Ok(())
+        {
+            let mut sessions = self.sessions.lock().await;
+            // Look up WITHOUT removing first: a foreign caller must not drop the
+            // entry, because dropping it closes the session task's cancel channel
+            // — and a closed channel re-arms the task's select as always-Ready,
+            // busy-spinning a core for the rest of the transcode. The endpoint
+            // still 404s so it never confirms whether the session exists.
+            let Some(entry) = sessions.get(session_id) else {
+                return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
+            };
+            if !is_admin && entry.user_id != user_id.as_str() {
+                return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
             }
-            None => Err(HlsServiceError::SessionNotFound(session_id.to_string())),
+            // Observed by the session task, which kills the transcode, removes
+            // the dir, and drops its permit. (The mutex is held across get and
+            // remove, so the entry cannot vanish in between.)
+            let _ = entry.cancel.send(true);
+            sessions.remove(session_id);
+        } // Mutex released before fs IO (ADR-016).
+
+        // Fix E: remove the session dir here — teardown must not be delegated
+        // to the session task (which may have already exited, or be about to
+        // win the race). A missing dir means the task's own teardown already
+        // removed it.
+        if let Some(dir) = self.session_dir(session_id) {
+            crate::util::drop_dir_page_cache(&dir).await;
+            if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(
+                        session_id = %session_id,
+                        error = %e,
+                        "failed to remove HLS session dir on end"
+                    );
+                }
+            }
         }
+        Ok(())
     }
 
     /// Whether `user_id` may serve files from the session: the session's
@@ -935,19 +1149,52 @@ impl HlsService {
         if is_admin {
             return true;
         }
-        let sessions = self.sessions.lock().await;
-        let Some(entry) = sessions.get(session_id) else {
+        let mut sessions = self.sessions.lock().await;
+        let Some(entry) = sessions.get_mut(session_id) else {
             return false;
         };
         if entry.user_id != user_id.as_str() {
             return false;
         }
         // MAR-033: the grant can be revoked mid-session (admin UI) — a
-        // revoked user must not keep pulling segments for the rest of the
-        // transcode. The lookup is indexed and bounded per request.
-        access::can_access_library(pool, false, user_id, &entry.library_id)
+        // revoked user must not keep pulling segments. The re-check is
+        // throttled to [`GRANT_RECHECK_INTERVAL`] per session (sonic M6): the
+        // property holds within the window, and the indexed roundtrip — the
+        // only DB touch on the hottest serving path — stops running once per
+        // segment/playlist request.
+        if entry.last_grant_check.elapsed() < GRANT_RECHECK_INTERVAL {
+            return true;
+        }
+        let library_id = entry.library_id.clone();
+        drop(sessions); // release the registry lock before the DB await (ADR-016)
+        let allowed = access::can_access_library(pool, false, user_id, &library_id)
             .await
-            .unwrap_or(false)
+            .unwrap_or(false);
+        // Cache the freshness ONLY on an allowed verdict: a denied re-check
+        // (revoked grant) must not be hidden for the rest of the window — the
+        // stale timestamp makes every subsequent request re-check, so the
+        // session is cut off instead of being served once per window.
+        if allowed {
+            if let Some(entry) = self.sessions.lock().await.get_mut(session_id) {
+                entry.last_grant_check = std::time::Instant::now();
+            }
+        }
+        allowed
+    }
+
+    /// Record a `.ts` segment request — the pause watchdog's clock tick.
+    /// Playlist polls must never call this: a paused hls.js client keeps
+    /// polling the playlist, and that must not defeat the pause (Fix A /
+    /// WI-2). The transcode is NOT resumed here — the session task owns
+    /// resume (M5): it re-acquires the released slot first, then SIGCONTs,
+    /// so a running transcode always holds a permit. This keeps the fast
+    /// path (never suspended) zero-cost and the contention path correct.
+    pub async fn note_segment_request(&self, session_id: &str) {
+        let mut sessions = self.sessions.lock().await;
+        let Some(entry) = sessions.get_mut(session_id) else {
+            return;
+        };
+        entry.last_segment_request = std::time::Instant::now();
     }
 
     /// Clean up expired HLS session directories and registry entries whose
@@ -1003,6 +1250,104 @@ async fn session_dir_idle(session_dir: &Path, idle: Duration) -> bool {
             Err(_) => false,
         },
         Err(_) => true,
+    }
+}
+
+/// Whether a suspended session's client is requesting segments again — the
+/// task's gate for re-acquiring the slot and SIGCONT (M5).
+async fn session_wants_resume(
+    sessions: &Arc<Mutex<HashMap<String, SessionEntry>>>,
+    session_id: &str,
+    pause_grace: Duration,
+) -> bool {
+    let sessions = sessions.lock().await;
+    sessions
+        .get(session_id)
+        .is_some_and(|e| e.paused && e.last_segment_request.elapsed() < pause_grace)
+}
+
+/// Resume a suspended transcode whose client is requesting segments again
+/// (M5): re-acquire the released transcode slot (per-user then global, the
+/// same order as [`HlsService::start_session`]), then SIGCONT. Returns the
+/// re-acquired permits so the session task can store them back — a running
+/// transcode always holds its permits. `None` when the slot is still busy
+/// (the next pause tick retries), the session vanished, or SIGCONT failed.
+async fn resume_suspended_transcode(
+    sessions: &Arc<Mutex<HashMap<String, SessionEntry>>>,
+    session_id: &str,
+    global_sem: &Arc<Semaphore>,
+    per_user_sem: &Arc<Semaphore>,
+) -> Option<(OwnedSemaphorePermit, OwnedSemaphorePermit)> {
+    let reacquired_user =
+        tokio::time::timeout(RESUME_SLOT_WAIT, per_user_sem.clone().acquire_owned()).await;
+    let up = reacquired_user.ok()?.ok()?;
+    let reacquired_global =
+        tokio::time::timeout(RESUME_SLOT_WAIT, global_sem.clone().acquire_owned()).await;
+    let gp = reacquired_global.ok()?.ok()?; // `up` drops with the return
+    let mut sessions = sessions.lock().await;
+    let entry = sessions.get_mut(session_id)?;
+    let pid = entry.transcode_pid?;
+    // SAFETY: `pid` is the transcode we spawned and just re-acquired the slot
+    // for; SIGCONT is async-signal-safe and never blocks. ESRCH means the
+    // process was killed externally — the completion path clears the pid
+    // under this lock. Justification: WI-2 (MAR-124) pause watchdog.
+    let rc = unsafe { libc::kill(pid as i32, libc::SIGCONT) };
+    if rc == 0 {
+        entry.paused = false;
+        tracing::info!(
+            session_id = %session_id,
+            "HLS transcode resumed (segment requested; slot re-acquired)"
+        );
+        Some((up, gp))
+    } else {
+        None
+    }
+}
+
+/// Suspend the session's transcode (SIGSTOP) when no `.ts` segment has been
+/// requested for `pause_grace` — the pause watchdog (Fix A / WI-2). Playlist
+/// polls never update `last_segment_request`, so a paused hls.js client gets
+/// suspended instead of burning CPU transcribing the whole file at 5.7×.
+/// Returns `true` when the transcode was just suspended — the session task
+/// then releases the transcode slot (M5).
+///
+/// Safety: with `-hls_list_size 0` the playlist only grows and referenced
+/// segments are immutable, so a mid-write SIGSTOP can never serve a partial
+/// segment; on resume ffmpeg simply finishes the file.
+async fn maybe_pause_transcode(
+    sessions: &Arc<Mutex<HashMap<String, SessionEntry>>>,
+    session_id: &str,
+    pause_grace: Duration,
+) -> bool {
+    let mut sessions = sessions.lock().await;
+    let Some(entry) = sessions.get_mut(session_id) else {
+        return false;
+    };
+    let Some(pid) = entry.transcode_pid else {
+        return false;
+    };
+    if entry.paused || entry.last_segment_request.elapsed() < pause_grace {
+        return false;
+    }
+    // SAFETY: `pid` is the transcode we spawned (registered at session
+    // start); SIGSTOP is async-signal-safe and never blocks. ESRCH means the
+    // process already exited — the completion path clears the pid, so this
+    // is a race, not a real suspend target (the rc check skips it). The
+    // pid-reuse window is closed: the zombie holds the pid until `wait()`
+    // reaps it and the completion path clears `transcode_pid` immediately
+    // after, under the same lock (L13). Justification: WI-2 (MAR-124) pause
+    // watchdog.
+    let rc = unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
+    if rc == 0 {
+        entry.paused = true;
+        tracing::info!(
+            session_id = %session_id,
+            pause_grace_s = pause_grace.as_secs(),
+            "HLS transcode suspended (no segment requests)"
+        );
+        true
+    } else {
+        false
     }
 }
 
@@ -1212,6 +1557,10 @@ mod tests {
                 library_id: library_id.clone(),
                 client_id: client_id.map(str::to_string),
                 cancel: tx,
+                transcode_pid: None,
+                paused: false,
+                last_segment_request: std::time::Instant::now(),
+                last_grant_check: std::time::Instant::now() - GRANT_RECHECK_INTERVAL,
             },
         );
         rx
@@ -1242,6 +1591,216 @@ mod tests {
 
         assert!(rx.changed().await.is_ok());
         assert!(*rx.borrow(), "cancel flag must flip");
+    }
+
+    #[tokio::test]
+    async fn end_session_removes_the_session_dir_and_entry() {
+        // Fix E: `end_session` tears the session dir down itself instead of
+        // delegating to the (possibly already exited) session task — a
+        // completed session's dir must not linger until the TTL cleanup.
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let session_id = uuid::Uuid::new_v4().to_string();
+        register_test_session(
+            &service,
+            &session_id,
+            "550e8400-e29b-41d4-a716-446655440000",
+            &test_library_id(),
+            None,
+        )
+        .await;
+
+        // A real session dir with a segment file.
+        let dir = service.session_dir(&session_id).expect("valid session dir");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("segment_000.ts"), b"seg").unwrap();
+
+        service
+            .end_session(
+                &session_id,
+                &test_user("550e8400-e29b-41d4-a716-446655440000"),
+                false,
+            )
+            .await
+            .expect("end owned session");
+
+        assert!(!dir.exists(), "session dir must be removed by end_session");
+        assert!(
+            !service.sessions.lock().await.contains_key(&session_id),
+            "registry entry must be gone after end_session"
+        );
+    }
+
+    // ── Fix A: pause watchdog (WI-2 / MAR-124) ───────────────────────────
+
+    /// The process state letter from `/proc/<pid>/stat` (Linux): `T` = stopped.
+    #[cfg(target_os = "linux")]
+    fn proc_state(pid: u32) -> Option<char> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let after_comm = stat.rsplit_once(')')?.1;
+        after_comm.split_whitespace().next()?.chars().next()
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn wait_for_proc_state(pid: u32, want: char) -> bool {
+        for _ in 0..100 {
+            if proc_state(pid) == Some(want) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        proc_state(pid) == Some(want)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn sigstop_sigcont_round_trip_suspends_and_resumes_child() {
+        // The raw signal mechanics the pause watchdog relies on: SIGSTOP puts
+        // a child into the `T` state, SIGCONT brings it back to running.
+        let mut child = tokio::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id().expect("child pid");
+
+        // SAFETY: our own spawned child; test-only signal use.
+        assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSTOP) }, 0);
+        assert!(wait_for_proc_state(pid, 'T').await, "child must stop");
+
+        // SAFETY: same child as above.
+        assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGCONT) }, 0);
+        assert!(
+            wait_for_proc_state(pid, 'S').await,
+            "child must resume (sleeping)"
+        );
+
+        let _ = child.kill().await;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn maybe_pause_transcode_suspends_a_stale_session() {
+        // A session whose last `.ts` request is older than the grace gets its
+        // transcode SIGSTOPped — the pause watchdog's core behavior — and a
+        // segment request resumes it.
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let mut child = tokio::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id().expect("child pid");
+        let _rx = register_test_session(
+            &service,
+            &session_id,
+            "550e8400-e29b-41d4-a716-446655440000",
+            &test_library_id(),
+            None,
+        )
+        .await;
+        {
+            let mut sessions = service.sessions.lock().await;
+            let entry = sessions.get_mut(&session_id).expect("entry");
+            entry.transcode_pid = Some(pid);
+            entry.last_segment_request = std::time::Instant::now() - Duration::from_secs(60);
+        }
+
+        maybe_pause_transcode(&service.sessions, &session_id, Duration::from_secs(20)).await;
+
+        assert!(
+            wait_for_proc_state(pid, 'T').await,
+            "stale session's transcode must be suspended"
+        );
+        assert!(service.sessions.lock().await[&session_id].paused);
+
+        // M5: a segment request clocks the watchdog but does NOT resume — the
+        // session task owns resume so the transcode slot can be re-acquired
+        // first (a running transcode always holds its permits).
+        service.note_segment_request(&session_id).await;
+        assert!(
+            service.sessions.lock().await[&session_id].paused,
+            "resume is task-owned"
+        );
+        assert_eq!(
+            proc_state(pid),
+            Some('T'),
+            "no premature resume — the slot gate is the task's"
+        );
+        assert!(
+            session_wants_resume(&service.sessions, &session_id, Duration::from_secs(20)).await,
+            "a recent segment request marks the session as wanting resume"
+        );
+
+        // The task's resume half: re-acquire the released slot, then SIGCONT.
+        let per_user_sem = service
+            .per_user_semaphore("550e8400-e29b-41d4-a716-446655440000")
+            .await;
+        let (up, gp) = resume_suspended_transcode(
+            &service.sessions,
+            &session_id,
+            &service.semaphore,
+            &per_user_sem,
+        )
+        .await
+        .expect("the slot is free — resume must re-acquire and continue");
+        drop(up);
+        drop(gp);
+        assert!(
+            wait_for_proc_state(pid, 'S').await,
+            "a resumed session's transcode must be running again"
+        );
+        assert!(!service.sessions.lock().await[&session_id].paused);
+
+        let _ = child.kill().await;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn maybe_pause_transcode_skips_fresh_and_already_paused_sessions() {
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let mut child = tokio::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id().expect("child pid");
+        let _rx = register_test_session(
+            &service,
+            &session_id,
+            "550e8400-e29b-41d4-a716-446655440000",
+            &test_library_id(),
+            None,
+        )
+        .await;
+        {
+            let mut sessions = service.sessions.lock().await;
+            let entry = sessions.get_mut(&session_id).expect("entry");
+            entry.transcode_pid = Some(pid);
+            // Fresh: last request within the grace → no suspend.
+            entry.last_segment_request = std::time::Instant::now();
+        }
+
+        maybe_pause_transcode(&service.sessions, &session_id, Duration::from_secs(20)).await;
+        assert!(!service.sessions.lock().await[&session_id].paused);
+
+        // Already paused → no double signal (flag stays, process untouched).
+        {
+            let mut sessions = service.sessions.lock().await;
+            let entry = sessions.get_mut(&session_id).expect("entry");
+            entry.last_segment_request = std::time::Instant::now() - Duration::from_secs(60);
+            entry.paused = true;
+        }
+        maybe_pause_transcode(&service.sessions, &session_id, Duration::from_secs(20)).await;
+        assert!(service.sessions.lock().await[&session_id].paused);
+        assert_ne!(
+            proc_state(pid),
+            Some('T'),
+            "already-paused session must not be double-suspended"
+        );
+
+        let _ = child.kill().await;
     }
 
     #[tokio::test]
@@ -1444,7 +2003,9 @@ mod tests {
     async fn session_owner_rechecks_the_library_grant_after_revocation() {
         // MAR-033 on the serving path: a revoked grant must cut an ongoing
         // session off — the session UUID alone must not keep serving content
-        // the user can no longer watch.
+        // the user can no longer watch. The re-check is throttled to
+        // GRANT_RECHECK_INTERVAL per session (sonic M6), so revocation lands
+        // within one window.
         let db = crate::test_support::test_db().await;
         let (_tmp, cache) = test_cache_dir();
         let service = HlsService::new(cache, 3600, 1, 1);
@@ -1460,7 +2021,8 @@ mod tests {
         let _rx =
             register_test_session(&service, &session_id, user.id.as_str(), &lib.id, None).await;
 
-        // No grant yet → denied.
+        // No grant yet → denied (the FIRST request always performs a real
+        // check — `last_grant_check` starts stale).
         assert!(
             !service
                 .session_owner(&db.pool, &session_id, &user.id, false)
@@ -1479,15 +2041,40 @@ mod tests {
             "granted user may serve the session"
         );
 
-        // Revoke mid-session → serving denied again, immediately.
+        // Revoke mid-session. Within the throttle window the cached decision
+        // stands (the check's frequency is capped — that IS the M6 fix); once
+        // the window elapses, the next request performs the real re-check and
+        // the revocation cuts the session off.
         crate::models::user_library::revoke(&db.handle, user.id.clone(), lib.id)
             .await
             .expect("revoke");
         assert!(
+            service
+                .session_owner(&db.pool, &session_id, &user.id, false)
+                .await,
+            "within the re-check window the cached decision stands (throttle)"
+        );
+        {
+            let mut sessions = service.sessions.lock().await;
+            sessions
+                .get_mut(&session_id)
+                .expect("entry")
+                .last_grant_check = std::time::Instant::now() - GRANT_RECHECK_INTERVAL;
+        }
+        assert!(
             !service
                 .session_owner(&db.pool, &session_id, &user.id, false)
                 .await,
-            "revoked grant must cut the session off"
+            "revoked grant must cut the session off after the re-check window"
+        );
+        // A denied re-check is never cached (eagle-eye Must Fix): the next
+        // request re-checks too — the session stays cut off, not served once
+        // per window.
+        assert!(
+            !service
+                .session_owner(&db.pool, &session_id, &user.id, false)
+                .await,
+            "a denied re-check must not be cached for the window"
         );
 
         // Admins always serve.
