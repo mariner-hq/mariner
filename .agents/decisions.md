@@ -1789,6 +1789,17 @@ single-writer architecture (ADR-014 write path; the WriteActor is the
 single-writer exception per ADR-022) rather than spread across the
 schema.
 
+**Amendment (2026-08-29, production-issues Issue 1):** search-time
+**cross-provider consensus** is a sanctioned exception to D2's
+no-name-matching rule. When every match provider rejects its candidates as
+ambiguous, the gateway aligns the rejected candidates across providers by
+normalized title (+ year) and trusts a candidate returned by more than one
+DISTINCT provider (details fetched from each contributing provider's own
+candidate id). This is search-time disambiguation only — it never writes
+identity: the chosen entry is persisted under its provider id in the
+`provider_ids` registry, id-first as always. The name is used solely to
+align candidates for agreement.
+
 ## ADR-068: Artwork variants (backdrop) + first-class local image cache
 
 Mariner treats artwork as a first-class subsystem instead of a hotlinked

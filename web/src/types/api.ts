@@ -157,6 +157,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/needs-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One page of the unified needs-review list — the health page's Movies / TV
+         *     Shows columns (Issue 6: needs-review + fallback + missing-metadata merged
+         *     into one section, split by library type, real pagination). Admin only.
+         */
+        get: operations["get_needs_review"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/shows/{show_id}/metadata/apply": {
         parameters: {
             query?: never;
@@ -169,7 +190,7 @@ export interface paths {
         /**
          * Persist a provider entry (fetched by its provider id) for a whole TV show —
          *     the health page's manual-resolve confirm step for an unresolved show. Admin
-         *     only. Reports the show's remaining metadata gaps (A3b) instead of a bare
+         *     only. Reports the show's remaining metadata gaps instead of a bare
          *     204, so the admin learns what still needs work without re-checking health.
          */
         post: operations["apply_show_metadata"];
@@ -2942,6 +2963,12 @@ export interface components {
          *     label (the file path for items, the show title for shows).
          */
         MetadataHealthItemResponse: {
+            /**
+             * @description Which needs-review bucket an item row came from — `needs_review` |
+             *     `fallback` | `missing`. `null` for TV shows and for the legacy
+             *     aggregate health buckets (there the section implies the bucket).
+             */
+            bucket?: string | null;
             id: string;
             /**
              * @description The item's media type — `"movie"` or `"music"` (a track has an album).
@@ -2956,8 +2983,8 @@ export interface components {
             path?: string | null;
             /**
              * @description Why a TV show is in its bucket — e.g. "missing poster",
-             *     "3 episodes without metadata", "2 episodes flagged for review"
-             *     (A3). `null` for media items (their bucket implies the reason).
+             *     "3 episodes without metadata", "2 episodes flagged for review".
+             *     `null` for media items (their bucket implies the reason).
              */
             reason?: string | null;
             /** @description Display label — the file path for media items, the show title for shows. */
@@ -3004,6 +3031,59 @@ export interface components {
             month: string;
             /** Format: int64 */
             watched_seconds: number;
+        };
+        /**
+         * @description One page of the unified needs-review list (Issue 6) — the health page's
+         *     Movies / TV Shows columns. Exactly one of `items` / `shows` is populated
+         *     per `type`; `orphan_extras` is TV-only.
+         */
+        NeedsReviewPageResponse: {
+            /** @description Movie-kind rows (each carries its `bucket`). */
+            items: components["schemas"]["MetadataHealthItemResponse"][];
+            /**
+             * Format: int64
+             * @description Rows per page (echoed back).
+             */
+            limit: number;
+            /**
+             * Format: int64
+             * @description TV-kind: standalone files whose folder matched no show. Info only —
+             *     not a needs-review count.
+             */
+            orphan_extras: number;
+            /**
+             * Format: int64
+             * @description 1-based page number echoed back.
+             */
+            page: number;
+            /** @description TV-kind rows. */
+            shows: components["schemas"]["NeedsReviewShowResponse"][];
+            /**
+             * Format: int64
+             * @description True bucket total across ALL pages.
+             */
+            total: number;
+            /** @description `"movie"` or `"tv"`. */
+            type: string;
+        };
+        /**
+         * @description One whole-show row in the unified needs-review TV column. Episodes roll up
+         *     into the show; standalone extras files are a badge, not a count.
+         */
+        NeedsReviewShowResponse: {
+            id: string;
+            /**
+             * @description Why the show is flagged — e.g. "missing poster · 3 episodes without
+             *     metadata". Empty when no specific reason applies.
+             */
+            reason?: string | null;
+            title: string;
+            /**
+             * Format: int64
+             * @description Standalone TV files (extras, unparseable) in this show's folder that
+             *     still need attention — info badge, NOT part of the review count.
+             */
+            unassigned_extras: number;
         };
         /**
          * @description OIDC status as exposed to admins — identity and provisioning flag only,
@@ -3386,7 +3466,7 @@ export interface components {
             trailers: components["schemas"]["TrailerSummary"][];
         };
         /**
-         * @description What a show still needs after a manual metadata apply (A3b) — the apply
+         * @description What a show still needs after a manual metadata apply — the apply
          *     endpoint reports this instead of a bare 204, so the admin doesn't have to
          *     re-check the health page to see whether the show cleared.
          */
@@ -3545,11 +3625,6 @@ export interface components {
             active_downloads: number;
             /** Format: int64 */
             active_sessions: number;
-            /**
-             * Format: int64
-             * @description Items stuck with a filename-title fallback (`provider = 'fallback'`).
-             */
-            fallback_items: number;
             /** Format: int64 */
             items: number;
             /** Format: int64 */
@@ -3558,16 +3633,23 @@ export interface components {
             missing_items: number;
             /**
              * Format: int64
-             * @description Present items with no provider-metadata row.
-             */
-            missing_metadata: number;
-            /**
-             * Format: int64
              * @description Present items in movie-type libraries.
              */
             movies: number;
-            /** Format: int64 */
-            needs_review: number;
+            /**
+             * Format: int64
+             * @description Present MOVIE-library items needing a metadata match — the unified
+             *     needs-review union (flagged for review, on a filename fallback, or
+             *     never enriched). TV-library standalone files never count here — they
+             *     roll up into their parent show.
+             */
+            needs_review_movies: number;
+            /**
+             * Format: int64
+             * @description TV shows needing enrichment — no poster, or any present episode
+             *     lacking real metadata (whole-show count; episodes roll up).
+             */
+            needs_review_shows: number;
             /** Format: int64 */
             shows: number;
             /** Format: int64 */
@@ -4177,6 +4259,56 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_needs_review: {
+        parameters: {
+            query: {
+                /** @description Column to page: `movie` or `tv` */
+                type: string;
+                /** @description 1-based page number (default 1) */
+                page: number;
+                /** @description Rows per page, 1..=100 (default 25) */
+                limit: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One needs-review page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NeedsReviewPageResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid type / page / limit */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };

@@ -6,12 +6,19 @@
 //!
 //! # Pipeline
 //!
-//! 1. Walk match providers in order. Fall through on `NotFound`/empty results
-//!    only. Abort on `ProviderFailure`, `RateLimited`, `InvalidCredentials`.
-//! 2. If a match is found, run all field enrichers on the result.
-//! 3. Field enrichers are best-effort — a failure logs and continues.
+//! 1. Walk match providers in order with a single year-less query (the parsed
+//!    year is applied client-side during candidate selection, never appended
+//!    to the query). Fall through on `NotFound`/empty results only. Abort on
+//!    `ProviderFailure`, `RateLimited`, `InvalidCredentials`.
+//! 2. Unique candidates win by exact-title / year disambiguation; ambiguous
+//!    candidate lists are unioned across providers and matched by consensus
+//!    (a candidate returned by more than one distinct provider). Never
+//!    auto-pick a maybe-wrong match (A1).
+//! 3. If a match is found, run all field enrichers on the result.
+//! 4. Field enrichers are best-effort — a failure logs and continues.
 
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::filename_parser::ParsedFilename;
@@ -78,58 +85,44 @@ impl Gateway {
 
     /// Resolve metadata for a parsed filename.
     ///
-    /// Returns `(metadata, needs_review)` where `needs_review` is `true` if
-    /// the match was ambiguous (multiple results, couldn't disambiguate by
-    /// year).
+    /// A successful resolve is always a **confident** match — returned only
+    /// when a candidate is uniquely selectable (single result, unique exact
+    /// title, unique year within the exact-title set, or unique year across
+    /// all candidates) or when multiple independent providers agree on the
+    /// same candidate (cross-provider consensus). There is no `needs_review`
+    /// on success: ambiguous selections never auto-pick (A1) — they surface
+    /// as [`GatewayError::Ambiguous`] so the enrichment layer flags the item
+    /// for the admin's manual resolve.
     pub async fn resolve(
         &self,
         parsed: &ParsedFilename,
         library_type: &LibraryType,
-    ) -> Result<(ProviderMetadata, bool), GatewayError> {
+    ) -> Result<ProviderMetadata, GatewayError> {
         // Step 1: Walk match providers
         let match_providers = self
             .match_providers
             .get(library_type)
             .ok_or(GatewayError::NoMatchProvider(*library_type))?;
 
-        // Include the year in the search query when available — this
-        // dramatically improves disambiguation for common titles and helps
-        // providers like TMDb rank the right result first. If every provider
-        // exhausts with the year appended, retry once without it: for
-        // transliterated / non-English titles the year token can push the
-        // query past TMDb's relevance cutoff ("Al Zeer Salem 2000" finds
-        // nothing; "Al Zeer Salem" matches).
-        let queries = match parsed.year {
-            Some(year) => vec![format!("{} {}", parsed.title, year), parsed.title.clone()],
-            None => vec![parsed.title.clone()],
-        };
+        // Single year-less query. Appending the parsed year ("Example Title
+        // 1999") pushes many titles past TMDb's relevance cutoff (0 results),
+        // and franchise titles return multiple same-year candidates that
+        // abort as ambiguous before a no-year retry could run. The year is
+        // applied client-side during candidate selection instead — it is
+        // never appended to the search query.
+        let query = parsed.title.clone();
 
-        let mut selected: Option<(ProviderMetadata, bool)> = None;
-        for query in &queries {
-            match self
-                .walk_match_providers(match_providers, parsed, library_type, query)
-                .await
-            {
-                Ok(Some(sel)) => {
-                    selected = Some(sel);
-                    break;
-                }
-                Ok(None) => continue,
-                // Ambiguous: don't retry a less-specific query — it can only
-                // be MORE ambiguous (never auto-pick a maybe-wrong match).
-                Err(GatewayError::Ambiguous) => return Err(GatewayError::Ambiguous),
-                Err(e) => return Err(e),
-            }
-        }
-
-        let (mut metadata, needs_review) = selected.ok_or_else(|| {
-            let last_query = queries.last().map(String::as_str).unwrap_or_default();
-            tracing::info!(
-                query = last_query,
-                "no match — all metadata providers exhausted"
-            );
-            GatewayError::Exhausted
-        })?;
+        let mut metadata = self
+            .walk_match_providers(match_providers, parsed, library_type, &query)
+            .await?
+            .ok_or_else(|| {
+                let log_query = crate::util::truncate_chars(&query, 200);
+                tracing::info!(
+                    query = %log_query,
+                    "no match — all metadata providers exhausted"
+                );
+                GatewayError::Exhausted
+            })?;
 
         // Step 2: Run field enrichers (best-effort)
         if let Some(enrichers) = self.field_enrichers.get(library_type) {
@@ -153,7 +146,7 @@ impl Gateway {
             }
         }
 
-        Ok((metadata, needs_review))
+        Ok(metadata)
     }
 
     /// The distinct match-provider display names configured for any library
@@ -228,49 +221,59 @@ impl Gateway {
     }
 
     /// Walk the match providers in order with a single query, returning the
-    /// first successful match. Returns `None` when every provider falls
+    /// first confident match. Returns `None` when every provider falls
     /// through (NotFound/empty only) and aborts on `ProviderFailure`,
     /// `RateLimited`, or `InvalidCredentials` — same semantics as the outer
     /// fall-through.
+    ///
+    /// When no provider yields a unique match, the candidates each provider
+    /// rejected as ambiguous are unioned and checked for cross-provider
+    /// consensus: a candidate returned by more than one DISTINCT provider is
+    /// trusted (two independent catalogs agreeing on the same entry), and
+    /// details are fetched from the first provider that contributed it.
     async fn walk_match_providers(
         &self,
         match_providers: &[Arc<dyn MatchProvider>],
         parsed: &ParsedFilename,
         library_type: &LibraryType,
         query: &str,
-    ) -> Result<Option<(ProviderMetadata, bool)>, GatewayError> {
-        let mut saw_ambiguous = false;
+    ) -> Result<Option<ProviderMetadata>, GatewayError> {
+        // Candidates `select_best` rejected as ambiguous, kept per provider
+        // (deduped by provider_id) for the cross-provider consensus pass.
+        let mut ambiguous: Vec<(Arc<dyn MatchProvider>, Vec<ProviderSearchResult>)> = Vec::new();
+
         for mp in match_providers {
             self.pace(mp.name()).await;
 
             // Pre-alpha: log the exact query at info so operator logs show
             // what was sent to each provider without running at debug level.
             // The field is truncated so a hostile/typo'd query can't balloon
-            // the log line (M14).
+            // the log line (M14). `yearless` flags that the query is the bare
+            // title by design — the parsed year is applied client-side.
             let log_query = crate::util::truncate_chars(query, 200);
             tracing::info!(
                 query = %log_query,
                 provider = mp.name(),
                 media_type = ?library_type,
+                yearless = true,
                 "metadata provider search"
             );
 
             let results = mp.search(query, library_type).await;
 
             match results {
-                Ok(results) if !results.is_empty() => match select_best(results, parsed) {
+                Ok(results) if !results.is_empty() => match select_best(results.clone(), parsed) {
                     Ok(selection) => {
                         self.pace(mp.name()).await;
                         let meta = mp.fetch_details(&selection.provider_id).await?;
-                        return Ok(Some((meta, selection.needs_review)));
+                        return Ok(Some(meta));
                     }
                     // Ambiguous (multiple equally-plausible candidates) — do
-                    // NOT auto-pick (A1). The next provider may have a cleaner
-                    // catalog, so keep walking; if every provider is
-                    // ambiguous we surface `GatewayError::Ambiguous` below.
+                    // NOT auto-pick (A1). Keep the candidates for the
+                    // consensus pass: the next provider may agree on one of
+                    // them, or may return a cleaner unique match.
                     Err(ProviderError::AmbiguousMatch(_)) => {
-                        saw_ambiguous = true;
-                        continue;
+                        ambiguous.push((mp.clone(), dedupe_by_provider_id(results)));
                     }
                     Err(e) => return Err(GatewayError::from(e)),
                 },
@@ -278,10 +281,58 @@ impl Gateway {
                 Err(e) => return Err(GatewayError::from(e)),
             }
         }
-        if saw_ambiguous {
-            return Err(GatewayError::Ambiguous);
+
+        // No provider produced a confident match — look for cross-provider
+        // agreement among the ambiguous candidates. The agreed algorithm:
+        // group by (normalized title, year) first (same title AND same year
+        // across providers is the strongest agreement signal); when that pass
+        // yields anything other than exactly one consensus candidate — zero
+        // agreement OR several groups spanning multiple providers — retry
+        // ignoring the year (providers disagree on dates more than on titles;
+        // two same-title different-year entries collapse into one title
+        // group, which the year pass would have split into several).
+        if !ambiguous.is_empty() {
+            match consensus_match(&ambiguous, true) {
+                ConsensusOutcome::Match(contributors) => {
+                    let meta = self.fetch_consensus_details(contributors).await?;
+                    return Ok(Some(meta));
+                }
+                ConsensusOutcome::Multiple | ConsensusOutcome::None => {
+                    // No unique (title, year) consensus — retry title-only.
+                    match consensus_match(&ambiguous, false) {
+                        ConsensusOutcome::Match(contributors) => {
+                            let meta = self.fetch_consensus_details(contributors).await?;
+                            return Ok(Some(meta));
+                        }
+                        ConsensusOutcome::Multiple | ConsensusOutcome::None => {
+                            return Err(GatewayError::Ambiguous)
+                        }
+                    }
+                }
+            }
         }
+
         Ok(None)
+    }
+
+    /// Fetch details for a consensus-matched candidate, trying each provider
+    /// that contributed it. Provider-scoped ids are not interchangeable — each
+    /// contributor is called with the candidate id IT returned — so a
+    /// transient failure from the first contributor doesn't lose the match:
+    /// the next agreeing provider is tried before aborting.
+    async fn fetch_consensus_details(
+        &self,
+        contributors: Vec<(Arc<dyn MatchProvider>, String)>,
+    ) -> Result<ProviderMetadata, GatewayError> {
+        let mut last_err: Option<GatewayError> = None;
+        for (provider, provider_id) in contributors {
+            self.pace(provider.name()).await;
+            match provider.fetch_details(&provider_id).await {
+                Ok(meta) => return Ok(meta),
+                Err(e) => last_err = Some(GatewayError::from(e)),
+            }
+        }
+        Err(last_err.unwrap_or(GatewayError::Ambiguous))
     }
 
     // ── private helpers ─────────────────────────────────────────────────
@@ -311,23 +362,31 @@ impl Default for Gateway {
 
 struct SearchSelection {
     provider_id: String,
-    needs_review: bool,
 }
 
 impl std::fmt::Debug for SearchSelection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SearchSelection")
             .field("provider_id", &self.provider_id)
-            .field("needs_review", &self.needs_review)
             .finish()
     }
 }
 
 /// Select the best result from a search, tracking ambiguity.
+///
+/// Selection ladder (first step that yields exactly one candidate wins):
+/// 1. Dedupe by `provider_id` (searches can return the same entry twice).
+/// 2. Zero results → [`ProviderError::NotFound`]; exactly one → pick.
+/// 3. Unique exact-title match (normalized title equals the parsed title).
+/// 4. With a parsed year: unique year match WITHIN the exact-title set.
+/// 5. With a parsed year: unique year match across ALL results.
+/// 6. Otherwise ambiguous — never auto-pick (A1).
 fn select_best(
-    mut results: Vec<ProviderSearchResult>,
+    results: Vec<ProviderSearchResult>,
     parsed: &ParsedFilename,
 ) -> Result<SearchSelection, ProviderError> {
+    let results = dedupe_by_provider_id(results);
+
     if results.is_empty() {
         return Err(ProviderError::NotFound(
             "search returned empty results (provider contract violation)".into(),
@@ -336,33 +395,166 @@ fn select_best(
 
     if results.len() == 1 {
         return Ok(SearchSelection {
-            provider_id: results.remove(0).provider_id,
-            needs_review: false,
+            provider_id: results[0].provider_id.clone(),
         });
     }
 
-    // Try to disambiguate by year.
+    let parsed_title = normalize_title(&parsed.title);
+
+    // Exact-title set: candidates whose normalized title equals the parsed
+    // title. Exactly one → pick; several → disambiguate by year below.
+    let exact: Vec<&ProviderSearchResult> = results
+        .iter()
+        .filter(|r| normalize_title(&r.title) == parsed_title)
+        .collect();
+
+    if exact.len() == 1 {
+        return Ok(SearchSelection {
+            provider_id: exact[0].provider_id.clone(),
+        });
+    }
+
     if let Some(parsed_year) = parsed.year {
-        let year_matches: Vec<_> = results
+        // Year match within the exact-title set first — same title plus the
+        // right year is the strongest signal (franchise remakes share a
+        // title; the year picks the right entry).
+        if exact.len() > 1 {
+            let year_matches: Vec<&ProviderSearchResult> = exact
+                .iter()
+                .copied()
+                .filter(|r| r.year == Some(parsed_year))
+                .collect();
+            if year_matches.len() == 1 {
+                return Ok(SearchSelection {
+                    provider_id: year_matches[0].provider_id.clone(),
+                });
+            }
+        }
+
+        // Then across ALL results — the only disambiguator left for
+        // transliterated titles whose provider-side title differs slightly
+        // from the parsed one.
+        let year_matches: Vec<&ProviderSearchResult> = results
             .iter()
             .filter(|r| r.year == Some(parsed_year))
             .collect();
         if year_matches.len() == 1 {
             return Ok(SearchSelection {
                 provider_id: year_matches[0].provider_id.clone(),
-                needs_review: false,
             });
         }
     }
 
     // Multiple results, couldn't disambiguate — do NOT auto-pick (never
     // present a maybe-wrong match as correct). The caller surfaces this as
-    // `GatewayError::Ambiguous` and stores nothing; the admin resolves it.
+    // `GatewayError::Ambiguous` (or feeds the consensus pass) and stores
+    // nothing; the admin resolves it.
     Err(ProviderError::AmbiguousMatch(format!(
-        "{} candidates for '{}', none year-unique",
+        "{} candidates for '{}', none uniquely selectable",
         results.len(),
         parsed.title
     )))
+}
+
+/// Normalize a title for comparison: lowercase, non-alphanumeric → space,
+/// collapse whitespace, trim ("Example.Title: Reloaded" → "the matrix
+/// reloaded"). Shared by the cross-provider consensus pass and the health
+/// page's extras folder matcher.
+pub(crate) fn normalize_title(title: &str) -> String {
+    title
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ")
+}
+
+/// Remove duplicate results sharing a `provider_id`, keeping the first
+/// occurrence (search endpoints can return the same entry twice).
+fn dedupe_by_provider_id(results: Vec<ProviderSearchResult>) -> Vec<ProviderSearchResult> {
+    let mut seen = HashSet::new();
+    results
+        .into_iter()
+        .filter(|r| seen.insert(r.provider_id.clone()))
+        .collect()
+}
+
+// ── Cross-provider consensus ────────────────────────────────────────────────
+
+/// Outcome of the cross-provider consensus pass.
+enum ConsensusOutcome {
+    /// Exactly one candidate group spanned more than one distinct provider —
+    /// carries every contributing (provider, candidate-id) pair so details
+    /// can be fetched from each contributor's OWN candidate id (provider ids
+    /// are not interchangeable).
+    Match(Vec<(Arc<dyn MatchProvider>, String)>),
+    /// No group spanned more than one provider.
+    None,
+    /// More than one group spanned more than one provider.
+    Multiple,
+}
+
+/// A group of candidates sharing a `(normalized title, year)` key, tracking
+/// which distinct providers contributed.
+struct ConsensusGroup {
+    /// The contributing `(provider, provider_id)` pairs in walk order — the
+    /// first pair is the details-fetch default; the rest are fallbacks.
+    contributors: Vec<(Arc<dyn MatchProvider>, String)>,
+}
+
+/// Look for cross-provider agreement among the candidate lists each provider
+/// rejected as ambiguous. With `include_year`, candidates are grouped by
+/// `(normalized_title, year)` — `None` matches `None`; without it, grouping
+/// is by `normalized_title` alone. A group is a consensus candidate when
+/// candidates from more than one DISTINCT provider landed in it.
+fn consensus_match(
+    ambiguous: &[(Arc<dyn MatchProvider>, Vec<ProviderSearchResult>)],
+    include_year: bool,
+) -> ConsensusOutcome {
+    let mut groups: HashMap<(String, Option<i64>), ConsensusGroup> = HashMap::new();
+    for (provider, results) in ambiguous {
+        for result in results {
+            let title = normalize_title(&result.title);
+            let year = if include_year { result.year } else { None };
+            match groups.entry((title, year)) {
+                Entry::Occupied(mut entry) => {
+                    if !entry
+                        .get()
+                        .contributors
+                        .iter()
+                        .any(|(p, _)| p.name() == provider.name())
+                    {
+                        entry
+                            .get_mut()
+                            .contributors
+                            .push((provider.clone(), result.provider_id.clone()));
+                    }
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(ConsensusGroup {
+                        contributors: vec![(provider.clone(), result.provider_id.clone())],
+                    });
+                }
+            }
+        }
+    }
+
+    let mut winner: Option<Vec<(Arc<dyn MatchProvider>, String)>> = None;
+    for group in groups.into_values() {
+        if group.contributors.len() <= 1 {
+            continue;
+        }
+        if winner.is_some() {
+            return ConsensusOutcome::Multiple;
+        }
+        winner = Some(group.contributors);
+    }
+    match winner {
+        Some(contributors) => ConsensusOutcome::Match(contributors),
+        None => ConsensusOutcome::None,
+    }
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -401,12 +593,11 @@ mod tests {
     async fn gateway_falls_through_on_not_found() {
         let gateway = Gateway::new()
             .with_match_providers(LibraryType::Movie, vec![stub_not_found(), stub_match()]);
-        let (meta, needs_review) = gateway
+        let meta = gateway
             .resolve(&parsed("Example Title", Some(2010)), &LibraryType::Movie)
             .await
             .unwrap();
         assert_eq!(meta.title, "Example Title");
-        assert!(!needs_review);
     }
 
     #[tokio::test]
@@ -438,7 +629,7 @@ mod tests {
         assert!(matches!(result, Err(GatewayError::Exhausted)));
     }
 
-    // ── Year-less fallback ─────────────────────────────────────────────
+    // ── Single-query semantics ────────────────────────────────────────
 
     /// Always matches; counts search calls so tests can assert how many
     /// query passes ran.
@@ -488,9 +679,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn gateway_retries_without_year_when_year_query_exhausts() {
+    async fn gateway_sends_single_yearless_query_even_when_year_parsed() {
+        // Issue 1: the parsed year is NEVER appended to the search query —
+        // "Example Title 2007" 404s on TMDb (relevance cutoff) while
+        // "Example Title" matches, and franchise titles return multiple
+        // same-year candidates that abort before any retry could run. The
+        // provider must see exactly one call, with the bare title; the year
+        // is applied client-side during selection instead.
         struct YearSensitiveProvider {
-            calls: AtomicUsize,
+            queries: Mutex<Vec<String>>,
         }
         #[async_trait::async_trait]
         impl MatchProvider for YearSensitiveProvider {
@@ -502,12 +699,7 @@ mod tests {
                 query: &str,
                 _lt: &LibraryType,
             ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                if query == "Example Title 2007" {
-                    // The year-bearing query finds nothing — the exact
-                    // transliterated-title case from production logs.
-                    return Err(ProviderError::NotFound(query.to_owned()));
-                }
+                self.queries.lock().unwrap().push(query.to_owned());
                 Ok(vec![ProviderSearchResult {
                     provider_id: "year_sensitive-1".into(),
                     title: "Example Title".into(),
@@ -521,59 +713,31 @@ mod tests {
                     title: "Example Title".into(),
                     year: Some(2007),
                     media_type: ProviderMediaType::Movie,
-                    runtime: None,
-                    overview: None,
-                    poster_url: None,
-                    provider: "year_sensitive".into(),
-                    release_date: None,
-                    vote_average: None,
-                    vote_count: None,
-                    content_rating: None,
-                    genres: vec![],
-                    cast: vec![],
-                    crew: vec![],
-                    seasons: vec![],
-                    artist_credits: vec![],
                     ..Default::default()
                 })
             }
         }
 
         let provider = Arc::new(YearSensitiveProvider {
-            calls: AtomicUsize::new(0),
+            queries: Mutex::new(vec![]),
         });
         let gateway =
             Gateway::new().with_match_providers(LibraryType::Movie, vec![provider.clone()]);
 
-        let (meta, needs_review) = gateway
+        let meta = gateway
             .resolve(&parsed("Example Title", Some(2007)), &LibraryType::Movie)
             .await
-            .expect("yearless retry should match");
+            .expect("yearless query should match");
         assert_eq!(meta.title, "Example Title");
-        assert!(!needs_review);
+        let queries = provider.queries.lock().unwrap();
         assert_eq!(
-            provider.calls.load(Ordering::SeqCst),
-            2,
-            "year query + one yearless retry"
-        );
-    }
-
-    #[tokio::test]
-    async fn gateway_does_not_retry_when_year_query_matches() {
-        let provider = Arc::new(CountingProvider {
-            calls: AtomicUsize::new(0),
-        });
-        let gateway =
-            Gateway::new().with_match_providers(LibraryType::Movie, vec![provider.clone()]);
-
-        let result = gateway
-            .resolve(&parsed("Example Title", Some(2010)), &LibraryType::Movie)
-            .await;
-        assert!(result.is_ok());
-        assert_eq!(
-            provider.calls.load(Ordering::SeqCst),
+            queries.len(),
             1,
-            "a year-query match must not trigger the fallback"
+            "exactly one query — no year query, no yearless retry"
+        );
+        assert_eq!(
+            queries[0], "Example Title",
+            "the parsed year is never appended to the search query"
         );
     }
 
@@ -893,7 +1057,7 @@ mod tests {
             .with_match_providers(LibraryType::Movie, vec![Arc::new(NoOverviewProvider)])
             .with_field_enrichers(LibraryType::Movie, vec![Arc::new(FillingEnricher)]);
 
-        let (meta, _) = gateway
+        let meta = gateway
             .resolve(&parsed("Test Movie", Some(2020)), &LibraryType::Movie)
             .await
             .unwrap();
@@ -917,20 +1081,88 @@ mod tests {
         let parsed = parsed("Example Title", Some(2010));
         let sel = select_best(results, &parsed).unwrap();
         assert_eq!(sel.provider_id, "stub-movie-example_title");
-        assert!(!sel.needs_review);
     }
 
     #[tokio::test]
     async fn select_best_year_disambiguation_picks_correct_year() {
+        // Step 4: several exact-title candidates, exactly one carries the
+        // parsed year → the year match within the exact-title set wins
+        // (franchise remakes share the title; the year picks the right
+        // entry).
         let results = vec![
             ProviderSearchResult {
-                provider_id: "old".into(),
+                provider_id: "original".into(),
                 title: "Movie".into(),
                 year: Some(1999),
                 media_type: ProviderMediaType::Movie,
             },
             ProviderSearchResult {
-                provider_id: "new".into(),
+                provider_id: "remake".into(),
+                title: "Movie".into(),
+                year: Some(2020),
+                media_type: ProviderMediaType::Movie,
+            },
+            ProviderSearchResult {
+                provider_id: "reboot".into(),
+                title: "Movie".into(),
+                year: Some(2021),
+                media_type: ProviderMediaType::Movie,
+            },
+        ];
+        let parsed = parsed("Movie", Some(1999));
+        let sel = select_best(results, &parsed).unwrap();
+        assert_eq!(sel.provider_id, "original");
+    }
+
+    #[tokio::test]
+    async fn select_best_year_across_all_picks_when_no_exact_title() {
+        // Step 5: no exact-title match (the parsed title is a fragment the
+        // provider expands), but exactly one candidate carries the parsed
+        // year → picked across ALL results.
+        let results = vec![
+            ProviderSearchResult {
+                provider_id: "reloaded".into(),
+                title: "Example Title Reloaded".into(),
+                year: Some(2003),
+                media_type: ProviderMediaType::Movie,
+            },
+            ProviderSearchResult {
+                provider_id: "matrix".into(),
+                title: "Example Title".into(),
+                year: Some(1999),
+                media_type: ProviderMediaType::Movie,
+            },
+            ProviderSearchResult {
+                provider_id: "revolutions".into(),
+                title: "Example Title Revolutions".into(),
+                year: Some(2003),
+                media_type: ProviderMediaType::Movie,
+            },
+        ];
+        let parsed = parsed("Example Title", Some(1999));
+        let sel = select_best(results, &parsed).unwrap();
+        assert_eq!(sel.provider_id, "matrix");
+    }
+
+    #[tokio::test]
+    async fn select_best_exact_title_unique_picks_despite_non_exact_candidates() {
+        // Step 3: exactly one exact-title match wins even when the provider
+        // also returned sequels/prequels with different titles.
+        let results = vec![
+            ProviderSearchResult {
+                provider_id: "sequel".into(),
+                title: "Movie 2".into(),
+                year: Some(2023),
+                media_type: ProviderMediaType::Movie,
+            },
+            ProviderSearchResult {
+                provider_id: "prequel".into(),
+                title: "Movie 0".into(),
+                year: Some(2001),
+                media_type: ProviderMediaType::Movie,
+            },
+            ProviderSearchResult {
+                provider_id: "exact".into(),
                 title: "Movie".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Movie,
@@ -938,8 +1170,30 @@ mod tests {
         ];
         let parsed = parsed("Movie", Some(2020));
         let sel = select_best(results, &parsed).unwrap();
-        assert_eq!(sel.provider_id, "new");
-        assert!(!sel.needs_review);
+        assert_eq!(sel.provider_id, "exact");
+    }
+
+    #[tokio::test]
+    async fn select_best_dedupes_results_by_provider_id() {
+        // Search endpoints can return the same entry twice — duplicate
+        // provider_ids are collapsed into one candidate before selection.
+        let results = vec![
+            ProviderSearchResult {
+                provider_id: "dup".into(),
+                title: "Movie".into(),
+                year: Some(2020),
+                media_type: ProviderMediaType::Movie,
+            },
+            ProviderSearchResult {
+                provider_id: "dup".into(),
+                title: "Movie".into(),
+                year: Some(2020),
+                media_type: ProviderMediaType::Movie,
+            },
+        ];
+        let parsed = parsed("Movie", Some(2020));
+        let sel = select_best(results, &parsed).unwrap();
+        assert_eq!(sel.provider_id, "dup");
     }
 
     #[tokio::test]
@@ -966,6 +1220,269 @@ mod tests {
             matches!(err, ProviderError::AmbiguousMatch(_)),
             "expected AmbiguousMatch, got {err:?}"
         );
+    }
+
+    // ── Cross-provider consensus ─────────────────────────────────────────
+
+    /// Returns ambiguous candidates for any query (two same-title entries)
+    /// and records which ids were fetched via `fetch_details`.
+    struct AmbiguousProvider {
+        name: &'static str,
+        fetched_ids: Mutex<Vec<String>>,
+        /// `(provider_id, title, year)` triples returned by `search`.
+        candidates: Vec<(String, String, Option<i64>)>,
+    }
+    #[async_trait::async_trait]
+    impl MatchProvider for AmbiguousProvider {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        async fn search(
+            &self,
+            _q: &str,
+            _lt: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Ok(self
+                .candidates
+                .iter()
+                .map(|(id, title, year)| ProviderSearchResult {
+                    provider_id: id.clone(),
+                    title: title.clone(),
+                    year: *year,
+                    media_type: ProviderMediaType::Movie,
+                })
+                .collect())
+        }
+        async fn fetch_details(&self, id: &str) -> Result<ProviderMetadata, ProviderError> {
+            self.fetched_ids.lock().unwrap().push(id.to_owned());
+            Ok(ProviderMetadata {
+                provider_id: id.to_owned(),
+                title: "Shared Title".into(),
+                year: None,
+                media_type: ProviderMediaType::Movie,
+                ..Default::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_consensus_matches_candidate_shared_across_providers() {
+        // Two providers both return ambiguous candidate lists; exactly one
+        // candidate ("Shared Title") appears in BOTH → cross-provider
+        // consensus matches it, fetching details from the FIRST provider
+        // that contributed it.
+        let a = Arc::new(AmbiguousProvider {
+            name: "amb_a",
+            fetched_ids: Mutex::new(vec![]),
+            candidates: vec![
+                ("a-s1".into(), "Shared Title".into(), None),
+                ("a-s2".into(), "Shared Title".into(), None),
+                ("a-only".into(), "A Only".into(), None),
+            ],
+        });
+        let b = Arc::new(AmbiguousProvider {
+            name: "amb_b",
+            fetched_ids: Mutex::new(vec![]),
+            candidates: vec![
+                ("b-s1".into(), "Shared Title".into(), None),
+                ("b-s2".into(), "Shared Title".into(), None),
+                ("b-only".into(), "B Only".into(), None),
+            ],
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![a.clone(), b.clone()]);
+
+        let meta = gateway
+            .resolve(&parsed("Shared Title", None), &LibraryType::Movie)
+            .await
+            .expect("consensus should match the candidate both providers returned");
+        assert_eq!(meta.provider_id, "a-s1");
+        assert_eq!(
+            a.fetched_ids.lock().unwrap().as_slice(),
+            ["a-s1".to_owned()],
+            "details fetched from the first contributing provider"
+        );
+        assert!(
+            b.fetched_ids.lock().unwrap().is_empty(),
+            "second provider must not be fetched once consensus matched"
+        );
+    }
+
+    /// Same shape as [`AmbiguousProvider`] but fails `fetch_details` for ids
+    /// listed in `fail_on` — exercises the consensus details-fallback.
+    struct FlakyAmbiguousProvider {
+        name: &'static str,
+        fetched_ids: Mutex<Vec<String>>,
+        candidates: Vec<(String, String, Option<i64>)>,
+        fail_on: Vec<String>,
+    }
+    #[async_trait::async_trait]
+    impl MatchProvider for FlakyAmbiguousProvider {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        async fn search(
+            &self,
+            _q: &str,
+            _lt: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Ok(self
+                .candidates
+                .iter()
+                .map(|(id, title, year)| ProviderSearchResult {
+                    provider_id: id.clone(),
+                    title: title.clone(),
+                    year: *year,
+                    media_type: ProviderMediaType::Movie,
+                })
+                .collect())
+        }
+        async fn fetch_details(&self, id: &str) -> Result<ProviderMetadata, ProviderError> {
+            self.fetched_ids.lock().unwrap().push(id.to_owned());
+            if self.fail_on.iter().any(|f| f == id) {
+                return Err(ProviderError::ProviderFailure(
+                    "transient upstream failure".into(),
+                ));
+            }
+            Ok(ProviderMetadata {
+                provider_id: id.to_owned(),
+                title: "Shared Title".into(),
+                year: None,
+                media_type: ProviderMediaType::Movie,
+                ..Default::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_consensus_falls_back_to_next_contributor_when_first_details_fail() {
+        // Both providers are ambiguous (two same-title candidates each) and
+        // agree on "Shared Title". The FIRST contributor's fetch_details
+        // fails transiently — the resolve must not abort: the second agreeing
+        // provider is tried with ITS OWN candidate id.
+        let a = Arc::new(FlakyAmbiguousProvider {
+            name: "flaky_a",
+            fetched_ids: Mutex::new(vec![]),
+            candidates: vec![
+                ("a-s1".into(), "Shared Title".into(), None),
+                ("a-s2".into(), "Shared Title".into(), None),
+            ],
+            fail_on: vec!["a-s1".into()],
+        });
+        let b = Arc::new(AmbiguousProvider {
+            name: "amb_b",
+            fetched_ids: Mutex::new(vec![]),
+            candidates: vec![
+                ("b-s1".into(), "Shared Title".into(), None),
+                ("b-s2".into(), "Shared Title".into(), None),
+            ],
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![a.clone(), b.clone()]);
+
+        let meta = gateway
+            .resolve(&parsed("Shared Title", None), &LibraryType::Movie)
+            .await
+            .expect("consensus must try the second contributor after the first fails");
+        assert_eq!(
+            meta.provider_id, "b-s1",
+            "details come from the second contributor's own candidate id"
+        );
+        assert_eq!(a.fetched_ids.lock().unwrap().as_slice(), ["a-s1"]);
+        assert_eq!(b.fetched_ids.lock().unwrap().as_slice(), ["b-s1"]);
+    }
+
+    #[tokio::test]
+    async fn gateway_consensus_yearless_fallback_rescues_multiple_year_groups() {
+        // The year pass can split ONE title into several (title, year) groups
+        // when both providers carry the same title at different years (e.g.
+        // "Ghostbusters" 1984 + 2016 in both catalogs, TV-style with no
+        // parsed year). That yields Multiple consensus groups — the agreed
+        // algorithm falls back to title-only grouping, which collapses them
+        // into one title seen in both providers → matched.
+        let a = Arc::new(AmbiguousProvider {
+            name: "amb_a",
+            fetched_ids: Mutex::new(vec![]),
+            candidates: vec![
+                ("a-1984".into(), "Ghostbusters".into(), Some(1984)),
+                ("a-2016".into(), "Ghostbusters".into(), Some(2016)),
+            ],
+        });
+        let b = Arc::new(AmbiguousProvider {
+            name: "amb_b",
+            fetched_ids: Mutex::new(vec![]),
+            candidates: vec![
+                ("b-1984".into(), "Ghostbusters".into(), Some(1984)),
+                ("b-2016".into(), "Ghostbusters".into(), Some(2016)),
+            ],
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![a.clone(), b.clone()]);
+
+        let meta = gateway
+            .resolve(&parsed("Ghostbusters", None), &LibraryType::Movie)
+            .await
+            .expect("title-only consensus must rescue the multiple year-group case");
+        assert_eq!(
+            meta.provider_id, "a-1984",
+            "the first contributing candidate of the title group is fetched"
+        );
+        assert_eq!(a.fetched_ids.lock().unwrap().as_slice(), ["a-1984"]);
+        assert!(
+            b.fetched_ids.lock().unwrap().is_empty(),
+            "first contributor wins once the title-only pass matched"
+        );
+    }
+
+    #[tokio::test]
+    async fn gateway_consensus_with_no_agreement_is_ambiguous() {
+        // under (title, year) OR title alone → Ambiguous (never auto-pick).
+        let a = Arc::new(AmbiguousProvider {
+            name: "amb_a",
+            fetched_ids: Mutex::new(vec![]),
+            candidates: vec![
+                ("a-1".into(), "Alpha".into(), None),
+                ("a-2".into(), "Alpha".into(), None),
+            ],
+        });
+        let b = Arc::new(AmbiguousProvider {
+            name: "amb_b",
+            fetched_ids: Mutex::new(vec![]),
+            candidates: vec![
+                ("b-1".into(), "Beta".into(), None),
+                ("b-2".into(), "Beta".into(), None),
+            ],
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![a.clone(), b.clone()]);
+
+        let result = gateway
+            .resolve(&parsed("Alpha", None), &LibraryType::Movie)
+            .await;
+        assert!(matches!(result, Err(GatewayError::Ambiguous)));
+        assert!(a.fetched_ids.lock().unwrap().is_empty());
+        assert!(b.fetched_ids.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn gateway_consensus_never_fires_with_single_provider() {
+        // A single ambiguous provider has no cross-provider agreement to
+        // find — the resolve stays ambiguous (A1).
+        let a = Arc::new(AmbiguousProvider {
+            name: "amb_a",
+            fetched_ids: Mutex::new(vec![]),
+            candidates: vec![
+                ("a-1".into(), "Movie".into(), None),
+                ("a-2".into(), "Movie".into(), None),
+            ],
+        });
+        let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![a.clone()]);
+
+        let result = gateway
+            .resolve(&parsed("Movie", None), &LibraryType::Movie)
+            .await;
+        assert!(matches!(result, Err(GatewayError::Ambiguous)));
+        assert!(a.fetched_ids.lock().unwrap().is_empty());
     }
 
     // ── default provider + provider-id canonicalization ─────────────────────

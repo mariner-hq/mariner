@@ -35,9 +35,8 @@ const SYSTEM_INFO: SystemInfoResponse = {
     active_sessions: 1,
     active_downloads: 0,
     missing_items: 1,
-    missing_metadata: 4,
-    needs_review: 2,
-    fallback_items: 0,
+    needs_review_movies: 4,
+    needs_review_shows: 2,
     total_media_bytes: 1_024,
   },
 };

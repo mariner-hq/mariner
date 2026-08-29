@@ -53,9 +53,8 @@ const INFO: SystemInfoResponse = {
     active_sessions: 3,
     active_downloads: 5,
     total_media_bytes: 1_000,
-    missing_metadata: 6,
-    needs_review: 2,
-    fallback_items: 1,
+    needs_review_movies: 2,
+    needs_review_shows: 1,
   },
 };
 
@@ -141,12 +140,12 @@ describe("AdminOverviewPage", () => {
     expect(screen.getByText("8")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.overviewReal.statSessions)).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
-    // The health tile is the merged "Unresolved metadata" one (missing
-    // metadata + awaiting match), mirroring the health page.
-    expect(screen.getByText(strings.admin.overviewReal.statUnresolvedMetadata)).toBeInTheDocument();
-    expect(screen.getByText("7")).toBeInTheDocument(); // 6 missing + 1 fallback
-    expect(screen.getByText(strings.admin.overviewReal.statNeedsReview)).toBeInTheDocument();
+    // The two health tiles mirror the health page's unified needs-review
+    // section: needs-review movies + needs-review TV shows.
+    expect(screen.getByText(strings.admin.overviewReal.statNeedsReviewMovies)).toBeInTheDocument();
     expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.overviewReal.statNeedsReviewShows)).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
 
     // Storage card: media library total, per-type lines, and the disk bar.
     expect(screen.getByRole("heading", { name: strings.admin.overviewReal.storage })).toBeInTheDocument();

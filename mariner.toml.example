@@ -41,14 +41,14 @@ log_level = "info"
 #   tmdb, tvdb
 #
 # If a list is empty or the [providers] section is absent, built-in defaults apply:
-#   Movie:  TMDb (match) -> Wikipedia (field enricher)
+#   Movie:  TMDb -> TVDb (match) -> Wikipedia (field enricher)
 #   TV:     TVDb -> TMDb (match) -> Wikipedia (field enricher)
 #   Music:  MusicBrainz -> iTunes (match) -> Wikipedia (field enricher)
 #
 # Per-provider API keys can be set via env var: MARINER_PROVIDERS__<NAME>__KEY
 
 [providers.movie]
-match_providers = [{ name = "tmdb" }]
+match_providers = [{ name = "tmdb" }, { name = "tvdb" }]
 field_enrichers = [{ name = "wikipedia" }]
 
 [providers.tv]

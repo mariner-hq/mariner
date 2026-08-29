@@ -38,6 +38,7 @@ use std::time::Duration;
 
 use crate::metadata::error::ProviderError;
 use crate::metadata::http_client::{build_http_client, HttpClient};
+use crate::metadata::pacing::RateLimiter;
 use crate::metadata::traits::{MatchProvider, RateLimit};
 use crate::metadata::types::{
     ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderCrewMember,
@@ -448,6 +449,12 @@ pub struct TmdbProvider {
     /// franchise's shared cast would otherwise be re-fetched for every enriched
     /// item. Successes only — a failed fetch is retried next time (lenient).
     person_ids_cache: std::sync::Mutex<std::collections::HashMap<i64, Vec<ProviderRemoteId>>>,
+    /// Shared per-provider pacer for the `person/{id}` harvest fan-out. The
+    /// gateway already paces search + details calls, but the person harvest
+    /// runs inside `people_remote_ids` with N enrichment workers × `FANOUT`
+    /// concurrent unpaced calls — which used to burst past TMDb's ~40 req/s
+    /// soft ceiling into 429s (Issue 5b).
+    pacer: std::sync::Arc<RateLimiter>,
 }
 
 /// Configuration for constructing a [`TmdbProvider`] pointed at a mock server.
@@ -514,6 +521,17 @@ fn trailer_from_video(vid: &TmdbVideo) -> Option<ProviderTrailer> {
 }
 
 impl TmdbProvider {
+    /// TMDb's documented rate limit — shared by the gateway-facing
+    /// [`rate_limit`](Self::rate_limit) and the provider's own person-harvest
+    /// pacer so they can never drift apart.
+    fn rate_limit_config() -> RateLimit {
+        RateLimit {
+            requests: 40,
+            window: Duration::from_secs(1),
+            source: "TMDb docs § Rate Limiting — ~40 req/s soft ceiling",
+        }
+    }
+
     /// Create a provider pointed at the live TMDb API.
     ///
     /// The `access_token` is a TMDb API Read Access Token (v4 auth), not a
@@ -534,6 +552,7 @@ impl TmdbProvider {
             base_url: TMDB_API_BASE.to_string(),
             language: language.unwrap_or_else(|| "en-US".to_string()),
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            pacer: std::sync::Arc::new(RateLimiter::new(&Self::rate_limit_config())),
         })
     }
 
@@ -548,6 +567,7 @@ impl TmdbProvider {
             base_url: TMDB_API_BASE.to_string(),
             language: language.unwrap_or_else(|| "en-US".to_string()),
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            pacer: std::sync::Arc::new(RateLimiter::new(&Self::rate_limit_config())),
         }
     }
 
@@ -563,6 +583,7 @@ impl TmdbProvider {
             base_url: config.base_url,
             language: config.language,
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            pacer: std::sync::Arc::new(RateLimiter::new(&Self::rate_limit_config())),
         }
     }
 
@@ -684,6 +705,11 @@ impl TmdbProvider {
 
     /// Send a GET request to TMDb, check for known error status codes, and
     /// deserialize the response body.
+    ///
+    /// Transient 429s (shared ~40 req/s soft ceiling) are retried up to 3
+    /// attempts (2 retries) with a short linear backoff before surfacing
+    /// [`ProviderError::RateLimited`] — a single burst from another consumer
+    /// must not fail the whole item.
     async fn get_json<T: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
@@ -691,56 +717,66 @@ impl TmdbProvider {
     ) -> Result<T, ProviderError> {
         let url = self.api_url(path);
 
-        let response = self
-            .client
-            .get(&url)
-            .header("Authorization", self.auth_header())
-            .query(query)
-            .send()
-            .await
-            .map_err(|e| ProviderError::ProviderFailure(format!("HTTP request failed: {e}")))?;
+        // The request must be re-built per attempt — the reqwest builder (and
+        // the response body) is consumed by `send()`.
+        let mut attempts = 0u32;
+        loop {
+            attempts += 1;
+            let response = self
+                .client
+                .get(&url)
+                .header("Authorization", self.auth_header())
+                .query(query)
+                .send()
+                .await
+                .map_err(|e| ProviderError::ProviderFailure(format!("HTTP request failed: {e}")))?;
 
-        let status = response.status();
+            let status = response.status();
 
-        if status == StatusCode::UNAUTHORIZED {
-            // Try to parse the error body for a better message; fall back to
-            // a sensible default if parsing fails.
-            let body: TmdbErrorResponse = response.json().await.unwrap_or(TmdbErrorResponse {
-                status_code: Some(7),
-                status_message: Some("Invalid API key".into()),
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                if attempts < 3 {
+                    tokio::time::sleep(Duration::from_millis(250 * attempts as u64)).await;
+                    continue;
+                }
+                return Err(ProviderError::RateLimited(
+                    "TMDb rate limit exceeded".to_string(),
+                ));
+            }
+
+            if status == StatusCode::UNAUTHORIZED {
+                // Try to parse the error body for a better message; fall back to
+                // a sensible default if parsing fails.
+                let body: TmdbErrorResponse = response.json().await.unwrap_or(TmdbErrorResponse {
+                    status_code: Some(7),
+                    status_message: Some("Invalid API key".into()),
+                });
+                return Err(ProviderError::InvalidCredentials(format!(
+                    "TMDb authentication failed (status={}): {}",
+                    body.status_code.unwrap_or(7),
+                    body.status_message.as_deref().unwrap_or("unknown error")
+                )));
+            }
+
+            if status == StatusCode::NOT_FOUND {
+                // For search, the caller-visible message is the query string.
+                // For details, the provider_id is embedded in the URL path, but
+                // the caller passes it — we don't have it here.  The caller
+                // handles the NotFound message wrapping.
+                return Err(ProviderError::NotFound(format!(
+                    "TMDb returned 404 for {path}"
+                )));
+            }
+
+            if !status.is_success() {
+                return Err(ProviderError::ProviderFailure(format!(
+                    "TMDb returned HTTP {status}"
+                )));
+            }
+
+            return response.json().await.map_err(|e| {
+                ProviderError::ProviderFailure(format!("failed to parse TMDb response: {e}"))
             });
-            return Err(ProviderError::InvalidCredentials(format!(
-                "TMDb authentication failed (status={}): {}",
-                body.status_code.unwrap_or(7),
-                body.status_message.as_deref().unwrap_or("unknown error")
-            )));
         }
-
-        if status == StatusCode::NOT_FOUND {
-            // For search, the caller-visible message is the query string.
-            // For details, the provider_id is embedded in the URL path, but
-            // the caller passes it — we don't have it here.  The caller
-            // handles the NotFound message wrapping.
-            return Err(ProviderError::NotFound(format!(
-                "TMDb returned 404 for {path}"
-            )));
-        }
-
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            return Err(ProviderError::RateLimited(
-                "TMDb rate limit exceeded".to_string(),
-            ));
-        }
-
-        if !status.is_success() {
-            return Err(ProviderError::ProviderFailure(format!(
-                "TMDb returned HTTP {status}"
-            )));
-        }
-
-        response.json().await.map_err(|e| {
-            ProviderError::ProviderFailure(format!("failed to parse TMDb response: {e}"))
-        })
     }
 
     /// Harvest the cross-provider `remote_ids` (the IMDb id) for each distinct
@@ -794,6 +830,11 @@ impl TmdbProvider {
                 .map(|id| {
                     let lang = lang.clone();
                     async move {
+                        // Pace the person harvest on the provider's own limiter —
+                        // the gateway's pacer only covers search + details calls,
+                        // so N workers × FANOUT would otherwise burst past TMDb's
+                        // soft ceiling into 429s (Issue 5b).
+                        self.pacer.acquire().await;
                         let detail = self
                             .get_json::<TmdbPersonDetail>(
                                 &format!("person/{id}"),
@@ -840,11 +881,7 @@ impl MatchProvider for TmdbProvider {
     }
 
     fn rate_limit(&self) -> Option<RateLimit> {
-        Some(RateLimit {
-            requests: 40,
-            window: Duration::from_secs(1),
-            source: "TMDb docs § Rate Limiting — ~40 req/s soft ceiling",
-        })
+        Some(Self::rate_limit_config())
     }
 
     async fn search(
@@ -1832,6 +1869,38 @@ mod tests {
             matches!(&err, ProviderError::RateLimited(msg) if msg.contains("rate limit")),
             "expected RateLimited(rate limit), got {err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn tmdb_search_retries_429_then_succeeds() {
+        let (server, provider) = mock_setup().await;
+
+        // First two attempts get a transient 429; the mock then expires
+        // (`up_to_n_times(2)`) and the success mock — mounted after, so it
+        // only wins ties once the 429 mock stops matching — answers the third
+        // attempt. `get_json`'s retry is what turns this into a success
+        // instead of `RateLimited`.
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "Example Title"))
+            .respond_with(ResponseTemplate::new(429))
+            .up_to_n_times(2)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "Example Title"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(example_movie_search_body()))
+            .mount(&server)
+            .await;
+
+        let results = provider
+            .search("Example Title", &LibraryType::Movie)
+            .await
+            .expect("429s must be retried transparently");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].provider_id, "tmdb-movie-27205");
     }
 
     #[tokio::test]

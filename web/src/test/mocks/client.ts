@@ -155,6 +155,7 @@ export function createClientMockShape() {
     admin: {
       duplicates: { get: vi.fn() },
       health: { get: vi.fn() },
+      needs_review: { get: vi.fn() },
       metadata: {
         providers: { get: vi.fn() },
         search: { post: vi.fn() },

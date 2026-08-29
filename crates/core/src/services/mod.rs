@@ -97,7 +97,10 @@ pub use show::{SeasonDetail, ShowDetail, ShowService};
 pub use smart_playlist::SmartPlaylistService;
 pub use stream::{ByteRange, ParseRangeResult, StreamError, StreamMetadata, StreamService};
 pub use subtitle::{ServedSubtitle, SubtitleService, SubtitleServiceError};
-pub use system::{CacheDir, LibraryStorage, OidcStatus, StorageDirs, SystemCounts, SystemService};
+pub use system::{
+    CacheDir, LibraryStorage, NeedsReviewKind, NeedsReviewPage, OidcStatus, StorageDirs,
+    SystemCounts, SystemService,
+};
 pub use transcode::{TranscodeProfile, TranscodeService};
 pub use trickplay::{
     TrickplayGenerateReport, TrickplayPoolStatus, TrickplayService, TrickplayServiceError,

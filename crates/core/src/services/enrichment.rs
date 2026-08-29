@@ -809,12 +809,31 @@ impl EnrichmentService {
                                     Ok(Ok(())) => {
                                         c.enriched.fetch_add(1, Ordering::Relaxed);
                                     }
-                                    Ok(Err(_)) | Err(_) => {
+                                    Ok(Err(e)) => {
                                         c.failed.fetch_add(1, Ordering::Relaxed);
                                         c.failed_paths
                                             .lock()
                                             .unwrap_or_else(|e| e.into_inner())
                                             .push(path.clone());
+                                        tracing::warn!(
+                                            item_id = %item_id,
+                                            path = %path,
+                                            error = %e,
+                                            "item enrichment failed"
+                                        );
+                                    }
+                                    Err(_elapsed) => {
+                                        c.failed.fetch_add(1, Ordering::Relaxed);
+                                        c.failed_paths
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .push(path.clone());
+                                        tracing::warn!(
+                                            item_id = %item_id,
+                                            path = %path,
+                                            timeout_s = svc.per_item_timeout.as_secs(),
+                                            "item enrichment timed out"
+                                        );
                                     }
                                 }
                             }
@@ -1186,8 +1205,9 @@ impl EnrichmentService {
         // On any provider/gateway/NFO failure, write a filename-title fallback
         // (best effort) before reporting the item as failed. An AMBIGUOUS
         // match flags the fallback for review (never store a maybe-wrong
-        // match — the admin resolves it).
-        let (provider_metadata, needs_review) = match resolve {
+        // match — the admin resolves it). A successful resolve is always a
+        // confident match, so the write is never flagged.
+        let provider_metadata = match resolve {
             Ok(resolved) => resolved,
             Err(e) => {
                 let ambiguous = Self::is_ambiguous(&e);
@@ -1206,7 +1226,7 @@ impl EnrichmentService {
                 metadata: provider_metadata.clone(),
                 parsed,
                 library_type,
-                needs_review,
+                needs_review: false,
                 reply: tx,
             })
             .map_err(|e| {
@@ -1551,7 +1571,7 @@ impl EnrichmentService {
             track_number: None,
         };
 
-        let (metadata, _needs_review) = self
+        let metadata = self
             .gateway
             .resolve(&parsed, &LibraryType::Tv)
             .await
@@ -1616,7 +1636,7 @@ impl EnrichmentService {
                 artist_hint: None,
                 track_number: None,
             };
-            let (metadata, _needs_review) = self
+            let metadata = self
                 .gateway
                 .resolve(&parsed, &LibraryType::Tv)
                 .await
@@ -1686,7 +1706,7 @@ impl EnrichmentService {
             }
         };
 
-        let (metadata, needs_review) = {
+        let metadata = {
             let this = self.clone();
             let path = item.path.clone();
             let parsed = parsed.clone();
@@ -1723,7 +1743,7 @@ impl EnrichmentService {
                 library_id,
                 metadata,
                 library_type,
-                needs_review,
+                needs_review: false,
                 reply: tx,
             })
             .map_err(|e| {
@@ -1872,7 +1892,8 @@ impl EnrichmentService {
     // ---- internal helpers ---------------------------------------------------
 
     /// Resolve metadata for a media item: try NFO first, fall back to network
-    /// providers. Returns the metadata and whether the match was ambiguous.
+    /// providers. Returns the resolved metadata — a successful resolve is
+    /// always a confident match (ambiguous selections surface as errors).
     ///
     /// Takes a path string (not `&MediaItemWithLibrary`) so it can be called
     /// from inside the rate-limiting queue closure without borrowing the item.
@@ -1883,7 +1904,7 @@ impl EnrichmentService {
         path: &str,
         parsed: &ParsedFilename,
         library_type: &LibraryType,
-    ) -> Result<(ProviderMetadata, bool), EnrichmentError> {
+    ) -> Result<ProviderMetadata, EnrichmentError> {
         // NFO-first check: if a co-located .nfo file exists, use it.
         let nfo_path = crate::metadata::nfo_path_for(Path::new(path));
         if nfo_path.exists() {
@@ -1899,7 +1920,7 @@ impl EnrichmentService {
 
             match nfo_result {
                 Ok(provider_metadata) => {
-                    return Ok((provider_metadata, false));
+                    return Ok(provider_metadata);
                 }
                 Err(_e) => {
                     // NFO failed — fall through to network path.
@@ -1929,7 +1950,7 @@ impl EnrichmentService {
         &self,
         parsed: &ParsedFilename,
         library_type: &LibraryType,
-    ) -> Result<(ProviderMetadata, bool), EnrichmentError> {
+    ) -> Result<ProviderMetadata, EnrichmentError> {
         self.gateway
             .resolve(parsed, library_type)
             .await

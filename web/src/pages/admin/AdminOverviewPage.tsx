@@ -9,7 +9,6 @@ import {
   MonitorPlay,
   Server,
   Sparkles,
-  Star,
   Tv,
   Users,
 } from "lucide-react";
@@ -35,8 +34,8 @@ type ActivityFeedEntryDto = components["schemas"]["ActivityFeedEntryDto"];
 /** Stat tiles fed by `SystemCountsResponse` — labels live under
  *  `admin.overviewReal.stat*`. Two rows: media counts, then account/health
  *  counts (the admin's at-a-glance row). The health tiles mirror the health
- *  page's sections: "Needs review" and one merged "Unresolved metadata" tile
- *  (missing metadata + awaiting match), not three separate ones. */
+ *  page's unified needs-review section: two counts — needs-review movies and
+ *  needs-review TV shows. */
 const STAT_TILES: {
   id: string;
   label: string;
@@ -49,12 +48,17 @@ const STAT_TILES: {
   { id: "movies", label: strings.admin.overviewReal.statMovies, icon: Clapperboard, value: (c) => c.movies },
   { id: "users", label: strings.admin.overviewReal.statUsers, icon: Users, value: (c) => c.users },
   { id: "active_sessions", label: strings.admin.overviewReal.statSessions, icon: MonitorPlay, value: (c) => c.active_sessions },
-  { id: "needs_review", label: strings.admin.overviewReal.statNeedsReview, icon: Star, value: (c) => c.needs_review },
   {
-    id: "unresolved_metadata",
-    label: strings.admin.overviewReal.statUnresolvedMetadata,
+    id: "needs_review_movies",
+    label: strings.admin.overviewReal.statNeedsReviewMovies,
+    icon: Clapperboard,
+    value: (c) => c.needs_review_movies,
+  },
+  {
+    id: "needs_review_shows",
+    label: strings.admin.overviewReal.statNeedsReviewShows,
     icon: FolderSearch,
-    value: (c) => c.missing_metadata + c.fallback_items,
+    value: (c) => c.needs_review_shows,
   },
 ];
 

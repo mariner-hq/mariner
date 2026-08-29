@@ -15,6 +15,24 @@ export function useHealth() {
   });
 }
 
+/** One page of the unified needs-review list — the health page's Movies / TV
+ *  Shows columns. `type` selects the column (`movie` rows carry their bucket;
+ *  `tv` rows are whole-show rollups with the extras badge). */
+export function useNeedsReviewPage(type: "movie" | "tv", page: number) {
+  return useQuery({
+    queryKey: healthKeys.needsReview(type, page),
+    queryFn: async () =>
+      assertOk(
+        await client.admin.needs_review.get({
+          type,
+          page,
+          limit: 25,
+        }),
+      ),
+    placeholderData: (prev) => prev,
+  });
+}
+
 /** Remove a missing item from the library — DB rows and server-owned caches
  *  only; the media file stays on disk and a rescan re-imports it. Refetches
  *  the health report, the library counters, and the removed item's detail. */
