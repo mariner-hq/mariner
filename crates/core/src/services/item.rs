@@ -30,6 +30,7 @@ impl ItemService {
         subtitles_cache_dir: PathBuf,
         trickplay_cache_dir: PathBuf,
         images_cache_dir: PathBuf,
+        remux_cache_dir: PathBuf,
     ) -> Self {
         Self {
             pool,
@@ -38,6 +39,7 @@ impl ItemService {
                 subtitles_cache_dir,
                 trickplay_cache_dir,
                 images_cache_dir,
+                remux_cache_dir,
             ),
         }
     }

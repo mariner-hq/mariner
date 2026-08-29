@@ -1248,8 +1248,7 @@ mod tests {
                 resolution_width: Some(1920),
                 resolution_height: Some(1080),
                 duration_seconds: Some(600.0),
-                audio_tracks: vec![],
-                subtitle_tracks: vec![],
+                ..ProbedTechnicalInfo::default()
             },
         )
         .await

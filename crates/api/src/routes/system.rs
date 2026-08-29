@@ -213,7 +213,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["libraries"].as_array().unwrap().len(), 0);
-        assert_eq!(body["caches"].as_array().unwrap().len(), 4);
+        assert_eq!(body["caches"].as_array().unwrap().len(), 5);
         assert_eq!(body["total_present_bytes"], 0);
     }
 
@@ -232,7 +232,14 @@ mod tests {
         let state = state.with_system_service(SystemService::new(
             db.pool.clone(),
             "Mariner".to_owned(),
-            StorageDirs::new(dir.clone(), dir.clone(), dir.clone(), dir.clone(), dir),
+            StorageDirs::new(
+                dir.clone(),
+                dir.clone(),
+                dir.clone(),
+                dir.clone(),
+                dir.clone(),
+                dir,
+            ),
             None,
             std::time::Instant::now(),
         ));

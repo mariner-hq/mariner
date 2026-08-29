@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { assertOk, isApiError } from "@/lib/api";
 import { client } from "@/lib/client";
 import { clientSessionId } from "@/features/player/lib/client-session";
+import type { PlaybackMode } from "@/features/player/lib/direct-play";
 import { itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
 import { useTechnicalInfo } from "@/hooks/use-items";
 
@@ -24,7 +25,7 @@ const SESSION_SCOPED = { refetchOnWindowFocus: false } as const;
 export function useHlsSession(
   itemId: string,
   startSeconds: number | null,
-  mode: "direct" | "hls" | null,
+  mode: PlaybackMode,
 ) {
   return useQuery({
     queryKey: playerKeys.hls(itemId, startSeconds),
@@ -131,7 +132,7 @@ export function usePlaybackState(itemId: string) {
 export function usePlayerData(
   activeItemId: string,
   startSeconds: number | null,
-  mode: "direct" | "hls" | null,
+  mode: PlaybackMode,
 ) {
   const { data: item, isLoading: itemLoading } = useQuery({
     queryKey: itemKeys.detail(activeItemId),

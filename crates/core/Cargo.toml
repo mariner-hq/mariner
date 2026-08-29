@@ -28,6 +28,7 @@ tempfile = { version = "3", optional = true }
 thiserror = "2"
 futures-util = { version = "0.3", default-features = false }
 tokio = { version = "1", default-features = false, features = ["time", "macros", "process", "sync"] }
+tokio-util = { version = "0.7" }
 tracing = "0.1"
 toml = "0.8"
 uuid = { version = "1", features = ["v4", "v7"] }

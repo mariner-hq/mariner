@@ -4,6 +4,7 @@ import type { RefObject } from "react";
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import { attemptPlay } from "@/features/player/lib/player-utils";
 import type { LiveState } from "@/features/player/lib/player-utils";
+import type { PlaybackMode } from "@/features/player/lib/direct-play";
 import { strings } from "@/lib/strings";
 
 interface VideoEventsParams {
@@ -18,7 +19,7 @@ interface VideoEventsParams {
   positionRef: RefObject<number>;
   liveRef: RefObject<LiveState>;
   totalDurationRef: RefObject<number>;
-  modeRef: RefObject<"direct" | "hls" | null>;
+  modeRef: RefObject<PlaybackMode>;
   pendingSeekRef: RefObject<number | null>;
   autoPlayRef: RefObject<boolean>;
   setNextUpVisible: (value: boolean) => void;
@@ -84,9 +85,10 @@ export function useVideoEvents({
     const onSeeked = () => dispatch({ type: "ready" });
     const onCanPlay = () => {
       dispatch({ type: "ready" });
-      // Direct play: apply the resume position once metadata is here (HLS
-      // sessions already start at the right place) and start playback.
-      if (modeRef.current === "direct") {
+      // Direct play and remux: apply the resume position once metadata is
+      // here (HLS sessions already start at the right place) and start
+      // playback.
+      if (modeRef.current === "direct" || modeRef.current === "remux") {
         if (pendingSeekRef.current != null) {
           video.currentTime = pendingSeekRef.current;
           pendingSeekRef.current = null;

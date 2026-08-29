@@ -12,7 +12,7 @@
 //! (`"nvenc:0"`, `"vaapi:1"`, …) into config. [`parse_device_id`] resolves a
 //! configured id back to mechanism + index, so the user never types an index.
 //!
-//! The [`probe_h264_encoder`] function is the init-level availability check:
+//! The [`probe_ladder_encoder`] function is the init-level availability check:
 //! it actually encodes one frame (`testsrc → null`) through the selected
 //! mechanism, catching GPU/driver/ffmpeg-build mismatches (`CreateInputBuffer
 //! failed: invalid param`) that a compile-in `-encoders` grep cannot. The
@@ -90,14 +90,58 @@ impl Mechanism {
     }
 }
 
-/// A resolved H.264 encoder for the HLS ladder / on-demand transcode.
+/// The HLS ladder's output video codec (WI-7 / MAR-128).
 ///
-/// The HLS ladder is fixed H.264, so the software path is `libx264` and each
-/// hardware mechanism maps to its `h264_*` encoder. [`flags`](Self::flags)
-/// carries the per-mechanism device arguments (e.g. `-gpu 0` for NVENC or
-/// The ffmpeg encoder name (`libx264`, `h264_vaapi`, …).
+/// H.264 is the always-available default; HEVC/AV1 are hardware-only (the
+/// artifact's software HEVC/AV1 encoders are far too slow for a live
+/// multi-variant ladder) and are verified with a per-codec probe before use —
+/// a mechanism that can't encode the selected codec falls back to the H.264
+/// ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum H264EncoderMechanism {
+pub enum OutputCodec {
+    /// H.264 — the default and the universal fallback.
+    H264,
+    /// H.265 / HEVC.
+    Hevc,
+    /// AV1.
+    Av1,
+}
+
+impl OutputCodec {
+    /// The default output codec (H.264).
+    pub const DEFAULT: OutputCodec = OutputCodec::H264;
+
+    /// Parse a configured codec name (`h264`/`hevc`/`av1`, case-insensitive;
+    /// `h265` accepted as an alias for `hevc`). `None` for unknown values —
+    /// config validation uses this as its single source of truth.
+    pub fn parse(value: &str) -> Option<OutputCodec> {
+        match value.trim().to_lowercase().as_str() {
+            "h264" | "avc" => Some(OutputCodec::H264),
+            "hevc" | "h265" => Some(OutputCodec::Hevc),
+            "av1" => Some(OutputCodec::Av1),
+            _ => None,
+        }
+    }
+
+    /// A short label for logs / the admin UI.
+    pub fn label(self) -> &'static str {
+        match self {
+            OutputCodec::H264 => "h264",
+            OutputCodec::Hevc => "hevc",
+            OutputCodec::Av1 => "av1",
+        }
+    }
+}
+
+/// A resolved video encoder for the HLS ladder (codec × mechanism).
+///
+/// The ladder's output codec is configurable (WI-7), so the software path
+/// depends on the codec (`libx264`/`libx265`/`libaom-av1`) and each hardware
+/// mechanism maps to its `h264_*`/`hevc_*`/`av1_*` encoder. [`flags`](Self::flags)
+/// carries the per-mechanism device arguments (e.g. `-gpu 0` for NVENC or
+/// `-vaapi_device` for VAAPI).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LadderEncoderMechanism {
     /// Software — no acceleration.
     Software,
     /// NVIDIA CUDA / NVENC.
@@ -112,19 +156,21 @@ pub enum H264EncoderMechanism {
     V4L2M2M,
 }
 
-/// A resolved H.264 encoder for the HLS ladder. The encoder's behaviour —
-/// which ffmpeg encoder name, which device flags, whether the filter graph
-/// must upload CPU frames into hardware surfaces, and whether a `-pix_fmt`
-/// output override is allowed — is driven by the [`H264EncoderMechanism`] via
-/// `match`, so every consumer (probe, HLS chain, trickplay) derives the same
-/// command shape from one decision point instead of scattering `if name ==`
-/// checks.
+/// A resolved ladder encoder (WI-7: codec × mechanism). The encoder's
+/// behaviour — which ffmpeg encoder name, which device flags, whether the
+/// filter graph must upload CPU frames into hardware surfaces, and whether a
+/// `-pix_fmt` output override is allowed — is driven by the
+/// [`LadderEncoderMechanism`] via `match`, so every consumer (probe, HLS
+/// chain, trickplay) derives the same command shape from one decision point
+/// instead of scattering `if name ==` checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct H264Encoder {
+pub struct LadderEncoder {
+    /// The output video codec this encoder produces (WI-7).
+    pub codec: OutputCodec,
     /// The mechanism this encoder was resolved from. Drives every behaviour
     /// decision (`match`, never `name` string comparisons).
-    pub mechanism: H264EncoderMechanism,
-    /// The ffmpeg encoder name (e.g. `libx264`, `h264_vaapi`).
+    pub mechanism: LadderEncoderMechanism,
+    /// The ffmpeg encoder name (e.g. `libx264`, `hevc_vaapi`).
     pub name: &'static str,
     /// Extra per-video ffmpeg flags for this mechanism (device selection)
     /// applied in the encoder/output section.
@@ -141,17 +187,27 @@ pub struct H264Encoder {
     /// software encoding. The per-session software fallback in the HLS
     /// service still covers sporadic per-file decode failures.
     pub decode_hw: bool,
+    /// Whether the ladder keeps frames on the GPU end-to-end (Fix F / WI-3):
+    /// `-hwaccel_output_format vaapi` + `scale_vaapi` per tier, no download →
+    /// CPU scale → `hwupload` round-trip. Only meaningful for VAAPI; the
+    /// session-level fallback retries with the CPU chain if the GPU ladder
+    /// fails at startup. Config `hls.full_gpu_ladder`.
+    pub gpu_ladder: bool,
 }
 
-impl H264Encoder {
-    /// The pure-software encoder.
-    pub fn software() -> H264Encoder {
-        H264Encoder {
-            mechanism: H264EncoderMechanism::Software,
+impl LadderEncoder {
+    /// The pure-software H.264 encoder — the universal fallback for every
+    /// codec (the plan's "H.264 ladder" is what a failed codec/mechanism
+    /// degrades to; see the resolution policy in the binary crate).
+    pub fn software() -> LadderEncoder {
+        LadderEncoder {
+            codec: OutputCodec::H264,
+            mechanism: LadderEncoderMechanism::Software,
             name: "libx264",
             flags: Vec::new(),
             input_flags: Vec::new(),
             decode_hw: false,
+            gpu_ladder: false,
         }
     }
 
@@ -161,7 +217,7 @@ impl H264Encoder {
     /// so the ladder's CPU-side frames go through `format=nv12,hwupload` and
     /// a `-pix_fmt` output override is forbidden (it would fight the graph).
     fn is_hardware_surface_encoder(&self) -> bool {
-        matches!(self.mechanism, H264EncoderMechanism::Vaapi)
+        matches!(self.mechanism, LadderEncoderMechanism::Vaapi)
     }
 
     /// The filter-graph suffix needed to feed this mechanism, appended after
@@ -183,7 +239,7 @@ impl H264Encoder {
 
     /// Whether this uses a hardware encoder (not software).
     pub fn is_hardware(&self) -> bool {
-        !matches!(self.mechanism, H264EncoderMechanism::Software)
+        !matches!(self.mechanism, LadderEncoderMechanism::Software)
     }
 
     /// Whether the HLS pipeline decodes the source on hardware — false for
@@ -200,6 +256,28 @@ impl H264Encoder {
         self
     }
 
+    /// Enable/disable the full-GPU ladder (Fix F / WI-3). Only takes effect
+    /// for VAAPI — other mechanisms keep the CPU chain.
+    pub fn with_gpu_ladder(mut self, on: bool) -> Self {
+        self.gpu_ladder = on;
+        self
+    }
+
+    /// Whether this ladder uses the full-GPU path (`-hwaccel_output_format
+    /// vaapi` + `scale_vaapi`, no CPU round-trip). VAAPI only.
+    pub fn uses_gpu_ladder(&self) -> bool {
+        self.gpu_ladder && matches!(self.mechanism, LadderEncoderMechanism::Vaapi)
+    }
+
+    /// The CPU-chain variant of this encoder — the Fix F fallback: same
+    /// mechanism and encoder, but frames are auto-downloaded after decode and
+    /// scaled on CPU (the pre-Fix-F shape).
+    pub fn without_gpu_ladder(&self) -> Self {
+        let mut enc = self.clone();
+        enc.gpu_ladder = false;
+        enc
+    }
+
     /// The ffmpeg `-hwaccel` args that decode the source on the same GPU that
     /// encodes the ladder, placed before `-i`. Empty for software or when
     /// [`Self::hw_decode_enabled`] is false. VAAPI's `-vaapi_device`
@@ -207,17 +285,19 @@ impl H264Encoder {
     /// mechanism needs no decode-side device flag (mirrors trickplay's
     /// `HwAccel::extra_flags`).
     ///
-    /// `-hwaccel_output_format` is deliberately omitted: the ladder's filter
-    /// chain (scale/pad/format) is CPU-side, so frames are auto-downloaded
-    /// after decode — the same proven shape as trickplay's generation path.
+    /// `-hwaccel_output_format` is deliberately omitted here: the CPU-chain
+    /// ladder's filter graph (scale/pad/format) is CPU-side, so frames are
+    /// auto-downloaded after decode — the same proven shape as trickplay's
+    /// generation path. The full-GPU ladder (Fix F) adds it separately in the
+    /// command builder via [`Self::uses_gpu_ladder`].
     pub fn decode_flags(&self) -> Vec<String> {
         let flag = match self.mechanism {
-            H264EncoderMechanism::Software => return Vec::new(),
-            H264EncoderMechanism::Nvenc => "cuda",
-            H264EncoderMechanism::Vaapi => "vaapi",
-            H264EncoderMechanism::Qsv => "qsv",
-            H264EncoderMechanism::VideoToolbox => "videotoolbox",
-            H264EncoderMechanism::V4L2M2M => "v4l2m2m",
+            LadderEncoderMechanism::Software => return Vec::new(),
+            LadderEncoderMechanism::Nvenc => "cuda",
+            LadderEncoderMechanism::Vaapi => "vaapi",
+            LadderEncoderMechanism::Qsv => "qsv",
+            LadderEncoderMechanism::VideoToolbox => "videotoolbox",
+            LadderEncoderMechanism::V4L2M2M => "v4l2m2m",
         };
         if !self.decode_hw {
             return Vec::new();
@@ -226,53 +306,76 @@ impl H264Encoder {
     }
 }
 
-/// Build the H.264 encoder for a mechanism + device index.
+/// Build the ladder encoder for a mechanism + device index + output codec
+/// (WI-7: the codec×mechanism matrix).
 ///
 /// VAAPI resolves its `-vaapi_device` argument through [`vaapi_device`], so
 /// the stored index maps to the real detected render node rather than the
 /// DRM suffix directly. The device flag is emitted as an [`input_flags`]
 /// entry (it must precede `-i`); NVENC's `-gpu` stays in [`flags`]
-/// (H264Encoder::flags). Mechanisms with no H.264 encoder (Vulkan; `none`)
-/// degrade to software.
-fn encoder_for_mechanism(mechanism: Mechanism, device: u32) -> H264Encoder {
-    match mechanism {
-        Mechanism::None | Mechanism::Vulkan => H264Encoder::software(),
-        Mechanism::Nvenc => H264Encoder {
-            mechanism: H264EncoderMechanism::Nvenc,
-            name: "h264_nvenc",
-            flags: vec!["-gpu".into(), device.to_string()],
-            input_flags: Vec::new(),
-            decode_hw: true,
-        },
-        Mechanism::Vaapi => H264Encoder {
-            mechanism: H264EncoderMechanism::Vaapi,
-            name: "h264_vaapi",
-            flags: Vec::new(),
-            input_flags: vec!["-vaapi_device".into(), vaapi_device(device)],
-            decode_hw: true,
-        },
-        Mechanism::Qsv => H264Encoder {
-            mechanism: H264EncoderMechanism::Qsv,
-            name: "h264_qsv",
-            flags: Vec::new(),
-            input_flags: Vec::new(),
-            decode_hw: true,
-        },
-        Mechanism::VideoToolbox => H264Encoder {
-            mechanism: H264EncoderMechanism::VideoToolbox,
-            name: "h264_videotoolbox",
-            flags: Vec::new(),
-            input_flags: Vec::new(),
-            decode_hw: true,
-        },
-        Mechanism::V4L2M2M => H264Encoder {
-            mechanism: H264EncoderMechanism::V4L2M2M,
-            name: "h264_v4l2m2m",
-            flags: Vec::new(),
-            input_flags: Vec::new(),
-            decode_hw: true,
-        },
-    }
+/// (LadderEncoder::flags). `None` when the mechanism has no encoder for the
+/// codec — e.g. `av1` on QSV/VideoToolbox/V4L2M2M or `hevc` on V4L2M2M — and
+/// for `none`/Vulkan with a non-H.264 codec (software HEVC/AV1 is
+/// deliberately not offered: too slow for a live ladder). The caller (the
+/// binary's HLS resolution) falls back to the H.264 ladder in those cases.
+fn encoder_for_mechanism(
+    mechanism: Mechanism,
+    device: u32,
+    codec: OutputCodec,
+) -> Option<LadderEncoder> {
+    let mech = match mechanism {
+        Mechanism::None | Mechanism::Vulkan => return None,
+        Mechanism::Nvenc => LadderEncoderMechanism::Nvenc,
+        Mechanism::Vaapi => LadderEncoderMechanism::Vaapi,
+        Mechanism::Qsv => LadderEncoderMechanism::Qsv,
+        Mechanism::VideoToolbox => LadderEncoderMechanism::VideoToolbox,
+        Mechanism::V4L2M2M => LadderEncoderMechanism::V4L2M2M,
+    };
+    // Mechanism → codec support. The artifact's verified encoders: NVENC and
+    // VAAPI carry h264/hevc/av1; QSV h264/hevc; VideoToolbox h264/hevc;
+    // V4L2M2M h264 only (its HEVC/AV1 support varies by device and driver).
+    let (name, flags, input_flags) = match (mechanism, codec) {
+        (Mechanism::None | Mechanism::Vulkan, _) => return None,
+        (Mechanism::Nvenc, OutputCodec::H264) => ("h264_nvenc", device_flag(device), Vec::new()),
+        (Mechanism::Nvenc, OutputCodec::Hevc) => ("hevc_nvenc", device_flag(device), Vec::new()),
+        (Mechanism::Nvenc, OutputCodec::Av1) => ("av1_nvenc", device_flag(device), Vec::new()),
+        (Mechanism::Vaapi, OutputCodec::H264) => ("h264_vaapi", Vec::new(), vaapi_flag(device)),
+        (Mechanism::Vaapi, OutputCodec::Hevc) => ("hevc_vaapi", Vec::new(), vaapi_flag(device)),
+        (Mechanism::Vaapi, OutputCodec::Av1) => ("av1_vaapi", Vec::new(), vaapi_flag(device)),
+        (Mechanism::Qsv, OutputCodec::H264) => ("h264_qsv", Vec::new(), Vec::new()),
+        (Mechanism::Qsv, OutputCodec::Hevc) => ("hevc_qsv", Vec::new(), Vec::new()),
+        (Mechanism::Qsv, OutputCodec::Av1) => return None,
+        (Mechanism::VideoToolbox, OutputCodec::H264) => {
+            ("h264_videotoolbox", Vec::new(), Vec::new())
+        }
+        (Mechanism::VideoToolbox, OutputCodec::Hevc) => {
+            ("hevc_videotoolbox", Vec::new(), Vec::new())
+        }
+        (Mechanism::VideoToolbox, OutputCodec::Av1) => return None,
+        (Mechanism::V4L2M2M, OutputCodec::H264) => ("h264_v4l2m2m", Vec::new(), Vec::new()),
+        (Mechanism::V4L2M2M, OutputCodec::Hevc | OutputCodec::Av1) => return None,
+    };
+    Some(LadderEncoder {
+        codec,
+        mechanism: mech,
+        name,
+        flags,
+        input_flags,
+        decode_hw: true,
+        gpu_ladder: false,
+    })
+}
+
+/// NVENC's `-gpu <index>` flag (a per-encoder option — emitted in the output
+/// section).
+fn device_flag(device: u32) -> Vec<String> {
+    vec!["-gpu".into(), device.to_string()]
+}
+
+/// VAAPI's `-vaapi_device <path>` flag (must precede `-i`, resolved through
+/// [`vaapi_device`]).
+fn vaapi_flag(device: u32) -> Vec<String> {
+    vec!["-vaapi_device".into(), vaapi_device(device)]
 }
 
 /// The stable device id for a mechanism + device index — what the
@@ -298,20 +401,33 @@ pub fn parse_device_id(id: &str) -> Option<(Mechanism, u32)> {
     Some((mechanism, index.parse::<u32>().ok()?))
 }
 
-/// Resolve the H.264 encoder for one direction of the `[hardware]` config.
+/// Resolve the ladder encoder for one direction of the `[hardware]` config
+/// and a target output codec (WI-7).
 ///
 /// The direction's `enabled` switch gates everything: when disabled (or the
-/// device id is `"none"`/auto-detect, or the mechanism has no H.264 encoder,
-/// e.g. Vulkan), the result is software. Auto-detect itself lives in `main`
-/// — it probes [`AUTO_DETECT_CANDIDATES`] and picks the first that passes.
-pub fn h264_encoder(sel: &crate::config::HardwareAccelSelection) -> H264Encoder {
+/// device id is `"none"`/auto-detect), H.264 resolves to software and any
+/// other codec resolves to `None` (no hardware → non-H.264 output is
+/// unavailable; the caller falls back to the H.264 ladder). Auto-detect
+/// itself lives in `main` — it probes [`AUTO_DETECT_CANDIDATES`] and picks
+/// the first that passes.
+pub fn ladder_encoder_for(
+    codec: OutputCodec,
+    sel: &crate::config::HardwareAccelSelection,
+) -> Option<LadderEncoder> {
     if !sel.enabled {
-        return H264Encoder::software();
+        return (codec == OutputCodec::H264).then(LadderEncoder::software);
     }
     match parse_device_id(&sel.device) {
-        Some((mechanism, device)) => encoder_for_mechanism(mechanism, device),
-        None => H264Encoder::software(),
+        Some((mechanism, device)) => encoder_for_mechanism(mechanism, device, codec),
+        None => (codec == OutputCodec::H264).then(LadderEncoder::software),
     }
+}
+
+/// The H.264 ladder encoder for the `[hardware]` config — the pre-WI-7
+/// resolution, kept as the always-available default (H.264 is supported by
+/// every mechanism).
+pub fn h264_encoder(sel: &crate::config::HardwareAccelSelection) -> LadderEncoder {
+    ladder_encoder_for(OutputCodec::H264, sel).unwrap_or_else(LadderEncoder::software)
 }
 
 /// Candidate mechanisms Mariner auto-selects as the default when the user
@@ -327,8 +443,22 @@ pub const AUTO_DETECT_CANDIDATES: [Mechanism; 4] = [
 
 /// The H.264 encoder for a specific mechanism + device index (used to probe
 /// auto-detect candidates). Falls back to software for `none`.
-pub fn h264_encoder_for(mechanism: Mechanism, device: u32) -> H264Encoder {
-    encoder_for_mechanism(mechanism, device)
+pub fn h264_encoder_for(mechanism: Mechanism, device: u32) -> LadderEncoder {
+    encoder_for_mechanism(mechanism, device, OutputCodec::H264)
+        .unwrap_or_else(LadderEncoder::software)
+}
+
+/// The ladder encoder for a specific mechanism + device index + output codec
+/// (WI-7) — for callers that already hold a resolved mechanism (e.g. the
+/// binary after an auto-detect probe), mirroring [`ladder_encoder_for`], which
+/// re-reads the config selection. `None` when the mechanism can't encode the
+/// codec or has no encoder at all (`none`/Vulkan).
+pub fn ladder_encoder_for_mechanism(
+    mechanism: Mechanism,
+    device: u32,
+    codec: OutputCodec,
+) -> Option<LadderEncoder> {
+    encoder_for_mechanism(mechanism, device, codec)
 }
 
 /// One direction's startup plan: the mechanism + device to probe, or the
@@ -714,7 +844,7 @@ fn scan_render_nodes(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// Probe that the encoder can initialize on this machine by encoding one
 /// frame to null. Returns `Ok(())` when the probe succeeds, or a human
 /// reason when the mechanism is compiled in but not usable (GPU/driver
-/// mismatch). When `H264Encoder` is software there is nothing to probe.
+/// mismatch). When `LadderEncoder` is software there is nothing to probe.
 ///
 /// This is the init-level check that a `-encoders` grep cannot provide —
 /// it catches `h264_nvenc` listing in `-encoders` but failing
@@ -725,7 +855,7 @@ fn scan_render_nodes(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// 145×45), so a tiny `testsrc` like `128x128` fails a *healthy* GPU and
 /// wrongly disables hardware. Use a size representative of a real encode
 /// (here 320×180) that every mechanism accepts.
-pub async fn probe_h264_encoder(encoder: &H264Encoder, probe: bool) -> Result<(), String> {
+pub async fn probe_ladder_encoder(encoder: &LadderEncoder, probe: bool) -> Result<(), String> {
     if !probe || !encoder.is_hardware() {
         return Ok(());
     }
@@ -786,7 +916,7 @@ pub async fn probe_h264_encoder(encoder: &H264Encoder, probe: bool) -> Result<()
 /// exact `-hwaccel` flags the HLS ladder uses. A stable decode
 /// failure (GPU broken, driver mismatch, missing device passthrough) fails
 /// the probe so the binary keeps the hardware ENCODER but drops the decode
-/// flags (`H264Encoder::with_hw_decode(false)`) — sessions then decode on
+/// flags (`LadderEncoder::with_hw_decode(false)`) — sessions then decode on
 /// CPU instead of every session paying a failed spawn + software retry.
 /// Mirrors trickplay's `HwAccel::validate` (same encode-clip + hwaccel-decode
 /// shape, including the `-skip_frame nokey` fast path). Sporadic per-file
@@ -816,7 +946,7 @@ pub async fn probe_h264_decode(
 /// `filter_suffix()` is comma-led because it appends to the HLS ladder's
 /// scale/format chain; a standalone `-vf` needs its own base filter, else the
 /// leading comma creates an empty filter (`No such filter: ''`).
-fn probe_upload_graph(encoder: &H264Encoder) -> Option<String> {
+fn probe_upload_graph(encoder: &LadderEncoder) -> Option<String> {
     let suffix = encoder.filter_suffix();
     if suffix.is_empty() {
         None
@@ -894,16 +1024,16 @@ mod tests {
     fn disabled_force_software() {
         assert_eq!(
             h264_encoder(&sel("nvenc:0", false)),
-            H264Encoder::software()
+            LadderEncoder::software()
         );
     }
 
     #[test]
     fn none_and_vulkan_degrade_to_software() {
-        assert_eq!(h264_encoder(&sel("none", true)), H264Encoder::software());
+        assert_eq!(h264_encoder(&sel("none", true)), LadderEncoder::software());
         assert_eq!(
             h264_encoder(&sel("vulkan:0", true)),
-            H264Encoder::software()
+            LadderEncoder::software()
         );
     }
 
@@ -912,7 +1042,10 @@ mod tests {
         // MAR-121: the HLS pipeline decodes the source with the same
         // mechanism that encodes; software and probe-failed encoders emit
         // nothing.
-        assert_eq!(H264Encoder::software().decode_flags(), Vec::<String>::new());
+        assert_eq!(
+            LadderEncoder::software().decode_flags(),
+            Vec::<String>::new()
+        );
 
         let nv = h264_encoder(&sel("nvenc:0", true));
         assert_eq!(
@@ -1006,7 +1139,7 @@ mod tests {
             nv.allows_pixel_format_override(),
             "NVENC keeps the yuv420p override"
         );
-        assert_eq!(H264Encoder::software().filter_suffix(), "");
+        assert_eq!(LadderEncoder::software().filter_suffix(), "");
     }
 
     #[test]
@@ -1021,7 +1154,188 @@ mod tests {
         // CPU-fed encoders skip the graph and use -pix_fmt instead.
         let nv = h264_encoder(&sel("nvenc:0", true));
         assert_eq!(probe_upload_graph(&nv), None);
-        assert_eq!(probe_upload_graph(&H264Encoder::software()), None);
+        assert_eq!(probe_upload_graph(&LadderEncoder::software()), None);
+    }
+
+    // ── WI-7 (MAR-128): output video codec selection ──
+
+    #[test]
+    fn output_codec_parse_accepts_known_names_case_insensitively() {
+        assert_eq!(OutputCodec::parse("h264"), Some(OutputCodec::H264));
+        assert_eq!(OutputCodec::parse("H264"), Some(OutputCodec::H264));
+        assert_eq!(OutputCodec::parse("avc"), Some(OutputCodec::H264));
+        assert_eq!(OutputCodec::parse("hevc"), Some(OutputCodec::Hevc));
+        assert_eq!(OutputCodec::parse("h265"), Some(OutputCodec::Hevc));
+        assert_eq!(OutputCodec::parse("HEVC"), Some(OutputCodec::Hevc));
+        assert_eq!(OutputCodec::parse("av1"), Some(OutputCodec::Av1));
+        assert_eq!(OutputCodec::parse("AV1"), Some(OutputCodec::Av1));
+        assert_eq!(OutputCodec::parse(" h264 "), Some(OutputCodec::H264));
+        assert_eq!(OutputCodec::DEFAULT, OutputCodec::H264);
+        assert_eq!(OutputCodec::H264.label(), "h264");
+        assert_eq!(OutputCodec::Hevc.label(), "hevc");
+        assert_eq!(OutputCodec::Av1.label(), "av1");
+    }
+
+    #[test]
+    fn output_codec_parse_rejects_unknown_names() {
+        for bad in ["", "vp9", "x265", "avc1", "hevc10", "garbage"] {
+            assert_eq!(
+                OutputCodec::parse(bad),
+                None,
+                "{bad:?} must not parse as an output codec"
+            );
+        }
+    }
+
+    #[test]
+    fn ladder_encoder_for_disabled_or_autodetect_is_software_only_for_h264() {
+        // Disabled hardware: h264 → software; hevc/av1 → None (no hardware to
+        // encode them — the caller falls back to the H.264 ladder).
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::H264, &sel("nvenc:0", false)),
+            Some(LadderEncoder::software())
+        );
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::Hevc, &sel("nvenc:0", false)),
+            None
+        );
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::Av1, &sel("nvenc:0", false)),
+            None
+        );
+        // Auto-detect device id (`none`) behaves the same: h264 → software,
+        // non-h264 → None.
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::H264, &sel("none", true)),
+            Some(LadderEncoder::software())
+        );
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::Hevc, &sel("none", true)),
+            None
+        );
+        // Vulkan has no encoder counterpart (decode-only) — even h264 is None,
+        // leaving the caller's software fallback to decide.
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::H264, &sel("vulkan:0", true)),
+            None
+        );
+    }
+
+    #[test]
+    fn ladder_encoder_for_maps_codec_to_nvenc_encoders() {
+        let h = ladder_encoder_for(OutputCodec::H264, &sel("nvenc:2", true)).unwrap();
+        assert_eq!(h.name, "h264_nvenc");
+        assert_eq!(h.codec, OutputCodec::H264);
+        assert_eq!(h.flags, vec!["-gpu".to_string(), "2".to_string()]);
+
+        let he = ladder_encoder_for(OutputCodec::Hevc, &sel("nvenc:2", true)).unwrap();
+        assert_eq!(he.name, "hevc_nvenc");
+        assert_eq!(he.codec, OutputCodec::Hevc);
+        assert_eq!(he.flags, vec!["-gpu".to_string(), "2".to_string()]);
+
+        let av = ladder_encoder_for(OutputCodec::Av1, &sel("nvenc:2", true)).unwrap();
+        assert_eq!(av.name, "av1_nvenc");
+        assert_eq!(av.codec, OutputCodec::Av1);
+        assert_eq!(av.flags, vec!["-gpu".to_string(), "2".to_string()]);
+    }
+
+    #[test]
+    fn ladder_encoder_for_maps_codec_to_vaapi_encoders_with_input_flag() {
+        let he = ladder_encoder_for(OutputCodec::Hevc, &sel("vaapi:1", true)).unwrap();
+        assert_eq!(he.name, "hevc_vaapi");
+        assert_eq!(
+            he.input_flags,
+            vec!["-vaapi_device".to_string(), vaapi_device(1)]
+        );
+        let av = ladder_encoder_for(OutputCodec::Av1, &sel("vaapi:1", true)).unwrap();
+        assert_eq!(av.name, "av1_vaapi");
+        assert_eq!(av.codec, OutputCodec::Av1);
+        assert_eq!(
+            av.input_flags,
+            vec!["-vaapi_device".to_string(), vaapi_device(1)]
+        );
+    }
+
+    #[test]
+    fn ladder_encoder_for_rejects_unsupported_codec_mechanism_pairs() {
+        // QSV: h264/hevc only — AV1 returns None.
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::Av1, &sel("qsv:0", true)),
+            None
+        );
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::Hevc, &sel("qsv:0", true))
+                .unwrap()
+                .name,
+            "hevc_qsv"
+        );
+        // VideoToolbox: h264/hevc only.
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::Av1, &sel("videotoolbox:0", true)),
+            None
+        );
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::Hevc, &sel("videotoolbox:0", true))
+                .unwrap()
+                .name,
+            "hevc_videotoolbox"
+        );
+        // V4L2M2M: h264 only — hevc and av1 are both unsupported.
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::Hevc, &sel("v4l2m2m:0", true)),
+            None
+        );
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::Av1, &sel("v4l2m2m:0", true)),
+            None
+        );
+        // None/vulkan with a non-H.264 codec: no software HEVC/AV1 on offer.
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::Av1, &sel("none", true)),
+            None
+        );
+        assert_eq!(
+            ladder_encoder_for(OutputCodec::Hevc, &sel("vulkan:0", true)),
+            None
+        );
+    }
+
+    #[test]
+    fn h264_encoder_keeps_the_always_some_contract() {
+        // `h264_encoder` is the pre-WI-7 wrapper: always an encoder (software
+        // fallback for disabled/none/unsupported), never None.
+        assert_eq!(
+            h264_encoder(&sel("nvenc:0", false)),
+            LadderEncoder::software()
+        );
+        assert_eq!(h264_encoder(&sel("none", true)), LadderEncoder::software());
+        assert_eq!(
+            h264_encoder(&sel("vulkan:0", true)),
+            LadderEncoder::software()
+        );
+        assert_eq!(h264_encoder(&sel("nvenc:0", true)).name, "h264_nvenc");
+    }
+
+    #[test]
+    fn ladder_encoder_for_mechanism_resolves_detected_mechanism() {
+        // The binary resolves the codec against the DETECTED mechanism after
+        // auto-detect (the config device id is still "none" there); this is
+        // that resolver.
+        let he = ladder_encoder_for_mechanism(Mechanism::Vaapi, 1, OutputCodec::Hevc).unwrap();
+        assert_eq!(he.name, "hevc_vaapi");
+        assert_eq!(
+            he.input_flags,
+            vec!["-vaapi_device".to_string(), vaapi_device(1)]
+        );
+        assert_eq!(
+            ladder_encoder_for_mechanism(Mechanism::Qsv, 0, OutputCodec::Av1),
+            None
+        );
+        assert_eq!(
+            ladder_encoder_for_mechanism(Mechanism::None, 0, OutputCodec::H264),
+            None,
+            "no mechanism = no encoder; caller decides the software fallback"
+        );
     }
 
     #[test]
@@ -1269,11 +1583,11 @@ mod tests {
     #[tokio::test]
     async fn probe_skips_software_and_when_disabled() {
         assert_eq!(
-            probe_h264_encoder(&H264Encoder::software(), true).await,
+            probe_ladder_encoder(&LadderEncoder::software(), true).await,
             Ok(())
         );
         assert_eq!(
-            probe_h264_encoder(&h264_encoder(&sel("nvenc:0", true)), false).await,
+            probe_ladder_encoder(&h264_encoder(&sel("nvenc:0", true)), false).await,
             Ok(())
         );
     }

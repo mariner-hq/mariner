@@ -2,6 +2,12 @@ import type { components } from "@/types/api";
 
 type TechnicalSummary = components["schemas"]["TechnicalSummaryResponse"];
 
+/** How an item plays — decided under the hood from the browser's support.
+ *  `direct` = the source file itself, `remux` = Direct Stream (the server
+ *  stream-copies the source into an mp4 the browser plays — no re-encode),
+ *  `hls` = adaptive transcode. `null` = not decided yet (probe pending). */
+export type PlaybackMode = "direct" | "remux" | "hls" | null;
+
 /** Container → MIME base for the browser's `canPlayType` probe. ffprobe
  *  reports `format.format_name` (comma-joined aliases), so each part is
  *  checked. */
@@ -48,24 +54,109 @@ const CODEC_HINTS: Record<string, string> = {
   flac: "flac",
 };
 
+/** Build the `canPlayType` probe strings for a MIME + codec list: RFC 6381
+ *  hints first, raw names as a last resort for codecs without a mapping. */
+function probesFor(mime: string, codecs: string[]): string[] {
+  if (codecs.length > 0) {
+    return [
+      `${mime}; codecs="${codecs.map((c) => CODEC_HINTS[c.toLowerCase()] ?? c).join(", ")}"`,
+      `${mime}; codecs="${codecs.join(", ")}"`,
+    ];
+  }
+  return [mime];
+}
+
+/** Whether any probe is accepted by the engine — a thrown `canPlayType`
+ *  (exotic codecs string) means "can't play", never a crash. */
+function acceptsAny(video: HTMLVideoElement, probes: string[]): boolean {
+  try {
+    return probes.some((probe) => video.canPlayType(probe) !== "");
+  } catch {
+    return false;
+  }
+}
+
 /** Whether the browser can play the source file directly (no transcode). The
  *  decision is made under the hood — users never choose direct vs HLS. */
 export function canDirectPlay(video: HTMLVideoElement | null, summary: TechnicalSummary | null): boolean {
   const mime = directPlayMime(summary);
   if (!video || !mime) return false;
   const codecs = [summary?.video_codec, summary?.audio_codec].filter(Boolean) as string[];
-  const probes: string[] = [];
-  if (codecs.length > 0) {
-    // RFC 6381-mapped hints first; the raw names as a last resort for codecs
-    // without a mapping that an engine happens to accept by simple name.
-    probes.push(`${mime}; codecs="${codecs.map((c) => CODEC_HINTS[c.toLowerCase()] ?? c).join(", ")}"`);
-    probes.push(`${mime}; codecs="${codecs.join(", ")}"`);
-  } else {
-    probes.push(mime);
-  }
-  try {
-    return probes.some((probe) => video.canPlayType(probe) !== "");
-  } catch {
-    return false;
-  }
+  return acceptsAny(video, probesFor(mime, codecs));
+}
+
+/** Codec pairs the server's remux path (`-c copy` → fMP4) can carry. Must
+ *  mirror `TranscodeService::remuxable_pair` in crates/core — a drift here
+ *  would have the player request a remux the server refuses (which then
+ *  transcodes, a graceful but wasteful fallback). */
+const REMUXABLE_PAIRS: Record<string, string[]> = {
+  h264: ["aac", "mp3"],
+  hevc: ["aac"],
+  av1: ["opus"],
+  vp9: ["opus"],
+};
+
+/** Source containers the server's remux path accepts — mirrors
+ *  `REMUXABLE_SOURCE_CONTAINERS` in crates/core (services/transcode.rs).
+ *  Sources whose container includes mp4/mov are rejected server-side (they're
+ *  browser-direct-playable — the direct-play decision owns them); the client
+ *  must mirror that, or it picks "remux" for a server that answers with a
+ *  transcode fallback (M3). */
+const REMUXABLE_CONTAINERS = ["matroska", "webm", "avi", "flv"];
+
+/** Whether the source codecs+container are a pair the server can stream-copy
+ *  into a browser-playable mp4 (Direct Stream, WI-5 / MAR-119). Mirrors
+ *  `TranscodeService::can_remux`: the container guard (mp4/mov sources are
+ *  direct-play's job) AND the codec-pair check (video-only sources included,
+ *  matching the server's `remuxable_pair`). */
+export function remuxableCodecs(summary: TechnicalSummary | null): boolean {
+  if (!summary) return false;
+  const containerTokens = (summary.container ?? "")
+    .split(",")
+    .map((t) => t.trim().toLowerCase());
+  if (containerTokens.some((t) => t === "mp4" || t === "mov")) return false;
+  if (!containerTokens.some((t) => REMUXABLE_CONTAINERS.includes(t))) return false;
+  const video = summary.video_codec?.toLowerCase();
+  const audio = summary.audio_codec?.toLowerCase();
+  if (!video) return false;
+  if (audio) return (REMUXABLE_PAIRS[video] ?? []).includes(audio);
+  return true; // video-only source
+}
+
+/** The remux stream URL: the server's `can_remux` re-validates the codecs
+ *  against the probe data and serves the cached fMP4 through Range (falling
+ *  back to a transcode only when the request is genuinely impossible).
+ *  `startSeconds` anchors the remux at a playhead (WI-5 v2) — the job
+ *  fast-seeks there, so a resume/far-seek starts instantly instead of
+ *  blocking for the file to catch up. */
+export function remuxStreamUrl(
+  itemId: string,
+  summary: TechnicalSummary | null,
+  startSeconds = 0,
+): string {
+  const params = new URLSearchParams({ container: "mp4" });
+  if (summary?.video_codec) params.set("video_codec", summary.video_codec);
+  if (summary?.audio_codec) params.set("audio_codec", summary.audio_codec);
+  if (startSeconds > 0) params.set("start_seconds", String(startSeconds));
+  return `/api/v1/items/${itemId}/stream?${params.toString()}`;
+}
+
+/** Whether the browser can play the remux target (`video/mp4` with the
+ *  source's codecs) — e.g. an engine that rejects `hvc1` still goes to HLS. */
+export function canRemuxPlay(video: HTMLVideoElement | null, summary: TechnicalSummary | null): boolean {
+  if (!video || !remuxableCodecs(summary)) return false;
+  const codecs = [summary?.video_codec, summary?.audio_codec].filter(Boolean) as string[];
+  return acceptsAny(video, probesFor("video/mp4", codecs));
+}
+
+/** Decide how an item plays: direct when the browser plays the source
+ *  container+codecs; remux (Direct Stream) when it can't play the container
+ *  but the codecs are fMP4-remuxable; HLS (transcode) otherwise. */
+export function decidePlaybackMode(
+  video: HTMLVideoElement | null,
+  summary: TechnicalSummary | null,
+): Exclude<PlaybackMode, null> {
+  if (canDirectPlay(video, summary)) return "direct";
+  if (canRemuxPlay(video, summary)) return "remux";
+  return "hls";
 }

@@ -55,7 +55,26 @@ pub struct PlaybackSessionOptions {
 pub struct PlaybackService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
+    /// Recent `start_session` mints, keyed (user, item) — the dedup window
+    /// for repeated stream GETs (sonic M7): a seek re-requests the same URL
+    /// with a new Range, and re-upserting the row per GET would serialize a
+    /// write through the WriteActor and re-publish `StreamStarted` per seek.
+    /// Bounded by [`MAX_MINT_ENTRIES`]; entries are ~100 B each.
+    recent_mints: RecentMints,
 }
+
+/// The `start_session` dedup map: (user, item) → (last mint, position).
+type RecentMints = std::sync::Arc<
+    tokio::sync::Mutex<std::collections::HashMap<(UserId, ItemId), (std::time::Instant, f64)>>,
+>;
+
+/// How long a `start_session` mint dedups repeated GETs for the same item.
+const MINT_DEDUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+/// A minted position counts as "moved" (a real seek worth writing) when it
+/// differs from the previous mint by more than this.
+const MINT_POSITION_EPSILON: f64 = 10.0;
+/// Upper bound on the dedup map — prune stale entries past this.
+const MAX_MINT_ENTRIES: usize = 512;
 
 impl PlaybackService {
     /// Create a playback service backed by the given pool.
@@ -63,6 +82,9 @@ impl PlaybackService {
         Self {
             pool,
             write_actor: None,
+            recent_mints: std::sync::Arc::new(tokio::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
         }
     }
 
@@ -233,6 +255,60 @@ impl PlaybackService {
     ) -> Result<PlaybackState, ServiceError> {
         self.item_for_user(&user_id, is_admin, &media_item_id, restriction)
             .await?;
+
+        // Dedup repeated stream GETs: within the window, a GET whose position
+        // hasn't moved meaningfully returns the existing row without a write
+        // (the initial GET mints; the player's 10 s position saves keep the
+        // row fresh). A position that moved (real seek / anchored resume)
+        // still writes through. The map is bounded; stale entries are pruned
+        // on insert past [`MAX_MINT_ENTRIES`].
+        let key = (user_id.clone(), media_item_id.clone());
+        let dedup_hit = {
+            let recent = self.recent_mints.lock().await;
+            match recent.get(&key) {
+                Some((minted_at, minted_pos)) => {
+                    let fresh = minted_at.elapsed() < MINT_DEDUP_WINDOW;
+                    let moved =
+                        (minted_pos - options.position_seconds).abs() > MINT_POSITION_EPSILON;
+                    fresh && !moved
+                }
+                None => false,
+            }
+        };
+        if dedup_hit {
+            // A minted row exists for a fresh, unmoved GET — return it without
+            // re-serializing a write (the map lock is released before the DB
+            // read). If the row somehow vanished (a raced/failed upsert),
+            // fall through and mint.
+            if let Some(state) = playback_state::find_by_user_and_item(
+                &self.pool,
+                user_id.clone(),
+                media_item_id.clone(),
+            )
+            .await?
+            {
+                return Ok(state);
+            }
+        }
+        {
+            let mut recent = self.recent_mints.lock().await;
+            if recent.len() >= MAX_MINT_ENTRIES {
+                recent.retain(|_, (at, _)| at.elapsed() < MINT_DEDUP_WINDOW);
+            }
+            recent.insert(key, (std::time::Instant::now(), options.position_seconds));
+            // Exact cap: a burst of fresh mints can pass the retain — evict
+            // the oldest entry to keep the map at MAX.
+            if recent.len() > MAX_MINT_ENTRIES {
+                if let Some(oldest) = recent
+                    .iter()
+                    .min_by_key(|(_, (at, _))| *at)
+                    .map(|(k, _)| k.clone())
+                {
+                    recent.remove(&oldest);
+                }
+            }
+        }
+
         let updated_at = util::now_secs()?;
         let state = playback_state::upsert(
             &self.pool,
@@ -689,8 +765,7 @@ mod tests {
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(5000.0),
-            audio_tracks: vec![],
-            subtitle_tracks: vec![],
+            ..crate::probe::ProbedTechnicalInfo::default()
         };
         technical_info::store_probe_result(&ctx.pool, &ctx.handle, item_id.clone(), &probed)
             .await

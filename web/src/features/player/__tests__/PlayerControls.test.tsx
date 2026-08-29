@@ -7,7 +7,7 @@ import { strings } from "@/lib/strings";
 // The controls read position/duration from the high-frequency telemetry
 // context; the seek bar itself is prop-driven, so a stable mock suffices.
 vi.mock("@/features/player/hooks/use-player", () => ({
-  usePlayerPosition: () => ({ position: 0, buffered: 0, duration: 100, sessionStart: 0 }),
+  usePlayerPosition: () => ({ position: 0, buffered: 0, duration: 100, sessionStart: 0, seekingDisabled: false }),
 }));
 
 function props(overrides: Partial<PlayerControlsProps> = {}): PlayerControlsProps {

@@ -1165,8 +1165,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Serve a media file — direct play or transcode based on client profile.
-         * @description Supports HTTP `Range` (RFC 7233) for direct play. Optional query
+         * Serve a media file — direct play, remux, or transcode based on client profile.
+         * @description Supports HTTP `Range` (RFC 7233) for direct play and remux. Optional query
          *     parameters (`container`, `video_codec`, `audio_codec`) trigger the
          *     capability-decision layer.
          */
@@ -3688,7 +3688,13 @@ export interface components {
          *     may have no audio stream, and ffprobe can omit fields.
          */
         TechnicalSummaryResponse: {
+            /** Format: int64 */
+            audio_channels?: number | null;
             audio_codec?: string | null;
+            /** Format: int64 */
+            audio_sample_rate?: number | null;
+            color_primaries?: string | null;
+            color_transfer?: string | null;
             container?: string | null;
             /** Format: int64 */
             created_at: number;
@@ -3701,6 +3707,8 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
             video_codec?: string | null;
+            video_pix_fmt?: string | null;
+            video_profile?: string | null;
         };
         /**
          * @description A trailer/video link as exposed to the UI — enough to render a "watch
@@ -7049,6 +7057,8 @@ export interface operations {
                 video_codec?: string;
                 /** @description Target audio codec (e.g. aac) */
                 audio_codec?: string;
+                /** @description Remux only: the playhead to anchor the remux at (resume/far-seek). Omitted or 0 = from the start. */
+                start_seconds?: number;
             };
             header?: never;
             path: {
@@ -7059,7 +7069,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Full file served (direct play) */
+            /** @description Full file served (direct play or remux) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9228,6 +9238,8 @@ export interface operations {
                 video_codec?: string;
                 /** @description Target audio codec, e.g. aac (transcode) */
                 audio_codec?: string;
+                /** @description Where to anchor the served stream (remux/resume); omitted or 0 = from the start */
+                start_seconds?: number;
             };
             header?: never;
             path: {

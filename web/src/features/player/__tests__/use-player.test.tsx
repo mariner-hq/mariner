@@ -629,6 +629,61 @@ describe("PlayerProvider", () => {
     expect(resultRef.current?.sessionStart).toBe(0);
   });
 
+  it("anchors a remux resume at the playhead and disables seeking until finalized (WI-5 v2)", async () => {
+    const api = setupApi();
+    // Engine: rejects the mkv container but accepts video/mp4 → remux mode.
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((probe) =>
+      probe.startsWith("video/mp4") ? "maybe" : "",
+    );
+    // The finalize poll: first HEAD growing, then finalized.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200, headers: { "accept-ranges": "none" } }))
+      .mockResolvedValue(new Response(null, { status: 200, headers: { "accept-ranges": "bytes" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    api("items.technical_info.get").mockResolvedValue({
+      data: {
+        audio_tracks: [],
+        subtitle_tracks: [],
+        summary: {
+          container: "matroska,webm",
+          video_codec: "h264",
+          audio_codec: "aac",
+          resolution_width: 1920,
+          resolution_height: 1080,
+          duration_seconds: 2_590,
+          created_at: 0,
+          updated_at: 0,
+        },
+      },
+      error: undefined,
+    });
+    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.mode).toBe("remux"));
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+    act(() => {
+      resultRef.current?.actions.resumeFromPosition(754);
+    });
+    await waitFor(() => expect(videoEl().src).toContain("start_seconds=754"));
+
+    // Growing: the session window starts at the anchor, so media time is
+    // offset by it — and the seek bar is inert until the file finalizes.
+    expect(resultRef.current?.sessionStart).toBe(754);
+    expect(resultRef.current?.seekingDisabled).toBe(true);
+    setMediaState(2_590, 46); // media 46 = content 800
+    await waitFor(() => expect(resultRef.current?.state.position).toBe(800));
+
+    // The job finishes: the poll sees the finalized state, the src is
+    // re-pointed at the finalized file, and seeking is re-enabled.
+    await waitFor(() => expect(resultRef.current?.seekingDisabled).toBe(false), { timeout: 5_000 });
+    await waitFor(() => expect(videoEl().src).toContain("final=1"));
+    // The media position is restored through the pendingSeek machinery.
+    fireEvent(videoEl(), new Event("canplay"));
+    expect(videoEl().currentTime).toBe(46);
+  });
+
   it("position ticks re-render only the telemetry context, not the chrome", async () => {
     setupApi();
     const { resultRef, split } = renderPlayer("item-1");
