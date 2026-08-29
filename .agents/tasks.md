@@ -7,6 +7,124 @@
 
 ## Active
 
+### MAR-122 — Technical-info depth: profile / pix_fmt / color / audio details
+Scope: backend
+
+Store what ffprobe already reports (video_profile, video_pix_fmt, color_transfer,
+color_primaries, audio_channels, audio_sample_rate) on the `media_technical_info`
+summary row so playback decisions stop guessing (WI-0 of playback-improvements.md).
+**Implemented 2026-08-29** — migration, probe parser, write-actor upsert, DTO,
+OpenAPI + client regenerated, ERD synced; tests green (core 1127, api 347).
+
+### MAR-123 — HLS Batch 1: session lifecycle (Fixes E/D/B/C + config)
+Scope: backend
+
+Fix E `end_session` removes the dir itself · Fix D completed-session teardown
+watcher (task outlives the transcode, reaped after teardown_grace) · Fix B segment
+page-cache drop at teardown · Fix C honest decode engagement (boot probe requires
+the `Decode to surface` marker + probes HEVC Main-10 too) · config
+`[hls] pause_grace_seconds` / `teardown_grace_seconds` (full ADR-015 surface).
+WI-1 of playback-improvements.md. **Implemented 2026-08-29** — tests green.
+
+### MAR-124 — HLS Batch 2: transcode pause watchdog (SIGSTOP/SIGCONT, Fix A)
+Scope: backend
+
+Suspend the ffmpeg process (SIGSTOP) when no `.ts` segment has been requested
+for `hls.pause_grace_seconds` (playlist polls don't count), resume (SIGCONT) on
+the next segment request. SessionEntry gains `transcode_pid`/`paused`/
+`last_segment_request`; the session task ticks a 5 s pause check; `serve_hls_file`
+calls `HlsService::note_segment_request` for `.ts` paths only;
+`HlsTranscodeHandle::pid` exposes the child pid. WI-2 of playback-improvements.md.
+**Implemented 2026-08-29** — Linux signal round-trip + suspend/resume/skip tests;
+core 1130, api 347, clippy clean.
+
+### MAR-125 — HLS Batch 3: full-GPU ladder (`scale_vaapi`, Fix F)
+Scope: backend
+
+VAAPI sessions keep frames on the GPU end-to-end: `-hwaccel_output_format vaapi`
++ `scale_vaapi` per tier (no download → CPU scale → `hwupload` round-trip),
+gated by `[hls] full_gpu_ladder` (default true, full ADR-015 surface). Ladder
+stages retry down a chain on startup failure — GPU ladder → CPU chain (same
+encoder) → software. `tier_filter_chain` extracted for unit tests. WI-3 of
+playback-improvements.md. **Implemented 2026-08-29** — core 1132, api 347,
+clippy clean; NAS acceptance (Part 2) pending.
+
+### MAR-126 — Steady-state memory / "images" question
+Scope: backend
+
+Root-cause the ~623 MiB post-scan retained footprint (WI-4). Audit (2026-08-29):
+**no in-memory image retention exists** — all serving paths stream from disk;
+every in-process map is bounded. The retained figure is kernel page cache
+(image serving + probe reads) + runtime working set — reclaimable, by-design.
+Deliverable: audit + NAS measurement protocol recorded in `docs/benchmarks.md`;
+production-issues entry tightened. **Audit + docs done 2026-08-29** — NAS
+measurement (memory.stat anon/file split) pending user run; no code fix
+warranted unless the split shows large anon.
+
+### MAR-119 — Direct Stream: mkv→fMP4 remux (WI-5)
+Scope: backend + web
+
+The CPU-free middle ground between direct play and transcode: sources whose
+codecs the browser plays but whose container it can't (h264/hevc/av1/vp9 in
+matroska/avi/flv/webm) are stream-copied (`-c copy`) into a cached fragmented
+MP4. `TranscodeService::can_remux` beside `can_direct_play`; `services/remux.rs`
+(runner + semaphore + in-flight dedup + TTL cleanup); `/stream` is a three-way
+decision direct-play → remux → transcode; `[remux]` config (cache_dir/
+max_concurrent/ttl_seconds, full ADR-015 surface); player `decidePlaybackMode`
+probes `video/mp4; codecs=…` and requests the remux URL. **v2
+stream-then-finalize (the agreed contract, 2026-08-29 — see
+playback-improvements.md WI-5 §v2):** a first play streams the growing fMP4
+(chunked 200, seek disabled + "~1 min" hint), the `.done` marker flips the
+same URL to Range serving, the player polls HEAD and swaps `src`;
+`start_seconds` anchors the remux at the playhead (resume/far-seek starts
+instantly); a far-seek during growth re-anchors (cancels the old job); closing
+mid-growth keeps the job for a rewatch cache-hit (hybrid). WI-5 of
+playback-improvements.md.
+**Implemented 2026-08-29 (v1 + v2)** — workspace tests green (core 1158, api
+352, mariner 9, bench 3), clippy clean, OpenAPI + client regenerated, web lint
++ tsc + 900 tests + build green; NAS acceptance (Part 2) pending.
+
+### MAR-127 — HLS audio passthrough (ac3/eac3) (WI-6)
+Scope: backend + config + admin settings
+
+Stop downconverting ac3/eac3 tracks to 128k AAC stereo: sources whose primary
+audio codec is whitelisted get `-c:a copy` per variant, preserving the 5.1
+bitstream. `HlsAudioMode` (Reencode | Passthrough) in `hls.rs`;
+`audio_mode_for` decides from the probed source codec + the configured
+whitelist; `hls.audio_passthrough_codecs` (default `["ac3", "eac3"]`,
+verified on ffmpeg 8/9 — the muxer accepts per-variant copy and the master
+CODECS advertises `ac-3`, so hls.js filters for engines that can't play it);
+new `SettingKind::StringList` for the admin panel (comma-separated text
+field). dts/truehd stay AAC (no MSE support; TrueHD can't mux to TS). WI-6 of
+playback-improvements.md.
+**Implemented 2026-08-29 (commit `5a4b8313`)** — workspace tests green (core
+1169, api 352, mariner 9, bench 3), clippy clean, web lint + tsc + 904 tests
++ build green; NAS acceptance (Part 2) pending. **Firefox note (user
+decision):** Firefox can't play ac3 in TS MSE, so an ac3 source's all-ac3
+variants would filter out there — the documented remedy is disabling the
+whitelist (`audio_passthrough_codecs = []`); a mixed ac3+AAC ladder is a
+conscious non-goal for now.
+
+### MAR-128 — HLS output video codec selection (HEVC/AV1) (WI-7)
+Scope: backend + config + admin settings
+
+Stop hard-coding H.264 output: generalize the encoder abstraction to
+codec×mechanism (`LadderEncoder`, `OutputCodec {h264, hevc, av1}` —
+`H264Encoder`/`H264EncoderMechanism`/`probe_h264_encoder` renamed).
+`[hls] output_video_codec` (default `"h264"`; `hevc`/`av1` are hardware-only —
+software HEVC/AV1 is too slow for a live ladder). Resolution: the mechanism's
+H.264 encoder is probed first (the mechanism gate); a non-H264 codec gets its
+OWN probe and fails CLOSED to the H.264 ladder on any failure (no mechanism,
+unsupported codec×mechanism pair, or a failed per-codec probe like `av1_vaapi`
+on VCN-2). Auto-detect resolves the codec against the DETECTED mechanism (the
+config device id is still `"none"` there). ffmpeg vocabulary verified first:
+libx265 accepts the x264 preset + GOP flags; libaom-av1 uses `-cpu-used` and
+must NOT receive `-preset`/`-keyint_min`/`-flags:+cgop`. WI-7 of
+playback-improvements.md.
+**Implemented 2026-08-29 (commit `66a2daba`)** —
+workspace tests green (core 1179, api 352, mariner 9, bench 3), clippy clean,
+web lint + tsc + 904 tests + build green; NAS acceptance (Part 2) pending.
+
 ## Backlog
 
 ### Web backlog — value first, complexity second
@@ -55,7 +173,17 @@
 > investment (sized in the 2026-08-26 roadmap analysis); ordered by value, not
 > effort. Several build on items above (MAR-100 / MAR-053 / MAR-071).
 
-- MAR-108: HDR tone mapping (HDR→SDR transcode via libplacebo/CUDA/VAAPI — needs a mariner-ffmpeg rebuild with tonemap filters)
+- MAR-108: HDR tone mapping (HDR→SDR transcode via libplacebo/CUDA/VAAPI — needs a mariner-ffmpeg rebuild with tonemap filters). **Parked 2026-08-29 (WI-8 gate):** undeterminable until WI-0's `color_transfer` ships to the NAS — current prod data has no HDR-detection column; re-open per playback-improvements.md WI-8
+
+### MAR-129 — AV1 on the NAS — verification (WI-9)
+Scope: verification only (no code)
+
+**Verified 2026-08-29 (user-run):** NAS APU = Ryzen 7 5825U (Barcelo, VCN-2);
+the VAAPI debug probe on a real AV1 file returned `Decode to surface` count 0 →
+no AV1 hardware decode exists on VCN-2. All 581 AV1 files decode via dav1d
+software: zero cost on direct play, ~1.5–2 cores/session only when transcoding
+or generating trickplay. No code changes; verdict recorded in
+`streaming-capabilities.md` Gap 6 and playback-improvements.md WI-9.
 - MAR-109: Managed profiles + access schedules (PIN-gated kid profiles, time-of-day restrictions, per-user home screen/language/limits)
 - MAR-110: Metadata editor depth (image picker + upload, per-library fetcher/language policies, backdrop rotation — builds on MAR-100)
 - MAR-111: Subtitle ecosystem (provider download, HW-accelerated ASS burn-in with styling preserved, per-user defaults — builds on MAR-053/071)
@@ -66,7 +194,6 @@
 - MAR-116: Push/email notifications (rides the existing webhooks/activity-feed EventBus)
 - MAR-117: 2FA/TOTP for logins
 - MAR-118: Live transcode dashboard (per-session stats, cancel, per-user limits — counters already exist)
-- MAR-119: Direct Stream (container remux without re-encode — CPU-free middle ground between direct play and transcode)
 - MAR-120: AirPlay receiver (cast from Apple devices — DLNA/UPnP intentionally excluded: legacy protocol)
 
 ### Non-web clients (grouped out — deliver with the mobile/TV apps)

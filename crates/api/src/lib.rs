@@ -43,7 +43,7 @@ use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
     DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, ImageService,
     ItemService, LibraryService, MusicService, OidcService, OverrideService, PersonService,
-    PlaybackService, ProbeService, ProbeWorkerPool, ScheduleService, SearchService,
+    PlaybackService, ProbeService, ProbeWorkerPool, RemuxService, ScheduleService, SearchService,
     SettingsService, ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService,
     SubtitleService, SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool,
     UserService, WebhookService,
@@ -424,6 +424,9 @@ pub struct AppState {
     pub subtitle_service: SubtitleService,
     /// HLS adaptive-bitrate streaming: session orchestration, segment serving.
     pub hls_service: HlsService,
+    /// mkv→fMP4 remux (Direct Stream): the `-c copy` cache between direct play
+    /// and transcode.
+    pub remux_service: RemuxService,
     /// Offline download orchestration: transcode, cache, track, serve.
     pub download_service: DownloadService,
     /// Webhook configuration + delivery.
@@ -491,6 +494,10 @@ pub struct AppState {
     /// Auth attempt rate limiter — bounds login/register/PIN-override per
     /// (client IP, account) key to blunt online brute force.
     pub auth_rate_limiter: std::sync::Arc<crate::middleware::RateLimiter>,
+    /// Guest share-stream rate limiter — bounds how fast a share link can
+    /// drive the transcode/remux machinery (a link is bearer access;
+    /// forty-five-fc High mitigation). Keyed per token.
+    pub guest_stream_rate_limiter: std::sync::Arc<crate::middleware::RateLimiter>,
 }
 
 impl AppState {
@@ -545,6 +552,7 @@ impl AppState {
             transcode_service: TranscodeService::with_default_runner(),
             subtitle_service: SubtitleService::new(pool.clone()),
             hls_service: HlsService::new(std::path::PathBuf::from("./data/hls"), 3600, 1, 1),
+            remux_service: RemuxService::new(std::path::PathBuf::from("./data/remux"), 2, 604_800),
             download_service: DownloadService::new(
                 pool.clone(),
                 std::path::PathBuf::from("./data/downloads"),
@@ -557,6 +565,13 @@ impl AppState {
             auth_rate_limiter: std::sync::Arc::new(crate::middleware::RateLimiter::new(
                 std::time::Duration::from_secs(900),
                 10,
+            )),
+            // Guest stream budget: 120 requests per minute per share token —
+            // a video player makes a handful of requests per minute (initial
+            // GET + occasional seeks); a scripted loop is cut off fast.
+            guest_stream_rate_limiter: std::sync::Arc::new(crate::middleware::RateLimiter::new(
+                std::time::Duration::from_secs(60),
+                120,
             )),
             enrichment_service: None,
             probe_service: None,
@@ -583,6 +598,7 @@ impl AppState {
                     std::path::PathBuf::from("./data/subtitles"),
                     std::path::PathBuf::from("./data/hls"),
                     std::path::PathBuf::from("./data/trickplay"),
+                    std::path::PathBuf::from("./data/remux"),
                 ),
                 None,
                 std::time::Instant::now(),
@@ -592,6 +608,7 @@ impl AppState {
                 std::path::PathBuf::from("./data/subtitles"),
                 std::path::PathBuf::from("./data/trickplay"),
                 std::path::PathBuf::from("./data/images"),
+                std::path::PathBuf::from("./data/remux"),
             ),
             config_store: std::sync::Arc::new(ConfigStore::new(
                 mariner_core::config::Config::default(),
@@ -747,6 +764,13 @@ impl AppState {
     /// can be threaded through.
     pub fn with_hls(mut self, service: HlsService) -> Self {
         self.hls_service = service;
+        self
+    }
+
+    /// Replace the remux service — called from `main.rs` so the cache dir,
+    /// concurrency, and TTL come from config.
+    pub fn with_remux(mut self, service: RemuxService) -> Self {
+        self.remux_service = service;
         self
     }
 
@@ -966,6 +990,12 @@ impl axum::extract::FromRef<AppState> for SubtitleService {
 impl axum::extract::FromRef<AppState> for HlsService {
     fn from_ref(state: &AppState) -> Self {
         state.hls_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for RemuxService {
+    fn from_ref(state: &AppState) -> Self {
+        state.remux_service.clone()
     }
 }
 

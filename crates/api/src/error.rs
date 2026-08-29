@@ -15,7 +15,7 @@ use mariner_core::scanner::{ScanError, ScanOrchestratorError};
 use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
     ActivityFeedError, BackupError, DownloadServiceError, EnrichmentError, HlsServiceError,
-    ScheduleError, ServiceError, SettingsError, StreamError, SubtitleServiceError,
+    RemuxError, ScheduleError, ServiceError, SettingsError, StreamError, SubtitleServiceError,
     TrickplayServiceError, WebhookError,
 };
 use mariner_core::transcode::TranscodeError;
@@ -219,6 +219,14 @@ impl From<TranscodeServiceError> for ApiError {
                 ApiError::UnprocessableEntity(format!("unsupported transcode target: {msg}"))
             }
         }
+    }
+}
+
+impl From<RemuxError> for ApiError {
+    fn from(e: RemuxError) -> Self {
+        // Every remux failure is a server-side problem (ffmpeg missing/failed,
+        // fs error) — never a client mistake, so 500 with the detail.
+        ApiError::Internal(e.to_string())
     }
 }
 

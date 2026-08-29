@@ -480,6 +480,58 @@ pub struct HlsConfig {
     /// Default: `1`.
     #[serde(default = "default_hls_max_sessions_per_user")]
     pub max_sessions_per_user: usize,
+
+    /// How long a paused player may go without requesting a segment before
+    /// the transcode is suspended (SIGSTOP). Playlist polls don't count —
+    /// only `.ts` segment requests keep the grace alive.
+    ///
+    /// Default: `20` (seconds).
+    #[serde(default = "default_hls_pause_grace")]
+    pub pause_grace_seconds: u64,
+
+    /// How long a session (live or completed) may go without any request
+    /// before its transcode is killed and the session dir removed. Replaces
+    /// the old hardcoded 180 s idle timeout — completed sessions are reaped
+    /// after this grace instead of lingering until the TTL cleanup.
+    ///
+    /// Default: `180` (seconds).
+    #[serde(default = "default_hls_teardown_grace")]
+    pub teardown_grace_seconds: u64,
+
+    /// Whether the HLS ladder keeps frames on the GPU end-to-end (Fix F):
+    /// `-hwaccel_output_format vaapi` + `scale_vaapi` per tier, no download →
+    /// CPU scale → `hwupload` round-trip. Only applies to VAAPI; a GPU-ladder
+    /// session that fails at startup falls back to the CPU chain, then
+    /// software. Requires a restart to apply.
+    ///
+    /// Default: `true`.
+    #[serde(default = "default_hls_full_gpu_ladder")]
+    pub full_gpu_ladder: bool,
+
+    /// Source audio codecs whose bitstream the HLS ladder copies into every
+    /// variant instead of re-encoding to 128k AAC stereo (`-c:a copy`, WI-6 /
+    /// MAR-127) — preserves 5.1 ac3/eac3 where the browser can play it. The
+    /// TS muxer carries ac3/eac3 and the auto-generated master playlist's
+    /// `CODECS` attribute reflects the real codec, so players that can't play
+    /// it filter the variants out. dts/truehd stay AAC (no browser MSE
+    /// support; TrueHD can't mux to TS). Comma-separated in the env var.
+    /// Requires a restart to apply.
+    ///
+    /// Default: `["ac3", "eac3"]` (verified against ffmpeg 8/9).
+    #[serde(default = "default_hls_audio_passthrough_codecs")]
+    pub audio_passthrough_codecs: Vec<String>,
+
+    /// The HLS ladder's output video codec (WI-7 / MAR-128): `h264` (the
+    /// always-available default), `hevc`, or `av1`. HEVC/AV1 are hardware-only
+    /// — the artifact's software HEVC/AV1 encoders are far too slow for a live
+    /// ladder — and are verified with a per-codec probe at startup; a
+    /// mechanism that can't encode the selected codec (e.g. AV1 on the NAS's
+    /// VCN-2, or HEVC on a V4L2M2M box) falls back to the H.264 ladder.
+    /// Requires a restart to apply.
+    ///
+    /// Default: `"h264"`.
+    #[serde(default = "default_hls_output_video_codec")]
+    pub output_video_codec: String,
 }
 
 impl Default for HlsConfig {
@@ -489,6 +541,11 @@ impl Default for HlsConfig {
             segment_ttl_seconds: default_hls_segment_ttl(),
             max_concurrent_sessions: default_hls_max_concurrent_sessions(),
             max_sessions_per_user: default_hls_max_sessions_per_user(),
+            pause_grace_seconds: default_hls_pause_grace(),
+            teardown_grace_seconds: default_hls_teardown_grace(),
+            full_gpu_ladder: default_hls_full_gpu_ladder(),
+            audio_passthrough_codecs: default_hls_audio_passthrough_codecs(),
+            output_video_codec: default_hls_output_video_codec(),
         }
     }
 }
@@ -501,12 +558,94 @@ const fn default_hls_segment_ttl() -> u64 {
     3600
 }
 
+const fn default_hls_pause_grace() -> u64 {
+    20
+}
+
+const fn default_hls_teardown_grace() -> u64 {
+    180
+}
+
+const fn default_hls_full_gpu_ladder() -> bool {
+    true
+}
+
+/// Source audio codecs the HLS ladder copies instead of re-encoding to AAC
+/// (WI-6 / MAR-127). Verified against ffmpeg 8/9: the TS muxer accepts
+/// per-variant `-c:a copy` of the same input stream, and Chrome/Edge play
+/// ac3/eac3 in TS MSE.
+fn default_hls_audio_passthrough_codecs() -> Vec<String> {
+    vec!["ac3".to_owned(), "eac3".to_owned()]
+}
+
+fn default_hls_output_video_codec() -> String {
+    "h264".to_owned()
+}
+
 const fn default_hls_max_concurrent_sessions() -> usize {
     1
 }
 
 const fn default_hls_max_sessions_per_user() -> usize {
     1
+}
+
+/// mkv→fMP4 remux (Direct Stream) configuration (WI-5 / MAR-119).
+///
+/// Sources whose codecs the browser can play but whose container it can't
+/// (e.g. h264/aac in matroska) are remuxed — `-c copy`, no re-encode — into a
+/// fragmented MP4 that is cached on disk and served through the same Range
+/// machinery as direct play.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct RemuxConfig {
+    /// Directory where remuxed fMP4 files are cached, one subdirectory per
+    /// media item (`<item_id>/<mtime>-<size>.mp4` — the key encodes the
+    /// source file identity so a changed file gets a fresh remux).
+    ///
+    /// Default: `./data/remux`.
+    #[serde(default = "default_remux_cache_dir")]
+    pub cache_dir: PathBuf,
+
+    /// How many remux subprocesses may run at once. A remux is mux-only
+    /// (`-c copy`) — far cheaper than a transcode — but it still reads the
+    /// whole source file, so an unbounded count would thrash disk I/O.
+    ///
+    /// Default: `2`.
+    #[serde(default = "default_remux_max_concurrent")]
+    pub max_concurrent: usize,
+
+    /// Time-to-live for cached remux files in seconds. A remuxed fMP4 is a
+    /// pure function of the source file (keyed by mtime+size), so staleness
+    /// is detected on write; this TTL is the second-line eviction that keeps
+    /// the cache from growing without bound (~1× the source size per file).
+    /// The background cleanup task removes files older than this on a half-TTL
+    /// cadence.
+    ///
+    /// Default: `604800` (7 days).
+    #[serde(default = "default_remux_ttl_seconds")]
+    pub ttl_seconds: u64,
+}
+
+impl Default for RemuxConfig {
+    fn default() -> Self {
+        Self {
+            cache_dir: default_remux_cache_dir(),
+            max_concurrent: default_remux_max_concurrent(),
+            ttl_seconds: default_remux_ttl_seconds(),
+        }
+    }
+}
+
+fn default_remux_cache_dir() -> PathBuf {
+    PathBuf::from("./data/remux")
+}
+
+const fn default_remux_max_concurrent() -> usize {
+    2
+}
+
+const fn default_remux_ttl_seconds() -> u64 {
+    604_800
 }
 
 /// Hardware-acceleration selection for one direction (encoding or decoding).
@@ -1012,6 +1151,10 @@ pub struct Config {
     #[serde(default)]
     pub hls: HlsConfig,
 
+    /// mkv→fMP4 remux (Direct Stream) caching configuration.
+    #[serde(default)]
+    pub remux: RemuxConfig,
+
     /// Trickplay scrubbing thumbnails configuration.
     #[serde(default)]
     pub trickplay: TrickplayConfig,
@@ -1055,6 +1198,9 @@ pub struct Config {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingKind {
     String,
+    /// A list of strings — the admin panel renders it as a comma-separated
+    /// text field; the env var and the JSON value are arrays/commas.
+    StringList,
     U64,
     U32,
     U8,
@@ -1333,6 +1479,41 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Streaming,
     },
     SettingDef {
+        key: "hls.pause_grace_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_HLS__PAUSE_GRACE_SECONDS"),
+        hot: false, // HLS service built at startup
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "hls.teardown_grace_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_HLS__TEARDOWN_GRACE_SECONDS"),
+        hot: false, // HLS service built at startup
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "hls.full_gpu_ladder",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_HLS__FULL_GPU_LADDER"),
+        hot: false, // HLS service built at startup
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "hls.audio_passthrough_codecs",
+        kind: SettingKind::StringList,
+        env_var: Some("MARINER_HLS__AUDIO_PASSTHROUGH_CODECS"),
+        hot: false, // HLS service built at startup
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "hls.output_video_codec",
+        kind: SettingKind::String,
+        env_var: Some("MARINER_HLS__OUTPUT_VIDEO_CODEC"),
+        hot: false, // HLS service built at startup
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
         key: "hls.max_concurrent_sessions",
         kind: SettingKind::U32,
         env_var: Some("MARINER_HLS__MAX_CONCURRENT_SESSIONS"),
@@ -1344,6 +1525,20 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         kind: SettingKind::U32,
         env_var: Some("MARINER_HLS__MAX_SESSIONS_PER_USER"),
         hot: false, // HLS service (and its semaphore) built at startup
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "remux.max_concurrent",
+        kind: SettingKind::Usize,
+        env_var: Some("MARINER_REMUX__MAX_CONCURRENT"),
+        hot: false, // remux service (and its semaphore) built at startup
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "remux.ttl_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_REMUX__TTL_SECONDS"),
+        hot: false, // remux cleanup cadence built at startup
         section: SettingSection::Streaming,
     },
     SettingDef {
@@ -1371,6 +1566,23 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 return Err(err(
                     "must be \"none\" or \"<mechanism>:<index>\" (e.g. \"nvenc:0\", \"vaapi:1\")",
                 ));
+            }
+            if is_output_codec_key(def.key) && crate::hardware::OutputCodec::parse(s).is_none() {
+                return Err(err("must be one of: h264, hevc, av1"));
+            }
+            Ok(())
+        }
+        SettingKind::StringList => {
+            let items = value
+                .as_array()
+                .ok_or_else(|| err("expected a list of strings"))?;
+            for item in items {
+                let s = item
+                    .as_str()
+                    .ok_or_else(|| err("expected a list of strings"))?;
+                if s.trim().is_empty() {
+                    return Err(err("list entries must not be empty"));
+                }
             }
             Ok(())
         }
@@ -1404,8 +1616,12 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "trickplay.ffmpeg_threads" => (0, 64),
                 "trickplay.filter_threads" => (0, 64),
                 "hls.segment_ttl_seconds" => (60, u64::MAX),
+                "hls.pause_grace_seconds" => (1, 300),
+                "hls.teardown_grace_seconds" => (30, 3600),
                 "hls.max_concurrent_sessions" => (1, 64),
                 "hls.max_sessions_per_user" => (1, 64),
+                "remux.max_concurrent" => (1, 64),
+                "remux.ttl_seconds" => (60, u64::MAX),
                 "enrichment.max_concurrent" => (1, 64),
                 "enrichment.per_item_timeout_seconds" => (5, 3600),
                 "enrichment.probe_max_concurrent" => (1, 64),
@@ -1447,6 +1663,12 @@ pub fn valid_device_id(value: &str) -> bool {
 /// / `hardware.decoding.device`) — the ones validated by [`valid_device_id`].
 pub fn is_hardware_device_key(key: &str) -> bool {
     matches!(key, "hardware.encoding.device" | "hardware.decoding.device")
+}
+
+/// Whether a registry key holds an HLS output video codec — its string value
+/// must parse through [`crate::hardware::OutputCodec`] (h264/hevc/av1).
+pub fn is_output_codec_key(key: &str) -> bool {
+    key == "hls.output_video_codec"
 }
 
 /// Look up an editable setting definition by its dotted key.
@@ -1749,8 +1971,17 @@ impl Config {
                 serde_json::json!(self.enrichment.probe_timeout_seconds)
             }
             "hls.segment_ttl_seconds" => serde_json::json!(self.hls.segment_ttl_seconds),
+            "hls.pause_grace_seconds" => serde_json::json!(self.hls.pause_grace_seconds),
+            "hls.teardown_grace_seconds" => serde_json::json!(self.hls.teardown_grace_seconds),
+            "hls.full_gpu_ladder" => serde_json::json!(self.hls.full_gpu_ladder),
+            "hls.audio_passthrough_codecs" => {
+                serde_json::json!(self.hls.audio_passthrough_codecs)
+            }
+            "hls.output_video_codec" => serde_json::json!(self.hls.output_video_codec),
             "hls.max_concurrent_sessions" => serde_json::json!(self.hls.max_concurrent_sessions),
             "hls.max_sessions_per_user" => serde_json::json!(self.hls.max_sessions_per_user),
+            "remux.max_concurrent" => serde_json::json!(self.remux.max_concurrent),
+            "remux.ttl_seconds" => serde_json::json!(self.remux.ttl_seconds),
             "oidc.auto_provision" => serde_json::json!(self.oidc.auto_provision),
             other => {
                 debug_assert!(false, "get_setting called with unknown key: {other}");
@@ -1869,11 +2100,45 @@ impl Config {
             "hls.segment_ttl_seconds" => {
                 self.hls.segment_ttl_seconds = value.as_u64().unwrap_or(3600);
             }
+            "hls.pause_grace_seconds" => {
+                self.hls.pause_grace_seconds = value.as_u64().unwrap_or(20);
+            }
+            "hls.teardown_grace_seconds" => {
+                self.hls.teardown_grace_seconds = value.as_u64().unwrap_or(180);
+            }
+            "hls.full_gpu_ladder" => {
+                self.hls.full_gpu_ladder = value.as_bool().unwrap_or(true);
+            }
+            "hls.audio_passthrough_codecs" => {
+                self.hls.audio_passthrough_codecs = value
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_owned()))
+                            .collect()
+                    })
+                    .unwrap_or_else(default_hls_audio_passthrough_codecs);
+            }
+            "hls.output_video_codec" => {
+                if let Some(s) = value
+                    .as_str()
+                    .filter(|s| crate::hardware::OutputCodec::parse(s).is_some())
+                {
+                    self.hls.output_video_codec = s.to_owned();
+                }
+            }
             "hls.max_concurrent_sessions" => {
                 self.hls.max_concurrent_sessions = value.as_u64().unwrap_or(1) as usize;
             }
             "hls.max_sessions_per_user" => {
                 self.hls.max_sessions_per_user = value.as_u64().unwrap_or(1) as usize;
+            }
+            "remux.max_concurrent" => {
+                self.remux.max_concurrent = value.as_u64().unwrap_or(2) as usize;
+            }
+            "remux.ttl_seconds" => {
+                self.remux.ttl_seconds = value.as_u64().unwrap_or(604_800);
             }
             "oidc.auto_provision" => {
                 self.oidc.auto_provision = value.as_bool().unwrap_or(true);
@@ -2057,6 +2322,79 @@ impl Config {
             self.hls.segment_ttl_seconds = ttl;
         }
 
+        if let Ok(val) = std::env::var("MARINER_HLS__PAUSE_GRACE_SECONDS") {
+            let grace: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__PAUSE_GRACE_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            // Same 1–300 range the admin-settings path enforces
+            // (`validate_setting`): an out-of-range override would otherwise
+            // make sessions linger or reap too eagerly.
+            if !(1..=300).contains(&grace) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__PAUSE_GRACE_SECONDS".into(),
+                    value: grace.to_string(),
+                    detail: "expected an integer between 1 and 300".into(),
+                });
+            }
+            self.hls.pause_grace_seconds = grace;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__TEARDOWN_GRACE_SECONDS") {
+            let grace: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__TEARDOWN_GRACE_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            // Same 30–3600 range the admin-settings path enforces
+            // (`validate_setting`): see the pause-grace arm above.
+            if !(30..=3600).contains(&grace) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__TEARDOWN_GRACE_SECONDS".into(),
+                    value: grace.to_string(),
+                    detail: "expected an integer between 30 and 3600".into(),
+                });
+            }
+            self.hls.teardown_grace_seconds = grace;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__FULL_GPU_LADDER") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__FULL_GPU_LADDER".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.hls.full_gpu_ladder = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__AUDIO_PASSTHROUGH_CODECS") {
+            let codecs: Vec<String> = val
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if codecs.is_empty() {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__AUDIO_PASSTHROUGH_CODECS".into(),
+                    value: val,
+                    detail: "expected a comma-separated list of codecs (e.g. \"ac3,eac3\")".into(),
+                });
+            }
+            self.hls.audio_passthrough_codecs = codecs;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__OUTPUT_VIDEO_CODEC") {
+            if crate::hardware::OutputCodec::parse(&val).is_none() {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__OUTPUT_VIDEO_CODEC".into(),
+                    value: val,
+                    detail: "expected one of: h264, hevc, av1".into(),
+                });
+            }
+            self.hls.output_video_codec = val;
+        }
+
         if let Ok(val) = std::env::var("MARINER_HLS__MAX_CONCURRENT_SESSIONS") {
             let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_HLS__MAX_CONCURRENT_SESSIONS".into(),
@@ -2095,6 +2433,49 @@ impl Config {
                 });
             }
             self.hls.max_sessions_per_user = n;
+        }
+
+        // ── remux (mkv→fMP4 Direct Stream cache, WI-5 / MAR-119) ──
+        if let Ok(val) = std::env::var("MARINER_REMUX__CACHE_DIR") {
+            self.remux.cache_dir = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_REMUX__MAX_CONCURRENT") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_REMUX__MAX_CONCURRENT".into(),
+                value: val,
+                detail: "expected a positive integer".into(),
+            })?;
+            // Same 1–64 range the admin-settings path enforces
+            // (`validate_setting`): the semaphore is built from this value, so
+            // an out-of-range override would otherwise create a degenerate
+            // permit pool.
+            if !(1..=64).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_REMUX__MAX_CONCURRENT".into(),
+                    value: n.to_string(),
+                    detail: "expected an integer between 1 and 64".into(),
+                });
+            }
+            self.remux.max_concurrent = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_REMUX__TTL_SECONDS") {
+            let ttl: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_REMUX__TTL_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            // Same >= 60s floor the admin-settings path enforces
+            // (`validate_setting`): a sub-minute TTL would thrash the cache.
+            if ttl < 60 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_REMUX__TTL_SECONDS".into(),
+                    value: ttl.to_string(),
+                    detail: "expected at least 60 seconds".into(),
+                });
+            }
+            self.remux.ttl_seconds = ttl;
         }
 
         // ── trickplay ──
@@ -2496,8 +2877,16 @@ mod tests {
         "MARINER_PROVIDERS__TVDB__KEY",
         "MARINER_HLS__CACHE_DIR",
         "MARINER_HLS__SEGMENT_TTL_SECONDS",
+        "MARINER_HLS__PAUSE_GRACE_SECONDS",
+        "MARINER_HLS__TEARDOWN_GRACE_SECONDS",
+        "MARINER_HLS__FULL_GPU_LADDER",
+        "MARINER_HLS__AUDIO_PASSTHROUGH_CODECS",
+        "MARINER_HLS__OUTPUT_VIDEO_CODEC",
         "MARINER_HLS__MAX_CONCURRENT_SESSIONS",
         "MARINER_HLS__MAX_SESSIONS_PER_USER",
+        "MARINER_REMUX__CACHE_DIR",
+        "MARINER_REMUX__MAX_CONCURRENT",
+        "MARINER_REMUX__TTL_SECONDS",
         "MARINER_TRICKPLAY__CACHE_DIR",
         "MARINER_TRICKPLAY__INTERVAL_SECONDS",
         "MARINER_TRICKPLAY__THUMB_WIDTH",
@@ -2648,12 +3037,46 @@ mod tests {
                 "default hls.segment_ttl_seconds should be 3600"
             );
             assert_eq!(
+                config.hls.pause_grace_seconds, 20,
+                "default hls.pause_grace_seconds should be 20"
+            );
+            assert_eq!(
+                config.hls.teardown_grace_seconds, 180,
+                "default hls.teardown_grace_seconds should be 180"
+            );
+            assert!(
+                config.hls.full_gpu_ladder,
+                "default hls.full_gpu_ladder should be true"
+            );
+            assert_eq!(
                 config.hls.max_concurrent_sessions, 1,
                 "default hls.max_concurrent_sessions should be 1"
             );
             assert_eq!(
                 config.hls.max_sessions_per_user, 1,
                 "default hls.max_sessions_per_user should be 1"
+            );
+            assert_eq!(
+                config.hls.audio_passthrough_codecs,
+                vec!["ac3".to_owned(), "eac3".to_owned()],
+                "default hls.audio_passthrough_codecs should be [ac3, eac3]"
+            );
+            assert_eq!(
+                config.hls.output_video_codec, "h264",
+                "default hls.output_video_codec should be h264"
+            );
+            assert_eq!(
+                config.remux.cache_dir,
+                PathBuf::from("./data/remux"),
+                "default remux.cache_dir should be ./data/remux"
+            );
+            assert_eq!(
+                config.remux.max_concurrent, 2,
+                "default remux.max_concurrent should be 2"
+            );
+            assert_eq!(
+                config.remux.ttl_seconds, 604_800,
+                "default remux.ttl_seconds should be 604800 (7 days)"
             );
 
             // [hardware] defaults.
@@ -2919,6 +3342,48 @@ port = 8080
             );
         });
 
+        with_env_var("MARINER_HLS__PAUSE_GRACE_SECONDS", "45", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.hls.pause_grace_seconds, 45,
+                "MARINER_HLS__PAUSE_GRACE_SECONDS should set hls.pause_grace_seconds"
+            );
+        });
+
+        with_env_var("MARINER_HLS__TEARDOWN_GRACE_SECONDS", "240", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.hls.teardown_grace_seconds, 240,
+                "MARINER_HLS__TEARDOWN_GRACE_SECONDS should set hls.teardown_grace_seconds"
+            );
+        });
+
+        // Out-of-range grace values are rejected with a clear error,
+        // mirroring the admin-settings validation ranges (and the remux
+        // env-var rejection tests).
+        with_env_var("MARINER_HLS__PAUSE_GRACE_SECONDS", "0", || {
+            let err = Config::load(None).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::InvalidEnvVar { .. }),
+                "0 must be rejected for hls.pause_grace_seconds"
+            );
+        });
+        with_env_var("MARINER_HLS__TEARDOWN_GRACE_SECONDS", "10", || {
+            let err = Config::load(None).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::InvalidEnvVar { .. }),
+                "sub-30s teardown grace must be rejected"
+            );
+        });
+
+        with_env_var("MARINER_HLS__FULL_GPU_LADDER", "false", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert!(
+                !config.hls.full_gpu_ladder,
+                "MARINER_HLS__FULL_GPU_LADDER=false should set hls.full_gpu_ladder"
+            );
+        });
+
         with_env_var("MARINER_HLS__MAX_CONCURRENT_SESSIONS", "3", || {
             let config = Config::load(None).expect("load should succeed");
             assert_eq!(
@@ -2934,9 +3399,97 @@ port = 8080
                 "MARINER_HLS__MAX_SESSIONS_PER_USER should set hls.max_sessions_per_user"
             );
         });
+
+        with_env_var(
+            "MARINER_HLS__AUDIO_PASSTHROUGH_CODECS",
+            "ac3,eac3,dts",
+            || {
+                let config = Config::load(None).expect("load should succeed");
+                assert_eq!(
+                    config.hls.audio_passthrough_codecs,
+                    vec!["ac3".to_owned(), "eac3".to_owned(), "dts".to_owned()],
+                    "MARINER_HLS__AUDIO_PASSTHROUGH_CODECS should set hls.audio_passthrough_codecs"
+                );
+            },
+        );
+
+        with_env_var("MARINER_HLS__AUDIO_PASSTHROUGH_CODECS", "  ", || {
+            let err = Config::load(None).expect_err("an empty codec list is invalid");
+            assert!(
+                format!("{err}").contains("MARINER_HLS__AUDIO_PASSTHROUGH_CODECS"),
+                "the error should name the offending env var: {err}"
+            );
+        });
+
+        with_env_var("MARINER_HLS__OUTPUT_VIDEO_CODEC", "hevc", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.hls.output_video_codec, "hevc",
+                "MARINER_HLS__OUTPUT_VIDEO_CODEC should set hls.output_video_codec"
+            );
+        });
+
+        with_env_var("MARINER_HLS__OUTPUT_VIDEO_CODEC", "vp9", || {
+            let err = Config::load(None).expect_err("an unknown output codec is invalid");
+            assert!(
+                format!("{err}").contains("MARINER_HLS__OUTPUT_VIDEO_CODEC"),
+                "the error should name the offending env var: {err}"
+            );
+        });
     }
 
-    // ── 6e. Trickplay env vars ──
+    // ── 6e. Remux env vars (WI-5 / MAR-119) ──
+
+    #[test]
+    fn test_remux_env_vars() {
+        with_env_var(
+            "MARINER_REMUX__CACHE_DIR",
+            "/var/cache/mariner/remux",
+            || {
+                let config = Config::load(None).expect("load should succeed");
+                assert_eq!(
+                    config.remux.cache_dir,
+                    PathBuf::from("/var/cache/mariner/remux"),
+                    "MARINER_REMUX__CACHE_DIR should set remux.cache_dir"
+                );
+            },
+        );
+
+        with_env_var("MARINER_REMUX__MAX_CONCURRENT", "4", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.remux.max_concurrent, 4,
+                "MARINER_REMUX__MAX_CONCURRENT should set remux.max_concurrent"
+            );
+        });
+
+        with_env_var("MARINER_REMUX__TTL_SECONDS", "86400", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.remux.ttl_seconds, 86400,
+                "MARINER_REMUX__TTL_SECONDS should set remux.ttl_seconds"
+            );
+        });
+
+        // Out-of-range values are rejected with a clear error, mirroring the
+        // admin-settings validation ranges.
+        with_env_var("MARINER_REMUX__MAX_CONCURRENT", "0", || {
+            let err = Config::load(None).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::InvalidEnvVar { .. }),
+                "0 must be rejected for remux.max_concurrent"
+            );
+        });
+        with_env_var("MARINER_REMUX__TTL_SECONDS", "10", || {
+            let err = Config::load(None).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::InvalidEnvVar { .. }),
+                "sub-minute TTL must be rejected"
+            );
+        });
+    }
+
+    // ── 6f. Trickplay env vars ──
 
     #[test]
     fn test_trickplay_env_vars() {
@@ -3215,8 +3768,18 @@ cache_dir = "./data/subtitles"
 [hls]
 cache_dir = "./data/hls"
 segment_ttl_seconds = 7200
+pause_grace_seconds = 40
+teardown_grace_seconds = 240
+full_gpu_ladder = false
 max_concurrent_sessions = 2
 max_sessions_per_user = 1
+audio_passthrough_codecs = ["ac3", "eac3"]
+output_video_codec = "hevc"
+
+[remux]
+cache_dir = "./data/remux"
+max_concurrent = 3
+ttl_seconds = 1209600
 
 [trickplay]
 cache_dir = "./data/trickplay"
@@ -3386,12 +3949,48 @@ field_enrichers = [{ name = "wikipedia" }]
                 "hls.segment_ttl_seconds should come from the [hls] section"
             );
             assert_eq!(
+                config.hls.pause_grace_seconds, 40,
+                "hls.pause_grace_seconds should come from the [hls] section"
+            );
+            assert_eq!(
+                config.hls.teardown_grace_seconds, 240,
+                "hls.teardown_grace_seconds should come from the [hls] section"
+            );
+            assert!(
+                !config.hls.full_gpu_ladder,
+                "hls.full_gpu_ladder should come from the [hls] section"
+            );
+            assert_eq!(
                 config.hls.max_concurrent_sessions, 2,
                 "hls.max_concurrent_sessions should come from the [hls] section"
             );
             assert_eq!(
                 config.hls.max_sessions_per_user, 1,
                 "hls.max_sessions_per_user should come from the [hls] section"
+            );
+            assert_eq!(
+                config.hls.audio_passthrough_codecs,
+                vec!["ac3".to_owned(), "eac3".to_owned()],
+                "hls.audio_passthrough_codecs should come from the [hls] section"
+            );
+            assert_eq!(
+                config.hls.output_video_codec, "hevc",
+                "hls.output_video_codec should come from the [hls] section"
+            );
+
+            // [remux] fields.
+            assert_eq!(
+                config.remux.cache_dir,
+                PathBuf::from("./data/remux"),
+                "remux.cache_dir should come from the [remux] section"
+            );
+            assert_eq!(
+                config.remux.max_concurrent, 3,
+                "remux.max_concurrent should come from the [remux] section"
+            );
+            assert_eq!(
+                config.remux.ttl_seconds, 1_209_600,
+                "remux.ttl_seconds should come from the [remux] section"
             );
 
             // [trickplay] fields.
@@ -3603,8 +4202,18 @@ field_enrichers = [{ name = "wikipedia" }]
                 ("hardware.decoding.enabled", serde_json::json!(false)),
                 ("hardware.decoding.device", serde_json::json!("none")),
                 ("hls.segment_ttl_seconds", serde_json::json!(7200)),
+                ("hls.pause_grace_seconds", serde_json::json!(40)),
+                ("hls.teardown_grace_seconds", serde_json::json!(240)),
+                ("hls.full_gpu_ladder", serde_json::json!(false)),
                 ("hls.max_concurrent_sessions", serde_json::json!(3)),
                 ("hls.max_sessions_per_user", serde_json::json!(2)),
+                (
+                    "hls.audio_passthrough_codecs",
+                    serde_json::json!(["ac3", "dts"]),
+                ),
+                ("hls.output_video_codec", serde_json::json!("hevc")),
+                ("remux.max_concurrent", serde_json::json!(4)),
+                ("remux.ttl_seconds", serde_json::json!(86400)),
                 ("oidc.auto_provision", serde_json::json!(false)),
                 ("enrichment.metadata_language", serde_json::json!("de-DE")),
                 ("enrichment.probe_enabled", serde_json::json!(false)),
@@ -3681,8 +4290,19 @@ field_enrichers = [{ name = "wikipedia" }]
             ("trickplay.thumb_height", serde_json::json!(8)),
             ("trickplay.tile_columns", serde_json::json!(0)),
             ("hls.segment_ttl_seconds", serde_json::json!(10)),
+            ("hls.pause_grace_seconds", serde_json::json!(0)),
+            ("hls.teardown_grace_seconds", serde_json::json!(10)),
             ("hls.max_concurrent_sessions", serde_json::json!(0)),
             ("hls.max_sessions_per_user", serde_json::json!(0)),
+            ("hls.audio_passthrough_codecs", serde_json::json!("ac3")),
+            (
+                "hls.audio_passthrough_codecs",
+                serde_json::json!(["ac3", ""]),
+            ),
+            ("hls.output_video_codec", serde_json::json!("vp9")),
+            ("hls.output_video_codec", serde_json::json!("")),
+            ("remux.max_concurrent", serde_json::json!(0)),
+            ("remux.ttl_seconds", serde_json::json!(30)),
             ("enrichment.max_concurrent", serde_json::json!(0)),
             ("enrichment.per_item_timeout_seconds", serde_json::json!(2)),
             ("enrichment.probe_max_concurrent", serde_json::json!(0)),

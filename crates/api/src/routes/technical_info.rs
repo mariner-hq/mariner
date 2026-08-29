@@ -116,6 +116,12 @@ mod tests {
                 container: Some("matroska".to_owned()),
                 video_codec: Some("h264".to_owned()),
                 audio_codec: Some("aac".to_owned()),
+                video_profile: Some("High".to_owned()),
+                video_pix_fmt: Some("yuv420p".to_owned()),
+                color_transfer: Some("bt709".to_owned()),
+                color_primaries: Some("bt709".to_owned()),
+                audio_channels: Some(6),
+                audio_sample_rate: Some(48000),
                 resolution_width: Some(1920),
                 resolution_height: Some(1080),
                 duration_seconds: Some(8888.0),
@@ -158,6 +164,9 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["summary"]["container"], "matroska");
         assert_eq!(body["summary"]["video_codec"], "h264");
+        assert_eq!(body["summary"]["video_profile"], "High");
+        assert_eq!(body["summary"]["video_pix_fmt"], "yuv420p");
+        assert_eq!(body["summary"]["audio_channels"], 6);
         assert_eq!(body["summary"]["resolution_width"], 1920);
         assert_eq!(body["audio_tracks"].as_array().unwrap().len(), 2);
         assert_eq!(body["audio_tracks"][0]["language"], "eng");

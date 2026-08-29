@@ -1493,6 +1493,10 @@ mod tests {
             subtitle_dir.path().to_path_buf(),
             trickplay_dir.path().to_path_buf(),
             images_dir.path().to_path_buf(),
+            tempfile::tempdir()
+                .expect("remux tempdir")
+                .path()
+                .to_path_buf(),
         ));
 
         let user = state

@@ -5,7 +5,7 @@ import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import { usePlayerTransport } from "@/features/player/hooks/use-player-transport";
 import type { LiveState } from "@/features/player/lib/player-utils";
 
-function setup(overrides: { mode?: "direct" | "hls" | null; mediaWindowEnd?: number } = {}) {
+function setup(overrides: { mode?: "direct" | "hls" | "remux" | null; mediaWindowEnd?: number; finalized?: boolean } = {}) {
   const videoRef = { current: document.createElement("video") };
   const liveRef = {
     current: {
@@ -20,6 +20,8 @@ function setup(overrides: { mode?: "direct" | "hls" | null; mediaWindowEnd?: num
   const endSessionRef = { current: vi.fn() };
   const autoPlayRef = { current: false };
   const playingRef = { current: true };
+  const pendingSeekRef = { current: null as number | null };
+  const finalizedRef = { current: overrides.finalized ?? false };
   const setStartSeconds = vi.fn();
   const dispatch = vi.fn() as unknown as MediaDispatch;
   const view = renderHook(() =>
@@ -31,11 +33,13 @@ function setup(overrides: { mode?: "direct" | "hls" | null; mediaWindowEnd?: num
       endSessionRef,
       autoPlayRef,
       playingRef,
+      pendingSeekRef,
+      finalizedRef,
       setStartSeconds,
       dispatch,
     }),
   );
-  return { view, videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, setStartSeconds, dispatch };
+  return { view, videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, setStartSeconds, dispatch };
 }
 
 beforeEach(() => {
@@ -81,6 +85,51 @@ describe("usePlayerTransport", () => {
     const { view, videoRef, setStartSeconds } = setup();
     act(() => view.result.current.seek(300)); // within edge + slack
     expect(videoRef.current.currentTime).toBe(300);
+    expect(setStartSeconds).not.toHaveBeenCalled();
+  });
+
+  it("seeks natively in finalized remux mode", () => {
+    const { view, videoRef, setStartSeconds } = setup({ mode: "remux", finalized: true });
+    act(() => view.result.current.seek(754));
+    expect(videoRef.current.currentTime).toBe(754);
+    expect(setStartSeconds).not.toHaveBeenCalled();
+  });
+
+  it("re-anchors a growing remux for a seek beyond the buffered edge (WI-5 v2)", () => {
+    const { view, videoRef, setStartSeconds, dispatch, autoPlayRef, playingRef, pendingSeekRef } = setup({
+      mode: "remux",
+      finalized: false,
+    });
+    // No buffered data → any forward seek past the slack re-anchors.
+    act(() => view.result.current.seek(2_000));
+    expect(setStartSeconds).toHaveBeenCalledWith(2_000);
+    expect(pendingSeekRef.current).toBe(0); // the new anchored file starts at media 0 ≈ target
+    expect(dispatch).toHaveBeenCalledWith({ type: "position", position: 2_000 });
+    expect(autoPlayRef.current).toBe(playingRef.current);
+    expect(videoRef.current.currentTime).toBe(0);
+  });
+
+  it("re-anchors a growing remux for a seek before the window start", () => {
+    const { view, videoRef, liveRef, setStartSeconds } = setup({ mode: "remux", finalized: false });
+    liveRef.current.startSeconds = 100;
+    videoRef.current.currentTime = 50; // content 150, media 50
+    act(() => view.result.current.seek(50)); // content 50 < window start 100
+    expect(setStartSeconds).toHaveBeenCalledWith(50);
+  });
+
+  it("seeks a growing remux within the buffered region natively", () => {
+    const { view, videoRef, setStartSeconds } = setup({ mode: "remux", finalized: false });
+    // Simulate a buffered region [0, 120] in media time.
+    Object.defineProperty(videoRef.current, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 120,
+      },
+      configurable: true,
+    });
+    act(() => view.result.current.seek(100)); // media 100 ≤ 120 + slack
+    expect(videoRef.current.currentTime).toBe(100);
     expect(setStartSeconds).not.toHaveBeenCalled();
   });
 

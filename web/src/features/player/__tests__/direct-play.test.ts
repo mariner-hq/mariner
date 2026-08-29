@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { canDirectPlay, directPlayMime } from "@/features/player/lib/direct-play";
+import {
+  canDirectPlay,
+  canRemuxPlay,
+  decidePlaybackMode,
+  directPlayMime,
+  remuxableCodecs,
+  remuxStreamUrl,
+} from "@/features/player/lib/direct-play";
 import type { components } from "@/types/api";
 
 type TechnicalSummary = components["schemas"]["TechnicalSummaryResponse"];
@@ -68,5 +75,106 @@ describe("canDirectPlay", () => {
       throw new Error("probe denied");
     });
     expect(canDirectPlay(video, summary())).toBe(false);
+  });
+});
+
+describe("remux (Direct Stream, WI-5)", () => {
+  it("remuxableCodecs accepts the server's remuxable pairs", () => {
+    for (const [video, audio] of [
+      ["h264", "aac"],
+      ["h264", "mp3"],
+      ["hevc", "aac"],
+      ["av1", "opus"],
+      ["vp9", "opus"],
+    ]) {
+      expect(
+        remuxableCodecs(summary({ container: "matroska,webm", video_codec: video, audio_codec: audio })),
+      ).toBe(true);
+    }
+  });
+
+  it("remuxableCodecs rejects non-remuxable pairs and missing codecs", () => {
+    expect(
+      remuxableCodecs(summary({ container: "matroska,webm", video_codec: "mpeg4", audio_codec: "mp3" })),
+    ).toBe(false);
+    expect(
+      remuxableCodecs(summary({ container: "matroska,webm", video_codec: "h264", audio_codec: "dts" })),
+    ).toBe(false);
+    expect(
+      remuxableCodecs(summary({ container: "matroska,webm", video_codec: null, audio_codec: null })),
+    ).toBe(false);
+    expect(remuxableCodecs(null)).toBe(false);
+  });
+
+  it("remuxableCodecs rejects mp4/mov containers even with remuxable codecs (M3)", () => {
+    // The server's can_remux rejects sources whose container includes mp4/mov
+    // (direct play owns them) — the client must mirror that, or it picks
+    // "remux" for a server that answers with a transcode fallback.
+    expect(remuxableCodecs(summary({ container: "mp4" }))).toBe(false);
+    expect(remuxableCodecs(summary({ container: "mov,mp4,m4a,3gp" }))).toBe(false);
+    expect(remuxableCodecs(summary({ container: "mov" }))).toBe(false);
+  });
+
+  it("remuxableCodecs accepts video-only sources (L5)", () => {
+    // The server's remuxable_pair allows (video, None) — a video-only mkv
+    // must take the CPU-free remux path, not HLS.
+    expect(
+      remuxableCodecs(summary({ container: "matroska,webm", video_codec: "h264", audio_codec: null })),
+    ).toBe(true);
+    expect(
+      remuxableCodecs(summary({ container: "avi", video_codec: "hevc", audio_codec: null })),
+    ).toBe(true);
+  });
+
+  it("canRemuxPlay probes the mp4 container with the source codecs", () => {
+    const canPlayType = vi.fn<(probe: string) => CanPlayResult>(() => "");
+    const video = videoWith(canPlayType);
+    const src = summary({ container: "matroska,webm" });
+    expect(canRemuxPlay(video, src)).toBe(false);
+    // The probe targets video/mp4 — the source container is irrelevant.
+    expect(canPlayType).toHaveBeenNthCalledWith(1, 'video/mp4; codecs="avc1.64001F, mp4a.40.2"');
+    expect(canPlayType).toHaveBeenNthCalledWith(2, 'video/mp4; codecs="h264, aac"');
+  });
+
+  it("canRemuxPlay is true when the engine accepts the mp4 codecs", () => {
+    const video = videoWith((probe) => (probe.includes("avc1.64001F") ? "probably" : ""));
+    expect(canRemuxPlay(video, summary({ container: "matroska,webm" }))).toBe(true);
+  });
+
+  it("remuxStreamUrl carries the container + probed codecs", () => {
+    const url = remuxStreamUrl("item-1", summary({ container: "matroska,webm", video_codec: "hevc", audio_codec: "aac" }));
+    expect(url).toBe("/api/v1/items/item-1/stream?container=mp4&video_codec=hevc&audio_codec=aac");
+  });
+
+  it("remuxStreamUrl omits start_seconds for a full play", () => {
+    const url = remuxStreamUrl("item-1", summary(), 0);
+    expect(url).not.toContain("start_seconds");
+  });
+
+  it("remuxStreamUrl carries the anchor for a resume/far-seek (WI-5 v2)", () => {
+    const url = remuxStreamUrl("item-1", summary({ container: "matroska,webm", video_codec: "hevc", audio_codec: "aac" }), 754.5);
+    expect(url).toBe("/api/v1/items/item-1/stream?container=mp4&video_codec=hevc&audio_codec=aac&start_seconds=754.5");
+  });
+});
+
+describe("decidePlaybackMode", () => {
+  it("prefers direct play when the source is playable", () => {
+    const video = videoWith((probe) => (probe.includes("avc1.64001F") ? "probably" : ""));
+    expect(decidePlaybackMode(video, summary())).toBe("direct");
+  });
+
+  it("falls to remux when the container is not playable but the codecs are", () => {
+    // Accept video/mp4 but reject video/x-matroska.
+    const video = videoWith((probe) => (probe.startsWith("video/mp4") ? "maybe" : ""));
+    expect(decidePlaybackMode(video, summary({ container: "matroska,webm" }))).toBe("remux");
+  });
+
+  it("falls to HLS when neither direct nor remux is playable", () => {
+    const video = videoWith(() => "");
+    expect(decidePlaybackMode(video, summary({ container: "matroska,webm" }))).toBe("hls");
+    // Non-remuxable codecs (mpeg4) skip remux entirely.
+    expect(
+      decidePlaybackMode(video, summary({ container: "avi", video_codec: "mpeg4", audio_codec: "mp3" })),
+    ).toBe("hls");
   });
 });

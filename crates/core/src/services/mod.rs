@@ -24,6 +24,7 @@ pub mod parental;
 pub mod person;
 pub mod playback;
 pub mod probe;
+pub mod remux;
 pub mod search;
 pub mod share;
 pub mod show;
@@ -86,6 +87,7 @@ pub use probe::{
     ProbeBatchReport, ProbeFailure, ProbeInput, ProbeOutcome, ProbeService, ProbeTask,
     ProbeWorkerPool,
 };
+pub use remux::{GrowingRemux, RemuxError, RemuxRunError, RemuxRunner, RemuxService, RemuxTarget};
 pub use schedule::{ScheduleError, ScheduleService};
 pub use search::{SearchResult, SearchService};
 pub use settings::{
@@ -95,7 +97,10 @@ pub use settings::{
 pub use share::ShareService;
 pub use show::{SeasonDetail, ShowDetail, ShowService};
 pub use smart_playlist::SmartPlaylistService;
-pub use stream::{ByteRange, ParseRangeResult, StreamError, StreamMetadata, StreamService};
+pub use stream::{
+    ByteRange, MediaServePlan, ParseRangeResult, ServingRequest, StreamError, StreamMetadata,
+    StreamService,
+};
 pub use subtitle::{ServedSubtitle, SubtitleService, SubtitleServiceError};
 pub use system::{
     CacheDir, LibraryStorage, NeedsReviewKind, NeedsReviewPage, OidcStatus, StorageDirs,

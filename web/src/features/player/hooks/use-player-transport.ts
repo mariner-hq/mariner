@@ -5,15 +5,20 @@ import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import { SEEK_EDGE_SLACK_S } from "@/features/player/lib/player-constants";
 import { attemptPlay } from "@/features/player/lib/player-utils";
 import type { LiveState } from "@/features/player/lib/player-utils";
+import type { PlaybackMode } from "@/features/player/lib/direct-play";
 
 interface TransportParams {
   videoRef: RefObject<HTMLVideoElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
   liveRef: RefObject<LiveState>;
-  modeRef: RefObject<"direct" | "hls" | null>;
+  modeRef: RefObject<PlaybackMode>;
   endSessionRef: RefObject<() => void>;
   autoPlayRef: RefObject<boolean>;
   playingRef: RefObject<boolean>;
+  /** Resume/finalize/re-anchor seek to apply once the next stream is ready. */
+  pendingSeekRef: RefObject<number | null>;
+  /** True once the growing remux became finalized (WI-5 v2) — native seeks. */
+  finalizedRef: RefObject<boolean>;
   setStartSeconds: Dispatch<SetStateAction<number | null>>;
   dispatch: MediaDispatch;
 }
@@ -31,6 +36,8 @@ export function usePlayerTransport({
   endSessionRef,
   autoPlayRef,
   playingRef,
+  pendingSeekRef,
+  finalizedRef,
   setStartSeconds,
   dispatch,
 }: TransportParams) {
@@ -51,7 +58,7 @@ export function usePlayerTransport({
   const seek = useCallback(
     (contentSeconds: number) => {
       const video = videoRef.current;
-      const { startSeconds: start, totalDuration: total, mediaWindowEnd } = liveRef.current;
+      const { startSeconds: start, totalDuration: total } = liveRef.current;
       const target = Math.max(0, Math.min(contentSeconds, total || contentSeconds));
       const mediaTarget = target - start;
 
@@ -66,11 +73,48 @@ export function usePlayerTransport({
         return;
       }
 
+      if (modeRef.current === "remux") {
+        if (!video) return;
+        if (finalizedRef.current) {
+          // Finalized (WI-5 v2): the whole anchored file is seekable over
+          // Range — native seek, like direct play.
+          try {
+            video.currentTime = Math.max(0, mediaTarget);
+          } catch {
+            // Pre-metadata seek — nothing to do.
+          }
+          return;
+        }
+        // Growing: within the buffered region seeks natively (the remux
+        // outpaces playback 50–200×, so the buffer is almost always ahead);
+        // beyond it — or before the window start — the session re-anchors:
+        // the attach effect re-runs on startSeconds change and the server
+        // cancels the old job and starts one at the new anchor (WI-5 v2
+        // contract: the seek bar is disabled during growth, so this is the
+        // keyboard/API escape hatch).
+        const bufferedEnd =
+          video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
+        if (mediaTarget < 0 || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S) {
+          autoPlayRef.current = playingRef.current;
+          pendingSeekRef.current = 0; // the new anchored file starts at media 0 ≈ target
+          dispatch({ type: "position", position: target });
+          setStartSeconds(target);
+          return;
+        }
+        try {
+          video.currentTime = Math.max(0, mediaTarget);
+        } catch {
+          // Pre-metadata seek — nothing to do.
+        }
+        return;
+      }
+
       // HLS: the segment isn't available yet when the target is before the
       // session window (the transcode never emitted those segments) or far
       // past the transcoded edge. Restart the session at the target so the
       // server fast-forwards the transcode there — the cheap, correct way to
       // seek anywhere in a lazily-transcoded stream.
+      const { mediaWindowEnd } = liveRef.current;
       const edge = start + mediaWindowEnd;
       if (target < start || mediaTarget > edge + SEEK_EDGE_SLACK_S) {
         autoPlayRef.current = playingRef.current;
@@ -87,7 +131,7 @@ export function usePlayerTransport({
         // Setting currentTime before metadata loads is a no-op in some engines.
       }
     },
-    [videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, dispatch, setStartSeconds],
+    [videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, dispatch, setStartSeconds],
   );
 
   const toggleFullscreen = useCallback(() => {

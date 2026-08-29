@@ -141,6 +141,7 @@ pub struct StorageDirs {
     pub subtitles_cache_dir: PathBuf,
     pub hls_cache_dir: PathBuf,
     pub trickplay_cache_dir: PathBuf,
+    pub remux_cache_dir: PathBuf,
 }
 
 impl StorageDirs {
@@ -150,6 +151,7 @@ impl StorageDirs {
         subtitles_cache_dir: PathBuf,
         hls_cache_dir: PathBuf,
         trickplay_cache_dir: PathBuf,
+        remux_cache_dir: PathBuf,
     ) -> Self {
         StorageDirs {
             data_dir,
@@ -157,6 +159,7 @@ impl StorageDirs {
             subtitles_cache_dir,
             hls_cache_dir,
             trickplay_cache_dir,
+            remux_cache_dir,
         }
     }
 }
@@ -235,7 +238,7 @@ impl SystemService {
         &self.dirs.data_dir
     }
 
-    /// The four reportable cache directories.
+    /// The five reportable cache directories.
     pub fn cache_dirs(&self) -> Vec<CacheDir> {
         vec![
             CacheDir {
@@ -253,6 +256,10 @@ impl SystemService {
             CacheDir {
                 name: "trickplay",
                 path: self.dirs.trickplay_cache_dir.clone(),
+            },
+            CacheDir {
+                name: "remux",
+                path: self.dirs.remux_cache_dir.clone(),
             },
         ]
     }

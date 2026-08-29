@@ -2,8 +2,10 @@ import { useEffect } from "react";
 import type { RefObject } from "react";
 import type HlsType from "hls.js";
 import type { Level } from "hls.js";
+import type { components } from "@/types/api";
 
 import { AUTO_QUALITY_ID, type QualityOption } from "@/features/player/hooks/use-player";
+import { remuxStreamUrl, type PlaybackMode } from "@/features/player/lib/direct-play";
 import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import { MAX_FATAL_RECOVERIES } from "@/features/player/lib/player-constants";
@@ -16,10 +18,21 @@ interface PlaybackAttachParams {
   videoRef: RefObject<HTMLVideoElement | null>;
   hlsRef: RefObject<HlsType | null>;
   activeItemId: string;
-  mode: "direct" | "hls" | null;
+  mode: PlaybackMode;
   startSeconds: number | null;
   hlsUrl: string | null;
   sessionId: string | undefined;
+  /** The probed technical summary — remux mode builds its stream URL from
+   *  the source codecs (`/stream?container=mp4&video_codec=…&audio_codec=…`). */
+  summary: components["schemas"]["TechnicalSummaryResponse"] | null;
+  /** Monotonic bump on every real growing → finalized transition (WI-5 v2):
+   *  re-runs this effect so the src is re-pointed at the finalized file.
+   *  Deliberately NOT the finalized boolean — a cache-hit play finalizes too,
+   *  and its src is already correct (no reload blip). */
+  remuxFinalizeTick: number;
+  /** Latest finalized state (ref) — read at effect run time to decide the
+   *  `final=1` cache-buster, without re-running on the boolean itself. */
+  remuxFinalizedRef: RefObject<boolean>;
   /** The ladder-order active tiers from the session response — manual quality
    *  choices are ladder indices into it, resolved to an hls.js level by height. */
   tiers: string[] | undefined;
@@ -35,7 +48,8 @@ interface PlaybackAttachParams {
 }
 
 /**
- * Playback attach: direct play (native element + server Range streaming) or
+ * Playback attach: direct play (native element + server Range streaming),
+ * remux/Direct Stream (same native element, the server's cached fMP4), or
  * HLS (lazy transcode). Only runs once the resume choice has been made
  * (startSeconds != null) and the mode is decided.
  */
@@ -47,6 +61,7 @@ export function usePlaybackAttach({
   startSeconds,
   hlsUrl,
   sessionId,
+  summary,
   tiers,
   manualLevelRef,
   recoveriesRef,
@@ -54,18 +69,32 @@ export function usePlaybackAttach({
   dispatch,
   setQualityLevels,
   setQualityControllable,
+  remuxFinalizeTick,
+  remuxFinalizedRef,
 }: PlaybackAttachParams) {
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !activeItemId || mode === null || startSeconds === null) return;
 
-    if (mode === "direct") {
+    if (mode === "direct" || mode === "remux") {
       // The native element handles seeking; resume positions apply once the
-      // metadata arrives (pendingSeek consumed in onCanPlay). Direct play has
-      // no rendition ladder to control.
+      // metadata arrives (pendingSeek consumed in onCanPlay). Neither direct
+      // play nor remux has a rendition ladder to control. Remux points at the
+      // server's Direct Stream URL, anchored at `startSeconds` (WI-5 v2: the
+      // background job fast-seeks there); once the growing file is finalized
+      // the same URL serves the Range-able fMP4 — `final=1` forces the
+      // browser to re-fetch it (a same-URL src reassignment may hit the
+      // cache, and the flip is exactly the point).
       dispatch({ type: "preparing", preparing: false });
       setQualityControllable(false);
-      video.src = `/api/v1/items/${activeItemId}/stream`;
+      // `startSeconds` is narrowed to non-null by the early return above — the
+      // anchored remux always has a concrete window start. `final=1` forces
+      // the browser to re-fetch the finalized file (a same-URL src
+      // reassignment may hit the cache, and the flip is exactly the point).
+      video.src =
+        mode === "remux"
+          ? `${remuxStreamUrl(activeItemId, summary, startSeconds)}${remuxFinalizedRef.current ? "&final=1" : ""}`
+          : `/api/v1/items/${activeItemId}/stream`;
       return () => {
         video.removeAttribute("src");
         try {
@@ -235,6 +264,7 @@ export function usePlaybackAttach({
     startSeconds,
     hlsUrl,
     sessionId,
+    summary,
     tiers,
     videoRef,
     hlsRef,
@@ -244,5 +274,7 @@ export function usePlaybackAttach({
     dispatch,
     setQualityLevels,
     setQualityControllable,
+    remuxFinalizeTick,
+    remuxFinalizedRef,
   ]);
 }

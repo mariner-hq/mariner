@@ -162,6 +162,28 @@ cache_dir = "./data/hls"
 # Environment variable: MARINER_HLS__SEGMENT_TTL_SECONDS
 segment_ttl_seconds = 3600
 
+# How long a paused player may go without requesting a segment before the
+# transcode is suspended (SIGSTOP, zero CPU). Playlist polls don't count —
+# only .ts segment requests keep the grace alive.
+# Default: 20
+# Environment variable: MARINER_HLS__PAUSE_GRACE_SECONDS
+pause_grace_seconds = 20
+
+# How long a session (live or completed) may go without any request before
+# its transcode is killed and the session dir removed. Completed sessions
+# are reaped after this grace instead of lingering until the TTL cleanup.
+# Default: 180
+# Environment variable: MARINER_HLS__TEARDOWN_GRACE_SECONDS
+teardown_grace_seconds = 180
+
+# Whether the HLS ladder keeps frames on the GPU end-to-end (VAAPI only):
+# decode and scale both stay on the GPU (scale_vaapi), avoiding the download →
+# CPU scale → hwupload round-trip. A GPU-ladder session that fails at startup
+# falls back to the CPU chain, then software. Requires a restart to apply.
+# Default: true
+# Environment variable: MARINER_HLS__FULL_GPU_LADDER
+full_gpu_ladder = true
+
 # How many HLS transcode sessions may run at once.
 # Each session is one ffmpeg process encoding the full rendition ladder
 # (1080p/720p/480p), so raising this multiplies CPU load — tune for the
@@ -180,6 +202,55 @@ max_concurrent_sessions = 1
 # Default: 1
 # Environment variable: MARINER_HLS__MAX_SESSIONS_PER_USER
 max_sessions_per_user = 1
+
+# Source audio codecs whose bitstream the HLS ladder copies into every variant
+# instead of re-encoding to 128k AAC stereo (`-c:a copy`, WI-6 / MAR-127) —
+# preserves 5.1 ac3/eac3 where the browser can play it. The master playlist's
+# CODECS attribute reflects the real codec, so players that can't play it
+# filter the variants out. dts/truehd stay AAC (no browser MSE support;
+# TrueHD can't mux to TS). Comma-separated in the env var.
+# Default: ["ac3", "eac3"]
+# Environment variable: MARINER_HLS__AUDIO_PASSTHROUGH_CODECS
+audio_passthrough_codecs = ["ac3", "eac3"]
+
+# The HLS ladder's output video codec (WI-7 / MAR-128): "h264" (the
+# always-available default), "hevc", or "av1". HEVC/AV1 are hardware-only —
+# the artifact's software HEVC/AV1 encoders are far too slow for a live
+# multi-variant ladder — and are verified with a per-codec probe at startup; a
+# mechanism that can't encode the selected codec (e.g. AV1 on the NAS's VCN-2,
+# or HEVC on a V4L2M2M box) falls back to the H.264 ladder. Requires a restart
+# to apply.
+# Default: "h264"
+# Environment variable: MARINER_HLS__OUTPUT_VIDEO_CODEC
+output_video_codec = "h264"
+
+# ── [remux] ───────────────────────────────────────────────────────────────────
+# mkv→fMP4 remux (Direct Stream, WI-5 / MAR-119) — the `-c copy` cache between
+# direct play and transcode. Sources whose codecs the browser can play but
+# whose container it can't (e.g. h264/aac in matroska) are stream-copied into
+# a fragmented MP4 here — no re-encode — and served through the same Range
+# machinery as direct play.
+# Default: ./data/remux
+# Environment variables: MARINER_REMUX__CACHE_DIR, ...MAX_CONCURRENT,
+#   ...TTL_SECONDS
+[remux]
+cache_dir = "./data/remux"
+
+# How many remux subprocesses may run at once. A remux is mux-only (`-c copy`)
+# — far cheaper than a transcode — but it still reads the whole source file,
+# so an unbounded count would thrash disk I/O. Requires a restart to apply.
+# Default: 2
+# Environment variable: MARINER_REMUX__MAX_CONCURRENT
+max_concurrent = 2
+
+# Time-to-live for cached remux files in seconds. A remuxed fMP4 is a pure
+# function of the source file (keyed by mtime+size), so staleness is detected
+# on write; this TTL is the second-line eviction that keeps the cache from
+# growing without bound (~1× the source size per file). The background
+# cleanup task evicts on a half-TTL cadence. Requires a restart to apply.
+# Default: 604800 (7 days)
+# Environment variable: MARINER_REMUX__TTL_SECONDS
+ttl_seconds = 604800
 
 # ── [downloads] ───────────────────────────────────────────────────────────────
 # Offline download configuration (MAR-046).

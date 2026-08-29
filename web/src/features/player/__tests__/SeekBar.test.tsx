@@ -117,4 +117,24 @@ describe("SeekBar", () => {
     const thumb = document.querySelector(".l-fill.rounded-full.bg-accent-sea-glass") as HTMLElement;
     expect(thumb.style.getPropertyValue("--fill")).toBe("25%");
   });
+
+  it("is inert while a remux is still growing (WI-5 v2)", () => {
+    const onSeek = vi.fn();
+    render(
+      <SeekBar duration={100} position={0} buffered={50} sessionStart={0} disabled trickplay={null} onSeek={onSeek} />,
+    );
+
+    const slider = screen.getByRole("slider", { name: strings.player.seek });
+    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
+
+    // Drag + release must not seek; keyboard must not seek either.
+    fireEvent.pointerDown(slider, { clientX: 50, pointerId: 1 });
+    fireEvent.pointerMove(slider, { clientX: 80, pointerId: 1 });
+    fireEvent.pointerUp(slider, { clientX: 80, pointerId: 1 });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(onSeek).not.toHaveBeenCalled();
+    // Exposed as inert: removed from the tab order + announced as disabled.
+    expect(slider).toHaveAttribute("aria-disabled", "true");
+    expect(slider).toHaveAttribute("tabindex", "-1");
+  });
 });
