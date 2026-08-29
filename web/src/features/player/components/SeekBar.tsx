@@ -15,6 +15,10 @@ export interface SeekBarProps {
   /** Content-time offset of the session window (0 = from the beginning); the
    *  buffered region starts here, since earlier segments don't exist. */
   sessionStart: number;
+  /** While a remux (Direct Stream) is still growing, the file isn't seekable
+   *  yet (WI-5 v2) — the bar renders inert (no drag, no keyboard, muted
+   *  colors) and the caller shows the "~1 min" hint. */
+  disabled?: boolean;
   /** Trickplay manifest — when null (not generated, still fetching) the
    *  preview is just the timestamp, never an error state (design 07 P7.3). */
   trickplay: TrickplayManifest | null;
@@ -36,7 +40,7 @@ const PREVIEW_HEIGHT = 112;
  * been transcoded; the buffered fill starts at `sessionStart` (the window
  * start) and far seeks restart the transcode server-side.
  */
-export function SeekBar({ duration, position, buffered, sessionStart, trickplay, onSeek }: SeekBarProps) {
+export function SeekBar({ duration, position, buffered, sessionStart, disabled, trickplay, onSeek }: SeekBarProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   /** Time under the pointer while hovering (preview only). */
@@ -72,7 +76,7 @@ export function SeekBar({ duration, position, buffered, sessionStart, trickplay,
   }
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (total <= 0) return;
+    if (disabled || total <= 0) return;
     event.preventDefault();
     draggingRef.current = true;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -83,7 +87,7 @@ export function SeekBar({ duration, position, buffered, sessionStart, trickplay,
     const t = timeFrom(event.clientX);
     if (draggingRef.current) {
       setScrubTime(t);
-    } else {
+    } else if (!disabled) {
       setHoverTime(t);
     }
   };
@@ -97,6 +101,7 @@ export function SeekBar({ duration, position, buffered, sessionStart, trickplay,
   };
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return;
     switch (event.key) {
       case "ArrowLeft":
       case "ArrowDown":
@@ -136,8 +141,14 @@ export function SeekBar({ duration, position, buffered, sessionStart, trickplay,
       aria-valuenow={Math.round(displayTime)}
       aria-valuetext={formatTime(displayTime)}
       aria-label={strings.player.seek}
-      tabIndex={0}
-      className="group/seek relative h-4 w-full cursor-pointer touch-none select-none"
+      tabIndex={disabled ? -1 : 0}
+      aria-disabled={disabled || undefined}
+      className={cn(
+        "group/seek relative h-4 w-full cursor-pointer touch-none select-none",
+        // Inert while a remux is still growing — the muted look matches the
+        // interaction guards (no drag, no keyboard).
+        disabled && "opacity-60",
+      )}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}

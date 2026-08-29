@@ -16,17 +16,19 @@ pub struct CacheCleaner {
     subtitles_cache_dir: PathBuf,
     trickplay_cache_dir: PathBuf,
     images_cache_dir: PathBuf,
+    remux_cache_dir: PathBuf,
 }
 
 impl CacheCleaner {
     /// A cleaner for the standard `./data/subtitles` + `./data/trickplay` +
-    /// `./data/images` defaults — used by `AppState::new` before config is
-    /// wired.
+    /// `./data/images` + `./data/remux` defaults — used by `AppState::new`
+    /// before config is wired.
     pub fn default_dirs() -> Self {
         Self {
             subtitles_cache_dir: PathBuf::from("./data/subtitles"),
             trickplay_cache_dir: PathBuf::from("./data/trickplay"),
             images_cache_dir: PathBuf::from("./data/images"),
+            remux_cache_dir: PathBuf::from("./data/remux"),
         }
     }
 
@@ -35,16 +37,19 @@ impl CacheCleaner {
         subtitles_cache_dir: PathBuf,
         trickplay_cache_dir: PathBuf,
         images_cache_dir: PathBuf,
+        remux_cache_dir: PathBuf,
     ) -> Self {
         Self {
             subtitles_cache_dir,
             trickplay_cache_dir,
             images_cache_dir,
+            remux_cache_dir,
         }
     }
 
     /// The per-item cache paths to remove: the download files (from their rows)
-    /// plus the per-item subtitle, trickplay, and image (ADR-068) dirs.
+    /// plus the per-item subtitle, trickplay, image (ADR-068), and remux
+    /// (WI-5 / MAR-119) dirs.
     ///
     /// Download file locations live in the `downloads` table, not under a root
     /// the cleaner owns, so the caller passes the rows in.
@@ -56,6 +61,7 @@ impl CacheCleaner {
         paths.push(self.subtitles_cache_dir.join(item_id.to_string()));
         paths.push(self.trickplay_cache_dir.join(item_id.to_string()));
         paths.push(self.images_cache_dir.join(item_id.to_string()));
+        paths.push(self.remux_cache_dir.join(item_id.to_string()));
         paths
     }
 

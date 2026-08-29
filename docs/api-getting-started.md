@@ -320,7 +320,14 @@ GET /api/v1/items/a1b2c3d4-0000-7000-8000-000000000010/stream?container=mp4&vide
 Cookie: mariner_session=<token>
 ```
 
-When absent, Mariner direct-plays the source file.
+When absent, Mariner direct-plays the source file. When the codecs are
+browser-playable but the container isn't (e.g. h264/aac in an mkv), the same
+URL serves a **Direct Stream** remux (`-c copy` into a fragmented MP4 — no
+re-encode): a first play streams the growing file (chunked, no byte ranges;
+HEAD on the URL reports `Accept-Ranges: none` until the background job
+finishes, then flips to `bytes` + a real Content-Length — the player polls
+HEAD for that flip). The remux path also accepts `start_seconds` to anchor
+the job at a resume/far-seek position.
 
 For HLS adaptive-bitrate streaming:
 

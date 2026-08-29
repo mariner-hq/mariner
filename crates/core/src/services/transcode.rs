@@ -84,6 +84,33 @@ pub(crate) fn container_args(container: &str) -> Option<(&'static str, &'static 
     }
 }
 
+/// Containers the remux path (`-c copy` → fMP4) can convert from: the source
+/// muxer's streams are structurally compatible with MP4, so a stream copy is
+/// legal without a re-encode. ffprobe reports comma-joined format aliases
+/// (e.g. `matroska,webm`), so each token is matched.
+const REMUXABLE_SOURCE_CONTAINERS: &[&str] = &["matroska", "webm", "avi", "mov", "flv"];
+
+/// Video codecs the remux path can carry into an MP4 (browser-playable in
+/// `video/mp4`). `-c copy` cannot convert, so the source codec must already
+/// be one of these.
+const REMUXABLE_VIDEO_CODECS: &[&str] = &["h264", "hevc", "av1", "vp9"];
+
+/// Whether the (video, audio) codec pair can ride in an MP4 that browsers
+/// play. Video-only sources (no audio stream) are allowed: the mp4 muxer
+/// handles the missing audio with an optional stream map.
+fn remuxable_pair(video: &str, audio: Option<&str>) -> bool {
+    match audio {
+        Some(a) => {
+            (video.eq_ignore_ascii_case("h264")
+                && (a.eq_ignore_ascii_case("aac") || a.eq_ignore_ascii_case("mp3")))
+                || (video.eq_ignore_ascii_case("hevc") && a.eq_ignore_ascii_case("aac"))
+                || ((video.eq_ignore_ascii_case("av1") || video.eq_ignore_ascii_case("vp9"))
+                    && a.eq_ignore_ascii_case("opus"))
+        }
+        None => true, // video-only source
+    }
+}
+
 // ---------------------------------------------------------------------------
 // TranscodeService
 // ---------------------------------------------------------------------------
@@ -198,6 +225,80 @@ impl TranscodeService {
         }
     }
 
+    /// Decide whether the probed source can be remuxed (`-c copy`, no
+    /// re-encode) into the profile's container.
+    ///
+    /// The remux path sits between direct play and transcode: the browser
+    /// can play the source's *codecs* but not its *container* (e.g.
+    /// h264/aac in matroska). Because the copy never re-encodes, the profile
+    /// codecs must match the source codecs exactly and be a pair the MP4
+    /// muxer + browsers accept (see [`remuxable_pair`]).
+    ///
+    /// Returns `false` (→ transcode) when the profile is not an mp4 target,
+    /// the source container is already browser-direct-playable (handled by
+    /// [`Self::can_direct_play`]), or the codecs don't fit the whitelist.
+    pub fn can_remux(source: Option<&MediaTechnicalInfo>, profile: &TranscodeProfile) -> bool {
+        let tech = match source {
+            Some(t) => t,
+            // No probe data — direct play is the safe default (see
+            // `can_direct_play`); remux needs to know the codecs to decide.
+            None => return false,
+        };
+
+        // The remux target is always a fragmented MP4.
+        if !profile.container.eq_ignore_ascii_case("mp4") {
+            return false;
+        }
+
+        // The source container must be remuxable but NOT already playable:
+        // a source whose tokens include mp4/mov direct-plays (handled by
+        // [`Self::can_direct_play`]) must never be treated as a remux
+        // candidate — the decision layer stays self-consistent even if a
+        // future caller skips the direct-play check. Single pass, no
+        // allocation (sonic L12).
+        let container = tech.container.as_deref().unwrap_or("");
+        let mut remuxable_container = false;
+        for token in container.split(',').map(str::trim) {
+            if token.eq_ignore_ascii_case("mp4") || token.eq_ignore_ascii_case("mov") {
+                return false;
+            }
+            if REMUXABLE_SOURCE_CONTAINERS
+                .iter()
+                .any(|c| token.eq_ignore_ascii_case(c))
+            {
+                remuxable_container = true;
+            }
+        }
+        if !remuxable_container {
+            return false;
+        }
+
+        // Video: the profile's target codec must be remuxable AND equal the
+        // source codec (a stream copy cannot convert). Audio-only sources
+        // have no video to remux.
+        let (Some(src_video), Some(prof_video)) = (&tech.video_codec, &profile.video_codec) else {
+            return false;
+        };
+        if !src_video.eq_ignore_ascii_case(prof_video)
+            || !REMUXABLE_VIDEO_CODECS
+                .iter()
+                .any(|c| src_video.eq_ignore_ascii_case(c))
+        {
+            return false;
+        }
+
+        // Audio: the profile's target audio codec must equal the source's
+        // (both present, or both absent for a video-only remux).
+        match (&tech.audio_codec, &profile.audio_codec) {
+            (None, None) => true,
+            (Some(src_audio), Some(prof_audio)) => {
+                src_audio.eq_ignore_ascii_case(prof_audio)
+                    && remuxable_pair(src_video, Some(src_audio))
+            }
+            _ => false,
+        }
+    }
+
     /// Resolve the target content type from a profile's container.
     ///
     /// Returns `audio/*` MIME types when the profile has audio but no
@@ -220,11 +321,14 @@ impl TranscodeService {
     ///
     /// Resolves encoder names and container flags, gates concurrency via
     /// a semaphore, then tries the hardware runner (if available and
-    /// codec-compatible) before falling back to software.
+    /// codec-compatible) before falling back to software. `start_seconds` > 0
+    /// fast-seeks the input so an anchored session (WI-5 v2 remux fallback)
+    /// resumes at the playhead instead of from 0.
     pub async fn start_transcode(
         &self,
         input: &Path,
         profile: &TranscodeProfile,
+        start_seconds: f64,
     ) -> Result<TranscodeSession, TranscodeServiceError> {
         let _permit = self.semaphore.acquire().await.map_err(|_| {
             TranscodeServiceError::Runner(TranscodeError::SpawnError(
@@ -276,6 +380,7 @@ impl TranscodeService {
                         audio_enc,
                         container_fmt,
                         &flag_refs,
+                        start_seconds,
                     )
                     .await
                 {
@@ -300,6 +405,7 @@ impl TranscodeService {
                 audio_enc,
                 container_fmt,
                 &extra_flags,
+                start_seconds,
             )
             .await
             .map_err(Into::into)
@@ -433,7 +539,13 @@ mod tests {
             media_item_id: crate::domain::ItemId::new(),
             container: Some(container.to_owned()),
             video_codec: Some(video.to_owned()),
+            video_profile: None,
+            video_pix_fmt: None,
+            color_transfer: None,
+            color_primaries: None,
             audio_codec: Some(audio.to_owned()),
+            audio_channels: None,
+            audio_sample_rate: None,
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(120.0),
@@ -569,6 +681,193 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
+    // can_remux (mkv→fMP4 Direct Stream, WI-5 / MAR-119)
+    // ------------------------------------------------------------------
+
+    fn mp4_profile(video: &str, audio: &str) -> TranscodeProfile {
+        TranscodeProfile {
+            container: "mp4".into(),
+            video_codec: Some(video.into()),
+            audio_codec: Some(audio.into()),
+        }
+    }
+
+    #[test]
+    fn can_remux_h264_aac_in_mkv() {
+        let src = probe("matroska,webm", "h264", "aac");
+        assert!(TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("h264", "aac")
+        ));
+    }
+
+    #[test]
+    fn can_remux_hevc_aac_in_avi() {
+        let src = probe("avi", "hevc", "aac");
+        assert!(TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("hevc", "aac")
+        ));
+    }
+
+    #[test]
+    fn can_remux_vp9_opus_in_flv() {
+        let src = probe("flv", "vp9", "opus");
+        assert!(TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("vp9", "opus")
+        ));
+    }
+
+    #[test]
+    fn can_remux_av1_opus_in_webm() {
+        let src = probe("webm", "av1", "opus");
+        assert!(TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("av1", "opus")
+        ));
+    }
+
+    #[test]
+    fn can_remux_h264_mp3_in_mkv() {
+        let src = probe("matroska,webm", "h264", "mp3");
+        assert!(TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("h264", "mp3")
+        ));
+    }
+
+    #[test]
+    fn can_remux_video_only_h264_in_mkv() {
+        let mut src = probe("matroska,webm", "h264", "aac");
+        src.audio_codec = None;
+        let profile = TranscodeProfile {
+            container: "mp4".into(),
+            video_codec: Some("h264".into()),
+            audio_codec: None,
+        };
+        assert!(TranscodeService::can_remux(Some(&src), &profile));
+    }
+
+    #[test]
+    fn can_remux_case_insensitive() {
+        let src = probe("MATROSKA,WEBM", "H264", "AAC");
+        assert!(TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("h264", "aac")
+        ));
+    }
+
+    // Negative cases — these must stay on the transcode path.
+
+    #[test]
+    fn can_remux_rejects_non_mp4_target() {
+        // A client asking for webm output from an mkv is a transcode, not a
+        // remux (the remux target is always fMP4).
+        let src = probe("matroska,webm", "h264", "aac");
+        let profile = TranscodeProfile {
+            container: "webm".into(),
+            video_codec: Some("h264".into()),
+            audio_codec: Some("aac".into()),
+        };
+        assert!(!TranscodeService::can_remux(Some(&src), &profile));
+    }
+
+    #[test]
+    fn can_remux_rejects_non_remuxable_container() {
+        // mpeg4-in-avi is NOT remuxable: mpeg4 video is not in the mp4
+        // browser-playable codec whitelist → transcode.
+        let src = probe("avi", "mpeg4", "mp3");
+        assert!(!TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("mpeg4", "mp3")
+        ));
+    }
+
+    #[test]
+    fn can_remux_rejects_unknown_container() {
+        let src = probe("rm", "h264", "aac");
+        assert!(!TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("h264", "aac")
+        ));
+    }
+
+    #[test]
+    fn can_remux_rejects_video_codec_mismatch_with_profile() {
+        // `-c copy` cannot convert — the profile video codec must equal the
+        // source's. A mismatch means transcode.
+        let src = probe("matroska,webm", "hevc", "aac");
+        assert!(!TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("h264", "aac")
+        ));
+    }
+
+    #[test]
+    fn can_remux_rejects_audio_codec_mismatch_with_profile() {
+        let src = probe("matroska,webm", "h264", "ac3");
+        assert!(!TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("h264", "aac")
+        ));
+    }
+
+    #[test]
+    fn can_remux_rejects_non_whitelisted_video_codec() {
+        // h264/HEVC/AV1/VP9 only — e.g. VC-1 in mkv stays a transcode.
+        let src = probe("matroska,webm", "vc1", "aac");
+        assert!(!TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("vc1", "aac")
+        ));
+    }
+
+    #[test]
+    fn can_remux_rejects_non_whitelisted_audio_pair() {
+        // dts-in-mkv is not browser-playable in mp4 → transcode.
+        let src = probe("matroska,webm", "h264", "dts");
+        assert!(!TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("h264", "dts")
+        ));
+    }
+
+    #[test]
+    fn can_remux_rejects_audio_only_source() {
+        // No video stream → nothing to remux (audio-only sources direct-play
+        // as mp4/m4a when compatible).
+        let mut src = probe("matroska,webm", "h264", "aac");
+        src.video_codec = None;
+        assert!(!TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("h264", "aac")
+        ));
+    }
+
+    #[test]
+    fn can_remux_no_probe_data() {
+        // No probe data → can't confirm the codecs → transcode (direct play
+        // is the no-probe default, remux is not).
+        assert!(!TranscodeService::can_remux(
+            None,
+            &mp4_profile("h264", "aac")
+        ));
+    }
+
+    #[test]
+    fn can_remux_rejects_mp4_source() {
+        // A source whose tokens already include mp4 direct-plays — remux is
+        // only reached after direct play fails, so this is a guard, not a
+        // reachable branch.
+        let src = probe("mov,mp4,m4a,3gp,3g2,mj2", "h264", "aac");
+        assert!(!TranscodeService::can_remux(
+            Some(&src),
+            &mp4_profile("h264", "aac")
+        ));
+    }
+
+    // ------------------------------------------------------------------
     // Encoder mapping
     // ------------------------------------------------------------------
 
@@ -651,7 +950,7 @@ mod tests {
             audio_codec: Some("aac".into()),
         };
         let err = service
-            .start_transcode(Path::new("/nonexistent"), &profile)
+            .start_transcode(Path::new("/nonexistent"), &profile, 0.0)
             .await
             .expect_err("should fail");
         match err {
@@ -669,7 +968,7 @@ mod tests {
             audio_codec: Some("aac".into()),
         };
         let err = service
-            .start_transcode(Path::new("/nonexistent"), &profile)
+            .start_transcode(Path::new("/nonexistent"), &profile, 0.0)
             .await
             .expect_err("should fail");
         match err {
@@ -856,6 +1155,7 @@ mod tests {
             _audio_encoder: &str,
             _container_format: &str,
             _extra_flags: &[&str],
+            _start_seconds: f64,
         ) -> Result<TranscodeSession, TranscodeError> {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             match &self.result {
@@ -890,6 +1190,7 @@ mod tests {
                     video_codec: Some("h264".into()),
                     audio_codec: Some("aac".into()),
                 },
+                0.0,
             )
             .await;
 
@@ -915,6 +1216,7 @@ mod tests {
                     video_codec: Some("h264".into()),
                     audio_codec: Some("aac".into()),
                 },
+                0.0,
             )
             .await;
 
@@ -936,6 +1238,7 @@ mod tests {
                     video_codec: Some("h264".into()),
                     audio_codec: Some("aac".into()),
                 },
+                0.0,
             )
             .await;
 
@@ -957,6 +1260,7 @@ mod tests {
                     video_codec: Some("h264".into()),
                     audio_codec: Some("aac".into()),
                 },
+                0.0,
             )
             .await;
 
@@ -983,6 +1287,7 @@ mod tests {
                     video_codec: Some("vp9".into()),
                     audio_codec: Some("opus".into()),
                 },
+                0.0,
             )
             .await;
 

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { SettingsQualitySection } from "@/features/player/components/SettingsQualitySection";
 import { SettingsSubtitlesSection } from "@/features/player/components/SettingsSubtitlesSection";
+import type { PlaybackMode } from "@/features/player/lib/direct-play";
 import type { AudioTrackOption, SubtitleTrackOption } from "@/features/player/lib/settings-options";
 
 export type { AudioTrackOption, SubtitleTrackOption } from "@/features/player/lib/settings-options";
@@ -24,8 +25,8 @@ export interface SettingsPanelProps {
   qualityControllable: boolean;
   /** How this item is playing — decided under the hood; the quality tab
    *  reads it to describe the experience honestly without exposing the
-   *  direct/HLS mechanics. */
-  mode: "direct" | "hls" | null;
+   *  direct/remux/HLS mechanics. */
+  mode: PlaybackMode;
   audioTracks: AudioTrackOption[];
   activeAudio: string | null;
   onAudioChange: (id: string) => void;

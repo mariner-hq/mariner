@@ -59,6 +59,34 @@ pub fn drop_file_page_cache(path: &Path) {
 #[cfg(not(unix))]
 pub fn drop_file_page_cache(_path: &Path) {}
 
+/// Best-effort page-cache drop for every file under `dir` (Fix B): the HLS
+/// session's segment files' pages stay counted against the container until the
+/// dir is unlinked, so drop them at teardown right before `remove_dir_all`.
+/// The walk is async (`tokio::fs`, ADR-016); the per-file fadvise is
+/// async-signal-safe and never blocks. Missing dirs and read errors are
+/// ignored — best-effort by design.
+pub async fn drop_dir_page_cache(dir: &Path) {
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return;
+    };
+    loop {
+        match entries.next_entry().await {
+            Ok(Some(entry)) => {
+                if entry
+                    .file_type()
+                    .await
+                    .map(|t| t.is_file())
+                    .unwrap_or(false)
+                {
+                    drop_file_page_cache(&entry.path());
+                }
+            }
+            Ok(None) => break,
+            Err(_) => break,
+        }
+    }
+}
+
 /// Truncate a string to at most `max_chars` characters on a UTF-8 char
 /// boundary (so multi-byte characters are never split). Used to cap unbounded
 /// user input (e.g. metadata-search queries) and to keep log fields bounded.
@@ -299,6 +327,24 @@ mod tests {
         let _ = std::fs::read(&path).expect("read fixture");
         drop_file_page_cache(&path);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn drop_dir_page_cache_walks_files_and_is_lenient() {
+        // Fix B: the HLS session teardown walks the dir and drops each
+        // segment's pages — must never panic or propagate for real dirs,
+        // missing dirs, or non-dir paths.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("segments");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("segment_000.ts"), b"x").unwrap();
+        std::fs::write(dir.join("master.m3u8"), b"y").unwrap();
+
+        drop_dir_page_cache(&dir).await;
+
+        // Missing dir and a file path (not a dir) are best-effort no-ops.
+        drop_dir_page_cache(&tmp.path().join("gone")).await;
+        drop_dir_page_cache(&dir.join("segment_000.ts")).await;
     }
 
     #[test]

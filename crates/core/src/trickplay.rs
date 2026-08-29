@@ -99,7 +99,7 @@ impl HwAccel {
 
     /// Probe time cap, shared by the boot probe's encode + decode steps so a
     /// hung GPU/driver can't stall startup (DoS-hardening, mirrors
-    /// [`crate::hardware::probe_h264_encoder`]).
+    /// [`crate::hardware::probe_ladder_encoder`]).
     const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
     /// Validate that the selected hwaccel is available on this machine by
@@ -128,28 +128,54 @@ impl HwAccel {
         }
         let hwaccel_flag = self.ffmpeg_flag();
 
-        // Step 1: encode a tiny H.264 clip so the decode step runs the full
-        // demuxer + decoder path instead of a synthetic `testsrc` raw frame.
-        // Clean up the temp clip on BOTH the encode-error and decode-error
-        // paths so a failed boot probe never leaks a partial file in tempdir.
-        let clip = match encode_probe_clip(ffmpeg).await {
-            Ok(clip) => clip,
-            Err(e) => return Err(e),
-        };
-
-        let result = self.decode_probe_clip(ffmpeg, device, &clip).await;
-        // Async unlink (ADR-016): never block the async runtime on fs IO.
-        if let Err(e) = tokio::fs::remove_file(&clip).await {
-            tracing::debug!(error = %e, "failed to clean up hwaccel probe clip");
+        // Probe BOTH codecs: H.264 (the historical probe) and HEVC Main-10
+        // (the library's actual codec — the point of Fix C). A decoder that
+        // engages for H.264 but silently falls back on 10-bit HEVC must not
+        // let the pipeline claim hardware decode.
+        let mut first_error: Option<String> = None;
+        for (label, encoded) in [
+            ("h264", encode_probe_clip(ffmpeg).await),
+            ("hevc", encode_hevc_probe_clip(ffmpeg).await),
+        ] {
+            let clip = match encoded {
+                Ok(clip) => clip,
+                Err(e) => {
+                    if label == "hevc" {
+                        // The HEVC clip is encoded with software `libx265`,
+                        // which some static ffmpeg builds don't ship. A
+                        // missing encoder is an un-runnable arm, not a
+                        // hwaccel failure — skip it and let the H.264
+                        // verdict decide.
+                        tracing::debug!(
+                            codec = label,
+                            error = %e,
+                            "hevc probe clip encode unavailable; skipping the hevc arm"
+                        );
+                        continue;
+                    }
+                    first_error.get_or_insert(e);
+                    continue;
+                }
+            };
+            let result = self.decode_probe_clip(ffmpeg, device, &clip).await;
+            // Async unlink (ADR-016): never block the async runtime on fs IO.
+            if let Err(e) = tokio::fs::remove_file(&clip).await {
+                tracing::debug!(error = %e, "failed to clean up hwaccel probe clip");
+            }
+            if let Err(e) = result {
+                tracing::debug!(codec = label, error = %e, "hwaccel decode probe failed");
+                first_error.get_or_insert(e);
+            }
         }
 
-        result.map_err(|stderr| {
-            format!(
+        match first_error {
+            Some(stderr) => Err(format!(
                 "hwaccel '{}' is not available on this machine: {}",
                 hwaccel_flag,
                 stderr.trim()
-            )
-        })
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Decode the given H.264 clip with this mechanism's runtime hwaccel
@@ -176,7 +202,14 @@ impl HwAccel {
             "null".into(),
             "-".into(),
         ]);
-        run_probe(ffmpeg, &args, Self::PROBE_TIMEOUT).await
+        match self {
+            // The engagement marker is verified for VAAPI (ffmpeg 9.0.1's
+            // `vaapi_decode.c`); the other mechanisms keep exit-0 semantics
+            // until their own markers are verified — the debug loglevel still
+            // surfaces their stderr on failure.
+            HwAccel::Vaapi => run_decode_probe(ffmpeg, &args, Self::PROBE_TIMEOUT).await,
+            _ => run_probe(ffmpeg, &args, Self::PROBE_TIMEOUT).await,
+        }
     }
 
     /// The ffmpeg `-hwaccel` flag value.
@@ -223,7 +256,7 @@ impl HwAccel {
 ///
 /// The clip is always encoded with software `libx264` regardless of the
 /// mechanism under test — the encode is just source preparation; the hwaccel
-/// is applied on decode. Mirrors `crate::hardware::probe_h264_encoder`.
+/// is applied on decode. Mirrors `crate::hardware::probe_ladder_encoder`.
 async fn encode_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
     let clip = probe_clip_path();
     let mut args: Vec<String> = vec![
@@ -250,6 +283,38 @@ async fn encode_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
             // failed boot probe never leaks a stray file in the private dir.
             let _ = tokio::fs::remove_file(&clip).await;
             Err(format!("failed to encode hwaccel probe clip: {e}"))
+        }
+    }
+}
+
+/// Encode the tiny HEVC Main-10 probe clip (10-bit `yuv420p10le` — the
+/// library's actual profile), then return it. Mirrors [`encode_probe_clip`]:
+/// the encode is software source preparation; the hwaccel is applied on
+/// decode.
+async fn encode_hevc_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
+    let clip = probe_clip_path();
+    let mut args: Vec<String> = vec![
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        "testsrc=duration=1:size=320x180:rate=30".into(),
+        "-frames:v".into(),
+        "30".into(),
+        "-c:v".into(),
+        "libx265".into(),
+        "-pix_fmt".into(),
+        "yuv420p10le".into(),
+        "-f".into(),
+        "mp4".into(),
+    ];
+    let path_str = clip.to_string_lossy().into_owned();
+    args.push(path_str);
+
+    match run_probe(ffmpeg, &args, HwAccel::PROBE_TIMEOUT).await {
+        Ok(()) => Ok(clip),
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&clip).await;
+            Err(format!("failed to encode hevc probe clip: {e}"))
         }
     }
 }
@@ -307,6 +372,39 @@ async fn run_probe(ffmpeg: &str, args: &[String], timeout: Duration) -> Result<(
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         Err(stderr.trim().to_string())
+    }
+}
+
+/// Run a decode probe at `-loglevel debug` and require the hardware-engagement
+/// marker.
+///
+/// An ffmpeg decode probe that exits 0 proves nothing: a refused hardware
+/// decode silently falls back to the software decoder and still exits 0. The
+/// VAAPI decoder logs `Decode to surface` (AV_LOG_DEBUG) for every frame it
+/// actually decodes — its presence is the honest signal (verified against
+/// ffmpeg 9.0.1's `libavcodec/vaapi_decode.c`; the marker is VAAPI-specific,
+/// which is why `decode_probe_clip` only enforces it for VAAPI).
+async fn run_decode_probe(ffmpeg: &str, args: &[String], timeout: Duration) -> Result<(), String> {
+    let mut cmd = tokio::process::Command::new(ffmpeg);
+    cmd.arg("-hide_banner").arg("-loglevel").arg("debug");
+    cmd.args(args);
+    let output = match tokio::time::timeout(timeout, cmd.output()).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => return Err(format!("failed to spawn ffmpeg probe: {e}")),
+        Err(_) => return Err("ffmpeg probe timed out".to_string()),
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(stderr.trim().to_string());
+    }
+    if stderr.contains("Decode to surface") {
+        Ok(())
+    } else {
+        Err(
+            "decode completed without hardware engagement (no 'Decode to surface' marker) — \
+             falling back to software"
+                .to_string(),
+        )
     }
 }
 
@@ -1065,7 +1163,7 @@ case "$*" in
     case "{hwaccel_behavior}" in
       fail) echo "os_same_file_description" >&2; exit 1;;
       slow) sleep 2; touch "$out"; exit 0;;
-      ok)   touch "$out"; exit 0;;
+      ok)   echo "Decode to surface" >&2; touch "$out"; exit 0;;
     esac
     ;;
   *)
@@ -1396,8 +1494,9 @@ esac
             .expect("generates");
         assert_eq!(
             hwaccel_calls(),
-            2,
-            "after the grace: exactly one re-probe attempt, unchanged device"
+            3,
+            "after the grace: exactly one re-probe attempt, unchanged device \
+             (item-1 generation attempt + 2 codec decode steps)"
         );
         assert!(
             runner.is_degraded(),
@@ -1420,7 +1519,7 @@ for a in "$@"; do out="$a"; done
 case "$*" in
   *-hwaccel*)
     echo "hwaccel" >> "{log}"
-    if [ -f "{dir}/failed-once" ]; then touch "$out"; exit 0; fi
+    if [ -f "{dir}/failed-once" ]; then echo "Decode to surface" >&2; touch "$out"; exit 0; fi
     touch "{dir}/failed-once"
     echo "os_same_file_description" >&2; exit 1;;
   *)

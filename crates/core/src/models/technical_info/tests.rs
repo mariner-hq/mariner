@@ -59,6 +59,12 @@ fn movie_probe() -> ProbedTechnicalInfo {
         resolution_width: Some(1920),
         resolution_height: Some(1080),
         duration_seconds: Some(123.456),
+        video_profile: Some("High".to_string()),
+        video_pix_fmt: Some("yuv420p".to_string()),
+        color_transfer: Some("bt709".to_string()),
+        color_primaries: Some("bt709".to_string()),
+        audio_channels: Some(2),
+        audio_sample_rate: Some(48000),
         audio_tracks: vec![
             ProbedAudioTrack {
                 track_index: 1,
@@ -103,6 +109,12 @@ async fn store_probe_result_populates_all_three_tables() {
     assert_eq!(stored.resolution_width, Some(1920));
     assert_eq!(stored.resolution_height, Some(1080));
     assert_eq!(stored.duration_seconds, Some(123.456));
+    assert_eq!(stored.video_profile.as_deref(), Some("High"));
+    assert_eq!(stored.video_pix_fmt.as_deref(), Some("yuv420p"));
+    assert_eq!(stored.color_transfer.as_deref(), Some("bt709"));
+    assert_eq!(stored.color_primaries.as_deref(), Some("bt709"));
+    assert_eq!(stored.audio_channels, Some(2));
+    assert_eq!(stored.audio_sample_rate, Some(48000));
     assert_eq!(stored.created_at, info.created_at);
 
     // Both audio tracks stored, ordered by track index.
@@ -140,6 +152,12 @@ async fn audio_only_file_round_trips_null_video_fields() {
         container: Some("flac".to_string()),
         video_codec: None,
         audio_codec: Some("flac".to_string()),
+        video_profile: None,
+        video_pix_fmt: None,
+        color_transfer: None,
+        color_primaries: None,
+        audio_channels: Some(2),
+        audio_sample_rate: None,
         resolution_width: None,
         resolution_height: None,
         duration_seconds: Some(214.5),
@@ -193,6 +211,12 @@ async fn reprobing_updates_instead_of_duplicating_rows() {
         container: Some("mp4".to_string()),
         video_codec: Some("hevc".to_string()),
         audio_codec: Some("opus".to_string()),
+        video_profile: None,
+        video_pix_fmt: None,
+        color_transfer: None,
+        color_primaries: None,
+        audio_channels: Some(2),
+        audio_sample_rate: None,
         resolution_width: Some(3840),
         resolution_height: Some(2160),
         duration_seconds: Some(99.5),
@@ -265,8 +289,7 @@ async fn empty_probe_stores_summary_with_no_tracks() {
         resolution_width: Some(1920),
         resolution_height: Some(1080),
         duration_seconds: Some(60.0),
-        audio_tracks: vec![],
-        subtitle_tracks: vec![],
+        ..ProbedTechnicalInfo::default()
     };
     store_probe_result(&pool, &db.handle, item_id.clone(), &probed)
         .await

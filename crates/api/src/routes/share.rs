@@ -30,7 +30,7 @@ use axum::{Json, Router};
 use mariner_core::domain::{ItemId, LibraryId};
 use mariner_core::models::error::ModelError;
 use mariner_core::models::share_token::ShareScope;
-use mariner_core::services::{ShareService, StreamService, TranscodeService};
+use mariner_core::services::{RemuxService, ShareService, StreamService, TranscodeService};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -391,6 +391,7 @@ async fn get_share_item(
         ("container" = Option<String>, Query, description = "Target container, e.g. mp4 (transcode)"),
         ("video_codec" = Option<String>, Query, description = "Target video codec, e.g. h264 (transcode)"),
         ("audio_codec" = Option<String>, Query, description = "Target audio codec, e.g. aac (transcode)"),
+        ("start_seconds" = Option<f64>, Query, description = "Where to anchor the served stream (remux/resume); omitted or 0 = from the start"),
     ),
     responses(
         (status = 200, description = "Media bytes (direct play or transcode)"),
@@ -401,9 +402,15 @@ async fn get_share_item(
     ),
     tag = "share"
 )]
+// Axum extractor parameters — a params struct would need manual
+// `FromRequestParts` plumbing for no caller benefit (ADR-020 acknowledges the
+// ergonomics wart and accepts it here; same as `stream_item`).
+#[allow(clippy::too_many_arguments)]
 async fn guest_stream(
+    State(state): State<crate::AppState>,
     State(stream): State<StreamService>,
     State(transcode): State<TranscodeService>,
+    State(remux): State<RemuxService>,
     State(share): State<ShareService>,
     Path((token, id)): Path<(String, String)>,
     method: Method,
@@ -413,23 +420,37 @@ async fn guest_stream(
     let item_id = ItemId::parse_str(&id)?;
     let range_value = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
 
+    // Bounded guest stream access (forty-five-fc High mitigation): a share
+    // link is bearer access, so per-token rate limiting caps how fast any
+    // single link can drive the transcode/remux machinery.
+    match state.guest_stream_rate_limiter.check(&token) {
+        Ok(()) => {}
+        Err(retry_after) => {
+            return Err(ApiError::TooManyRequests(format!(
+                "too many requests — retry in {retry_after}s"
+            )));
+        }
+    }
+
     share
         .validate_scope_for_item(&token, item_id.clone())
         .await?;
 
     // Guests carry no per-user content restriction — the token's scope IS the
     // access control (an admin explicitly chose what to share), so the grant
-    // check is skipped (viewer = None).
+    // check is skipped (viewer = None). `may_build = false`: guests consume
+    // the remux cache but never spawn remux jobs (see `serving_plan`).
     let meta = stream.resolve_metadata(item_id.clone(), None, None).await?;
 
     serve_media(
-        &stream,
         &transcode,
+        &remux,
         item_id,
         meta,
         range_value,
         query,
         method,
+        false,
     )
     .await
 }

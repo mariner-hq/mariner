@@ -286,6 +286,12 @@ export const strings = {
     // Direct play streams the source file unchanged — the note is honest
     // without exposing the mechanics (the user never chooses direct vs HLS).
     directPlayNote: "Playing in original quality — no conversion needed.",
+    // Direct Stream (remux) repackages the file without re-encoding — same
+    // quality, container switched for the browser. Honest, plain language.
+    remuxNote: "Playing in original quality — repackaged without re-encoding.",
+    // While a first-play remux (WI-5 v2) is still growing, seeking is
+    // disabled — the hint explains the wait without promising an exact time.
+    remuxPreparing: "Full quality ready in about a minute — seeking will be enabled.",
     // Safari plays HLS natively — the browser (not the UI) picks the rendition.
     qualityAutoManaged: "Quality is adjusted automatically by your browser.",
     subtitleSync: "Subtitle sync",
@@ -739,6 +745,7 @@ export const strings = {
         hls: "HLS",
         trickplay: "Trickplay",
         images: "Artwork",
+        remux: "Direct Stream",
       },
       /** One-line plain-language explanations for each cache — tooltips for
        *  non-technical admins. */
@@ -748,6 +755,7 @@ export const strings = {
         hls: "Adaptive-bitrate HLS session segments — temporary files cleared when sessions expire.",
         trickplay: "Seek-bar thumbnail sprite sheets generated for supported items.",
         images: "Posters, backdrops, and episode stills served locally so the UI works offline.",
+        remux: "mkv/avi files repackaged into mp4 (Direct Stream) so browsers play them without a transcode — cached per item and evicted by TTL.",
       },
       cacheHintFallback: (name: string) => `Cached files for ${name}.`,
       dataDir: "Data directory",
@@ -952,6 +960,10 @@ export const strings = {
       hlsTtlHint: "Idle HLS session directories are cleaned up after this long. Applies after a restart.",
       hlsMaxConcurrentSessions: "Max concurrent HLS sessions",
       hlsMaxConcurrentSessionsHint: "Transcodes that may run at once — each is a full ffmpeg ladder. One per browser tab; extra tabs queue (503) until a slot frees. Applies after a restart.",
+      hlsAudioPassthrough: "HLS audio passthrough codecs",
+      hlsAudioPassthroughHint: "Source audio codecs whose bitstream the ladder copies instead of re-encoding to 128k AAC (preserves 5.1 ac3/eac3). Comma-separated. dts/truehd always stay AAC. Applies after a restart.",
+      hlsOutputCodec: "HLS output video codec",
+      hlsOutputCodecHint: "h264 (the always-available default), hevc, or av1. HEVC/AV1 are hardware-only and are verified with a per-codec probe at startup — a mechanism that can't encode the selected codec falls back to the H.264 ladder. Applies after a restart.",
       probeEnabled: "Technical probing (ffprobe)",
       probeHint: "Applies after a restart (the probe pool is spawned conditionally).",
       metadataLanguage: "Metadata language",
@@ -996,6 +1008,7 @@ export const strings = {
       cacheHls: "HLS cache",
       cacheTrickplay: "Trickplay cache",
       cacheImages: "Artwork cache",
+      cacheRemux: "Direct Stream cache",
       bindAddressHint: "The network interface the server listens on.",
       portHint: "The TCP port the server accepts connections on.",
       tlsHint: "Active when a certificate and key pair are configured — connections are encrypted.",

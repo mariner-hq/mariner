@@ -203,6 +203,10 @@ impl SettingsService {
                 value: serde_json::json!(config.trickplay.cache_dir.to_string_lossy()),
             },
             ReadOnlySettingInfo {
+                key: "remux.cache_dir",
+                value: serde_json::json!(config.remux.cache_dir.to_string_lossy()),
+            },
+            ReadOnlySettingInfo {
                 key: "images.cache_dir",
                 value: serde_json::json!(config.images.cache_dir.to_string_lossy()),
             },

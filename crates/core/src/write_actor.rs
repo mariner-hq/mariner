@@ -1930,14 +1930,22 @@ impl WriteActor {
         let id = MediaTechnicalInfoId::new();
         sqlx::query(
             "INSERT INTO media_technical_info \
-                 (id, media_item_id, container, video_codec, audio_codec, \
+                 (id, media_item_id, container, video_codec, video_profile, \
+                  video_pix_fmt, color_transfer, color_primaries, \
+                  audio_codec, audio_channels, audio_sample_rate, \
                   resolution_width, resolution_height, duration_seconds, \
                   created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
                  ON CONFLICT(media_item_id) DO UPDATE SET \
                  container = excluded.container, \
                  video_codec = excluded.video_codec, \
+                 video_profile = excluded.video_profile, \
+                 video_pix_fmt = excluded.video_pix_fmt, \
+                 color_transfer = excluded.color_transfer, \
+                 color_primaries = excluded.color_primaries, \
                  audio_codec = excluded.audio_codec, \
+                 audio_channels = excluded.audio_channels, \
+                 audio_sample_rate = excluded.audio_sample_rate, \
                  resolution_width = excluded.resolution_width, \
                  resolution_height = excluded.resolution_height, \
                  duration_seconds = excluded.duration_seconds, \
@@ -1947,7 +1955,13 @@ impl WriteActor {
         .bind(&item_id)
         .bind(&probed.container)
         .bind(&probed.video_codec)
+        .bind(&probed.video_profile)
+        .bind(&probed.video_pix_fmt)
+        .bind(&probed.color_transfer)
+        .bind(&probed.color_primaries)
         .bind(&probed.audio_codec)
+        .bind(probed.audio_channels)
+        .bind(probed.audio_sample_rate)
         .bind(probed.resolution_width)
         .bind(probed.resolution_height)
         .bind(probed.duration_seconds)

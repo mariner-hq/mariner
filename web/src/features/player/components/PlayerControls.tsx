@@ -53,7 +53,7 @@ export const PlayerControls = memo(function PlayerControls({
   onForward,
   className,
 }: PlayerControlsProps) {
-  const { position, buffered, duration, sessionStart } = usePlayerPosition();
+  const { position, buffered, duration, sessionStart, seekingDisabled } = usePlayerPosition();
   // Hover-intent for the volume popup: opening is instant, closing waits a
   // grace period (cancelled on re-entry) so the pointer can travel from the
   // icon to the slider. Keyboard focus opens it too (the input stays in the
@@ -79,9 +79,16 @@ export const PlayerControls = memo(function PlayerControls({
         position={position}
         buffered={buffered}
         sessionStart={sessionStart}
+        disabled={seekingDisabled}
         trickplay={trickplay}
         onSeek={onSeek}
       />
+
+      {seekingDisabled && (
+        <p className="text-center text-label-md text-on-surface-variant">
+          {strings.player.remuxPreparing}
+        </p>
+      )}
 
       <div className="flex h-12 items-center justify-between">
         <div className="flex items-center gap-3">

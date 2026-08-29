@@ -70,8 +70,21 @@ pub struct ProbedTechnicalInfo {
     pub container: Option<String>,
     /// Codec of the primary (first) video stream, e.g. "h264".
     pub video_codec: Option<String>,
+    /// Profile of the primary video stream, e.g. "High", "Main 10" (10-bit).
+    pub video_profile: Option<String>,
+    /// Pixel format of the primary video stream, e.g. "yuv420p", "yuv420p10le".
+    pub video_pix_fmt: Option<String>,
+    /// HDR transfer characteristic of the primary video stream
+    /// ("smpte2084"/"arib-std-b67" = HDR), when reported.
+    pub color_transfer: Option<String>,
+    /// Color primaries of the primary video stream, when reported.
+    pub color_primaries: Option<String>,
     /// Codec of the primary (first) audio stream, e.g. "aac".
     pub audio_codec: Option<String>,
+    /// Channel count of the primary audio stream, e.g. 6 for 5.1.
+    pub audio_channels: Option<i64>,
+    /// Sample rate (Hz) of the primary audio stream, e.g. 48000.
+    pub audio_sample_rate: Option<i64>,
     /// Width of the primary video stream in pixels.
     pub resolution_width: Option<i64>,
     /// Height of the primary video stream in pixels.
@@ -82,6 +95,29 @@ pub struct ProbedTechnicalInfo {
     pub audio_tracks: Vec<ProbedAudioTrack>,
     /// Every subtitle stream in the file, in stream order.
     pub subtitle_tracks: Vec<ProbedSubtitleTrack>,
+}
+
+impl Default for ProbedTechnicalInfo {
+    /// An empty probe (no optional data, no tracks) — the base most fixtures
+    /// and tests start from via `..ProbedTechnicalInfo::default()`.
+    fn default() -> Self {
+        ProbedTechnicalInfo {
+            container: None,
+            video_codec: None,
+            video_profile: None,
+            video_pix_fmt: None,
+            color_transfer: None,
+            color_primaries: None,
+            audio_codec: None,
+            audio_channels: None,
+            audio_sample_rate: None,
+            resolution_width: None,
+            resolution_height: None,
+            duration_seconds: None,
+            audio_tracks: Vec::new(),
+            subtitle_tracks: Vec::new(),
+        }
+    }
 }
 
 /// A single audio stream probed from the file.
@@ -192,7 +228,13 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
         serde_json::from_str(json).map_err(|e| ProbeError::InvalidJson(e.to_string()))?;
 
     let mut video_codec = None;
+    let mut video_profile = None;
+    let mut video_pix_fmt = None;
+    let mut color_transfer = None;
+    let mut color_primaries = None;
     let mut audio_codec = None;
+    let mut audio_channels = None;
+    let mut audio_sample_rate = None;
     let mut resolution_width = None;
     let mut resolution_height = None;
     let mut audio_tracks = Vec::new();
@@ -207,6 +249,10 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
                 // First video stream defines the summary fields.
                 if video_codec.is_none() {
                     video_codec = stream.codec_name.clone();
+                    video_profile = stream.profile.clone();
+                    video_pix_fmt = stream.pix_fmt.clone();
+                    color_transfer = stream.color_transfer.clone();
+                    color_primaries = stream.color_primaries.clone();
                     resolution_width = stream.width;
                     resolution_height = stream.height;
                 }
@@ -216,6 +262,11 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
                 // streams are kept as track rows.
                 if audio_codec.is_none() {
                     audio_codec = stream.codec_name.clone();
+                    audio_channels = stream.channels;
+                    audio_sample_rate = stream
+                        .sample_rate
+                        .as_deref()
+                        .and_then(|r| r.parse::<i64>().ok());
                 }
                 audio_tracks.push(ProbedAudioTrack {
                     track_index: index,
@@ -241,7 +292,13 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
     Ok(ProbedTechnicalInfo {
         container: format.and_then(|f| f.format_name.clone()),
         video_codec,
+        video_profile,
+        video_pix_fmt,
+        color_transfer,
+        color_primaries,
         audio_codec,
+        audio_channels,
+        audio_sample_rate,
         resolution_width,
         resolution_height,
         duration_seconds: format
@@ -270,7 +327,13 @@ struct FfprobeStream {
     codec_type: Option<String>,
     width: Option<i64>,
     height: Option<i64>,
+    profile: Option<String>,
+    pix_fmt: Option<String>,
+    color_transfer: Option<String>,
+    color_primaries: Option<String>,
     channels: Option<i64>,
+    /// ffprobe emits sample rate as a string, e.g. "48000".
+    sample_rate: Option<String>,
     #[serde(default)]
     tags: FfprobeTags,
 }
@@ -302,9 +365,9 @@ mod tests {
     /// (eng aac stereo, fre ac3 5.1) + one eng subtitle track.
     const MOVIE_FIXTURE_JSON: &str = r#"{
       "streams": [
-        {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080},
-        {"index": 1, "codec_name": "aac", "codec_type": "audio", "channels": 2, "tags": {"language": "eng", "title": "English"}},
-        {"index": 2, "codec_name": "ac3", "codec_type": "audio", "channels": 6, "tags": {"language": "fre"}},
+        {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080, "profile": "High", "pix_fmt": "yuv420p", "color_transfer": "bt709", "color_primaries": "bt709"},
+        {"index": 1, "codec_name": "aac", "codec_type": "audio", "channels": 2, "sample_rate": "48000", "tags": {"language": "eng", "title": "English"}},
+        {"index": 2, "codec_name": "ac3", "codec_type": "audio", "channels": 6, "sample_rate": "48000", "tags": {"language": "fre"}},
         {"index": 3, "codec_name": "subrip", "codec_type": "subtitle", "tags": {"language": "eng"}}
       ],
       "format": {"format_name": "matroska,webm", "duration": "123.456000"}
@@ -321,7 +384,13 @@ mod tests {
         // Summary fields come from the first video/audio stream + format.
         assert_eq!(probed.container.as_deref(), Some("matroska,webm"));
         assert_eq!(probed.video_codec.as_deref(), Some("h264"));
+        assert_eq!(probed.video_profile.as_deref(), Some("High"));
+        assert_eq!(probed.video_pix_fmt.as_deref(), Some("yuv420p"));
+        assert_eq!(probed.color_transfer.as_deref(), Some("bt709"));
+        assert_eq!(probed.color_primaries.as_deref(), Some("bt709"));
         assert_eq!(probed.audio_codec.as_deref(), Some("aac"));
+        assert_eq!(probed.audio_channels, Some(2));
+        assert_eq!(probed.audio_sample_rate, Some(48000));
         assert_eq!(probed.resolution_width, Some(1920));
         assert_eq!(probed.resolution_height, Some(1080));
         assert_eq!(probed.duration_seconds, Some(123.456));
@@ -371,7 +440,13 @@ mod tests {
 
         assert_eq!(probed.container, None);
         assert_eq!(probed.video_codec, None);
+        assert_eq!(probed.video_profile, None);
+        assert_eq!(probed.video_pix_fmt, None);
+        assert_eq!(probed.color_transfer, None);
+        assert_eq!(probed.color_primaries, None);
         assert_eq!(probed.audio_codec, None);
+        assert_eq!(probed.audio_channels, None);
+        assert_eq!(probed.audio_sample_rate, None);
         assert_eq!(probed.resolution_width, None);
         assert_eq!(probed.resolution_height, None);
         assert_eq!(probed.duration_seconds, None);

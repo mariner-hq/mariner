@@ -3,7 +3,10 @@ import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type HlsType from "hls.js";
 import { client } from "@/lib/client";
-import { canDirectPlay } from "@/features/player/lib/direct-play";
+import {
+  decidePlaybackMode,
+  type PlaybackMode,
+} from "@/features/player/lib/direct-play";
 import { INITIAL_MEDIA, mediaReducer } from "@/features/player/lib/media-reducer";
 import { SESSION_KEEPALIVE_MS } from "@/features/player/lib/player-constants";
 import { BASE_LIVE, isResumable, type LiveState } from "@/features/player/lib/player-utils";
@@ -26,6 +29,7 @@ import { usePlayerTransport } from "@/features/player/hooks/use-player-transport
 import { usePlayerVolume } from "@/features/player/hooks/use-player-volume";
 import { usePlaybackAttach } from "@/features/player/hooks/use-playback-attach";
 import { usePositionPersistence } from "@/features/player/hooks/use-position-persistence";
+import { useRemuxFinalizePoll } from "@/features/player/hooks/use-remux-finalize";
 import { useSubtitleState } from "@/features/player/hooks/use-subtitle-state";
 import { useVideoEvents } from "@/features/player/hooks/use-video-events";
 import { MiniPlayer } from "@/features/player/components/MiniPlayer";
@@ -62,7 +66,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [startSeconds, setStartSeconds] = useState<number | null>(null);
   const [isMini, setIsMini] = useState(false);
   /** How this item plays: decided from the browser's codec support. */
-  const [mode, setMode] = useState<"direct" | "hls" | null>(null);
+  const [mode, setMode] = useState<PlaybackMode>(null);
 
   /* ---- Server data ---- */
   const {
@@ -112,7 +116,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /** The user's manual quality choice, or null when none (start at max). */
   const manualLevelRef = useRef<string | null>(null);
   const endSessionRef = useRef<() => void>(() => {});
-  const modeRef = useRef<"direct" | "hls" | null>(null);
+  const modeRef = useRef<PlaybackMode>(null);
+  /** True once a growing remux (Direct Stream, WI-5 v2) became finalized —
+   *  native seeking is re-enabled and the src is re-pointed at the finalized
+   *  file. Synced every render for the transport/attach effects. */
+  const remuxFinalizedRef = useRef(false);
 
   // Keep the latest-value snapshot in sync every render.
   useEffect(() => {
@@ -121,11 +129,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     hlsSessionRef.current = hlsSession
       ? { sessionId: hlsSession.session_id, tiers: hlsSession.active_tiers }
       : null;
-    // The content-time offset only applies to HLS session windows (media
-    // time is relative to the window start). Direct play seeks natively —
-    // media time IS content time — so the offset is always 0 there;
-    // otherwise a direct resume at 754s would double-count every position
-    // and inflate the duration by the resume offset.
+    // The content-time offset only applies to session windows (media time is
+    // relative to the window start). Direct play seeks natively — media time
+    // IS content time — so the offset is always 0 there; otherwise a direct
+    // resume at 754s would double-count every position and inflate the
+    // duration by the resume offset. Remux (Direct Stream, WI-5 v2) is an
+    // ANCHORED window like HLS — media 0 = content `startSeconds` — so it
+    // carries the same offset (0 for a full play, i.e. identical to v1).
     const offset = modeRef.current === "direct" ? 0 : (startSeconds ?? 0);
     liveRef.current = {
       itemId: activeItemId,
@@ -144,6 +154,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // changes (those flow through setVolume/onVolumeChange directly).
     volumeRef.current = volume;
     mutedRef.current = muted;
+    remuxFinalizedRef.current = remuxFinalized;
   });
 
   /* ---- Media state (driven by <video> events via the reducer) ---- */
@@ -175,6 +186,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /** The position the resume dialog offers — from a continue-watching launch
    *  hint or the playback-state fetch; `null` = nothing to resume. */
   const [resumePosition, setResumePosition] = useState<number | null>(null);
+  /** Whether a remux session is still growing (Direct Stream, WI-5 v2).
+   *  False for direct/HLS and for finalized/cache-hit remux — it gates the
+   *  seek bar (seeking needs the finalized file). */
+  const [remuxFinalized, setRemuxFinalized] = useState(false);
+  /** Monotonic bump on each real growing → finalized transition — re-runs the
+   *  attach effect so the src is re-pointed at the finalized file. Kept
+   *  separate from `remuxFinalized`: a cache-hit play finalizes too, and its
+   *  src is already correct (no reload blip). */
+  const [remuxFinalizeTick, setRemuxFinalizeTick] = useState(0);
 
   /* ---- Sub-hooks: chrome overlay UI, subtitles, position persistence,
      media wiring and playback attach (ADR-033 — one concern per module). ---- */
@@ -253,6 +273,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     liveRef.current = { ...BASE_LIVE, itemId: activeItemId };
     setMode(null);
     setStartSeconds(null);
+    setRemuxFinalized(false);
+    setRemuxFinalizeTick(0);
+    remuxFinalizedRef.current = false;
     dispatch({ type: "reset" });
     setQualityLevels([]);
     setActiveQuality(AUTO_QUALITY_ID);
@@ -273,16 +296,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     const summary = technicalInfo?.summary ?? null;
     if (summary === null) return; // probe still running
-    setMode(canDirectPlay(videoRef.current, summary) ? "direct" : "hls");
+    setMode(decidePlaybackMode(videoRef.current, summary));
   }, [activeItemId, mode, technicalInfo, technicalInfoError]);
 
   /* ---- Resume decision: show the dialog before any playback starts, so the
      server transcodes the right part from the start (or the direct-play
      element seeks straight to it). A continue-watching launch carries the
      position already — prefer it over the separate state fetch, which can
-     disagree with the list (stale cache / row just re-written). ---- */
+     disagree with the list (stale cache / row just re-written). The dialog
+     waits for the playback mode too: the resume seek target depends on it
+     (direct = content position, anchored remux/HLS = window start). ---- */
   useEffect(() => {
     if (!activeItemId || startSeconds !== null) return;
+    if (mode === null) return;
     if (itemLoading || playbackStateLoading) return;
     const launch = takePlaybackLaunch(activeItemId);
     if (launch && launch.positionSeconds > 0) {
@@ -298,7 +324,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setResumePosition(null);
     autoPlayRef.current = true;
     setStartSeconds(0);
-  }, [activeItemId, startSeconds, itemLoading, playbackStateLoading, playbackState]);
+  }, [activeItemId, startSeconds, mode, itemLoading, playbackStateLoading, playbackState]);
 
   const hlsUrl = hlsSession?.master_playlist_url ?? null;
   const isHlsReady = Boolean(hlsUrl);
@@ -335,6 +361,29 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [hlsSession, technicalInfo]);
 
+  /* ---- Remux finalize (WI-5 v2): a growing remux plays immediately; once
+     the background job finishes, the server flips the same URL to Range
+     serving. A cache-hit play finalizes on the first poll (seeking is
+     re-enabled, no reload needed); a real growing → finalized transition also
+     re-points the video at the finalized file, restoring the media position
+     through the pendingSeek machinery. ---- */
+  useRemuxFinalizePoll({
+    active: mode === "remux" && !remuxFinalized,
+    itemId: activeItemId,
+    summary: technicalInfo?.summary ?? null,
+    startSeconds,
+    onFinalize: (wasGrowing) => {
+      setRemuxFinalized(true);
+      if (!wasGrowing) return; // cache-hit: the src is already the finalized file
+      // The swap reloads the src: park the current media position and the
+      // playing state — onCanPlay restores both (the anchored file has the
+      // same media↔content mapping, so the same media time = the same spot).
+      pendingSeekRef.current = positionRef.current;
+      autoPlayRef.current = playingRef.current;
+      setRemuxFinalizeTick((tick) => tick + 1);
+    },
+  });
+
   /* ---- Playback attach: direct play (native element + server Range
      streaming) or HLS (lazy transcode). Only runs once the resume choice has
      been made (startSeconds != null) and the mode is decided. ---- */
@@ -346,6 +395,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     startSeconds,
     hlsUrl,
     sessionId: hlsSession?.session_id,
+    summary: technicalInfo?.summary ?? null,
     tiers: hlsSession?.active_tiers,
     manualLevelRef,
     recoveriesRef,
@@ -353,15 +403,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     dispatch,
     setQualityLevels,
     setQualityControllable,
+    remuxFinalizeTick,
+    remuxFinalizedRef,
   });
 
   /* ---- Keep the session dir warm while the page is open (also in the
      mini-player). The server kills a transcode whose session dir goes idle;
      a paused player stops requesting segments once its buffer is full, so a
-     periodic HEAD keeps the session alive. HLS mode only. ---- */
+     periodic HEAD keeps the session alive. HLS mode only. During ACTIVE
+     playback hls.js polls playlists itself (touching the session dir
+     server-side), so the keepalive is redundant then (sonic L17). ---- */
   useEffect(() => {
     if (!hlsUrl) return;
     const interval = setInterval(() => {
+      if (playingRef.current) return; // hls.js playlist polls keep it warm
       // Warm the session dir server-side through the generated client
       // (ADR-044). The body is irrelevant — the request itself refreshes the
       // session's idle timer.
@@ -424,6 +479,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     endSessionRef,
     autoPlayRef,
     playingRef,
+    pendingSeekRef,
+    finalizedRef: remuxFinalizedRef,
     setStartSeconds,
     dispatch,
   });
@@ -481,16 +538,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const showChrome = !idle || !playing;
 
   // Direct play seeks natively — its "window" is the whole file, so the
-  // buffered region always starts at 0; HLS windows start at the resume/
-  // far-seek target.
+  // buffered region always starts at 0; HLS and anchored remux (WI-5 v2)
+  // windows start at the resume/far-seek target.
   const sessionStart = mode === "direct" ? 0 : (startSeconds ?? 0);
 
   /* ---- High-frequency playback telemetry in its own context (ADR-033):
      the ~4 Hz position ticks re-render only the seek bar and the subtitle
      layer, never the rest of the chrome. ---- */
   const positionValue = useMemo(
-    () => ({ position, buffered, duration, sessionStart }),
-    [position, buffered, duration, sessionStart],
+    () => ({
+      position,
+      buffered,
+      duration,
+      sessionStart,
+      // The seek bar is inert while a remux grows — the file isn't seekable
+      // until the background job finishes (WI-5 v2).
+      seekingDisabled: mode === "remux" && !remuxFinalized,
+    }),
+    [position, buffered, duration, sessionStart, mode, remuxFinalized],
   );
 
   const value = useMemo<PlayerContextValue>(

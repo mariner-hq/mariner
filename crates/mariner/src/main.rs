@@ -10,10 +10,10 @@ use mariner_core::event_subscribers::{
     ActivityFeedSubscriber, SseSubscriber, WebhookSubscriber, SSE_CHANNEL_CAPACITY,
 };
 use mariner_core::events::EventBus;
-use mariner_core::hardware::{self, H264Encoder, Mechanism};
+use mariner_core::hardware::{self, LadderEncoder, Mechanism};
 use mariner_core::services::{
-    ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, ServiceError,
-    TrickplayService, TrickplayWorkerPool, WebhookService,
+    ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, RemuxService,
+    ServiceError, TrickplayService, TrickplayWorkerPool, WebhookService,
 };
 use mariner_core::write_actor::{WriteActor, WriteActorHandle};
 use std::net::SocketAddr;
@@ -216,7 +216,6 @@ async fn main() {
     let mut encode_mechanism = encode_plan.mechanism;
     let encode_device = encode_plan.device;
     let mut encode_reason: Option<String> = None;
-    let mut encode_encoder = hardware::h264_encoder(&config.hardware.encoding);
     // When the user leaves the device id unset (`none`) but keeps encoding
     // enabled, Mariner picks the default by probing the auto-detect candidates
     // in order (VAAPI, then NVENC) and using the first that passes. An
@@ -225,14 +224,13 @@ async fn main() {
     if auto_detect_encode {
         for candidate in hardware::AUTO_DETECT_CANDIDATES {
             let enc = hardware::h264_encoder_for(candidate, encode_device);
-            match hardware::probe_h264_encoder(&enc, true).await {
+            match hardware::probe_ladder_encoder(&enc, true).await {
                 Ok(()) => {
                     tracing::info!(
                         mechanism = candidate.label(),
                         "auto-detected hardware encoding mechanism"
                     );
                     encode_mechanism = candidate;
-                    encode_encoder = enc;
                     encode_reason = None;
                     break;
                 }
@@ -248,8 +246,10 @@ async fn main() {
         }
     } else if encode_mechanism.is_active() {
         // Explicit mechanism (a disabled direction resolves to `None`, so
-        // `is_active` implies the toggle is on).
-        match hardware::probe_h264_encoder(&encode_encoder, config.hardware.probe).await {
+        // `is_active` implies the toggle is on). Probe the mechanism's H.264
+        // encoder — the mechanism gate; the output codec's own probe follows.
+        let probe_encoder = hardware::h264_encoder(&config.hardware.encoding);
+        match hardware::probe_ladder_encoder(&probe_encoder, config.hardware.probe).await {
             Ok(()) => {}
             Err(reason) => {
                 tracing::warn!(
@@ -261,20 +261,73 @@ async fn main() {
             }
         }
     }
-    // Fail CLOSED: when the selected mechanism didn't probe, drop to software
-    // so HLS encode uses libx264 with no device flags at all.
-    let hls_encoder = if encode_reason.is_none() {
-        encode_encoder
-    } else {
-        H264Encoder::software()
+    // The HLS ladder's output codec (WI-7 / MAR-128): `h264` by default;
+    // `hevc`/`av1` are hardware-only and per-codec-probed below. A codec the
+    // selected mechanism can't encode (no hardware, or e.g. AV1 on QSV/
+    // VideoToolbox) falls back to the H.264 ladder — the always-available
+    // default.
+    let output_codec = hardware::OutputCodec::parse(&config.hls.output_video_codec)
+        .unwrap_or(hardware::OutputCodec::DEFAULT);
+    // The H.264 fallback ladder. After a successful auto-detect the config
+    // device id is still `"none"` — resolve against the DETECTED mechanism so
+    // the fallback keeps the hardware that was just validated.
+    let fallback_h264 = || {
+        if encode_mechanism.is_active() && encode_plan.auto_detect {
+            hardware::h264_encoder_for(encode_mechanism, encode_device)
+        } else {
+            hardware::h264_encoder(&config.hardware.encoding)
+        }
     };
+    let mut hls_encoder = if encode_reason.is_none() {
+        // Auto-detect case: `ladder_encoder_for` would re-read the `"none"`
+        // device id and resolve every non-H264 codec to `None` — use the
+        // detected mechanism instead.
+        let resolved = if encode_plan.auto_detect && encode_mechanism.is_active() {
+            hardware::ladder_encoder_for_mechanism(encode_mechanism, encode_device, output_codec)
+        } else {
+            hardware::ladder_encoder_for(output_codec, &config.hardware.encoding)
+        };
+        match resolved {
+            Some(enc) => enc,
+            None => {
+                tracing::warn!(
+                    codec = output_codec.label(),
+                    "HLS output codec unavailable on the selected mechanism; using the H.264 ladder"
+                );
+                fallback_h264()
+            }
+        }
+    } else {
+        LadderEncoder::software()
+    };
+    // A non-H264 output codec is verified with its OWN probe (the mechanism
+    // probe above only proves the H.264 encoder — e.g. VCN-2 encodes HEVC but
+    // not AV1, so `av1_vaapi` must fail closed to the H.264 ladder).
+    if output_codec != hardware::OutputCodec::H264 && hls_encoder.is_hardware() {
+        match hardware::probe_ladder_encoder(&hls_encoder, config.hardware.probe).await {
+            Ok(()) => {
+                tracing::info!(
+                    codec = output_codec.label(),
+                    encoder = hls_encoder.name,
+                    "HLS output codec verified"
+                );
+            }
+            Err(reason) => {
+                tracing::warn!(
+                    codec = output_codec.label(),
+                    error = %reason,
+                    "HLS output codec unavailable; falling back to the H.264 ladder"
+                );
+                hls_encoder = fallback_h264();
+            }
+        }
+    }
     // HLS also decodes the SOURCE on the same GPU — decode is the
     // CPU-heavy part of a session, and the encode probe only proves the
     // encoder path. A GPU can encode yet fail decode (the trickplay VAAPI
     // outage class), so run a separate decode probe; on failure keep the
     // hardware ENCODER but drop the `-hwaccel` flag so sessions decode on
     // CPU instead of every session paying a failed spawn + software retry.
-    let mut hls_encoder = hls_encoder;
     if hls_encoder.hw_decode_enabled() {
         match hardware::probe_h264_decode(encode_mechanism, encode_device, config.hardware.probe)
             .await
@@ -426,6 +479,7 @@ async fn main() {
                 config.subtitles.cache_dir.clone(),
                 config.hls.cache_dir.clone(),
                 config.trickplay.cache_dir.clone(),
+                config.remux.cache_dir.clone(),
             ),
             oidc,
             started_at,
@@ -437,6 +491,7 @@ async fn main() {
             config.subtitles.cache_dir.clone(),
             config.trickplay.cache_dir.clone(),
             config.images.cache_dir.clone(),
+            config.remux.cache_dir.clone(),
         )
         .with_write_actor(write_actor_handle.clone());
         state = state.with_item_service(item_svc);
@@ -446,6 +501,7 @@ async fn main() {
             config.subtitles.cache_dir.clone(),
             config.trickplay.cache_dir.clone(),
             config.images.cache_dir.clone(),
+            config.remux.cache_dir.clone(),
         ));
     }
     if let Some(svc) = enrichment {
@@ -525,6 +581,10 @@ async fn main() {
     // resolved `[hardware]` encoder (the AppState default is ./data/hls,
     // software-only).
     state = state.with_hls(wire_hls_service(&config, hls_encoder));
+
+    // Wire the remux (Direct Stream) service from `[remux]` — the AppState
+    // default is ./data/remux with the stock concurrency/TTL.
+    state = state.with_remux(wire_remux_service(&config));
 
     // Wire the local artwork cache (ADR-068) — the fetch-through proxy routes
     // and the enrichment prefetch hook. A client-build failure here means the
@@ -649,6 +709,24 @@ async fn main() {
                 Ok(0) => {}
                 Ok(n) => tracing::info!("cleaned up {n} expired HLS session(s)"),
                 Err(e) => tracing::warn!("HLS cleanup error: {e}"),
+            }
+        }
+    });
+
+    // Start the background remux (Direct Stream) cache cleanup: cached fMP4s
+    // older than `remux.ttl_seconds` are evicted on a half-TTL cadence (same
+    // driver pattern as the HLS loop — the cache is a pure function of the
+    // source file, so eviction only bounds disk growth, never correctness).
+    let remux_service_for_loop = state.remux_service.clone();
+    tokio::spawn(async move {
+        loop {
+            let ttl_secs = remux_service_for_loop.ttl().as_secs();
+            let interval_secs = ttl_secs.max(60) / 2;
+            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+            match remux_service_for_loop.cleanup_expired().await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("cleaned up {n} expired remux cache file(s)"),
+                Err(e) => tracing::warn!("remux cache cleanup error: {e}"),
             }
         }
     });
@@ -1211,7 +1289,7 @@ fn wire_download_service(
 /// `[hardware]` encoder profile when the startup detection Enabled it.
 /// Mirrors `wire_download_service` — the AppState default (`./data/hls`,
 /// software-only) is replaced in main.rs.
-fn wire_hls_service(config: &Config, encoder: H264Encoder) -> HlsService {
+fn wire_hls_service(config: &Config, encoder: LadderEncoder) -> HlsService {
     // The constructor creates the cache dir (idempotent) and canonicalizes it
     // for the session traversal guard — no need to duplicate that here.
     let encoder_name = encoder.name;
@@ -1221,7 +1299,13 @@ fn wire_hls_service(config: &Config, encoder: H264Encoder) -> HlsService {
         config.hls.max_concurrent_sessions,
         config.hls.max_sessions_per_user,
     )
-    .with_encoder(encoder);
+    .with_grace_periods(
+        config.hls.pause_grace_seconds,
+        config.hls.teardown_grace_seconds,
+    )
+    .with_encoder(encoder)
+    .with_gpu_ladder(config.hls.full_gpu_ladder)
+    .with_audio_passthrough(config.hls.audio_passthrough_codecs.clone());
 
     tracing::info!(
         cache_dir = %service.cache_dir().display(),
@@ -1229,7 +1313,28 @@ fn wire_hls_service(config: &Config, encoder: H264Encoder) -> HlsService {
         max_concurrent_sessions = config.hls.max_concurrent_sessions,
         max_sessions_per_user = config.hls.max_sessions_per_user,
         encoder = encoder_name,
+        audio_passthrough = ?config.hls.audio_passthrough_codecs,
         "HLS configured"
+    );
+
+    service
+}
+
+/// Remux (Direct Stream) service with the configured `[remux]` cache dir,
+/// concurrency, and TTL — mirrors `wire_hls_service` (the AppState default is
+/// replaced in main.rs so the cache lands where config says).
+fn wire_remux_service(config: &Config) -> RemuxService {
+    let service = RemuxService::new(
+        config.remux.cache_dir.clone(),
+        config.remux.max_concurrent,
+        config.remux.ttl_seconds,
+    );
+
+    tracing::info!(
+        cache_dir = %service.cache_dir().display(),
+        max_concurrent = config.remux.max_concurrent,
+        ttl_s = config.remux.ttl_seconds,
+        "remux (Direct Stream) configured"
     );
 
     service

@@ -1,6 +1,6 @@
 # Scanner & Enrichment Benchmarks
 
-**Last updated:** 2026-08-16
+**Last updated:** 2026-08-29
 
 > Per ADR-009, every scanning / perf-sensitive task must be checked against
 > the north-star numbers (sub-3s scan of 10k files, ~20MB idle RAM) before
@@ -369,3 +369,48 @@ $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
 | `-l`, `--live` | Use real providers instead of StubProvider (requires config) |
 
 See `README.md` for build and deploy instructions.
+
+## Steady-state memory footprint (2026-08-29)
+
+**Status:** audit complete; NAS measurement pending (fill the table below).
+
+Per ADR-009, the post-scan retained footprint (~623 MiB in `docker stats` on the
+NAS, no active playback) was investigated before any "memory fix" was written.
+Audit conclusion: **no in-memory image retention exists** — the serving paths
+stream from disk, so the retained figure is kernel page cache + the runtime
+working set, both reclaimable / by-design (WI-4 / MAR-126 of
+`playback-improvements.md`).
+
+**Code audit (no code change warranted):**
+
+| Check | Result |
+|---|---|
+| Image cache storage | Disk-first (`services/image.rs`, ADR-068): a cache hit serves a path; `routes/images.rs` `respond` does a per-request `tokio::fs::read` — transient, freed after the response |
+| Video/subtitle/trickplay serving | `ReaderStream` 64 KiB chunks from disk (`serve.rs`, `routes/stream.rs`, `routes/hls.rs`) — no byte hold |
+| In-process caches | Every `Mutex<HashMap>` is bounded (per-library counters, per-item locks — trickplay's generation locks prune explicitly); no image-byte or unbounded media cache |
+| Runtime working set | tokio + axum + sqlx SQLite pool (~10 conns) — tens of MB |
+
+**NAS measurement protocol** (~5 min; run with no playback and no scan active):
+
+```sh
+# 1. The anon vs file split — the decisive number
+cat /sys/fs/cgroup/memory.stat          # or the container's memory.stat via docker
+
+# 2. Per-process anon (true process memory)
+docker exec mariner-consumer ps -o pid,rss,comm
+
+# 3. What the file cache is made of (sizes)
+du -sh /app/data/images /app/data/hls /app/data/trickplay /app/data/subtitles
+```
+
+| Bucket | Expected | Interpretation |
+|---|---|---|
+| `anon` | tens of MB | true process memory (Rust runtime) — if large, profile further (sqlx pool, in-process caches) |
+| `file` | the ~500–600 MB | reclaimable kernel page cache from image serving + probe/enrichment reads — by-design (makes repeated reads instant), evicted under pressure |
+| `file_dirty` | ~0 | nothing pending writeback |
+
+Record the measured numbers when run:
+
+| Date | anon | file | file_dirty | docker-stats working set | verdict |
+|---|---|---|---|---|---|
+| (pending) | | | | | |

@@ -193,6 +193,12 @@ impl HlsTranscodeHandle {
         &self.session_dir
     }
 
+    /// The transcode process's OS pid — the pause watchdog suspends and
+    /// resumes the process by this pid (Fix A / WI-2).
+    pub fn pid(&self) -> Option<u32> {
+        self.child.id()
+    }
+
     /// The stderr tail captured so far (empty while the process runs).
     pub async fn stderr_tail(&self) -> String {
         self.stderr.lock().await.tail.clone()
@@ -266,33 +272,80 @@ pub enum HlsError {
 // ffmpeg HLS command construction
 // ---------------------------------------------------------------------------
 
-/// The x264 preset used for software HLS encoding: fast enough to emit the
-/// first segment in a couple of seconds on a mid-range CPU while three
-/// ladder renditions encode in parallel. x264's `medium` default makes the
-/// first frame of a high-res source take tens of seconds, which stalls
-/// playback start on software-only servers.
+/// The x264/x265 preset used for software HLS encoding: fast enough to emit
+/// the first segment in a couple of seconds on a mid-range CPU while three
+/// rungs share one encode pass. libaom-av1 has no `-preset` vocabulary — its
+/// speed knob is `-cpu-used` (8 = fastest). Hardware encoders (NVENC/VAAPI)
+/// keep their defaults.
 const SOFTWARE_ENCODE_PRESET: &str = "veryfast";
+/// libaom-av1's fastest `-cpu-used` setting — the software-AV1 analogue of
+/// `veryfast`, keeping the first segment within reach on software AV1 boxes.
+const AV1_CPU_USED: &str = "8";
 
-/// Extra per-stream encoder flags for the HLS ladder. Software x264 gets a
-/// fast preset; hardware encoders (e.g. `h264_nvenc`) accept a different
-/// preset vocabulary and keep their defaults.
+/// Extra per-stream encoder flags for the HLS ladder (WI-7). Software x264/
+/// x265 get a fast preset, software AV1 gets `-cpu-used 8` (verified against
+/// ffmpeg 8/9: libx265 accepts the x264 preset + GOP flags; libaom-av1
+/// accepts `-g` and `-cpu-used` but not `-preset`). Hardware encoders use
+/// their own preset vocabulary and keep their defaults.
 fn encoder_preset_args(video_encoder: &str) -> &'static [&'static str] {
-    if video_encoder == "libx264" {
-        &["-preset:v", SOFTWARE_ENCODE_PRESET]
-    } else {
-        &[]
+    match video_encoder {
+        "libx264" | "libx265" => &["-preset:v", SOFTWARE_ENCODE_PRESET],
+        "libaom-av1" => &["-cpu-used:v", AV1_CPU_USED],
+        _ => &[],
     }
 }
 
 /// Build and spawn an ffmpeg process that produces HLS segmented output.
 ///
 /// # Arguments
+/// How the HLS ladder handles audio (WI-6 / MAR-127).
+///
+/// The default re-encodes every variant's audio (AAC — the wide-compatibility
+/// choice for HLS). Passthrough stream-copies the source's primary audio
+/// bitstream into every variant (`-c:a copy`) — preserving 5.1 ac3/eac3
+/// instead of downconverting to 128k AAC stereo — for codecs the TS muxer and
+/// browsers can carry. Verified on ffmpeg 8/9: per-variant copy of the SAME
+/// input stream is accepted by the HLS muxer and the auto-generated master
+/// playlist's `CODECS` attribute reflects the real audio codec (hls.js uses
+/// it for capability filtering).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HlsAudioMode {
+    /// Re-encode every variant's audio with the given ffmpeg encoder name
+    /// (e.g. `"aac"`) at 128k.
+    Reencode(&'static str),
+    /// Stream-copy the source's primary audio into every variant (`-c:a copy`).
+    Passthrough,
+}
+
+/// Resolve how the HLS ladder handles audio for a source: passthrough when
+/// the source's primary audio codec is in the configured whitelist (ac3/eac3
+/// by default), otherwise the standard AAC re-encode. Unprobed sources and
+/// non-whitelisted codecs (dts, truehd, …) stay AAC — the TS muxer can't
+/// carry them, and browsers don't play them in MSE.
+pub fn audio_mode_for(
+    source_audio_codec: Option<&str>,
+    passthrough_codecs: &[impl AsRef<str>],
+    default_encoder: &'static str,
+) -> HlsAudioMode {
+    match source_audio_codec {
+        Some(codec)
+            if passthrough_codecs
+                .iter()
+                .any(|c| c.as_ref().eq_ignore_ascii_case(codec)) =>
+        {
+            HlsAudioMode::Passthrough
+        }
+        _ => HlsAudioMode::Reencode(default_encoder),
+    }
+}
+
 /// * `input` — path to the source media file.
 /// * `output_dir` — session directory; tier subdirs are created inside it.
 /// * `tiers` — active rendition tiers (already filtered/capped).
 /// * `video_enc` — the resolved video encoder for the ladder (name + device
 ///   flags), e.g. `h264_nvenc` with `-gpu 0` or software `libx264` with none.
-/// * `audio_encoder` — ffmpeg audio encoder name (e.g. `"aac"`).
+/// * `audio` — how the ladder handles audio (WI-6): AAC re-encode or
+///   bitstream passthrough (`-c:a copy`).
 /// * `start_seconds` — where in the source the transcode begins; a lazy
 ///   transcode only emits segments from this point on. `0` = from the start.
 ///
@@ -302,8 +355,8 @@ pub async fn start_hls_transcode(
     input: &Path,
     output_dir: &Path,
     tiers: &[RenditionTier],
-    video_enc: &crate::hardware::H264Encoder,
-    audio_encoder: &str,
+    video_enc: &crate::hardware::LadderEncoder,
+    audio: HlsAudioMode,
     start_seconds: f64,
 ) -> Result<HlsTranscodeHandle, HlsError> {
     if tiers.is_empty() {
@@ -334,20 +387,7 @@ pub async fn start_hls_transcode(
             .join("")
     ));
     for (i, tier) in tiers.iter().enumerate() {
-        // Force an explicit 8-bit 4:2:0 `format` at the END of each tier's
-        // filter chain. This is stronger than `-pix_fmt` on the encoder: a
-        // high-bit-depth source (10-bit HEVC/H.264, HDR) survives `scale`
-        // unchanged, and ffmpeg's NVENC wrapper can auto-select a 10-bit
-        // format (p010le) that fails `CreateInputBuffer: invalid param (8)`
-        // (see WebmGenerator#121 / gyroflow#1029). Forcing format=yuv420p in
-        // the graph makes the encoder's input unambiguously NV12, which also
-        // keeps libx264 and every HLS player non-black.
-        filter_parts.push(format!(
-            "[v{i}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p{upload}[v{i}out]",
-            w = tier.width,
-            h = tier.height,
-            upload = video_enc.filter_suffix(),
-        ));
+        filter_parts.push(tier_filter_chain(i, tier, video_enc));
     }
     let filter_complex = filter_parts.join(";");
 
@@ -356,7 +396,7 @@ pub async fn start_hls_transcode(
         output_dir,
         tiers,
         video_enc,
-        audio_encoder,
+        audio,
         start_seconds,
         &filter_complex,
     )
@@ -430,12 +470,50 @@ fn input_arg(input: &Path) -> String {
 /// (start position, segment settings) deterministically. A `std` command so
 /// the args are inspectable; [`start_hls_transcode`] converts it to a tokio
 /// command for async spawning.
+/// The per-tier filter chain: the full-GPU `scale_vaapi` path (Fix F) or the
+/// CPU chain (scale + pad + forced 8-bit format + optional `hwupload`).
+/// Extracted so the ladder shape is unit-testable without spawning ffmpeg.
+fn tier_filter_chain(
+    i: usize,
+    tier: &RenditionTier,
+    video_enc: &crate::hardware::LadderEncoder,
+) -> String {
+    if video_enc.uses_gpu_ladder() {
+        // Fix F: keep frames on the GPU end-to-end — decode stays on the
+        // surface (`-hwaccel_output_format vaapi`), `scale_vaapi` scales on
+        // the fixed-function scaler (10-bit → NV12 conversion included), and
+        // the surface-fed encoder receives VAAPI frames directly. No download
+        // → CPU scale → `hwupload` round-trip. `scale_vaapi` preserves aspect
+        // ratio without padding, so letterboxed sources may yield slightly
+        // non-exact dimensions — accepted (the player scales).
+        return format!(
+            "[v{i}]scale_vaapi=w={w}:h={h}:force_original_aspect_ratio=decrease[v{i}out]",
+            w = tier.width,
+            h = tier.height,
+        );
+    }
+    // Force an explicit 8-bit 4:2:0 `format` at the END of each tier's
+    // filter chain. This is stronger than `-pix_fmt` on the encoder: a
+    // high-bit-depth source (10-bit HEVC/H.264, HDR) survives `scale`
+    // unchanged, and ffmpeg's NVENC wrapper can auto-select a 10-bit
+    // format (p010le) that fails `CreateInputBuffer: invalid param (8)`
+    // (see WebmGenerator#121 / gyroflow#1029). Forcing format=yuv420p in
+    // the graph makes the encoder's input unambiguously NV12, which also
+    // keeps libx264 and every HLS player non-black.
+    format!(
+        "[v{i}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p{upload}[v{i}out]",
+        w = tier.width,
+        h = tier.height,
+        upload = video_enc.filter_suffix(),
+    )
+}
+
 fn build_hls_command(
     input: &Path,
     output_dir: &Path,
     tiers: &[RenditionTier],
-    video_enc: &crate::hardware::H264Encoder,
-    audio_encoder: &str,
+    video_enc: &crate::hardware::LadderEncoder,
+    audio: HlsAudioMode,
     start_seconds: f64,
     filter_complex: &str,
 ) -> std::process::Command {
@@ -456,10 +534,15 @@ fn build_hls_command(
         // encodes the ladder, offloading the CPU-heavy part of a session.
         // Must precede `-i`. VAAPI's `-vaapi_device` (in `input_flags`)
         // doubles as the decode device init.
-        .args(video_enc.decode_flags())
-        // Device-init flags (VAAPI `-vaapi_device`) must precede `-i` so the
-        // filter graph's `hwupload` has a device to upload into.
-        .args(&video_enc.input_flags)
+        .args(video_enc.decode_flags());
+    // Fix F (full-GPU ladder): keep decoded frames on the GPU so
+    // `scale_vaapi` + the surface-fed encoder never round-trip through RAM.
+    // Only emitted for the VAAPI GPU ladder — the CPU chain keeps
+    // auto-download (decode_flags deliberately omits this).
+    if video_enc.uses_gpu_ladder() {
+        cmd.arg("-hwaccel_output_format").arg("vaapi");
+    }
+    cmd.args(&video_enc.input_flags)
         .arg("-i")
         .arg(input_arg(input))
         .arg("-filter_complex")
@@ -489,7 +572,7 @@ fn build_hls_command(
         // Skipped for surface-fed encoders (VAAPI): the graph's
         // `format=nv12,hwupload` owns the input format, and a separate
         // `-pix_fmt` on the output would fight it. See
-        // `H264Encoder::allows_pixel_format_override`.
+        // `LadderEncoder::allows_pixel_format_override`.
         if video_enc.allows_pixel_format_override() {
             cmd.arg(format!("-pix_fmt:v:{i}")).arg("yuv420p");
         }
@@ -512,14 +595,30 @@ fn build_hls_command(
         // on the tier-0 audio stream and be dropped ("has not been used for
         // any stream"), leaving the lower tiers on default GOPs.
         cmd.arg(format!("-g:v:{i}")).arg("48");
-        if video_enc.name == "libx264" {
+        // x264/x265 share the `-keyint_min`/`-flags:+cgop` vocabulary
+        // (verified against ffmpeg 8/9); libaom-av1 doesn't — it gets the
+        // generic `-g` only.
+        if matches!(video_enc.name, "libx264" | "libx265") {
             cmd.arg(format!("-keyint_min:v:{i}")).arg("48");
             // Force closed GOPs so segments are independently decodable.
             cmd.arg(format!("-flags:v:{i}")).arg("+cgop");
         }
         cmd.arg("-map").arg("0:a:0");
-        cmd.arg(format!("-c:a:{i}")).arg(audio_encoder);
-        cmd.arg(format!("-b:a:{i}")).arg("128k");
+        // Audio per variant (WI-6 / MAR-127): passthrough copies the source's
+        // primary audio bitstream into every variant (`-c:a copy` — the HLS
+        // muxer accepts the same input stream copied per variant, verified on
+        // ffmpeg 8/9, and the auto-generated master playlist's CODECS reports
+        // the real codec). The re-encode path keeps the per-variant encoder +
+        // 128k bitrate; the bitrate is meaningless for copy, so it is omitted.
+        match audio {
+            HlsAudioMode::Reencode(encoder) => {
+                cmd.arg(format!("-c:a:{i}")).arg(encoder);
+                cmd.arg(format!("-b:a:{i}")).arg("128k");
+            }
+            HlsAudioMode::Passthrough => {
+                cmd.arg(format!("-c:a:{i}")).arg("copy");
+            }
+        }
     }
 
     // Software x264 gets a fast preset so the first segment lands quickly
@@ -739,14 +838,20 @@ mod tests {
     }
 
     #[test]
-    fn encoder_preset_args_sets_fast_preset_for_software_x264() {
+    fn encoder_preset_args_sets_fast_preset_for_software_encoders() {
+        // WI-7: libx264 and libx265 share the `-preset` vocabulary; libaom-av1
+        // uses `-cpu-used` instead (verified against ffmpeg 8/9).
         assert_eq!(encoder_preset_args("libx264"), &["-preset:v", "veryfast"]);
+        assert_eq!(encoder_preset_args("libx265"), &["-preset:v", "veryfast"]);
+        assert_eq!(encoder_preset_args("libaom-av1"), &["-cpu-used:v", "8"]);
     }
 
     #[test]
     fn encoder_preset_args_leaves_hardware_encoders_at_defaults() {
         assert!(encoder_preset_args("h264_nvenc").is_empty());
         assert!(encoder_preset_args("hevc_nvenc").is_empty());
+        assert!(encoder_preset_args("hevc_vaapi").is_empty());
+        assert!(encoder_preset_args("av1_vaapi").is_empty());
     }
 
     #[test]
@@ -957,8 +1062,8 @@ mod tests {
             &input,
             &output_dir,
             &tier_owned,
-            &crate::hardware::H264Encoder::software(),
-            "aac",
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
             0.0,
         )
         .await
@@ -1024,14 +1129,130 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn hls_transcode_passthrough_preserves_ac3_in_the_ladder() {
+        // WI-6 / MAR-127 acceptance (ffmpeg-gated): an ac3 source through the
+        // passthrough mode must (a) transcode successfully — the muxer
+        // accepts the same audio input copied into every variant — and (b)
+        // produce variants whose CODECS + segments carry ac3, not AAC.
+        let has_ffmpeg = tokio::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .await
+            .is_ok();
+        if !has_ffmpeg {
+            eprintln!(
+                "skipping hls_transcode_passthrough_preserves_ac3_in_the_ladder: ffmpeg not found"
+            );
+            return;
+        }
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let input = tmp.path().join("ac3_input.mkv");
+        let output_dir = tmp.path().join("hls_output");
+        tokio::fs::create_dir_all(&output_dir).await.unwrap();
+
+        // Generate a minimal h264 + ac3 (5.1) source.
+        let gen_status = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=2:size=1280x720:rate=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "ac3",
+                "-ac",
+                "6",
+                "-b:a",
+                "192k",
+                "-t",
+                "2",
+                "-y",
+            ])
+            .arg(&input)
+            .status()
+            .await
+            .expect("failed to spawn ffmpeg for test input");
+        if !gen_status.success() {
+            eprintln!("skipping hls_transcode_passthrough_preserves_ac3_in_the_ladder: failed to generate test input");
+            return;
+        }
+
+        let tiers = active_tiers(720);
+        let tier_owned: Vec<RenditionTier> = tiers.iter().map(|t| (**t).clone()).collect();
+        let mut handle = start_hls_transcode(
+            &input,
+            &output_dir,
+            &tier_owned,
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Passthrough,
+            0.0,
+        )
+        .await
+        .expect("HLS transcode should start");
+
+        let status = handle.wait().await.expect("ffmpeg should finish");
+        assert!(
+            status.success(),
+            "passthrough ladder must transcode cleanly"
+        );
+
+        // The auto-generated master playlist reflects the REAL audio codec
+        // (hls.js uses CODECS for capability filtering).
+        let master_contents = tokio::fs::read_to_string(output_dir.join("master.m3u8"))
+            .await
+            .expect("master");
+        assert!(
+            master_contents.contains("ac-3"),
+            "master CODECS must advertise ac-3, got:\n{master_contents}"
+        );
+        assert!(
+            !master_contents.contains("mp4a"),
+            "master CODECS must not advertise AAC, got:\n{master_contents}"
+        );
+
+        // The segments carry the original ac3 bitstream, not a 128k AAC
+        // downconvert.
+        let probe_status = tokio::process::Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(output_dir.join("720p/segment_000.ts"))
+            .output()
+            .await
+            .expect("ffprobe should run");
+        if probe_status.status.success() {
+            let stdout = String::from_utf8_lossy(&probe_status.stdout);
+            assert!(
+                stdout.contains("ac3"),
+                "segments must contain ac3 audio, got: {stdout}"
+            );
+        }
+    }
+
     #[test]
     fn build_hls_command_omits_ss_at_zero_start() {
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
             &RENDITION_LADDER[0..1],
-            &crate::hardware::H264Encoder::software(),
-            "aac",
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
             0.0,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
@@ -1043,6 +1264,104 @@ mod tests {
     }
 
     #[test]
+    fn build_hls_command_passthrough_copies_audio_per_variant() {
+        // WI-6 / MAR-127: a whitelisted source audio codec (ac3/eac3) is
+        // stream-copied into EVERY variant — the TS muxer accepts the same
+        // input stream copied per variant (verified against ffmpeg 8/9), and
+        // the per-variant bitrate arg is meaningless for copy so it is
+        // omitted.
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..2],
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Passthrough,
+            0.0,
+            "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        for i in ["0", "1"] {
+            assert!(
+                args.contains(&format!("-c:a:{i}")) && args.contains(&"copy".to_owned()),
+                "variant {i} must copy the audio stream, got: {args:?}"
+            );
+        }
+        assert!(
+            !args.iter().any(|a| a.starts_with("-b:a:")),
+            "no per-variant audio bitrate for a copy stream: {args:?}"
+        );
+    }
+
+    #[test]
+    fn build_hls_command_reencode_keeps_the_aac_bitrate() {
+        // The non-passthrough path is unchanged: per-variant AAC encoder +
+        // 128k bitrate (the pre-WI-6 command shape).
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..1],
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        assert!(args.contains(&"-c:a:0".to_owned()) && args.contains(&"aac".to_owned()));
+        assert!(args.contains(&"-b:a:0".to_owned()) && args.contains(&"128k".to_owned()));
+        assert!(
+            !args.contains(&"copy".to_owned()),
+            "no copy for a re-encode"
+        );
+    }
+
+    #[test]
+    fn audio_mode_for_whitelists_ac3_and_eac3_only() {
+        let whitelist = vec!["ac3".to_owned(), "eac3".to_owned()];
+
+        assert_eq!(
+            audio_mode_for(Some("ac3"), &whitelist, "aac"),
+            HlsAudioMode::Passthrough,
+            "ac3 is whitelisted"
+        );
+        assert_eq!(
+            audio_mode_for(Some("EAC3"), &whitelist, "aac"),
+            HlsAudioMode::Passthrough,
+            "the whitelist match is case-insensitive"
+        );
+        assert_eq!(
+            audio_mode_for(Some("dts"), &whitelist, "aac"),
+            HlsAudioMode::Reencode("aac"),
+            "dts stays AAC (no browser MSE support)"
+        );
+        assert_eq!(
+            audio_mode_for(Some("truehd"), &whitelist, "aac"),
+            HlsAudioMode::Reencode("aac"),
+            "truehd stays AAC (can't mux to TS)"
+        );
+        assert_eq!(
+            audio_mode_for(Some("aac"), &whitelist, "aac"),
+            HlsAudioMode::Reencode("aac"),
+            "an already-AAC source needs no passthrough"
+        );
+        assert_eq!(
+            audio_mode_for(None, &whitelist, "aac"),
+            HlsAudioMode::Reencode("aac"),
+            "an unprobed source keeps the safe AAC re-encode"
+        );
+        assert_eq!(
+            audio_mode_for(Some("ac3"), &Vec::<String>::new(), "aac"),
+            HlsAudioMode::Reencode("aac"),
+            "an empty whitelist disables passthrough"
+        );
+    }
+
+    #[test]
     fn build_hls_command_anchors_relative_dash_prefixed_input() {
         // A library path starting with `-` must not be parsed as an ffmpeg
         // option — the `./` anchor makes it an explicit input path.
@@ -1050,8 +1369,8 @@ mod tests {
             Path::new("-media/movies/in.mkv"),
             Path::new("/cache/sess"),
             &RENDITION_LADDER[0..1],
-            &crate::hardware::H264Encoder::software(),
-            "aac",
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
             0.0,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
@@ -1069,8 +1388,8 @@ mod tests {
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
             &RENDITION_LADDER[0..1],
-            &crate::hardware::H264Encoder::software(),
-            "aac",
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
             4440.0,
             "[0:v]split=1[v0];[0:v]scale=1920:1080[v0out]",
         )
@@ -1096,8 +1415,8 @@ mod tests {
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
             &RENDITION_LADDER[0..2],
-            &crate::hardware::H264Encoder::software(),
-            "aac",
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
             0.0,
             "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
         )
@@ -1141,8 +1460,8 @@ mod tests {
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
             &RENDITION_LADDER[0..2],
-            &crate::hardware::H264Encoder::software(),
-            "aac",
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
             0.0,
             "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
         )
@@ -1171,19 +1490,21 @@ mod tests {
         // reject the config (`CreateInputBuffer failed: invalid param (8)`),
         // so the machinery that caused the init probe to pass while the real
         // session fell back to software must never reach the NVENC path.
-        let enc = crate::hardware::H264Encoder {
-            mechanism: crate::hardware::H264EncoderMechanism::Nvenc,
+        let enc = crate::hardware::LadderEncoder {
+            codec: crate::hardware::OutputCodec::H264,
+            mechanism: crate::hardware::LadderEncoderMechanism::Nvenc,
             name: "h264_nvenc",
             flags: vec!["-gpu".to_string(), "0".to_string()],
             input_flags: Vec::new(),
             decode_hw: true,
+            gpu_ladder: false,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
             &RENDITION_LADDER[0..2],
             &enc,
-            "aac",
+            HlsAudioMode::Reencode("aac"),
             0.0,
             "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
         )
@@ -1215,23 +1536,125 @@ mod tests {
     }
 
     #[test]
+    fn build_hls_command_uses_x265_preset_and_gop_flags() {
+        // WI-7: libx265 shares libx264's preset + GOP vocabulary (verified
+        // against ffmpeg 8/9) — `-preset:v veryfast`, `-keyint_min`, and
+        // closed GOPs must all be present for the software HEVC ladder.
+        let enc = crate::hardware::LadderEncoder {
+            codec: crate::hardware::OutputCodec::Hevc,
+            mechanism: crate::hardware::LadderEncoderMechanism::Software,
+            name: "libx265",
+            flags: Vec::new(),
+            input_flags: Vec::new(),
+            decode_hw: false,
+            gpu_ladder: false,
+        };
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..2],
+            &enc,
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        assert!(
+            args.iter().any(|a| a == "-preset:v"),
+            "libx265 gets the fast preset"
+        );
+        assert_eq!(
+            args[args.iter().position(|a| a == "-preset:v").unwrap() + 1],
+            "veryfast"
+        );
+        assert!(args.iter().any(|a| a == "-flags:v:0"), "libx265 gets +cgop");
+        assert!(
+            args.iter().any(|a| a == "-keyint_min:v:1"),
+            "libx265 gets -keyint_min"
+        );
+    }
+
+    #[test]
+    fn build_hls_command_uses_av1_cpu_used_without_x264_gop_flags() {
+        // WI-7: libaom-av1 has no `-preset` or `-keyint_min`/`-flags:+cgop`
+        // vocabulary (verified against ffmpeg 8/9 — it ignores unknown
+        // options, so we must NOT emit them) — it gets `-cpu-used:v 8` and
+        // the generic `-g` only.
+        let enc = crate::hardware::LadderEncoder {
+            codec: crate::hardware::OutputCodec::Av1,
+            mechanism: crate::hardware::LadderEncoderMechanism::Software,
+            name: "libaom-av1",
+            flags: Vec::new(),
+            input_flags: Vec::new(),
+            decode_hw: false,
+            gpu_ladder: false,
+        };
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..2],
+            &enc,
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        assert!(
+            args.iter().any(|a| a == "-cpu-used:v"),
+            "libaom-av1 gets the speed knob"
+        );
+        assert_eq!(
+            args[args.iter().position(|a| a == "-cpu-used:v").unwrap() + 1],
+            "8"
+        );
+        assert!(
+            !args.iter().any(|a| a == "-preset:v"),
+            "libaom-av1 must not receive -preset"
+        );
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.ends_with("-flags:v:0") || a.ends_with("-flags:v:1")),
+            "libaom-av1 must not receive -flags:+cgop"
+        );
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.ends_with("-keyint_min:v:0") || a.ends_with("-keyint_min:v:1")),
+            "libaom-av1 must not receive -keyint_min"
+        );
+        assert!(
+            args.iter().any(|a| a == "-g:v:0"),
+            "libaom-av1 still gets the generic GOP"
+        );
+    }
+
+    #[test]
     fn build_hls_command_places_vaapi_device_before_input_and_uploads() {
         // h264_vaapi only consumes VAAPI hardware surfaces, so the device
         // flag must precede `-i` (device init) and the ladder's CPU-side
         // frames must be uploaded via `format=nv12,hwupload` in the graph.
-        let enc = crate::hardware::H264Encoder {
-            mechanism: crate::hardware::H264EncoderMechanism::Vaapi,
+        let enc = crate::hardware::LadderEncoder {
+            codec: crate::hardware::OutputCodec::H264,
+            mechanism: crate::hardware::LadderEncoderMechanism::Vaapi,
             name: "h264_vaapi",
             flags: Vec::new(),
             input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
             decode_hw: true,
+            gpu_ladder: false,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
             &RENDITION_LADDER[0..1],
             &enc,
-            "aac",
+            HlsAudioMode::Reencode("aac"),
             0.0,
             "[0:v]split=1[v0];[v0]scale=1920:1080,format=yuv420p[v0out]",
         )
@@ -1262,8 +1685,92 @@ mod tests {
             "VAAPI must not emit per-output -pix_fmt"
         );
         // The CPU->GPU upload suffix is applied by the tier-chain builder
-        // (start_hls_transcode) via `H264Encoder::filter_suffix`; that wiring
+        // (start_hls_transcode) via `LadderEncoder::filter_suffix`; that wiring
         // is pinned separately in hardware.rs.
+    }
+
+    #[test]
+    fn tier_filter_chain_full_gpu_ladder_uses_scale_vaapi_without_upload() {
+        // Fix F: the GPU ladder's per-tier chain is `scale_vaapi` (no CPU
+        // scale/pad/format, no hwupload) — frames never leave the GPU.
+        let enc = crate::hardware::LadderEncoder {
+            codec: crate::hardware::OutputCodec::H264,
+            mechanism: crate::hardware::LadderEncoderMechanism::Vaapi,
+            name: "h264_vaapi",
+            flags: Vec::new(),
+            input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
+            decode_hw: true,
+            gpu_ladder: true,
+        };
+        let chain = tier_filter_chain(0, &RENDITION_LADDER[0], &enc);
+        assert!(
+            chain.starts_with("[v0]scale_vaapi=w=1920:h=1080:force_original_aspect_ratio=decrease"),
+            "gpu ladder must use scale_vaapi: {chain}"
+        );
+        assert!(
+            !chain.contains("hwupload") && !chain.contains("format=yuv420p"),
+            "gpu ladder must not upload or force a CPU format: {chain}"
+        );
+
+        // The CPU chain (same encoder, ladder off) keeps the classic shape.
+        let cpu = tier_filter_chain(0, &RENDITION_LADDER[0], &enc.without_gpu_ladder());
+        assert!(
+            cpu.contains("scale=1920:1080") && cpu.contains("format=yuv420p"),
+            "cpu chain keeps scale/pad/format: {cpu}"
+        );
+    }
+
+    #[test]
+    fn build_hls_command_full_gpu_ladder_emits_vaapi_output_before_input() {
+        // Fix F: the full-GPU ladder adds `-hwaccel_output_format vaapi`
+        // before `-i` so decoded frames stay on the GPU.
+        let enc = crate::hardware::LadderEncoder {
+            codec: crate::hardware::OutputCodec::H264,
+            mechanism: crate::hardware::LadderEncoderMechanism::Vaapi,
+            name: "h264_vaapi",
+            flags: Vec::new(),
+            input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
+            decode_hw: true,
+            gpu_ladder: true,
+        };
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..1],
+            &enc,
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            "[0:v]split=1[v0];[v0]scale_vaapi=w=1920:h=1080:force_original_aspect_ratio=decrease[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        let input_pos = args.iter().position(|a| a == "-i").expect("-i present");
+        let ofmt_pos = args
+            .iter()
+            .position(|a| a == "-hwaccel_output_format")
+            .expect("-hwaccel_output_format present");
+        assert!(ofmt_pos < input_pos, "-hwaccel_output_format precedes -i");
+        assert_eq!(args[ofmt_pos + 1], "vaapi");
+
+        // The CPU-chain encoder (ladder off) must NOT emit the flag.
+        let cpu_args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..1],
+            &enc.without_gpu_ladder(),
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        assert!(
+            !cpu_args.contains(&"-hwaccel_output_format".to_string()),
+            "cpu chain keeps auto-download decode"
+        );
     }
 
     #[test]
@@ -1271,19 +1778,21 @@ mod tests {
         // MAR-121: a hardware encoder also decodes the source on the GPU —
         // `-hwaccel <mech>` must precede `-i` (decode flags are global/input
         // options), before the device-init flags.
-        let enc = crate::hardware::H264Encoder {
-            mechanism: crate::hardware::H264EncoderMechanism::Vaapi,
+        let enc = crate::hardware::LadderEncoder {
+            codec: crate::hardware::OutputCodec::H264,
+            mechanism: crate::hardware::LadderEncoderMechanism::Vaapi,
             name: "h264_vaapi",
             flags: Vec::new(),
             input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
             decode_hw: true,
+            gpu_ladder: false,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
             &RENDITION_LADDER[0..1],
             &enc,
-            "aac",
+            HlsAudioMode::Reencode("aac"),
             0.0,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
@@ -1308,13 +1817,13 @@ mod tests {
     #[test]
     fn build_hls_command_omits_hwaccel_for_software_or_disabled_decode() {
         // Software encoder: no -hwaccel at all.
-        let sw = crate::hardware::H264Encoder::software();
+        let sw = crate::hardware::LadderEncoder::software();
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
             &RENDITION_LADDER[0..1],
             &sw,
-            "aac",
+            HlsAudioMode::Reencode("aac"),
             0.0,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
@@ -1328,19 +1837,21 @@ mod tests {
 
         // Hardware encoder whose startup decode probe FAILED (decode_hw=false):
         // keep the encoder, drop the decode flag.
-        let probe_failed = crate::hardware::H264Encoder {
-            mechanism: crate::hardware::H264EncoderMechanism::Vaapi,
+        let probe_failed = crate::hardware::LadderEncoder {
+            codec: crate::hardware::OutputCodec::H264,
+            mechanism: crate::hardware::LadderEncoderMechanism::Vaapi,
             name: "h264_vaapi",
             flags: Vec::new(),
             input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
             decode_hw: false,
+            gpu_ladder: false,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
             &RENDITION_LADDER[0..1],
             &probe_failed,
-            "aac",
+            HlsAudioMode::Reencode("aac"),
             0.0,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
@@ -1417,17 +1928,26 @@ mod tests {
         // listed but unusable.
         // A nonexistent encoder name fails fast at spawn, exercising the
         // early-exit fallback path.
-        let broken = crate::hardware::H264Encoder {
-            mechanism: crate::hardware::H264EncoderMechanism::Software,
+        let broken = crate::hardware::LadderEncoder {
+            codec: crate::hardware::OutputCodec::H264,
+            mechanism: crate::hardware::LadderEncoderMechanism::Software,
             name: "no-such-encoder",
             flags: Vec::new(),
             input_flags: Vec::new(),
             decode_hw: false,
+            gpu_ladder: false,
         };
         let tier_owned: Vec<RenditionTier> = tiers.iter().map(|t| (**t).clone()).collect();
-        let mut handle = start_hls_transcode(&input, &output_dir, &tier_owned, &broken, "aac", 0.0)
-            .await
-            .expect("HLS transcode should start");
+        let mut handle = start_hls_transcode(
+            &input,
+            &output_dir,
+            &tier_owned,
+            &broken,
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+        )
+        .await
+        .expect("HLS transcode should start");
 
         assert!(
             exited_early(&mut handle, Duration::from_secs(10))

@@ -1,6 +1,6 @@
 # Mariner -- Architecture
 
-Last updated: 2026-08-25
+Last updated: 2026-08-29
 
 ---
 
@@ -384,7 +384,13 @@ erDiagram
         TEXT media_item_id FK "1:1, unique"
         TEXT container
         TEXT video_codec
+        TEXT video_profile "e.g. Main 10"
+        TEXT video_pix_fmt "e.g. yuv420p10le"
+        TEXT color_transfer "HDR detection"
+        TEXT color_primaries
         TEXT audio_codec
+        INTEGER audio_channels
+        INTEGER audio_sample_rate
         INTEGER resolution_width
         INTEGER resolution_height
         REAL duration_seconds "fractional"
@@ -1114,8 +1120,42 @@ setting) and write the picked device id.
 |-------|------|---------|-------------|
 | `cache_dir` | `PathBuf` | `./data/hls` | Session segment cache root; env `MARINER_HLS__CACHE_DIR` |
 | `segment_ttl_seconds` | `u64` | `3600` | Idle-session TTL; the background cleanup task removes expired dirs (interval = half the TTL); env `MARINER_HLS__SEGMENT_TTL_SECONDS` |
+| `pause_grace_seconds` | `u64` | `20` | How long a paused player may go without a `.ts` segment request before the transcode is suspended (SIGSTOP); playlist polls don't count; env `MARINER_HLS__PAUSE_GRACE_SECONDS` |
+| `teardown_grace_seconds` | `u64` | `180` | How long a session (live or completed) may go without any request before its transcode is killed and the session dir removed; replaces the old hardcoded 180 s idle timeout; env `MARINER_HLS__TEARDOWN_GRACE_SECONDS` |
+| `full_gpu_ladder` | `bool` | `true` | VAAPI-only: keep frames on the GPU end-to-end (`scale_vaapi`, no download → CPU scale → `hwupload` round-trip); a GPU-ladder session that fails at startup falls back to the CPU chain, then software; env `MARINER_HLS__FULL_GPU_LADDER` |
 | `max_concurrent_sessions` | `usize` | `1` | Global transcode-slot cap (1–64, restart to apply); env `MARINER_HLS__MAX_CONCURRENT_SESSIONS` |
 | `max_sessions_per_user` | `usize` | `1` | Per-user transcode-slot cap (1–64, restart to apply) — one user's tabs/devices can't hold every global slot; env `MARINER_HLS__MAX_SESSIONS_PER_USER` |
+| `audio_passthrough_codecs` | `String[]` | `["ac3", "eac3"]` | Source audio codecs whose bitstream the ladder copies into every variant instead of re-encoding to 128k AAC (WI-6 / MAR-127) — preserves 5.1 where the browser can play it; the master `CODECS` reflects the real codec so hls.js filters for engines that can't; dts/truehd stay AAC; env `MARINER_HLS__AUDIO_PASSTHROUGH_CODECS` (comma-separated) |
+| `output_video_codec` | `String` | `"h264"` | The HLS ladder's output video codec (WI-7 / MAR-128): `h264` (always-available default), `hevc`, or `av1`; HEVC/AV1 are hardware-only and per-codec-probed at startup, falling back to the H.264 ladder when the mechanism can't encode them; restart to apply; env `MARINER_HLS__OUTPUT_VIDEO_CODEC` |
+
+**`[remux]` section (WI-5 / MAR-119, 2026-08-29):** the mkv→fMP4 **Direct
+Stream** cache between direct play and transcode. Sources whose codecs the
+browser can play but whose container it can't (e.g. h264/aac in matroska) are
+stream-copied (`-c copy`, no re-encode) into a fragmented MP4 cached at
+`<cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>.mp4` (the anchor is part
+of the key: a resume at 42 s and a full play are distinct entries) plus a
+`.done` completion marker. The key is a pure function of the source file and
+playhead, so a changed file gets a fresh remux; the TTL is the second-line
+eviction that bounds disk growth (a remuxed fMP4 is ~1× the source size).
+**v2 stream-then-finalize (the agreed contract):** a first play streams the
+GROWING file as a chunked 200 (`Accept-Ranges: none`, seek disabled + "~1
+min" hint); the background job finishes in ~1–1.5 min and the same URL flips
+to full Range + real Content-Length (the `.done` marker is the flip — the
+player polls HEAD and re-points `src` at the finalized file, restoring the
+position). `start_seconds` anchors the remux at the playhead (ffmpeg fast
+input seek) so resumes/far-seeks start instantly; a far-seek during growth
+re-anchors (cancels the old job); closing mid-growth keeps the job running
+for a rewatch cache-hit (hybrid, TTL-bounded). Every later play is an instant
+cache hit. The decision is the core service's (`StreamService::serving_plan`
+— the three-way direct → remux → transcode choice, the growing-vs-complete
+resolution, and the failure fallbacks, ADR-022); the `/stream` route only
+maps the returned plan to HTTP (ADR-021 — no HTTP types in core).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `cache_dir` | `PathBuf` | `./data/remux` | Remuxed fMP4 cache root; env `MARINER_REMUX__CACHE_DIR` |
+| `max_concurrent` | `usize` | `2` | Parallel remux subprocesses (1–64, restart to apply); env `MARINER_REMUX__MAX_CONCURRENT` |
+| `ttl_seconds` | `u64` | `604800` | Cached-remux TTL — the background cleanup task evicts on a half-TTL cadence; env `MARINER_REMUX__TTL_SECONDS` |
 
 ---
 
@@ -1383,7 +1423,7 @@ build order.
 | Library path migration / move | MAR-072 | P11.9; paths lock once a library has content (409, MAR-101) |
 | Path scrubbing for scan events | Not yet assigned | SSE walk-progress carries raw filesystem paths — no PII scrubbing yet |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
-| Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer -- direct play when compatible, transcode when not; the unified `[hardware.encoding]` config selects the driver (by detected-device id), an init probe verifies it at startup (fail-closed to software), and the ladder tries hardware-then-software per session (wired 2026-08-17, unified `[hardware]` section 2026-08-22, encode/decode split 2026-08-27) |
+| Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer -- direct play when compatible, transcode when not; the unified `[hardware.encoding]` config selects the driver (by detected-device id), an init probe verifies it at startup (fail-closed to software), and the ladder tries hardware-then-software per session (wired 2026-08-17, unified `[hardware]` section 2026-08-22, encode/decode split 2026-08-27). **Direct Stream (2026-08-29, WI-5/MAR-119):** the `/stream` decision is now three-way — direct play → mkv→fMP4 remux (`-c copy`, no re-encode; the `[remux]` cache) → transcode — so h264/hevc-in-mkv sources stop transcoding purely because of the container |
 | HLS adaptive-bitrate | MAR-031 (shipped) | Fixed 1080p/720p/480p ladder, TTL-based segment cleanup, single-ffmpeg multi-rendition transcode. Software x264 encodes at the `veryfast` preset so the first segment lands in seconds; the client polls the master playlist until it appears (hls.js never retries 4xx), shows a warm-up state meanwhile, and sends a 30s keepalive. Sessions are reaped when idle (180s) and the single transcode slot is held for the session's life; the client explicitly ends its session on leave (`DELETE /api/v1/hls/{session_id}`, sent on unmount and pagehide with `keepalive`) so an abandoned transcode can't block the next playback attempt — the slot frees instantly instead of waiting out the idle window. **Position-aware transcoding (2026-08-18):** `GET /items/{id}/hls?start_seconds=N` starts the lazy transcode at N (ffmpeg `-ss` input seek), so resume and far seeks begin at the right part of the file instead of clamping to the live edge; the session response carries the probed `duration_seconds` (the UI's real seek-bar/timer total, never the growing window) and `start_seconds`. The player treats the growing playlist as VOD (`startPosition: 0`), re-mints the session at the target when a seek lands beyond the transcoded window, and keeps playback alive in a mini-player while the rest of the app is browsed. Subtitle track selection + "Off" persist without re-selecting the default. **Direct play by default + concurrency (2026-08-18):** the player probes the browser's `canPlayType` against the probed container/codecs and streams the file natively via `/api/v1/items/{id}/stream` (Range) when supported — HLS only when the browser can't play the source, decided entirely under the hood (one play path, no user choice). HLS sessions are capped by `[hls] max_concurrent_sessions` (default 1, admin-settable) **and** per user by `[hls] max_sessions_per_user` (default 1) — a single user's tabs/devices can't hold every global transcode slot (each client sends a `client_session_id` per-tab/device identity): starting a session cancels only that client's previous session before waiting for the slot (quick back/forward navigation can't stall on its own teardown; other tabs/devices keep theirs under the cap), and the client retries a 503 `service_unavailable` with backoff instead of failing outright |
 | Subtitle extraction | MAR-030 (shipped) / MAR-031 | Discovery + on-demand extraction + WebVTT conversion shipped (MAR-030); HLS track-selection UI shipped with the player (M10, 2026-08-17) |
 | Idle RAM measurement | MAR-043 (descoped) | Scanner throughput measured; RSS deferred. Benchmark-suite task descoped -- revisit when a production workload exists |

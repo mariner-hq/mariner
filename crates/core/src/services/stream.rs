@@ -1,9 +1,10 @@
-//! Streaming service — direct-play file serving metadata.
+//! Streaming service — the media-serving decision layer.
 //!
-//! One business capability: resolve the metadata needed to serve a media file
-//! over HTTP — item lookup, missing-file guard, content-type resolution, and
-//! Range-header parsing. File I/O and HTTP response construction stay in the
-//! API handler.
+//! One business capability: decide how to serve a media file — direct play,
+//! remux (Direct Stream), or transcode — plus the supporting metadata work:
+//! item lookup, missing-file guard, content-type resolution, and Range-header
+//! parsing. The decision is the service's (ADR-022); file I/O and HTTP response
+//! construction stay in the API handler (ADR-021 — no HTTP types in core).
 //!
 //! # Content-type resolution order
 //!
@@ -20,7 +21,9 @@ use crate::models::{media_item, MediaItem};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
-use std::path::Path;
+use crate::services::remux::{GrowingRemux, RemuxService, RemuxTarget};
+use crate::services::transcode::{TranscodeProfile, TranscodeService};
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 // ---------------------------------------------------------------------------
@@ -36,6 +39,11 @@ pub struct StreamMetadata {
     pub content_type: String,
     /// Duration in seconds from probed technical info, or `0.0` if not probed yet.
     pub duration_seconds: f64,
+    /// The probed technical-info summary, when present. Threaded through from
+    /// [`StreamService::resolve_metadata`] so the serving decision doesn't
+    /// re-fetch the same row it just loaded (sonic finding: one indexed read
+    /// per stream request).
+    pub tech_info: Option<crate::models::technical_info::MediaTechnicalInfo>,
 }
 
 /// A parsed byte range — `start` and `end` are both inclusive and 0-indexed.
@@ -56,6 +64,68 @@ pub enum ParseRangeResult {
     /// The range is syntactically valid but cannot be satisfied (e.g.
     /// `start >= file_size` or the file is empty). Return 416.
     Unsatisfiable,
+}
+
+/// The resolved way to serve a media item — the handler maps this to an HTTP
+/// response. Deciding WHICH path (and the fallbacks) is the service's job
+/// (ADR-022); only the transport mechanics — headers, Range responses, body
+/// streaming — belong to the handler.
+#[derive(Debug)]
+pub enum MediaServePlan {
+    /// Serve the source file itself (direct play) — Range-able.
+    Direct,
+    /// Serve the finalized remuxed fMP4 through Range (Direct Stream, WI-5).
+    RemuxComplete {
+        /// The cached fMP4 path.
+        path: PathBuf,
+    },
+    /// The remux is not ready yet (Direct Stream, WI-5 v2). `handle` is
+    /// `Some` when a job is running — the handler streams the growing file
+    /// (chunked, no Range); `None` is the probe (HEAD) answer for a target
+    /// that isn't built — the handler sends header-only 200 with
+    /// `Accept-Ranges: none`. The probe never spawns a job.
+    RemuxGrowing {
+        /// The running job's stream handle; `None` on a probe for an unbuilt
+        /// target (nothing is running — the handler emits headers only).
+        handle: Option<GrowingRemux>,
+    },
+    /// Stream a transcode of the source targeting the profile.
+    Transcode {
+        /// The target profile (container + codecs) the transcode produces.
+        profile: TranscodeProfile,
+    },
+}
+
+/// Inputs to the serving decision — one cohesive domain concept (ADR-020):
+/// everything the decision layer needs to pick direct / remux / transcode.
+pub struct ServingRequest<'a> {
+    /// The item being streamed (the remux cache key's item component).
+    pub item_id: &'a ItemId,
+    /// The resolved item metadata (source path, content type, duration).
+    pub meta: &'a StreamMetadata,
+    /// The client's requested target profile; `None` = direct play.
+    pub profile: Option<&'a TranscodeProfile>,
+    /// The probed source technical info; `None` when unprobed or the probe
+    /// fetch failed (direct play is then the safe default).
+    pub tech_info: Option<&'a technical_info::MediaTechnicalInfo>,
+    /// The source file's size (the remux cache key's identity component).
+    pub source_size: u64,
+    /// The source file's mtime in seconds (the remux cache key's identity
+    /// component).
+    pub source_mtime_secs: i64,
+    /// Remux-only anchor (WI-5 v2): the playhead the job fast-seeks to.
+    pub start_seconds: f64,
+    /// True for HEAD — the plan must NOT build (spawn) anything; it reports
+    /// the current state so the handler can emit accurate headers.
+    pub probe: bool,
+    /// Whether this request may SPAWN a remux job. False on the guest
+    /// share-token path: guests may consume an existing cache entry (complete
+    /// or already growing) but never build one — an attacker holding a share
+    /// link must not be able to mint anchor-keyed cache files / spawn `-c
+    /// copy` ffmpeg jobs (forty-five-fc High).
+    pub may_build: bool,
+    /// The remux service the decision resolves the remux state through.
+    pub remux: &'a RemuxService,
 }
 
 /// Errors specific to the streaming capability.
@@ -170,7 +240,116 @@ impl StreamService {
             file_path: item.path,
             content_type,
             duration_seconds,
+            tech_info,
         })
+    }
+
+    /// Decide how to serve a media item: direct play, remux (Direct Stream),
+    /// or transcode — the three-way decision layer (ADR-022: the decision is
+    /// the service's; the handler only maps the returned plan to an HTTP
+    /// response).
+    ///
+    /// The fallbacks are deliberate non-errors, preserved from the decision's
+    /// history: no probe data → direct play (the safe default); a remux that
+    /// fails at runtime (transcoder missing, unmuxable stream) → transcode so
+    /// the request still produces playable bytes. `probe` (HEAD) never builds:
+    /// an unbuilt remux target resolves to `RemuxGrowing { handle: None }`
+    /// without spawning the job.
+    pub async fn serving_plan(req: ServingRequest<'_>) -> MediaServePlan {
+        let Some(profile) = req.profile else {
+            return MediaServePlan::Direct;
+        };
+
+        if TranscodeService::can_direct_play(req.tech_info, profile) {
+            return MediaServePlan::Direct;
+        }
+
+        if !TranscodeService::can_remux(req.tech_info, profile) {
+            return MediaServePlan::Transcode {
+                profile: profile.clone(),
+            };
+        }
+
+        // Remux path (Direct Stream). The cache key encodes the source
+        // identity AND the anchor (WI-5 v2) — a resume at 42 s and a full
+        // play are distinct entries.
+        let target = req.remux.remux_path(
+            req.item_id,
+            req.source_size,
+            req.source_mtime_secs,
+            req.start_seconds,
+        );
+
+        // A previous attempt failed (`.failed` tombstone) — don't spawn a
+        // doomed job on every request; degrade to the transcode stream (the
+        // player stays on the same src and still gets playable bytes).
+        if req.remux.is_failed(&target).await {
+            tracing::warn!(
+                item_id = %req.item_id,
+                target = %target.display(),
+                "remux previously failed; falling back to transcode"
+            );
+            return MediaServePlan::Transcode {
+                profile: profile.clone(),
+            };
+        }
+
+        // Guests (share-token flows) may consume the remux cache but never
+        // build it: spawning `-c copy` jobs per attacker-chosen anchor would
+        // turn a share link into a disk-fill + ffmpeg-churn primitive
+        // (forty-five-fc High). They get the completed file, share a job a
+        // privileged user already started, or fall back to transcode — the
+        // same answer a probe gets, so the client's finalize poll (HEAD)
+        // never waits on a job that won't start.
+        if !req.may_build {
+            if req.remux.is_complete(&target).await {
+                return MediaServePlan::RemuxComplete { path: target };
+            }
+            if let Some(handle) = req.remux.in_flight_handle(&target).await {
+                return MediaServePlan::RemuxGrowing {
+                    handle: Some(handle),
+                };
+            }
+            return MediaServePlan::Transcode {
+                profile: profile.clone(),
+            };
+        }
+
+        if req.probe {
+            // Report the current state without building anything.
+            return if req.remux.is_complete(&target).await {
+                MediaServePlan::RemuxComplete { path: target }
+            } else {
+                MediaServePlan::RemuxGrowing { handle: None }
+            };
+        }
+
+        match req
+            .remux
+            .ensure_remuxed(
+                req.item_id,
+                Path::new(&req.meta.file_path),
+                req.source_size,
+                req.source_mtime_secs,
+                req.start_seconds,
+            )
+            .await
+        {
+            Ok(RemuxTarget::Complete { path }) => MediaServePlan::RemuxComplete { path },
+            Ok(RemuxTarget::Growing { handle }) => MediaServePlan::RemuxGrowing {
+                handle: Some(handle),
+            },
+            Err(e) => {
+                tracing::warn!(
+                    item_id = %req.item_id,
+                    error = %e,
+                    "remux failed; falling back to transcode"
+                );
+                MediaServePlan::Transcode {
+                    profile: profile.clone(),
+                }
+            }
+        }
     }
 
     /// Parse an HTTP `Range` header value into a [`ParseRangeResult`].
@@ -187,9 +366,15 @@ impl StreamService {
         };
 
         // Strip the "bytes=" prefix (case-insensitive), with optional
-        // whitespace between "bytes" and "=" (RFC 7233 §2.1).
-        let lower = header.to_lowercase();
-        let after_prefix = lower.trim_start_matches("bytes").trim_start();
+        // whitespace between "bytes" and "=" (RFC 7233 §2.1) — no allocation.
+        let after_prefix = if header
+            .get(..5)
+            .is_some_and(|pre| pre.eq_ignore_ascii_case("bytes"))
+        {
+            header[5..].trim_start()
+        } else {
+            header.trim()
+        };
         let ranges_str = match after_prefix.strip_prefix('=') {
             Some(rest) => rest.trim(),
             None => return ParseRangeResult::Unsatisfiable,
@@ -286,37 +471,45 @@ fn parse_closed_range(start: u64, end: u64, file_size: u64) -> ParseRangeResult 
 // Content-type resolution
 // ---------------------------------------------------------------------------
 
-/// Map a file extension (lowercased, without the dot) to its MIME type.
+/// Map a file extension (without the dot) to its MIME type.
 ///
+/// Case-insensitive (extensions arrive from the filesystem in mixed case); no
+/// allocation — compares with `eq_ignore_ascii_case` over a static table.
 /// Mirrors the scanner's hardcoded extension lists for exhaustive coverage.
 fn mime_from_extension(ext: &str) -> Option<&'static str> {
-    match ext {
+    const TABLE: &[(&str, &str)] = &[
         // Video
-        "mp4" | "m4v" => Some("video/mp4"),
-        "mkv" => Some("video/x-matroska"),
-        "avi" => Some("video/x-msvideo"),
-        "mov" => Some("video/quicktime"),
-        "wmv" => Some("video/x-ms-asf"),
-        "flv" => Some("video/x-flv"),
-        "webm" => Some("video/webm"),
-        "mpg" | "mpeg" => Some("video/mpeg"),
-        "ts" | "m2ts" => Some("video/mp2t"),
-        "iso" => Some("application/x-iso9660-image"),
-        "ogv" => Some("video/ogg"),
+        ("mp4", "video/mp4"),
+        ("m4v", "video/mp4"),
+        ("mkv", "video/x-matroska"),
+        ("avi", "video/x-msvideo"),
+        ("mov", "video/quicktime"),
+        ("wmv", "video/x-ms-asf"),
+        ("flv", "video/x-flv"),
+        ("webm", "video/webm"),
+        ("mpg", "video/mpeg"),
+        ("mpeg", "video/mpeg"),
+        ("ts", "video/mp2t"),
+        ("m2ts", "video/mp2t"),
+        ("iso", "application/x-iso9660-image"),
+        ("ogv", "video/ogg"),
         // Audio
-        "mp3" => Some("audio/mpeg"),
-        "flac" => Some("audio/flac"),
-        "wav" => Some("audio/wav"),
-        "aac" => Some("audio/aac"),
-        "ogg" => Some("audio/ogg"),
-        "wma" => Some("audio/x-ms-wma"),
-        "m4a" => Some("audio/mp4"),
-        "opus" => Some("audio/opus"),
-        "aiff" => Some("audio/aiff"),
-        "dsf" => Some("audio/dsf"),
-        "dff" => Some("audio/dff"),
-        _ => None,
-    }
+        ("mp3", "audio/mpeg"),
+        ("flac", "audio/flac"),
+        ("wav", "audio/wav"),
+        ("aac", "audio/aac"),
+        ("ogg", "audio/ogg"),
+        ("wma", "audio/x-ms-wma"),
+        ("m4a", "audio/mp4"),
+        ("opus", "audio/opus"),
+        ("aiff", "audio/aiff"),
+        ("dsf", "audio/dsf"),
+        ("dff", "audio/dff"),
+    ];
+    TABLE
+        .iter()
+        .find(|(key, _)| ext.eq_ignore_ascii_case(key))
+        .map(|(_, mime)| *mime)
 }
 
 /// Map an ffprobe `format.format_name` token to its MIME type.
@@ -347,10 +540,9 @@ fn resolve_content_type(probe_container: Option<&str>, file_path: &str) -> Strin
     let ext = Path::new(file_path)
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.to_lowercase())
-        .unwrap_or_default();
+        .unwrap_or("");
 
-    if let Some(mime) = mime_from_extension(&ext) {
+    if let Some(mime) = mime_from_extension(ext) {
         return mime.to_owned();
     }
 
@@ -797,6 +989,12 @@ mod tests {
             container: Some("matroska,webm".to_string()),
             video_codec: Some("h264".to_string()),
             audio_codec: Some("aac".to_string()),
+            video_profile: None,
+            video_pix_fmt: None,
+            color_transfer: None,
+            color_primaries: None,
+            audio_channels: None,
+            audio_sample_rate: None,
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(5400.5),
@@ -828,5 +1026,448 @@ mod tests {
         assert_eq!(info.resolution_width, Some(1920));
         assert_eq!(info.resolution_height, Some(1080));
         assert_eq!(info.duration_seconds, Some(5400.5));
+    }
+
+    // ------------------------------------------------------------------
+    // serving_plan — the three-way serving decision (ADR-022: the decision is
+    // the service's; the handler only maps the plan to HTTP)
+    // ------------------------------------------------------------------
+
+    /// A stub remux runner that copies the source to the target — enough to
+    /// build a real cache entry without ffmpeg on `PATH`.
+    #[derive(Debug, Default, Clone)]
+    struct CopyRemuxRunner {
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl CopyRemuxRunner {
+        fn call_count(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::services::remux::RemuxRunner for CopyRemuxRunner {
+        async fn remux(
+            &self,
+            input: &Path,
+            output: &Path,
+            _start_seconds: f64,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> Result<(), crate::services::remux::RemuxRunError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(parent) = output.parent() {
+                tokio::fs::create_dir_all(parent).await.map_err(|e| {
+                    crate::services::remux::RemuxRunError::SpawnError(e.to_string())
+                })?;
+            }
+            tokio::fs::copy(input, output)
+                .await
+                .map(|_| ())
+                .map_err(|e| crate::services::remux::RemuxRunError::SpawnError(e.to_string()))
+        }
+    }
+
+    /// A remux runner that fails every run — the graceful-degradation path.
+    #[derive(Debug, Default, Clone)]
+    struct FailingRemuxRunner;
+
+    #[async_trait::async_trait]
+    impl crate::services::remux::RemuxRunner for FailingRemuxRunner {
+        async fn remux(
+            &self,
+            _input: &Path,
+            _output: &Path,
+            _start_seconds: f64,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> Result<(), crate::services::remux::RemuxRunError> {
+            Err(crate::services::remux::RemuxRunError::RemuxFailed {
+                status: "exit status: 1".into(),
+                stderr: "boom".into(),
+            })
+        }
+    }
+
+    fn probe(
+        container: &str,
+        video: &str,
+        audio: &str,
+    ) -> crate::models::technical_info::MediaTechnicalInfo {
+        crate::models::technical_info::MediaTechnicalInfo {
+            id: crate::domain::MediaTechnicalInfoId::new(),
+            media_item_id: crate::domain::ItemId::new(),
+            container: Some(container.to_owned()),
+            video_codec: Some(video.to_owned()),
+            video_profile: None,
+            video_pix_fmt: None,
+            color_transfer: None,
+            color_primaries: None,
+            audio_codec: Some(audio.to_owned()),
+            audio_channels: None,
+            audio_sample_rate: None,
+            resolution_width: Some(1920),
+            resolution_height: Some(1080),
+            duration_seconds: Some(120.0),
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    fn mp4_profile() -> TranscodeProfile {
+        TranscodeProfile {
+            container: "mp4".into(),
+            video_codec: Some("h264".into()),
+            audio_codec: Some("aac".into()),
+        }
+    }
+
+    fn metadata(path: &str) -> StreamMetadata {
+        StreamMetadata {
+            file_path: path.to_owned(),
+            content_type: "video/x-matroska".into(),
+            duration_seconds: 120.0,
+            tech_info: None,
+        }
+    }
+
+    /// A `ServingRequest` with the common fixture values filled in.
+    fn req<'a>(
+        remux: &'a RemuxService,
+        item_id: &'a ItemId,
+        meta: &'a StreamMetadata,
+        profile: Option<&'a TranscodeProfile>,
+        tech_info: Option<&'a crate::models::technical_info::MediaTechnicalInfo>,
+        probe: bool,
+    ) -> ServingRequest<'a> {
+        ServingRequest {
+            item_id,
+            meta,
+            profile,
+            tech_info,
+            source_size: 12,
+            source_mtime_secs: 1,
+            start_seconds: 0.0,
+            probe,
+            may_build: true,
+            remux,
+        }
+    }
+
+    /// The guest (share-token) variant: `may_build` is always false — guests
+    /// consume the remux cache but never spawn jobs.
+    fn req_guest<'a>(
+        remux: &'a RemuxService,
+        item_id: &'a ItemId,
+        meta: &'a StreamMetadata,
+        profile: Option<&'a TranscodeProfile>,
+        tech_info: Option<&'a crate::models::technical_info::MediaTechnicalInfo>,
+        probe: bool,
+    ) -> ServingRequest<'a> {
+        ServingRequest {
+            may_build: false,
+            ..req(remux, item_id, meta, profile, tech_info, probe)
+        }
+    }
+
+    #[tokio::test]
+    async fn serving_plan_no_profile_direct_plays() {
+        let remux = RemuxService::new("./data/remux".into(), 2, 3600);
+        let plan = StreamService::serving_plan(req(
+            &remux,
+            &ItemId::new(),
+            &metadata("/media/movie.mkv"),
+            None,
+            None,
+            false,
+        ))
+        .await;
+        assert!(matches!(plan, MediaServePlan::Direct));
+    }
+
+    #[tokio::test]
+    async fn serving_plan_compatible_profile_direct_plays() {
+        let remux = RemuxService::new("./data/remux".into(), 2, 3600);
+        let tech = probe("mov,mp4,m4a,3gp,3g2,mj2", "h264", "aac");
+        let plan = StreamService::serving_plan(req(
+            &remux,
+            &ItemId::new(),
+            &metadata("/media/movie.mp4"),
+            Some(&mp4_profile()),
+            Some(&tech),
+            false,
+        ))
+        .await;
+        assert!(matches!(plan, MediaServePlan::Direct));
+    }
+
+    #[tokio::test]
+    async fn serving_plan_no_probe_data_direct_plays_safe_default() {
+        // No probe data — direct play is the safe default (can_direct_play
+        // returns true for None), NOT a transcode.
+        let remux = RemuxService::new("./data/remux".into(), 2, 3600);
+        let plan = StreamService::serving_plan(req(
+            &remux,
+            &ItemId::new(),
+            &metadata("/media/movie.mkv"),
+            Some(&mp4_profile()),
+            None,
+            false,
+        ))
+        .await;
+        assert!(matches!(plan, MediaServePlan::Direct));
+    }
+
+    #[tokio::test]
+    async fn serving_plan_non_remuxable_source_transcodes() {
+        // mpeg4-in-avi: browser-playable neither directly nor via remux.
+        let remux = RemuxService::new("./data/remux".into(), 2, 3600);
+        let tech = probe("avi", "mpeg4", "mp3");
+        let plan = StreamService::serving_plan(req(
+            &remux,
+            &ItemId::new(),
+            &metadata("/media/movie.avi"),
+            Some(&mp4_profile()),
+            Some(&tech),
+            false,
+        ))
+        .await;
+        assert!(
+            matches!(plan, MediaServePlan::Transcode { ref profile } if profile == &mp4_profile()),
+            "non-remuxable source must transcode"
+        );
+    }
+
+    #[tokio::test]
+    async fn serving_plan_remuxable_source_grows_on_first_get() {
+        let runner = std::sync::Arc::new(CopyRemuxRunner::default());
+        let cache = tempfile::tempdir().expect("cache tempdir");
+        let remux = RemuxService::with_runner(runner.clone(), cache.path().to_path_buf(), 2, 3600);
+        let item_id = ItemId::new();
+        // The source must exist on disk for the copy runner.
+        let source_dir = tempfile::tempdir().expect("source tempdir");
+        let source_path = source_dir.path().join("movie.mkv");
+        tokio::fs::write(&source_path, b"source-bytes")
+            .await
+            .expect("write source");
+        let tech = probe("matroska,webm", "h264", "aac");
+
+        let plan = StreamService::serving_plan(req(
+            &remux,
+            &item_id,
+            &metadata(source_path.to_str().expect("path")),
+            Some(&mp4_profile()),
+            Some(&tech),
+            false,
+        ))
+        .await;
+
+        // A first play resolves to the growing state (the job is spawned as a
+        // background task — the decision never blocks on it).
+        let MediaServePlan::RemuxGrowing {
+            handle: Some(handle),
+        } = plan
+        else {
+            panic!("first remux play must grow: {plan:?}");
+        };
+        // The growing stream reads the partial; once the job exits the file is
+        // complete — settle and confirm the cache entry.
+        let mut spins = 0;
+        while !handle.exited() && spins < 10_000 {
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            spins += 1;
+        }
+        assert!(handle.succeeded(), "copy runner must complete");
+
+        // The next request is a cache hit.
+        let plan = StreamService::serving_plan(req(
+            &remux,
+            &item_id,
+            &metadata(source_path.to_str().expect("path")),
+            Some(&mp4_profile()),
+            Some(&tech),
+            false,
+        ))
+        .await;
+        assert!(matches!(plan, MediaServePlan::RemuxComplete { .. }));
+        assert_eq!(runner.call_count(), 1, "the cached file must not re-run");
+    }
+
+    #[tokio::test]
+    async fn serving_plan_probe_reports_state_without_building() {
+        let runner = std::sync::Arc::new(CopyRemuxRunner::default());
+        let cache = tempfile::tempdir().expect("cache tempdir");
+        let remux = RemuxService::with_runner(runner.clone(), cache.path().to_path_buf(), 2, 3600);
+        let item_id = ItemId::new();
+        let tech = probe("matroska,webm", "h264", "aac");
+        let meta = metadata("/media/movie.mkv");
+
+        // Probe (HEAD) on an unbuilt target: reports growing with NO handle —
+        // nothing was spawned.
+        let plan = StreamService::serving_plan(req(
+            &remux,
+            &item_id,
+            &meta,
+            Some(&mp4_profile()),
+            Some(&tech),
+            true,
+        ))
+        .await;
+        assert!(matches!(
+            plan,
+            MediaServePlan::RemuxGrowing { handle: None }
+        ));
+        assert_eq!(runner.call_count(), 0, "a probe must never spawn a remux");
+
+        // A probe on a completed target reports the finalized state.
+        let target = remux.remux_path(&item_id, 12, 1, 0.0);
+        tokio::fs::create_dir_all(target.parent().expect("parent"))
+            .await
+            .expect("cache dir");
+        tokio::fs::write(&target, b"cached")
+            .await
+            .expect("cache write");
+        tokio::fs::write(RemuxService::done_marker_for(&target), b"")
+            .await
+            .expect("marker write");
+
+        let plan = StreamService::serving_plan(req(
+            &remux,
+            &item_id,
+            &meta,
+            Some(&mp4_profile()),
+            Some(&tech),
+            true,
+        ))
+        .await;
+        assert!(matches!(plan, MediaServePlan::RemuxComplete { .. }));
+        assert_eq!(runner.call_count(), 0, "a probe must never spawn a remux");
+    }
+
+    #[tokio::test]
+    async fn serving_plan_guest_consumes_but_never_builds_remux() {
+        // Guests (share-token flows) may consume an existing cache entry but
+        // never spawn a remux job (forty-five-fc High): an unbuilt target
+        // falls back to transcode even on GET, a probe reports the same
+        // fallback (the finalize poll must not wait on a job that won't
+        // start), and a completed target serves as usual.
+        let runner = std::sync::Arc::new(CopyRemuxRunner::default());
+        let cache = tempfile::tempdir().expect("cache tempdir");
+        let remux = RemuxService::with_runner(runner.clone(), cache.path().to_path_buf(), 2, 3600);
+        let item_id = ItemId::new();
+        let tech = probe("matroska,webm", "h264", "aac");
+        let meta = metadata("/media/movie.mkv");
+
+        // GET on an unbuilt target: transcode fallback, nothing spawned.
+        let plan = StreamService::serving_plan(req_guest(
+            &remux,
+            &item_id,
+            &meta,
+            Some(&mp4_profile()),
+            Some(&tech),
+            false,
+        ))
+        .await;
+        assert!(
+            matches!(plan, MediaServePlan::Transcode { .. }),
+            "guests must not build: {plan:?}"
+        );
+        assert_eq!(runner.call_count(), 0, "guests never spawn a remux job");
+
+        // Probe (HEAD) on the same unbuilt target reports the transcode
+        // fallback, so the client's finalize poll stops instead of waiting.
+        let plan = StreamService::serving_plan(req_guest(
+            &remux,
+            &item_id,
+            &meta,
+            Some(&mp4_profile()),
+            Some(&tech),
+            true,
+        ))
+        .await;
+        assert!(
+            matches!(plan, MediaServePlan::Transcode { .. }),
+            "guest probe must report the fallback: {plan:?}"
+        );
+
+        // A completed target serves through the normal cache hit.
+        let target = remux.remux_path(&item_id, 12, 1, 0.0);
+        tokio::fs::create_dir_all(target.parent().expect("parent"))
+            .await
+            .expect("cache dir");
+        tokio::fs::write(&target, b"cached")
+            .await
+            .expect("cache write");
+        tokio::fs::write(RemuxService::done_marker_for(&target), b"")
+            .await
+            .expect("marker write");
+        let plan = StreamService::serving_plan(req_guest(
+            &remux,
+            &item_id,
+            &meta,
+            Some(&mp4_profile()),
+            Some(&tech),
+            false,
+        ))
+        .await;
+        assert!(
+            matches!(plan, MediaServePlan::RemuxComplete { .. }),
+            "guests still get completed cache entries: {plan:?}"
+        );
+        assert_eq!(runner.call_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn serving_plan_remux_failure_falls_back_to_transcode() {
+        let runner = std::sync::Arc::new(FailingRemuxRunner);
+        let cache = tempfile::tempdir().expect("cache tempdir");
+        let remux = RemuxService::with_runner(runner, cache.path().to_path_buf(), 2, 3600);
+        let item_id = ItemId::new();
+        let source_dir = tempfile::tempdir().expect("source tempdir");
+        let source_path = source_dir.path().join("movie.mkv");
+        tokio::fs::write(&source_path, b"source-bytes")
+            .await
+            .expect("write source");
+        let tech = probe("matroska,webm", "h264", "aac");
+        let meta = metadata(source_path.to_str().expect("path"));
+
+        // The FIRST request spawns the job and streams the growing file — the
+        // failure surfaces asynchronously when the background task exits.
+        let first = StreamService::serving_plan(req(
+            &remux,
+            &item_id,
+            &meta,
+            Some(&mp4_profile()),
+            Some(&tech),
+            false,
+        ))
+        .await;
+        let MediaServePlan::RemuxGrowing {
+            handle: Some(handle),
+        } = first
+        else {
+            panic!("first request must grow: {first:?}");
+        };
+        let mut spins = 0;
+        while !handle.exited() && spins < 10_000 {
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            spins += 1;
+        }
+        assert!(!handle.succeeded(), "the failing runner must fail");
+
+        // The `.failed` tombstone routes the NEXT request to the transcode
+        // fallback instead of spawning another doomed job.
+        let second = StreamService::serving_plan(req(
+            &remux,
+            &item_id,
+            &meta,
+            Some(&mp4_profile()),
+            Some(&tech),
+            false,
+        ))
+        .await;
+        assert!(
+            matches!(second, MediaServePlan::Transcode { ref profile } if profile == &mp4_profile()),
+            "a failed remux must degrade to a transcode, not retry forever: {second:?}"
+        );
     }
 }
