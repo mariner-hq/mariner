@@ -24,7 +24,7 @@ pub async fn find_by_item_id(
 
 /// Images attached to a show.
 /// The Phase-5 art picker (ADR-068) lists every variant through this.
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub async fn find_by_show_id(
     pool: &SqlitePool,
     show_id: ShowId,
@@ -43,7 +43,7 @@ pub async fn find_by_show_id(
 
 /// Images attached to a season.
 /// The Phase-5 art picker (ADR-068) lists every variant through this.
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub async fn find_by_season_id(
     pool: &SqlitePool,
     season_id: SeasonId,

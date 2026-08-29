@@ -1426,7 +1426,7 @@ pub async fn find_duplicate_groups(
 }
 
 /// A health-check row: an item needing attention.
-#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct HealthItem {
     pub id: ItemId,
     pub title: Option<String>,
@@ -1434,6 +1434,11 @@ pub struct HealthItem {
     /// Whether the row is a music track (has an album) vs a movie — lets the
     /// manual-resolve dialog pick the right default provider for it.
     pub is_track: bool,
+    /// Why the item is in its bucket — `needs_review` | `fallback` | `missing`.
+    /// Populated by the needs-review (unified) queries only; other queries
+    /// leave it at its default (`None`).
+    #[sqlx(default)]
+    pub reason: Option<String>,
 }
 
 /// Present items whose file disappeared from disk (`missing_since` set).
@@ -1546,6 +1551,79 @@ pub async fn find_missing_metadata(
          ORDER BY mi.updated_at DESC LIMIT ?1",
     )
     .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count present items in MOVIE-type libraries that still need a metadata
+/// match — the unified needs-review union: flagged `needs_review`, stuck on a
+/// filename-title fallback row, or never enriched (no metadata row at all).
+/// Scoped by library type so TV-library standalone files (extras, unparseable)
+/// never leak into the movie count — they roll up into their parent show.
+pub async fn count_needs_review_movies(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM media_items mi \
+         JOIN libraries l ON l.id = mi.library_id \
+         LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         WHERE l.type = 'movie' AND mi.missing_since IS NULL \
+           AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Present items in MOVIE-type libraries that still need a metadata match —
+/// the unified needs-review list (see [`count_needs_review_movies`]).
+/// Paginated; each row carries its bucket reason. Ordered newest first.
+pub async fn find_needs_review_movies(
+    pool: &SqlitePool,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<HealthItem>, ModelError> {
+    sqlx::query_as::<_, HealthItem>(
+        "SELECT mi.id AS id, mm.title AS title, mi.path AS path, \
+             CASE WHEN mi.album_id IS NOT NULL THEN 1 ELSE 0 END AS is_track, \
+             CASE WHEN mm.needs_review = 1 THEN 'needs_review' \
+                  WHEN mm.provider = 'fallback' THEN 'fallback' \
+                  ELSE 'missing' END AS reason \
+         FROM media_items mi \
+         JOIN libraries l ON l.id = mi.library_id \
+         LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         WHERE l.type = 'movie' AND mi.missing_since IS NULL \
+           AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1) \
+         ORDER BY mi.updated_at DESC LIMIT ?1 OFFSET ?2",
+    )
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Standalone items (no season) in TV-type libraries still needing a metadata
+/// match — the extras roll-up source. These are unparseable TV-library files
+/// (DVD extras, one-offs) that must never render as individual needs-review
+/// rows; the service attributes them to their parent show folder (path prefix)
+/// and surfaces them as badges / an aggregated info line instead.
+pub async fn find_tv_library_standalone_issues(
+    pool: &SqlitePool,
+) -> Result<Vec<HealthItem>, ModelError> {
+    sqlx::query_as::<_, HealthItem>(
+        "SELECT mi.id AS id, mm.title AS title, mi.path AS path, \
+             CASE WHEN mi.album_id IS NOT NULL THEN 1 ELSE 0 END AS is_track, \
+             CASE WHEN mm.needs_review = 1 THEN 'needs_review' \
+                  WHEN mm.provider = 'fallback' THEN 'fallback' \
+                  ELSE 'missing' END AS reason \
+         FROM media_items mi \
+         JOIN libraries l ON l.id = mi.library_id \
+         LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         WHERE l.type = 'tv' AND mi.season_id IS NULL AND mi.missing_since IS NULL \
+           AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1) \
+         ORDER BY mi.updated_at DESC",
+    )
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

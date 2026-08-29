@@ -27,6 +27,10 @@ export const client = {
           api.POST("/api/v1/admin/metadata/{item_id}/search", { params: { path: { item_id } }, body, ...init }),
       },
     },
+    needs_review: {
+      get: (query: paths["/api/v1/admin/needs-review"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/admin/needs-review", { params: { query }, ...init }),
+    },
     shows: {
       metadata: {
         apply: {

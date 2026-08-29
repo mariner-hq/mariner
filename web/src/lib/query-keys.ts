@@ -144,6 +144,8 @@ export const healthKeys = {
   all: ["health"] as const,
   /** Configured match-provider names for the manual-resolve modal. */
   providers: ["health", "providers"] as const,
+  /** One page of the unified needs-review list, keyed by column + page. */
+  needsReview: (type: "movie" | "tv", page: number) => ["health", "needs-review", type, page] as const,
 };
 
 /** Admin download list (admin Storage page). */

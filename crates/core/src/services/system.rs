@@ -35,15 +35,38 @@ pub struct SystemCounts {
     pub active_sessions: i64,
     pub active_downloads: i64,
     pub total_media_bytes: i64,
-    /// Present non-episode items with no provider-metadata row, plus TV shows
-    /// missing enrichment (whole-show count — episodes roll up).
-    pub missing_metadata: i64,
-    pub needs_review: i64,
-    /// Non-episode items stuck with a filename-title fallback
-    /// (`provider = 'fallback'`), plus TV shows with a fallback episode.
-    /// Failed enrichment leaves a bare-title row; admins can re-match these
-    /// at the item or whole-show level.
-    pub fallback_items: i64,
+    /// Present MOVIE-library items needing a metadata match — the unified
+    /// needs-review union (flagged for review, on a filename fallback, or
+    /// never enriched). TV-library standalone files never count here — they
+    /// roll up into their parent show.
+    pub needs_review_movies: i64,
+    /// TV shows needing enrichment — no poster, or any present episode
+    /// lacking real metadata (whole-show count; episodes roll up).
+    pub needs_review_shows: i64,
+}
+
+/// Which needs-review column a page request targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeedsReviewKind {
+    Movie,
+    Tv,
+}
+
+/// One page of the unified needs-review list — the health page's Movies / TV
+/// Shows columns. Exactly one of `items` / `shows` is populated, matching
+/// [`NeedsReviewKind`]; `orphan_extras` is TV-only (standalone TV files with
+/// no parent show to attribute to).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeedsReviewPage {
+    /// True bucket total across ALL pages.
+    pub total: i64,
+    /// Movie-kind rows (each carries its bucket `reason`).
+    pub items: Vec<media_item::HealthItem>,
+    /// TV-kind rows (reason folded; `unassigned_extras` per show).
+    pub shows: Vec<tv_show::ShowHealthItem>,
+    /// TV-kind: standalone TV files whose folder matched no show. Info only —
+    /// not a needs-review count.
+    pub orphan_extras: i64,
 }
 
 /// Per-library storage footprint for the admin storage page.
@@ -247,12 +270,8 @@ impl SystemService {
             active_sessions,
             active_downloads,
             total_media_bytes,
-            missing_metadata,
-            missing_metadata_shows,
-            needs_review,
+            needs_review_movies,
             needs_review_shows,
-            fallback_items,
-            fallback_shows,
         ) = tokio::join!(
             library::count(&self.pool),
             media_item::count_present(&self.pool),
@@ -266,12 +285,8 @@ impl SystemService {
                 download::count_active(&self.pool, now).await
             },
             media_item::sum_present_size(&self.pool),
-            media_item::count_missing_metadata(&self.pool),
+            media_item::count_needs_review_movies(&self.pool),
             tv_show::count_missing_metadata(&self.pool),
-            media_metadata::count_needs_review(&self.pool),
-            tv_show::count_needs_review_shows(&self.pool),
-            media_metadata::count_fallback_metadata(&self.pool),
-            tv_show::count_fallback_shows(&self.pool),
         );
         Ok(SystemCounts {
             libraries: libraries?,
@@ -283,12 +298,102 @@ impl SystemService {
             active_sessions: active_sessions?,
             active_downloads: active_downloads?,
             total_media_bytes: total_media_bytes?,
-            // Non-episode media items + whole TV shows, so a show never counts
-            // once per episode in these tiles.
-            missing_metadata: missing_metadata? + missing_metadata_shows?,
-            needs_review: needs_review? + needs_review_shows?,
-            fallback_items: fallback_items? + fallback_shows?,
+            // The unified needs-review split: movies by item (movie-library
+            // only — TV standalone files roll into their show), shows by whole
+            // show (episodes roll up).
+            needs_review_movies: needs_review_movies?,
+            needs_review_shows: needs_review_shows?,
         })
+    }
+
+    /// One page of the unified needs-review list — the health page's Movies /
+    /// TV Shows columns (Issue 6). Movies: movie-library items in any bucket
+    /// (needs-review / fallback / missing-metadata), paginated with their
+    /// bucket reason. TV: whole shows in the union of the three buckets,
+    /// paginated, plus the extras roll-up — standalone TV-library files
+    /// attributed to their parent show folder (path prefix) as per-show
+    /// badges, with files whose folder matches no show aggregated into
+    /// `orphan_extras` (info, not a count).
+    pub async fn needs_review_page(
+        &self,
+        kind: NeedsReviewKind,
+        page: u64,
+        limit: u64,
+    ) -> Result<NeedsReviewPage, ServiceError> {
+        let limit_i = limit.clamp(1, 100) as i64;
+        // Clamp the offset at i64::MAX so an absurd `page` cannot wrap the
+        // u64 arithmetic negative (SQLite would treat a negative OFFSET as 0
+        // and silently return page-1 content). An out-of-range page then
+        // yields an empty page instead — correct for a sanity-checked query.
+        let offset = page
+            .saturating_sub(1)
+            .saturating_mul(limit)
+            .min(i64::MAX as u64) as i64;
+        match kind {
+            NeedsReviewKind::Movie => {
+                let (total, items) = tokio::join!(
+                    media_item::count_needs_review_movies(&self.pool),
+                    media_item::find_needs_review_movies(&self.pool, limit_i, offset),
+                );
+                Ok(NeedsReviewPage {
+                    total: total?,
+                    items: items?,
+                    shows: Vec::new(),
+                    orphan_extras: 0,
+                })
+            }
+            NeedsReviewKind::Tv => {
+                let (total, shows, standalone, title_map) = tokio::join!(
+                    tv_show::count_missing_metadata(&self.pool),
+                    tv_show::find_needs_review_shows_paginated(&self.pool, limit_i, offset),
+                    media_item::find_tv_library_standalone_issues(&self.pool),
+                    tv_show::find_title_map(&self.pool),
+                );
+                let total = total?;
+                let mut shows = shows?;
+                let standalone = standalone?;
+                let title_map = title_map?;
+
+                // Extras roll-up: map every show's normalized title to its id,
+                // then attribute each standalone file to the show whose folder
+                // (first path segment after the library root) matches. Files
+                // whose folder matches no show are info-only orphans.
+                let show_by_folder: std::collections::HashMap<String, crate::domain::ShowId> =
+                    title_map
+                        .into_iter()
+                        .map(|(id, title)| (normalize_folder_name(&title), id))
+                        .collect();
+                let mut extras_by_show: std::collections::HashMap<crate::domain::ShowId, i64> =
+                    std::collections::HashMap::new();
+                let mut orphan_extras: i64 = 0;
+                let library_roots: Vec<String> = library::find_all(&self.pool)
+                    .await?
+                    .into_iter()
+                    .filter(|l| l.r#type == crate::models::LibraryType::Tv)
+                    .map(|l| l.path)
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                for item in standalone {
+                    let folder = parent_folder_name(&item.path, &library_roots);
+                    match folder.and_then(|f| show_by_folder.get(&normalize_folder_name(&f))) {
+                        Some(show_id) => {
+                            *extras_by_show.entry(show_id.clone()).or_default() += 1;
+                        }
+                        None => orphan_extras += 1,
+                    }
+                }
+                for show in &mut shows {
+                    show.unassigned_extras = extras_by_show.get(&show.id).copied().unwrap_or(0);
+                }
+
+                Ok(NeedsReviewPage {
+                    total,
+                    items: Vec::new(),
+                    shows,
+                    orphan_extras,
+                })
+            }
+        }
     }
 
     /// Per-library storage footprint (DB half — the fs probes are the
@@ -379,5 +484,91 @@ impl SystemService {
     ) -> Result<Vec<(media_item::DuplicateGroup, Vec<media_item::DuplicateItem>)>, ServiceError>
     {
         Ok(media_item::find_duplicate_groups(&self.pool, max_groups, max_items_per_group).await?)
+    }
+}
+
+// ── Needs-review helpers ────────────────────────────────────────────────────
+
+/// The first path segment of an item path below its library root — the parent
+/// show folder (e.g. `/media/TV Shows/Family Guy (1999)/DVD Extras/x.mkv` with
+/// root `/media/TV Shows` → `Family Guy (1999)`). Returns `None` when no root
+/// prefix matches or the relative path has no segments.
+fn parent_folder_name(path: &str, library_roots: &[String]) -> Option<String> {
+    let path = Path::new(path);
+    let mut best: Option<(usize, String)> = None;
+    for root in library_roots {
+        let root_path = Path::new(root);
+        // Strip the root prefix, keeping the first segment after it. The
+        // longest matching root wins (sibling roots sharing a prefix).
+        if let Ok(rel) = path.strip_prefix(root_path) {
+            if let Some(first) = rel.components().next() {
+                if let Some(name) = first.as_os_str().to_str() {
+                    if best.as_ref().is_none_or(|(len, _)| root.len() > *len) {
+                        best = Some((root.len(), name.to_owned()));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, name)| name)
+}
+
+/// Normalize a folder or show title for matching: strip a trailing
+/// ` (YYYY)` release-year parenthetical (folder convention), then apply the
+/// shared title normalizer (lowercase, non-alphanumerics → space, collapse).
+fn normalize_folder_name(name: &str) -> String {
+    let trimmed = name.trim();
+    // Strip a trailing " (YYYY)" parenthetical so "Family Guy (1999)" matches
+    // the show title "Family Guy".
+    let without_year = if trimmed.ends_with(')') {
+        if let Some(start) = trimmed.rfind(" (") {
+            let candidate = &trimmed[start + 2..trimmed.len() - 1];
+            let is_year = candidate.len() == 4 && candidate.chars().all(|c| c.is_ascii_digit());
+            if is_year {
+                trimmed[..start].trim()
+            } else {
+                trimmed
+            }
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    crate::metadata::gateway::normalize_title(without_year)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_folder_strips_year_parenthetical() {
+        assert_eq!(normalize_folder_name("Family Guy (1999)"), "family guy");
+        assert_eq!(normalize_folder_name("Family Guy"), "family guy");
+        assert_eq!(normalize_folder_name("South.Park"), "south park");
+        assert_eq!(normalize_folder_name("The 100"), "the 100");
+        // A non-year parenthetical is preserved.
+        assert_eq!(normalize_folder_name("Show (Special)"), "show special");
+    }
+
+    #[test]
+    fn parent_folder_picks_first_segment_under_longest_root() {
+        let roots = vec!["/media/TV Shows".to_owned()];
+        assert_eq!(
+            parent_folder_name(
+                "/media/TV Shows/Family Guy (1999)/DVD Extras/Vol 1/title36.mkv",
+                &roots
+            ),
+            Some("Family Guy (1999)".to_owned())
+        );
+        // No root prefix match.
+        assert_eq!(parent_folder_name("/other/path/x.mkv", &roots), None);
+        // Longest root wins when multiple roots share a prefix.
+        let multi = vec!["/media/TV".to_owned(), "/media/TV Shows".to_owned()];
+        assert_eq!(
+            parent_folder_name("/media/TV Shows/Family Guy (1999)/x.mkv", &multi),
+            Some("Family Guy (1999)".to_owned())
+        );
     }
 }

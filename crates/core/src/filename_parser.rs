@@ -218,16 +218,70 @@ fn extract_year(input: &str) -> (String, Option<i64>) {
     (input.to_string(), None)
 }
 
+/// Curated release-group names (lowercased) that are stripped even when
+/// written in mixed case — e.g. "GalaxyRG" in scene releases. Scene groups
+/// routinely title-case their tag; the all-caps rule alone would leak them
+/// into the search title.
+const KNOWN_RELEASE_GROUPS: &[&str] = &[
+    "yts",
+    "yify",
+    "rarbg",
+    "galaxyrg",
+    "fgt",
+    "evo",
+    "sparks",
+    "ion10",
+    "tbs",
+    "ctrlhd",
+    "psig",
+    "cmrg",
+    "mteam",
+    "hive",
+    "djm",
+    "qoq",
+    "unveil",
+    "alex",
+    "playnow",
+    "blutopia",
+    "framestor",
+    "ww",
+];
+
 /// Try to strip a trailing `-GroupName` from the stem.
+///
+/// Only strips when the suffix is plausibly a release group, never a real
+/// hyphenated-title word (Issue 2): either the suffix is ALL-CAPS
+/// alphanumeric with at least one letter (`YIFY`, `RARBG`, `ION10`), or its
+/// lowercase form is a curated known group (`GalaxyRG`, `rarbg`). Mixed-case
+/// non-listed words like "Duqqi" or "Large" are preserved.
 fn strip_group_suffix(stem: &str) -> String {
     if let Some(pos) = stem.rfind('-') {
         let suffix = &stem[pos + 1..];
-        // Group names are typically all-uppercase or mixed-case short strings
-        if suffix.len() <= 15 && suffix.chars().all(|c| c.is_alphanumeric()) {
+        if is_release_group_suffix(suffix) {
             return stem[..pos].trim().to_string();
         }
     }
     stem.to_string()
+}
+
+/// Whether `suffix` looks like a release group: all-caps alphanumeric with
+/// at least one letter (digits allowed — `ION10`), or a curated known group
+/// name matched case-insensitively (`GalaxyRG`, `rarbg`). Bounded at 15
+/// chars so a long all-caps word in a title isn't eaten.
+fn is_release_group_suffix(suffix: &str) -> bool {
+    if suffix.is_empty() || suffix.len() > 15 || !suffix.chars().all(|c| c.is_alphanumeric()) {
+        return false;
+    }
+    let all_caps_with_letter = suffix.chars().any(|c| c.is_alphabetic())
+        && suffix
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_uppercase());
+    if all_caps_with_letter {
+        return true;
+    }
+    KNOWN_RELEASE_GROUPS
+        .iter()
+        .any(|g| g.eq_ignore_ascii_case(suffix))
 }
 
 // ---------------------------------------------------------------------------
@@ -1062,8 +1116,68 @@ mod tests {
             &LibraryType::Movie,
         )
         .expect("should parse");
-        assert_eq!(result.title, "Avatar");
+        // "EXTENDED" is a quality token and is dropped. "Group" (title-case)
+        // is NOT an all-caps or known release group, so Issue 2 keeps it as
+        // part of the title (only all-caps tags like "GROUP" are stripped).
+        assert_eq!(result.title, "Avatar Group");
         assert_eq!(result.year, Some(2009));
+    }
+
+    // ---- strip_group_suffix (Issue 2) ----
+
+    /// Hyphenated TITLES must survive group-suffix stripping — a trailing
+    /// `-Word` is only removed when the word is a release group.
+    #[test]
+    fn strip_group_suffix_preserves_hyphenated_title_words() {
+        assert_eq!(strip_group_suffix("El-Asliyyin"), "El-Asliyyin");
+        assert_eq!(strip_group_suffix("X-Large"), "X-Large");
+        assert_eq!(strip_group_suffix("Andalib el-Duqqi"), "Andalib el-Duqqi");
+        // Title-case "Group" is a word, not the all-caps group tag "GROUP" —
+        // never strip a mixed-case non-listed word.
+        assert_eq!(strip_group_suffix("Movie-2010-Group"), "Movie-2010-Group");
+    }
+
+    #[test]
+    fn strip_group_suffix_strips_release_groups() {
+        // All-caps groups (digits allowed): YIFY, GROUP, ION10.
+        assert_eq!(strip_group_suffix("Movie-2010-YIFY"), "Movie-2010");
+        assert_eq!(strip_group_suffix("Movie-2010-GROUP"), "Movie-2010");
+        assert_eq!(strip_group_suffix("Movie-2010-ION10"), "Movie-2010");
+        // Known groups, case-insensitive: GalaxyRG, rarbg.
+        assert_eq!(strip_group_suffix("Movie-2010-GalaxyRG"), "Movie-2010");
+        assert_eq!(strip_group_suffix("Movie-2010-rarbg"), "Movie-2010");
+    }
+
+    /// End-to-end: a hyphenated movie title (no year to break the suffix)
+    /// survives parsing — the old code truncated "El-Asliyyin" to "El".
+    #[test]
+    fn movie_hyphenated_title_is_preserved() {
+        let result = parse_filename(Path::new("/movies/El-Asliyyin.mkv"), &LibraryType::Movie)
+            .expect("should parse");
+        assert_eq!(result.title, "El Asliyyin");
+        assert_eq!(result.year, None);
+    }
+
+    /// "X-Men" — "Men" is a title word, not a group; it must be kept.
+    #[test]
+    fn movie_hyphenated_title_allcaps_prefix_is_preserved() {
+        let result = parse_filename(Path::new("/movies/X-Men.mkv"), &LibraryType::Movie)
+            .expect("should parse");
+        assert_eq!(result.title, "X Men");
+        assert_eq!(result.year, None);
+    }
+
+    /// End-to-end: a release-group suffix (all-caps YIFY) is stripped even
+    /// when the year sits before it in the stem.
+    #[test]
+    fn movie_scene_group_suffix_is_stripped() {
+        let result = parse_filename(
+            Path::new("/movies/Movie-2010-YIFY.mkv"),
+            &LibraryType::Movie,
+        )
+        .expect("should parse");
+        assert_eq!(result.title, "Movie");
+        assert_eq!(result.year, Some(2010));
     }
 
     #[test]

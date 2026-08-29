@@ -1538,7 +1538,7 @@ impl ProvidersConfig {
         let w = || e("wikipedia");
         match lt {
             LibraryType::Movie => LibraryProviderConfig {
-                match_providers: vec![e("tmdb")],
+                match_providers: vec![e("tmdb"), e("tvdb")],
                 field_enrichers: vec![w()],
                 artwork_fetchers: vec![],
             },
@@ -3273,7 +3273,7 @@ probe_enabled = false
 metadata_language = "fr-FR"
 
 [providers.movie]
-match_providers = [{ name = "tmdb", key = "tmdb-key-123" }]
+match_providers = [{ name = "tmdb", key = "tmdb-key-123" }, { name = "tvdb" }]
 field_enrichers = [{ name = "wikipedia" }]
 
 [providers.tv]
@@ -3550,12 +3550,14 @@ field_enrichers = [{ name = "wikipedia" }]
 
             // [providers] fields.
             let movie = config.providers.effective(&LibraryType::Movie);
-            assert_eq!(movie.match_providers.len(), 1);
+            assert_eq!(movie.match_providers.len(), 2);
             assert_eq!(movie.match_providers[0].name, "tmdb");
             assert_eq!(
                 movie.match_providers[0].key.as_deref(),
                 Some("tmdb-key-123")
             );
+            assert_eq!(movie.match_providers[1].name, "tvdb");
+            assert!(movie.match_providers[1].key.is_none());
             assert_eq!(movie.field_enrichers.len(), 1);
             assert_eq!(movie.field_enrichers[0].name, "wikipedia");
 

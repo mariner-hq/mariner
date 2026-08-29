@@ -697,12 +697,8 @@ export const strings = {
       statMovies: "Movies",
       statUsers: "Users",
       statSessions: "Active sessions",
-      statMissingMetadata: "Missing metadata",
-      statNeedsReview: "Needs review",
-      statFallbackItems: "Awaiting match",
-      /** Merged health tile mirroring the health page's "Unresolved metadata"
-       *  section (missing metadata + awaiting match). */
-      statUnresolvedMetadata: "Unresolved metadata",
+      statNeedsReviewMovies: "Needs review · movies",
+      statNeedsReviewShows: "Needs review · TV shows",
       /** Media bytes stored on disk (the storage card's "Media library" row). */
       mediaLibrary: "Media library",
       /** Section label for the per-type storage breakdown (Movies / TV shows lines). */
@@ -816,11 +812,22 @@ export const strings = {
       missing: "Missing files",
       missingBody: "Items whose file disappeared from disk — rescan after restoring them, or remove the entry.",
       needsReview: "Needs review",
-      needsReviewBody: "Provider matches the scanner couldn't confirm — pick the right entry manually.",
-      unresolvedMetadata: "Unresolved metadata",
-      unresolvedMetadataBody: "Media items and TV shows that haven't been matched to a confirmed entry yet — fix their metadata manually.",
-      metadataItems: "Media items",
-      metadataShows: "TV shows",
+      needsReviewBody: "Items and shows that couldn't be matched to a confirmed entry — pick the right one manually.",
+      moviesColumn: "Movies",
+      tvShowsColumn: "TV shows",
+      /** Per-row bucket badge (movie rows): why the item is in the list. */
+      bucketNeedsReview: "Flagged for review",
+      bucketFallback: "Awaiting match",
+      bucketMissing: "No metadata",
+      /** Extras badge on a TV-show row — standalone files in the show's
+       *  folder that couldn't be parsed into episodes. Info, not a count. */
+      extrasBadge: (n: number) => `${n} unassigned extra file${n === 1 ? "" : "s"}`,
+      /** Aggregated info line for standalone TV files with no parent show. */
+      orphanExtras: (n: number) => `${n} unassigned file${n === 1 ? "" : "s"} with no parent show`,
+      /** Real pagination on the Movies / TV shows columns. */
+      prevPage: "Previous",
+      nextPage: "Next",
+      pageLabel: (page: number, totalPages: number) => `Page ${page} of ${totalPages}`,
       pipeline: "Library pipeline status",
       remove: "Remove from library",
       retry: "Retry",

@@ -1297,8 +1297,10 @@ impl WriteActor {
         .await?;
 
         // 4. Episodes: match (season_number, episode_number) → media_items row
-        //    in THIS show, then upsert media_metadata ONLY when
-        //    absent/fallback/needs_review (NFO + overrides preserved).
+        //    in THIS show (falling back to the provider's season-agnostic
+        //    `absolute_number` when the exact pair misses — see below), then
+        //    upsert media_metadata ONLY when absent/fallback/needs_review
+        //    (NFO + overrides preserved).
         //
         //    One batched lookup per show, scoped by `ts.show_id`: two shows in
         //    one library can both have an S1E1, and an unscoped match would
@@ -1322,9 +1324,74 @@ impl WriteActor {
         })
         .collect::<Result<_, WriteError>>()?;
 
+        // Exact (season_number, episode_number) → local media_items row. A
+        // provider may number episodes differently from the local files
+        // (season offsets, specials folded into a numbered season, ...), so
+        // an exact miss is not always a missing file: TVDb's season-agnostic
+        // `absolute_number` maps onto the 1-based position of the sorted
+        // local episode sequence.
+        let resolve_local =
+            |season: i64, episode: i64| local_episodes.get(&(season, episode)).cloned();
+
+        // Absolute-number fallback, completeness-guarded: the 1-based
+        // position is only trustworthy when every season's local episode
+        // numbers are exactly 1..=max. A gap (e.g. {1,2,4}) would shift every
+        // later position onto the wrong file, so the fallback is disabled
+        // entirely for such shows (they keep the D3 WARN + skip below).
+        // Season 0 (Specials) is excluded from the sequence entirely —
+        // providers' absolute numbering counts regular episodes only, so
+        // including specials would shift every later position by the
+        // specials count and map provider episodes onto the wrong files.
+        let mut local_keys: Vec<(i64, i64)> = local_episodes
+            .keys()
+            .copied()
+            .filter(|(s, _)| *s >= 1)
+            .collect();
+        local_keys.sort_unstable();
+        let absolute_index_complete = {
+            let mut by_season: std::collections::HashMap<i64, Vec<i64>> =
+                std::collections::HashMap::new();
+            for (s, e) in &local_keys {
+                by_season.entry(*s).or_default().push(*e);
+            }
+            by_season.into_values().all(|mut eps| {
+                eps.sort_unstable();
+                eps.iter().enumerate().all(|(i, e)| *e == i as i64 + 1)
+            })
+        };
+        let resolve_absolute = |ep: &ProviderEpisode| -> Option<ItemId> {
+            // 0/None means the provider shipped no absolute number; season 0
+            // (specials) episodes are never resolved through the absolute
+            // sequence (it excludes them).
+            let n = ep.absolute_number?;
+            if n < 1 || ep.season_number < 1 {
+                return None;
+            }
+            if !absolute_index_complete {
+                return None;
+            }
+            let (season, episode) = (ep.season_number, ep.episode_number);
+            let (local_season, local_episode) = *local_keys.get(n as usize - 1)?;
+            // Only a real renumbering counts: the same-numbered pair is the
+            // exact-match path (already missed above), so a same pair here
+            // would be an index artifact.
+            if (local_season, local_episode) == (season, episode) {
+                return None;
+            }
+            tracing::debug!(
+                season,
+                episode,
+                local_season,
+                local_episode,
+                "enrich_show_full: absolute match: provider S{season}e{episode} -> local S{local_season}e{local_episode}"
+            );
+            local_episodes.get(&(local_season, local_episode)).cloned()
+        };
+
         for s in &metadata.seasons {
             for ep in &s.episodes {
-                let Some(item_id) = local_episodes.get(&(ep.season_number, ep.episode_number))
+                let Some(item_id) = resolve_local(ep.season_number, ep.episode_number)
+                    .or_else(|| resolve_absolute(ep))
                 else {
                     // D3: no local file for this provider episode — skip with a
                     // WARN so a provider/library mismatch is visible instead of
@@ -1336,7 +1403,6 @@ impl WriteActor {
                     );
                     continue;
                 };
-                let item_id = item_id.clone();
                 if Self::upsert_episode_metadata_guarded(
                     &mut self.conn,
                     item_id.as_str(),
@@ -3482,6 +3548,8 @@ impl WriteActor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metadata::{ProviderMediaType, ProviderSeason};
+    use crate::test_support;
 
     #[tokio::test]
     async fn actor_single_command_succeeds() {
@@ -4180,5 +4248,549 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(count, 1, "no headshot in harvest keeps the last known row");
+    }
+
+    /// Insert an episode media-item linked to a season (mirrors the
+    /// enrichment-service test helper). The season's row carries the season
+    /// number; the item only needs a position within it.
+    async fn insert_episode_item(
+        handle: &WriteActorHandle,
+        library_id: &LibraryId,
+        season_id: &SeasonId,
+        episode_number: i64,
+        path: &str,
+    ) -> ItemId {
+        let t = test_support::now_secs();
+        crate::models::media_item::insert(
+            handle,
+            &NewMediaItem::builder()
+                .library_id(library_id.clone())
+                .path(path.to_owned())
+                .size(1024)
+                .mtime(t)
+                .season_id(Some(season_id.clone()))
+                .episode_number(Some(episode_number))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .unwrap(),
+        )
+        .await
+        .expect("insert episode item")
+        .id
+    }
+
+    /// D3-absolute fallback: a provider episode whose `(season_number,
+    /// episode_number)` has no local file may still correspond to a real local
+    /// file under the provider's own numbering (season offsets, specials
+    /// folded into a numbered season, ...). TVDb's season-agnostic
+    /// `absolute_number` maps onto the 1-based position of the sorted local
+    /// episode sequence, so the metadata lands on the right local file instead
+    /// of being skipped. Episodes with no local file at all still warn + skip
+    /// (D3).
+    #[tokio::test]
+    async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+
+        let show = test_support::insert_tv_show(
+            &handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Renumbered Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        let s1 = test_support::insert_tv_season(
+            &handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season 1");
+
+        // Local files live flat in season 1 (S1E1..S1E4 — complete, no gaps)
+        // while the provider splits the same episodes across seasons 1+2.
+        // Sorted local positions: S1E1=1, S1E2=2, S1E3=3, S1E4=4.
+        let ep_1a = insert_episode_item(&handle, &lib.id, &s1.id, 1, "/renum/s1e1.mkv").await;
+        let ep_1b = insert_episode_item(&handle, &lib.id, &s1.id, 2, "/renum/s1e2.mkv").await;
+        let ep_1c = insert_episode_item(&handle, &lib.id, &s1.id, 3, "/renum/s1e3.mkv").await;
+        let ep_1d = insert_episode_item(&handle, &lib.id, &s1.id, 4, "/renum/s1e4.mkv").await;
+
+        // Provider S2E1/S2E2 have NO exact local match but ARE the 3rd/4th
+        // local episodes (absolute 3/4). Provider S3E1 (absolute 5) has no
+        // local file at all → must keep the D3 warn + skip.
+        let metadata = ProviderMetadata {
+            provider_id: "stub-tv-renum".into(),
+            title: "Renumbered Show".into(),
+            media_type: ProviderMediaType::Tv,
+            provider: "stub".into(),
+            seasons: vec![
+                ProviderSeason {
+                    season_number: 1,
+                    episode_count: Some(2),
+                    provider_id: Some("stub-season-1".into()),
+                    episodes: vec![
+                        ProviderEpisode {
+                            season_number: 1,
+                            episode_number: 1,
+                            name: Some("Pilot".into()),
+                            provider_id: Some("stub-ep-101".into()),
+                            absolute_number: Some(1),
+                            ..Default::default()
+                        },
+                        ProviderEpisode {
+                            season_number: 1,
+                            episode_number: 2,
+                            name: Some("The Sequel".into()),
+                            provider_id: Some("stub-ep-102".into()),
+                            absolute_number: Some(2),
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+                ProviderSeason {
+                    season_number: 2,
+                    episode_count: Some(2),
+                    provider_id: Some("stub-season-2".into()),
+                    episodes: vec![
+                        ProviderEpisode {
+                            season_number: 2,
+                            episode_number: 1,
+                            name: Some("Arcade".into()),
+                            provider_id: Some("stub-ep-201".into()),
+                            absolute_number: Some(3),
+                            ..Default::default()
+                        },
+                        ProviderEpisode {
+                            season_number: 2,
+                            episode_number: 2,
+                            name: Some("Boss Fight".into()),
+                            provider_id: Some("stub-ep-202".into()),
+                            absolute_number: Some(4),
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+                ProviderSeason {
+                    season_number: 3,
+                    episode_count: Some(1),
+                    provider_id: Some("stub-season-3".into()),
+                    episodes: vec![ProviderEpisode {
+                        season_number: 3,
+                        episode_number: 1,
+                        name: Some("Missing Locally".into()),
+                        provider_id: Some("stub-ep-301".into()),
+                        absolute_number: Some(5),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        // Drive the write path directly (the same code the enrichment service
+        // routes through) on a dedicated actor connection to the same file.
+        let (mut actor, _actor_handle) = WriteActor::new(&db.db_path())
+            .await
+            .expect("actor connection");
+        let result = actor
+            .execute_enrich_show_full(show.id.clone(), lib.id.clone(), &metadata)
+            .await
+            .expect("enrich_show_full should succeed");
+
+        assert_eq!(result.shows_updated, 1);
+        assert_eq!(
+            result.seasons_updated, 1,
+            "only the local season-1 row exists"
+        );
+        assert_eq!(
+            result.episodes_written, 4,
+            "S1E1+S1E2 exact; S2E1→S1E3, S2E2→S1E4 via absolute fallback; S3E1 skipped (D3)"
+        );
+
+        // Exact matches landed as usual.
+        let s1e1 =
+            crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1a.clone())
+                .await
+                .expect("query S1E1 metadata")
+                .expect("S1E1 metadata should be written");
+        assert_eq!(s1e1.title, "Pilot");
+        let s1e2 =
+            crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1b.clone())
+                .await
+                .expect("query S1E2 metadata")
+                .expect("S1E2 metadata should be written");
+        assert_eq!(s1e2.title, "The Sequel");
+
+        // The renumbered provider episodes landed on the N-th local files.
+        let s1e3 =
+            crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1c.clone())
+                .await
+                .expect("query S1E3 metadata")
+                .expect("S1E3 metadata should be written via the absolute fallback");
+        assert_eq!(s1e3.title, "Arcade");
+        assert_eq!(s1e3.provider.as_deref(), Some("stub"));
+
+        let s1e4 =
+            crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1d.clone())
+                .await
+                .expect("query S1E4 metadata")
+                .expect("S1E4 metadata should be written via the absolute fallback");
+        assert_eq!(s1e4.title, "Boss Fight");
+
+        // Provider ids recorded against the fallback-paired local files.
+        for (item, key) in [
+            (ep_1c.clone(), "stub-ep-201"),
+            (ep_1d.clone(), "stub-ep-202"),
+        ] {
+            let rows = crate::models::provider_id::find_ids_for_entity(
+                &pool,
+                crate::models::provider_id::ProviderIdEntity::Episode,
+                &item.to_string(),
+            )
+            .await
+            .expect("episode provider ids");
+            assert!(
+                rows.iter()
+                    .any(|r| r.provider == "stub" && r.provider_key == key),
+                "fallback-paired episode {item} should carry provider-id row {key}"
+            );
+        }
+
+        // The provider episode with no local file at all (S3E1) was skipped:
+        // its provider id never reached the registry.
+        let orphan: Vec<(String,)> = sqlx::query_as(
+            "SELECT entity_id FROM provider_ids \
+             WHERE provider = 'stub' AND provider_key = 'stub-ep-301'",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("query skipped provider id");
+        assert!(
+            orphan.is_empty(),
+            "S3E1 has no local file — must be skipped (D3), never registered"
+        );
+    }
+
+    /// D3-absolute fallback completeness guard: the 1-based absolute index is
+    /// only trustworthy when the local episode sequence has no gaps. With a
+    /// missing S1E3 the sorted position 3 is S1E4, so pairing provider S2E1
+    /// (absolute 3) onto it would write metadata onto the wrong file — the
+    /// guard must keep the D3 warn + skip instead.
+    #[tokio::test]
+    async fn enrich_show_full_absolute_fallback_skips_when_local_sequence_has_gaps() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+
+        let show = test_support::insert_tv_show(
+            &handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Gapped Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        let s1 = test_support::insert_tv_season(
+            &handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season 1");
+
+        // Local files: S1E1, S1E2, S1E4 — S1E3 is missing (a gap).
+        let ep_1a = insert_episode_item(&handle, &lib.id, &s1.id, 1, "/gap/s1e1.mkv").await;
+        let ep_1b = insert_episode_item(&handle, &lib.id, &s1.id, 2, "/gap/s1e2.mkv").await;
+        let ep_1d = insert_episode_item(&handle, &lib.id, &s1.id, 4, "/gap/s1e4.mkv").await;
+
+        // Provider S1E1/S1E2 match exactly; S2E1 (absolute 3) has no exact
+        // match and, without the guard, would land on S1E4 (position 3).
+        let metadata = ProviderMetadata {
+            provider_id: "stub-tv-gap".into(),
+            title: "Gapped Show".into(),
+            media_type: ProviderMediaType::Tv,
+            provider: "stub".into(),
+            seasons: vec![
+                ProviderSeason {
+                    season_number: 1,
+                    episode_count: Some(2),
+                    provider_id: Some("stub-season-1".into()),
+                    episodes: vec![
+                        ProviderEpisode {
+                            season_number: 1,
+                            episode_number: 1,
+                            name: Some("Pilot".into()),
+                            provider_id: Some("stub-ep-101".into()),
+                            absolute_number: Some(1),
+                            ..Default::default()
+                        },
+                        ProviderEpisode {
+                            season_number: 1,
+                            episode_number: 2,
+                            name: Some("The Sequel".into()),
+                            provider_id: Some("stub-ep-102".into()),
+                            absolute_number: Some(2),
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+                ProviderSeason {
+                    season_number: 2,
+                    episode_count: Some(1),
+                    provider_id: Some("stub-season-2".into()),
+                    episodes: vec![ProviderEpisode {
+                        season_number: 2,
+                        episode_number: 1,
+                        name: Some("Arcade".into()),
+                        provider_id: Some("stub-ep-201".into()),
+                        absolute_number: Some(3),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let (mut actor, _actor_handle) = WriteActor::new(&db.db_path())
+            .await
+            .expect("actor connection");
+        let result = actor
+            .execute_enrich_show_full(show.id.clone(), lib.id.clone(), &metadata)
+            .await
+            .expect("enrich_show_full should succeed");
+
+        assert_eq!(
+            result.episodes_written, 2,
+            "exact matches only — the gapped absolute index must not pair S2E1 onto S1E4"
+        );
+
+        // Exact matches still landed as usual.
+        let s1e1 =
+            crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1a.clone())
+                .await
+                .expect("query S1E1 metadata")
+                .expect("S1E1 metadata should be written");
+        assert_eq!(s1e1.title, "Pilot");
+        let s1e2 =
+            crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1b.clone())
+                .await
+                .expect("query S1E2 metadata")
+                .expect("S1E2 metadata should be written");
+        assert_eq!(s1e2.title, "The Sequel");
+
+        // S1E4 stays unenriched (the guard prevented the wrong write).
+        let s1e4 =
+            crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1d.clone())
+                .await
+                .expect("query S1E4 metadata");
+        assert!(
+            s1e4.is_none(),
+            "S1E4 must stay unenriched when the local sequence has a gap"
+        );
+
+        // And the skipped provider episode never reached the registry.
+        let orphan: Vec<(String,)> = sqlx::query_as(
+            "SELECT entity_id FROM provider_ids \
+             WHERE provider = 'stub' AND provider_key = 'stub-ep-201'",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("query skipped provider id");
+        assert!(
+            orphan.is_empty(),
+            "S2E1 must be skipped (D3), never registered, when the index is untrustworthy"
+        );
+    }
+
+    /// D3-absolute fallback specials guard: season-0 (Specials) episodes are
+    /// excluded from the absolute sequence. Without the guard, local
+    /// `S0E1, S0E2, S1E1..S1E3` would make absolute 4 map onto S1E2 — writing
+    /// the provider's S2E1 metadata onto a regular episode's file. The guard
+    /// keeps the D3 warn + skip instead.
+    #[tokio::test]
+    async fn enrich_show_full_absolute_fallback_never_maps_onto_specials() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+
+        let show = test_support::insert_tv_show(
+            &handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Specials Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        let s0 = test_support::insert_tv_season(
+            &handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 0,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert specials season");
+        let s1 = test_support::insert_tv_season(
+            &handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season 1");
+
+        // Local files: two specials (S0E1, S0E2 — complete) + three regular
+        // episodes (S1E1..S1E3 — complete). Both runs are consecutive, so the
+        // completeness guard passes; only the specials exclusion keeps the
+        // absolute index honest.
+        insert_episode_item(&handle, &lib.id, &s0.id, 1, "/specials/s0e1.mkv").await;
+        insert_episode_item(&handle, &lib.id, &s0.id, 2, "/specials/s0e2.mkv").await;
+        let ep_1a = insert_episode_item(&handle, &lib.id, &s1.id, 1, "/specials/s1e1.mkv").await;
+        let ep_1b = insert_episode_item(&handle, &lib.id, &s1.id, 2, "/specials/s1e2.mkv").await;
+        insert_episode_item(&handle, &lib.id, &s1.id, 3, "/specials/s1e3.mkv").await;
+
+        // Provider S1E1/S1E2 match exactly; S2E1 (absolute 4) has no exact
+        // match. The regular-only sequence has only 3 entries, so absolute 4
+        // is out of range — S2E1 must be skipped, never mapped onto S1E2
+        // (which is what the raw 4th position would be with specials counted).
+        let metadata = ProviderMetadata {
+            provider_id: "stub-tv-specials".into(),
+            title: "Specials Show".into(),
+            media_type: ProviderMediaType::Tv,
+            provider: "stub".into(),
+            seasons: vec![
+                ProviderSeason {
+                    season_number: 1,
+                    episode_count: Some(2),
+                    provider_id: Some("stub-season-1".into()),
+                    episodes: vec![
+                        ProviderEpisode {
+                            season_number: 1,
+                            episode_number: 1,
+                            name: Some("Pilot".into()),
+                            provider_id: Some("stub-ep-101".into()),
+                            absolute_number: Some(1),
+                            ..Default::default()
+                        },
+                        ProviderEpisode {
+                            season_number: 1,
+                            episode_number: 2,
+                            name: Some("The Sequel".into()),
+                            provider_id: Some("stub-ep-102".into()),
+                            absolute_number: Some(2),
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+                ProviderSeason {
+                    season_number: 2,
+                    episode_count: Some(1),
+                    provider_id: Some("stub-season-2".into()),
+                    episodes: vec![ProviderEpisode {
+                        season_number: 2,
+                        episode_number: 1,
+                        name: Some("Arcade".into()),
+                        provider_id: Some("stub-ep-201".into()),
+                        absolute_number: Some(4),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let (mut actor, _actor_handle) = WriteActor::new(&db.db_path())
+            .await
+            .expect("actor connection");
+        let result = actor
+            .execute_enrich_show_full(show.id.clone(), lib.id.clone(), &metadata)
+            .await
+            .expect("enrich_show_full should succeed");
+
+        assert_eq!(
+            result.episodes_written, 2,
+            "exact matches only — specials must not shift the absolute index"
+        );
+
+        // S1E1 kept its own exact match.
+        let s1e1 =
+            crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1a.clone())
+                .await
+                .expect("query S1E1 metadata")
+                .expect("S1E1 metadata should be written");
+        assert_eq!(s1e1.title, "Pilot");
+
+        // S1E2 keeps its own metadata (the exact match), NOT the provider's
+        // S2E1 entry the raw index would have pointed at.
+        let s1e2 =
+            crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1b.clone())
+                .await
+                .expect("query S1E2 metadata")
+                .expect("S1E2 metadata should be written");
+        assert_eq!(s1e2.title, "The Sequel");
+        assert_ne!(s1e2.title, "Arcade");
+
+        // The skipped provider episode never reached the registry.
+        let orphan: Vec<(String,)> = sqlx::query_as(
+            "SELECT entity_id FROM provider_ids \
+             WHERE provider = 'stub' AND provider_key = 'stub-ep-201'",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("query skipped provider id");
+        assert!(
+            orphan.is_empty(),
+            "S2E1 must be skipped (D3) when its absolute position is out of the regular range"
+        );
     }
 }

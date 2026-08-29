@@ -1873,11 +1873,14 @@ pub struct SystemCountsResponse {
     pub active_sessions: i64,
     pub active_downloads: i64,
     pub total_media_bytes: i64,
-    /// Present items with no provider-metadata row.
-    pub missing_metadata: i64,
-    pub needs_review: i64,
-    /// Items stuck with a filename-title fallback (`provider = 'fallback'`).
-    pub fallback_items: i64,
+    /// Present MOVIE-library items needing a metadata match — the unified
+    /// needs-review union (flagged for review, on a filename fallback, or
+    /// never enriched). TV-library standalone files never count here — they
+    /// roll up into their parent show.
+    pub needs_review_movies: i64,
+    /// TV shows needing enrichment — no poster, or any present episode
+    /// lacking real metadata (whole-show count; episodes roll up).
+    pub needs_review_shows: i64,
 }
 
 impl SystemCountsResponse {
@@ -1892,9 +1895,8 @@ impl SystemCountsResponse {
             active_sessions: c.active_sessions,
             active_downloads: c.active_downloads,
             total_media_bytes: c.total_media_bytes,
-            missing_metadata: c.missing_metadata,
-            needs_review: c.needs_review,
-            fallback_items: c.fallback_items,
+            needs_review_movies: c.needs_review_movies,
+            needs_review_shows: c.needs_review_shows,
         }
     }
 }
@@ -2375,18 +2377,33 @@ pub struct MetadataHealthItemResponse {
     /// "3 episodes without metadata", "2 episodes flagged for review".
     /// `null` for media items (their bucket implies the reason).
     pub reason: Option<String>,
+    /// Which needs-review bucket an item row came from — `needs_review` |
+    /// `fallback` | `missing`. `null` for TV shows and for the legacy
+    /// aggregate health buckets (there the section implies the bucket).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bucket: Option<String>,
 }
 
 impl MetadataHealthItemResponse {
     /// Media item — the display label is the resolved metadata title when
     /// present, else the file path (missing-metadata items have no title).
     pub fn from_missing_item(i: &mariner_core::models::media_item::HealthItem) -> Self {
+        Self::from_item_with_bucket(i, None)
+    }
+
+    /// Media item from the unified needs-review list — carries its bucket
+    /// (`needs_review` | `fallback` | `missing`) for the row badge.
+    pub fn from_item_with_bucket(
+        i: &mariner_core::models::media_item::HealthItem,
+        bucket: Option<&str>,
+    ) -> Self {
         MetadataHealthItemResponse {
             id: i.id.to_string(),
             title: i.title.clone().unwrap_or_else(|| i.path.clone()),
             path: Some(i.path.clone()),
             media_type: if i.is_track { "music" } else { "movie" }.to_owned(),
             reason: None,
+            bucket: bucket.map(str::to_owned),
         }
     }
 
@@ -2398,6 +2415,7 @@ impl MetadataHealthItemResponse {
             path: None,
             media_type: "tv".to_owned(),
             reason: (!s.reason.is_empty()).then(|| s.reason.clone()),
+            bucket: None,
         }
     }
 }
@@ -2455,6 +2473,90 @@ impl BucketSplitResponse {
     /// Assemble a split bucket from its media-items and TV-shows subgroups.
     pub fn new(items: MetadataHealthGroupResponse, shows: MetadataHealthGroupResponse) -> Self {
         BucketSplitResponse { items, shows }
+    }
+}
+
+/// One whole-show row in the unified needs-review TV column. Episodes roll up
+/// into the show; standalone extras files are a badge, not a count.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct NeedsReviewShowResponse {
+    pub id: String,
+    pub title: String,
+    /// Why the show is flagged — e.g. "missing poster · 3 episodes without
+    /// metadata". Empty when no specific reason applies.
+    pub reason: Option<String>,
+    /// Standalone TV files (extras, unparseable) in this show's folder that
+    /// still need attention — info badge, NOT part of the review count.
+    pub unassigned_extras: i64,
+}
+
+/// One page of the unified needs-review list (Issue 6) — the health page's
+/// Movies / TV Shows columns. Exactly one of `items` / `shows` is populated
+/// per `type`; `orphan_extras` is TV-only.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct NeedsReviewPageResponse {
+    /// `"movie"` or `"tv"`.
+    pub r#type: String,
+    /// True bucket total across ALL pages.
+    pub total: i64,
+    /// 1-based page number echoed back.
+    pub page: i64,
+    /// Rows per page (echoed back).
+    pub limit: i64,
+    /// Movie-kind rows (each carries its `bucket`).
+    pub items: Vec<MetadataHealthItemResponse>,
+    /// TV-kind rows.
+    pub shows: Vec<NeedsReviewShowResponse>,
+    /// TV-kind: standalone files whose folder matched no show. Info only —
+    /// not a needs-review count.
+    pub orphan_extras: i64,
+}
+
+impl NeedsReviewPageResponse {
+    /// Build one needs-review page from the service result, keyed by the
+    /// column kind (movie → `items`, tv → `shows` + extras).
+    pub fn from_page(
+        kind: mariner_core::services::NeedsReviewKind,
+        page: u64,
+        limit: u64,
+        p: &mariner_core::services::NeedsReviewPage,
+    ) -> Self {
+        let (r#type, items, shows, orphan_extras) = match kind {
+            mariner_core::services::NeedsReviewKind::Movie => (
+                "movie".to_owned(),
+                p.items
+                    .iter()
+                    .map(|i| {
+                        MetadataHealthItemResponse::from_item_with_bucket(i, i.reason.as_deref())
+                    })
+                    .collect(),
+                Vec::new(),
+                0,
+            ),
+            mariner_core::services::NeedsReviewKind::Tv => (
+                "tv".to_owned(),
+                Vec::new(),
+                p.shows
+                    .iter()
+                    .map(|s| NeedsReviewShowResponse {
+                        id: s.id.to_string(),
+                        title: s.title.clone(),
+                        reason: (!s.reason.is_empty()).then(|| s.reason.clone()),
+                        unassigned_extras: s.unassigned_extras,
+                    })
+                    .collect(),
+                p.orphan_extras,
+            ),
+        };
+        NeedsReviewPageResponse {
+            r#type,
+            total: p.total,
+            page: page as i64,
+            limit: limit as i64,
+            items,
+            shows,
+            orphan_extras,
+        }
     }
 }
 

@@ -8,6 +8,7 @@ import {
   useApplyShowMetadata,
   useHealth,
   useMetadataProviders,
+  useNeedsReviewPage,
   useRemoveHealthItem,
   useSearchProvider,
   useSearchShowProvider,
@@ -30,6 +31,7 @@ vi.mock("@/lib/client", () => {
 const mocks = createClientMocksFromRef(clientRef);
 
 const healthMock = mocks("admin.health.get");
+const needsReviewMock = mocks("admin.needs_review.get");
 const providersMock = mocks("admin.metadata.providers.get");
 const searchMock = mocks("admin.metadata.search.post");
 const applyMock = mocks("admin.metadata.apply.post");
@@ -109,6 +111,36 @@ describe("use-health hooks", () => {
     await vi.waitFor(() => expect(result.current.isError).toBe(true));
 
     expect(result.current.data).toBeUndefined();
+  });
+
+  it("useNeedsReviewPage pages one column of the unified needs-review list", async () => {
+    needsReviewMock.mockResolvedValue(
+      apiOk({
+        type: "movie",
+        total: 2,
+        page: 1,
+        limit: 25,
+        items: [
+          {
+            id: "item-2",
+            title: "Odd",
+            path: "/media/movies/odd.mkv",
+            media_type: "movie",
+            reason: null,
+            bucket: "needs_review",
+          },
+        ],
+        shows: [],
+        orphan_extras: 0,
+      }),
+    );
+
+    const { result } = renderHookWithProvider(() => useNeedsReviewPage("movie", 1));
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(needsReviewMock).toHaveBeenCalledWith({ type: "movie", page: 1, limit: 25 });
+    expect(result.current.data?.total).toBe(2);
+    expect(result.current.data?.items[0]?.bucket).toBe("needs_review");
   });
 
   it("useRemoveHealthItem removes the item and refetches health, libraries, and the item detail", async () => {

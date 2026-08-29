@@ -11,13 +11,14 @@ use crate::routes::dto::{
     HealthItemResponse, HealthReason, HealthReportResponse, LibraryPipelineStatusResponse,
     MetadataCandidateResponse, MetadataHealthGroupResponse, MetadataHealthItemResponse,
     MetadataProviderDefaults, MetadataProvidersResponse, MissingMetadataResponse,
-    ProviderApplyRequest, ProviderSearchRequest, TrickplayGenerateResponse,
+    NeedsReviewPageResponse, ProviderApplyRequest, ProviderSearchRequest,
+    TrickplayGenerateResponse,
 };
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::{ItemId, LibraryId, ShowId};
-use mariner_core::services::{EnrichmentService, ServiceError, TrickplayService};
+use mariner_core::services::{EnrichmentService, NeedsReviewKind, ServiceError, TrickplayService};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -30,6 +31,7 @@ pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/admin/duplicates", get(get_duplicates))
         .route("/api/v1/admin/health", get(get_health))
+        .route("/api/v1/admin/needs-review", get(get_needs_review))
         .route(
             "/api/v1/admin/metadata/providers",
             get(get_metadata_providers),
@@ -264,6 +266,67 @@ async fn get_health(
             .iter()
             .map(LibraryPipelineStatusResponse::from_library)
             .collect(),
+    )))
+}
+
+/// Query parameters for the paginated needs-review endpoint.
+#[derive(Debug, Deserialize)]
+pub struct NeedsReviewQuery {
+    /// Column to page: `movie` or `tv`.
+    pub r#type: String,
+    /// 1-based page number (default 1).
+    pub page: Option<u64>,
+    /// Rows per page, 1..=100 (default 25).
+    pub limit: Option<u64>,
+}
+
+/// One page of the unified needs-review list — the health page's Movies / TV
+/// Shows columns (Issue 6: needs-review + fallback + missing-metadata merged
+/// into one section, split by library type, real pagination). Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/needs-review",
+    tag = "admin",
+    params(
+        ("type" = String, Query, description = "Column to page: `movie` or `tv`"),
+        ("page" = u64, Query, description = "1-based page number (default 1)"),
+        ("limit" = u64, Query, description = "Rows per page, 1..=100 (default 25)"),
+    ),
+    responses(
+        (status = 200, description = "One needs-review page", body = NeedsReviewPageResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 422, description = "Invalid type / page / limit", body = ErrorBody),
+    )
+)]
+async fn get_needs_review(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Query(q): Query<NeedsReviewQuery>,
+) -> Result<Json<NeedsReviewPageResponse>, ApiError> {
+    require_admin(&auth)?;
+    let kind = match q.r#type.as_str() {
+        "movie" => NeedsReviewKind::Movie,
+        "tv" => NeedsReviewKind::Tv,
+        other => {
+            return Err(ApiError::UnprocessableEntity(format!(
+                "needs-review type must be 'movie' or 'tv', got '{other}'"
+            )))
+        }
+    };
+    let page = q.page.unwrap_or(1);
+    let limit = q.limit.unwrap_or(25);
+    if page == 0 || !(1..=100).contains(&limit) {
+        return Err(ApiError::UnprocessableEntity(
+            "page must be >= 1 and limit must be between 1 and 100".to_owned(),
+        ));
+    }
+    let page_data = state
+        .system_service
+        .needs_review_page(kind, page, limit)
+        .await?;
+    Ok(Json(NeedsReviewPageResponse::from_page(
+        kind, page, limit, &page_data,
     )))
 }
 
@@ -1244,5 +1307,271 @@ mod tests {
         assert_eq!(body["total_pending"], 1);
         assert_eq!(body["enqueued"], 1);
         assert_eq!(body["dropped"], 0);
+    }
+
+    #[tokio::test]
+    async fn needs_review_pages_split_by_type_with_extras_rollup_and_pagination() {
+        use mariner_core::models::library::LibraryType;
+        use mariner_core::models::tv_show::NewTvShow;
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+
+        let db = mariner_core::test_support::test_db().await;
+        let handle = db.handle.clone();
+        let movies = mariner_core::test_support::seed_library(
+            &handle,
+            "Movies",
+            LibraryType::Movie,
+            "/media/movies",
+        )
+        .await;
+        let tv =
+            mariner_core::test_support::seed_library(&handle, "TV", LibraryType::Tv, "/media/tv")
+                .await;
+
+        // Movie items across the three buckets: needs-review (ambiguous
+        // fallback shape), fallback-only, and never-enriched (no row). A
+        // fourth item with real metadata must stay out of the list.
+        let ambiguous = mariner_core::test_support::seed_media_item(
+            &handle,
+            &movies.id,
+            "/media/movies/Ambiguous.mkv",
+        )
+        .await;
+        mariner_core::test_support::seed_media_metadata(&handle, &ambiguous.id, "Ambiguous").await;
+        handle
+            .update(
+                WritePriority::Low,
+                TableName::MediaMetadata,
+                vec!["provider", "needs_review"],
+                vec![SqlValue::text("fallback"), SqlValue::integer(1)],
+                vec!["media_item_id"],
+                vec![SqlValue::text(ambiguous.id.to_string())],
+            )
+            .await
+            .expect("flag ambiguous");
+
+        let fallback = mariner_core::test_support::seed_media_item(
+            &handle,
+            &movies.id,
+            "/media/movies/Fallback.mkv",
+        )
+        .await;
+        mariner_core::test_support::seed_media_metadata(&handle, &fallback.id, "Fallback").await;
+        handle
+            .update(
+                WritePriority::Low,
+                TableName::MediaMetadata,
+                vec!["provider"],
+                vec![SqlValue::text("fallback")],
+                vec!["media_item_id"],
+                vec![SqlValue::text(fallback.id.to_string())],
+            )
+            .await
+            .expect("mark fallback");
+
+        let unenriched = mariner_core::test_support::seed_media_item(
+            &handle,
+            &movies.id,
+            "/media/movies/Unenriched.mkv",
+        )
+        .await;
+        let healthy = mariner_core::test_support::seed_media_item(
+            &handle,
+            &movies.id,
+            "/media/movies/Healthy.mkv",
+        )
+        .await;
+        mariner_core::test_support::seed_media_metadata(&handle, &healthy.id, "Healthy").await;
+
+        // TV: one flagged show (no poster), one healthy show (poster set), and
+        // two standalone extras — one under the Family Guy folder (attributed
+        // badge), one under a folder matching no show (orphan info line).
+        let t = mariner_core::test_support::now_secs();
+        mariner_core::test_support::insert_tv_show(
+            &handle,
+            &NewTvShow {
+                library_id: tv.id.clone(),
+                title: "Family Guy".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert family guy");
+        let healthy_show = mariner_core::test_support::insert_tv_show(
+            &handle,
+            &NewTvShow {
+                library_id: tv.id.clone(),
+                title: "Healthy Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert healthy show");
+        handle
+            .update(
+                WritePriority::Low,
+                TableName::TvShows,
+                vec!["poster_url"],
+                vec![SqlValue::text("http://example/poster.jpg")],
+                vec!["id"],
+                vec![SqlValue::text(healthy_show.id.to_string())],
+            )
+            .await
+            .expect("poster healthy show");
+
+        for (path, title) in [
+            (
+                "/media/tv/Family Guy (1999)/DVD Extras/title36.mkv",
+                "title36",
+            ),
+            ("/media/tv/Random One-off/oneoff.mkv", "oneoff"),
+        ] {
+            let extra = mariner_core::test_support::seed_media_item(&handle, &tv.id, path).await;
+            mariner_core::test_support::seed_media_metadata(&handle, &extra.id, title).await;
+            handle
+                .update(
+                    WritePriority::Low,
+                    TableName::MediaMetadata,
+                    vec!["provider"],
+                    vec![SqlValue::text("fallback")],
+                    vec!["media_item_id"],
+                    vec![SqlValue::text(extra.id.to_string())],
+                )
+                .await
+                .expect("mark extra fallback");
+        }
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        // Movies: 3 flagged items across the three buckets, real pagination.
+        let page1 = {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/v1/admin/needs-review?type=movie&page=1&limit=2")
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            body_json(res).await
+        };
+        assert_eq!(page1["type"], "movie");
+        assert_eq!(page1["total"], 3);
+        assert_eq!(page1["page"], 1);
+        assert_eq!(page1["limit"], 2);
+        assert_eq!(page1["items"].as_array().unwrap().len(), 2);
+        let page2 = {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/v1/admin/needs-review?type=movie&page=2&limit=2")
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            body_json(res).await
+        };
+        assert_eq!(page2["total"], 3);
+        assert_eq!(page2["items"].as_array().unwrap().len(), 1);
+
+        let mut seen_ids: Vec<&str> = page1["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(page2["items"].as_array().unwrap().iter())
+            .map(|i| i["id"].as_str().unwrap())
+            .collect();
+        seen_ids.sort_unstable();
+        let mut expected = [
+            ambiguous.id.to_string(),
+            fallback.id.to_string(),
+            unenriched.id.to_string(),
+        ];
+        expected.sort_unstable();
+        assert_eq!(
+            seen_ids,
+            expected.iter().map(String::as_str).collect::<Vec<_>>(),
+            "every flagged movie appears exactly once across the pages"
+        );
+        assert!(
+            !seen_ids.contains(&healthy.id.to_string().as_str()),
+            "a real metadata row keeps the item out of needs-review"
+        );
+        // Each row carries its bucket reason.
+        let buckets: Vec<&str> = page1["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(page2["items"].as_array().unwrap().iter())
+            .map(|i| i["bucket"].as_str().unwrap())
+            .collect();
+        assert!(buckets.contains(&"needs_review"));
+        assert!(buckets.contains(&"fallback"));
+        assert!(buckets.contains(&"missing"));
+
+        // TV: the flagged show rolls up, extras attribute to its folder, and
+        // the folder-less file is an info-only orphan. Healthy show absent.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/needs-review?type=tv&page=1")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let tv_page = body_json(res).await;
+        assert_eq!(tv_page["type"], "tv");
+        assert_eq!(tv_page["total"], 1, "only the poster-less show is flagged");
+        assert_eq!(tv_page["orphan_extras"], 1);
+        let shows = tv_page["shows"].as_array().unwrap();
+        assert_eq!(shows.len(), 1);
+        assert_eq!(shows[0]["title"], "Family Guy");
+        assert_eq!(
+            shows[0]["unassigned_extras"], 1,
+            "the Family Guy-folder extra is a badge on the show row"
+        );
+        assert_eq!(
+            shows[0]["reason"], "missing poster",
+            "the flagged show's reason line is folded"
+        );
+
+        // Validation: an unknown column type is rejected.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/needs-review?type=music")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
