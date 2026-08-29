@@ -97,7 +97,7 @@ CODECS advertises `ac-3`, so hls.js filters for engines that can't play it);
 new `SettingKind::StringList` for the admin panel (comma-separated text
 field). dts/truehd stay AAC (no MSE support; TrueHD can't mux to TS). WI-6 of
 playback-improvements.md.
-**Implemented 2026-08-29 (commit `5a4b8313`)** — workspace tests green (core
+**Implemented 2026-08-29 (part of the squashed `ed3d7cf0`)** — workspace tests green (core
 1169, api 352, mariner 9, bench 3), clippy clean, web lint + tsc + 904 tests
 + build green; NAS acceptance (Part 2) pending. **Firefox note (user
 decision):** Firefox can't play ac3 in TS MSE, so an ac3 source's all-ac3
@@ -121,7 +121,7 @@ config device id is still `"none"` there). ffmpeg vocabulary verified first:
 libx265 accepts the x264 preset + GOP flags; libaom-av1 uses `-cpu-used` and
 must NOT receive `-preset`/`-keyint_min`/`-flags:+cgop`. WI-7 of
 playback-improvements.md.
-**Implemented 2026-08-29 (commit `66a2daba`)** —
+**Implemented 2026-08-29 (part of the squashed `ed3d7cf0`)** —
 workspace tests green (core 1179, api 352, mariner 9, bench 3), clippy clean,
 web lint + tsc + 904 tests + build green; NAS acceptance (Part 2) pending.
 
