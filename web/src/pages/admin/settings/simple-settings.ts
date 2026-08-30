@@ -78,6 +78,24 @@ export const SIMPLE_SECTIONS: SimpleSection[] = [
         description: strings.settings.simple.hardwareDecodeDesc,
         kind: "toggle",
       },
+      {
+        key: "hls.full_gpu_ladder",
+        label: strings.settings.simple.fullGpu,
+        description: strings.settings.simple.fullGpuDesc,
+        kind: "toggle",
+      },
+      {
+        key: "hls.output_video_codec",
+        label: strings.settings.simple.outputCodec,
+        description: strings.settings.simple.outputCodecDesc,
+        kind: "text",
+      },
+      {
+        key: "hls.audio_passthrough_codecs",
+        label: strings.settings.simple.audioPassthrough,
+        description: strings.settings.simple.audioPassthroughDesc,
+        kind: "text",
+      },
     ],
   },
   {
