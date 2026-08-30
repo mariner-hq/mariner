@@ -60,6 +60,7 @@
   not gated behind it
 
 ## Lane 5 — Platform Maturity
+- MAR-138 — mariner-ffmpeg: `-skip_frame nokey` decodes 0 frames for AV1 on the static build (9.x regression — local 8.0.1 works; threading ruled out, demuxer/packet-level). Bump/patch ffmpeg or dav1d so AV1 trickplay keeps the keyframe fast path, then REVERT the server-side workaround (trickplay.rs `skip_keyframes` — currently omits skip_frame for AV1, ~14 min/movie) and re-run AV1 trickplay. NAS-verified test-drive 6.
 - MAR-108 — HDR tone mapping (zscale/tonemap chain)
 - MAR-130 — Plugin SDK / developer tooling
 - MAR-109 — Managed profiles + access schedules
