@@ -83,6 +83,6 @@ deferred follow-ups): 01 auth → 02 shell → 04 library grid → 05 item detai
 Prompts are derived from the product docs, the shipped API surface (router
 table in `.agents/context.md`, OpenAPI spec at `openapi/spec.json`), the
 feature deep-dives (`docs/features/`), and the task backlog
-(`.agents/tasks.md`, MAR-045 → MAR-100). The backend status column reflects
+(`.agents/tasks/TASKS.md`). The backend status column reflects
 what exists today; when a 🚧 feature ships, its prompts move to ✅ without
 redesigning.

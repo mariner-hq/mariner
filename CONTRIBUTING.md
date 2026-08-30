@@ -35,7 +35,7 @@ Two things to know before you start:
 
 ## Before your first PR
 
-1. **Read the task queue** -- [`.agents/tasks.md`](.agents/tasks.md)
+1. **Read the task queue** -- [`.agents/tasks/TASKS.md`](.agents/tasks/TASKS.md)
    tracks every task by ID (`MAR-###`). If your change maps to a pending
    task, say so in the PR; if it doesn't, that's fine -- just describe the
    problem you're solving.
@@ -99,7 +99,7 @@ pipeline), it needs a written decision **before** the code:
 2. **Wait for agreement.** A single-maintainer project keeps decision
    power with the maintainer -- there is no governance committee (a
    deliberate stance, recorded in MAR-042's out-of-scope note in
-   `.agents/tasks.md`). The maintainer will either accept,
+   `.agents/tasks/COMPLETED.md`). The maintainer will either accept,
    counter-propose, or reject.
 3. **Land the ADR with the code.** Once agreed, the ADR entry is added
    to `.agents/decisions.md` and the implementation must follow it. The

@@ -32,8 +32,7 @@
 --     servable).
 --   * `language` is the ISO 639 code from the container stream tags or the
 --     sidecar's language suffix, lowercased; NULL when the suffix is not a
---     recognized code (best-effort parsing — see the MAR-030 design decision
---     in .agents/tasks.md).
+--     recognized code (best-effort parsing — see the MAR-030 design decision).
 --   * `forced`/`is_default` come from the ffprobe disposition for embedded
 --     tracks; sidecars default to 0/0.
 --   * No explicit index on media_item_id — the UNIQUE(media_item_id, source,

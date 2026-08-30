@@ -22,7 +22,7 @@ echo "OK - clean starting state"
 echo ""
 echo "Current active task:"
 echo "---"
-sed -n '/## Active/,/^## Backlog/p' .agents/tasks.md | head -40
+sed -n '/^## Active/,/^## Lane 1/p' .agents/tasks/TASKS.md | head -40
 echo "---"
 echo ""
 
