@@ -6,6 +6,7 @@
 
 ## Active (in flight)
 - MAR-128 — Verify HLS codec selection (HEVC/AV1) on Edge/Safari + VCN-2 fallback
+- MAR-145 — Streaming NAS re-verify pass: ac3 PCE fix on 5.1 sources (Dreamcatcher/1408), AV1 dav1d fallback chain, keyframe-less AV1 trickplay, Firefox remux engagement, remux seek-disable contract, MI Rogue Nation "Playback failed" recur check
 
 ## Lane 1 — Table Stakes
 - MAR-045 — Skip intro/credits
@@ -28,6 +29,11 @@
 - MAR-070 — Chapter marker browsing/jump-to-chapter
 - MAR-097 — First-run guided tour
 - MAR-098 — Roadmap/changelog screen
+- MAR-139 — Pre-extract + convert embedded subtitles at scan time (kills the 21–28 s first-serve latency)
+- MAR-140 — Post-play screen: resume / back to browse / next episode
+- MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
+- MAR-142 — Remux webm output target for av1/vp9
+- MAR-144 — HLS seek can lose audio until pause/resume (client-side repro needed, hls.js)
 
 ## Lane 2 — Trust & Transparency
 - MAR-050 — Transcode-reason transparency
@@ -76,6 +82,7 @@
 - MAR-062 — Idle/energy shutdown scheduling
 - MAR-120 — AirPlay receiver
 - MAR-051 — Live TV / DVR
+- MAR-143 — HLS per-request path canonicalize (security-sensitive)
 
 ## Release Prep
 - MAR-131 — Consolidate SQL migrations before 0.1.0

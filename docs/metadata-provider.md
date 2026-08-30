@@ -76,12 +76,19 @@ future provider task. A task is crafted from them: **MAR-038**.
 
 - **TMDb** -- free key (instant token). Soft ceiling "somewhere in the 40
   requests per second range"; changes at any time; respect 429.
-  Source: <https://developer.themoviedb.org/docs/rate-limiting>
+  Source: <https://developer.themoviedb.org/docs/rate-limiting>; OpenAPI spec:
+  <https://developer.themoviedb.org/openapi/tmdb-api.json>
 - **TVDb** -- free with attribution for <$50k/year revenue; paid tiers above.
   Key from dashboard ("create an account and visit the API keys page").
   No published numeric rate limit. Also has a $12/year per-user subscription
   model per the v4 repo README. Sources:
-  <https://thetvdb.com/api-information>, <https://github.com/thetvdb/v4-api>
+  <https://thetvdb.com/api-information>, <https://github.com/thetvdb/v4-api>;
+  Swagger spec:
+  <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
+- **Catalog gaps:** TMDb's title search misses some romanized / non-Latin-script
+  titles (a catalog/transliteration gap, not a parser bug). The TVDb movie
+  fallback covers part of it; the admin health page's manual-resolve modal
+  handles the rest (search the English title).
 
 ### 🟢 Strong candidates to add
 

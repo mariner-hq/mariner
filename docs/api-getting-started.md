@@ -274,7 +274,7 @@ libraries themselves.
     },
     {
       "kind": "tv",
-      "show": { "id": "a1b2c3d4-0000-7000-8000-000000000020", "title": "Ahmed's Series", "poster_url": "...", "...": "..." },
+      "show": { "id": "a1b2c3d4-0000-7000-8000-000000000020", "title": "Example Series", "poster_url": "...", "...": "..." },
       "seasons": [
         { "season": { "id": "...", "season_number": 1, "...": "..." },
           "episodes": [ { "id": "...", "title": "S01E01", "...": "..." } ] }
@@ -436,7 +436,11 @@ change under you.
   and example values.
 - **Subtitle tracks**: `GET /api/v1/items/{id}/subtitles` lists
   available tracks; `GET /api/v1/items/{id}/subtitles/{track_id}`
-  serves them as WebVTT.
+  serves them as WebVTT. Embedded tracks are **extracted and converted
+  on first serve** (a one-time cost — can take tens of seconds for large
+  files); the result is cached, so later requests are instant. Bitmap
+  formats (PGS/VobSub) are listed but rejected at serve time (422) —
+  they cannot be converted to WebVTT.
 - **Search**: `GET /api/v1/search?q=inception&type=movie` -- case-
   insensitive substring matching across the scanned library.
 - **Favorites, collections, smart playlists**: all available under the

@@ -38,6 +38,7 @@
 - MAR-038 — Public API documentation for third-party clients
 - MAR-042 — Contribution guidelines + open source licensing
 - MAR-122 — Technical-info depth (profile/pix_fmt/color/channels shown, not hidden)
+- MAR-121 — Drop file page cache on probe/trickplay/scan teardown (the memory floor)
 - MAR-126 — Steady-state memory audit + NAS measurement
 
 ## Lane 3 — Together
