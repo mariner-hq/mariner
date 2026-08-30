@@ -32,11 +32,9 @@ export function ScanStep({
   const enrichFailedPaths = state.enrichmentFailedPaths ?? [];
   const probeDone = state.probeDone ?? 0;
   const probeTotal = state.probeTotal ?? 0;
-  const trickplayDone = state.trickplayDone ?? 0;
   // Only show a timing once a phase has actually begun (elapsed > 0).
-  const { enrichElapsed, probeElapsed, trickplayElapsed } = phasesElapsed(state);
+  const { enrichElapsed, probeElapsed } = phasesElapsed(state);
 
-  const trickplayTotal = state.trickplayTotal ?? 0;
   const percent = complete ? 100 : 0;
   const indeterminate = !complete && (phase === "idle" || walking);
 
@@ -98,12 +96,6 @@ export function ScanStep({
             <p className="flex items-center gap-1.5">
               {probeDone >= probeTotal ? <Check className="h-3 w-3 text-accent-sea-glass" /> : <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />}
               {strings.scan.bgProbe(probeDone, probeTotal, probeElapsed)}
-            </p>
-          )}
-          {trickplayTotal > 0 && (
-            <p className="flex items-center gap-1.5">
-              {trickplayDone >= trickplayTotal ? <Check className="h-3 w-3 text-accent-sea-glass" /> : <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />}
-              {strings.scan.bgTrickplay(trickplayDone, trickplayTotal, trickplayElapsed)}
             </p>
           )}
         </div>

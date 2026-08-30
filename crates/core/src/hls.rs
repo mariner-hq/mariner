@@ -339,6 +339,24 @@ pub fn audio_mode_for(
     }
 }
 
+/// Whether a source video codec can feed the full-GPU VAAPI ladder
+/// (Issue 19). `scale_vaapi` consumes hardware surfaces, so the source must
+/// be VAAPI-decodable; mpeg4 ASP (`No support for codec mpeg4 profile 15` on
+/// AMD drivers) can't be — its session must start on the CPU chain instead of
+/// paying a guaranteed startup failure + fallback on every play.
+/// Codec names are ffprobe's `codec_name` values.
+///
+/// This is the static MECHANISM-level set. The service additionally gates
+/// AV1 on the boot per-codec decode probe (`HlsService::with_av1_gpu_ladder`,
+/// Issue 19 follow-up): a device that can't surface-decode AV1 (VCN-2) keeps
+/// AV1 out of the GPU ladder even though the mechanism nominally supports it.
+pub fn vaapi_decodable_codec(codec: Option<&str>) -> bool {
+    matches!(
+        codec.map(str::to_ascii_lowercase).as_deref(),
+        Some("h264" | "hevc" | "vp9" | "av1" | "mpeg2video" | "vc1")
+    )
+}
+
 /// * `input` — path to the source media file.
 /// * `output_dir` — session directory; tier subdirs are created inside it.
 /// * `tiers` — active rendition tiers (already filtered/capped).
@@ -348,6 +366,8 @@ pub fn audio_mode_for(
 ///   bitstream passthrough (`-c:a copy`).
 /// * `start_seconds` — where in the source the transcode begins; a lazy
 ///   transcode only emits segments from this point on. `0` = from the start.
+/// * `audio_channels` — the source's primary-audio channel count (from the
+///   probe); the re-encode path caps it at 6 when >6 (Issue 20).
 ///
 /// # Returns
 /// A [`HlsTranscodeHandle`] wrapping the running child process.
@@ -358,6 +378,7 @@ pub async fn start_hls_transcode(
     video_enc: &crate::hardware::LadderEncoder,
     audio: HlsAudioMode,
     start_seconds: f64,
+    audio_channels: Option<i64>,
 ) -> Result<HlsTranscodeHandle, HlsError> {
     if tiers.is_empty() {
         return Err(HlsError::NoVideoStream);
@@ -398,6 +419,7 @@ pub async fn start_hls_transcode(
         video_enc,
         audio,
         start_seconds,
+        audio_channels,
         &filter_complex,
     )
     .into();
@@ -481,13 +503,18 @@ fn tier_filter_chain(
     if video_enc.uses_gpu_ladder() {
         // Fix F: keep frames on the GPU end-to-end — decode stays on the
         // surface (`-hwaccel_output_format vaapi`), `scale_vaapi` scales on
-        // the fixed-function scaler (10-bit → NV12 conversion included), and
-        // the surface-fed encoder receives VAAPI frames directly. No download
-        // → CPU scale → `hwupload` round-trip. `scale_vaapi` preserves aspect
-        // ratio without padding, so letterboxed sources may yield slightly
-        // non-exact dimensions — accepted (the player scales).
+        // the fixed-function scaler, and the surface-fed encoder receives
+        // VAAPI frames directly. No download → CPU scale → `hwupload`
+        // round-trip. `scale_vaapi` preserves aspect ratio without padding,
+        // so letterboxed sources may yield slightly non-exact dimensions —
+        // accepted (the player scales).
+        // `format=nv12` (Issue 19) is REQUIRED: scale_vaapi passes the decode
+        // format through by default, so a 10-bit source (yuv420p10le/P010)
+        // reaches h264_vaapi — which has no 10-bit encode profile — and the
+        // stage dies with "No usable encoding profile found". Explicitly
+        // converting in the scaler keeps every source 8-bit NV12.
         return format!(
-            "[v{i}]scale_vaapi=w={w}:h={h}:force_original_aspect_ratio=decrease[v{i}out]",
+            "[v{i}]scale_vaapi=w={w}:h={h}:force_original_aspect_ratio=decrease:format=nv12[v{i}out]",
             w = tier.width,
             h = tier.height,
         );
@@ -508,6 +535,10 @@ fn tier_filter_chain(
     )
 }
 
+// One param per command knob; bundling them would hide per-knob semantics at
+// every call site (deliberate ADR-020-style exception, same as
+// `TrickplayService::new`).
+#[allow(clippy::too_many_arguments)]
 fn build_hls_command(
     input: &Path,
     output_dir: &Path,
@@ -515,6 +546,7 @@ fn build_hls_command(
     video_enc: &crate::hardware::LadderEncoder,
     audio: HlsAudioMode,
     start_seconds: f64,
+    audio_channels: Option<i64>,
     filter_complex: &str,
 ) -> std::process::Command {
     let mut cmd = std::process::Command::new("ffmpeg");
@@ -614,6 +646,21 @@ fn build_hls_command(
             HlsAudioMode::Reencode(encoder) => {
                 cmd.arg(format!("-c:a:{i}")).arg(encoder);
                 cmd.arg(format!("-b:a:{i}")).arg("128k");
+                // Issue 20: ADTS (the AAC-in-TS container) can't represent
+                // channel configurations > 7 — a 5.1.2/7.1.4 source (8ch)
+                // made every ladder stage die with "channelConfiguration > 7
+                // is not supported in ADTS" and the session never started.
+                // Downmix to 6ch (5.1) when the source exceeds it; 5.1 and
+                // below pass through untouched (a `-ac 6` on stereo would
+                // UP-mix, which is why the cap is data-driven). The `a:`
+                // stream prefix is load-bearing: maps interleave `[v0]`,
+                // `a:0`, `[v1]`, `a:1`, so a bare numeric specifier
+                // (`-ac:0`) resolves to the tier's VIDEO stream and ffmpeg
+                // silently drops it (verified on ffmpeg 8.0) — the cap must
+                // target the i-th AUDIO output, like `-c:a:{i}`/`-b:a:{i}`.
+                if audio_channels.is_some_and(|ch| ch > 6) {
+                    cmd.arg(format!("-ac:a:{i}")).arg("6");
+                }
             }
             HlsAudioMode::Passthrough => {
                 cmd.arg(format!("-c:a:{i}")).arg("copy");
@@ -1065,6 +1112,7 @@ mod tests {
             &crate::hardware::LadderEncoder::software(),
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
         )
         .await
         .expect("HLS transcode should start");
@@ -1195,6 +1243,7 @@ mod tests {
             &crate::hardware::LadderEncoder::software(),
             HlsAudioMode::Passthrough,
             0.0,
+            None,
         )
         .await
         .expect("HLS transcode should start");
@@ -1254,6 +1303,7 @@ mod tests {
             &crate::hardware::LadderEncoder::software(),
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
         .get_args()
@@ -1277,6 +1327,7 @@ mod tests {
             &crate::hardware::LadderEncoder::software(),
             HlsAudioMode::Passthrough,
             0.0,
+            None,
             "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
         )
         .get_args()
@@ -1306,6 +1357,7 @@ mod tests {
             &crate::hardware::LadderEncoder::software(),
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
         .get_args()
@@ -1317,6 +1369,95 @@ mod tests {
         assert!(
             !args.contains(&"copy".to_owned()),
             "no copy for a re-encode"
+        );
+    }
+
+    #[test]
+    fn build_hls_command_caps_reencode_channels_at_6_for_atmos_sources() {
+        // Issue 20: ADTS (AAC-in-TS) can't carry >7 channel configurations —
+        // a 5.1.2/7.1.4 source (8ch) killed every ladder stage with
+        // "channelConfiguration > 7 is not supported in ADTS". The re-encode
+        // must downmix to 6ch (5.1) when the probe reports >6 channels.
+        let over_cap: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..2],
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            Some(8),
+            "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        for i in ["0", "1"] {
+            assert!(
+                over_cap.contains(&format!("-ac:a:{i}")) && over_cap.contains(&"6".to_owned()),
+                "variant {i} must cap channels at 6 for an 8ch source: {over_cap:?}"
+            );
+        }
+
+        // 5.1 (6ch) and stereo (2ch) sources pass through untouched — `-ac 6`
+        // on a smaller source would UP-mix, which is why the cap is
+        // data-driven.
+        for channels in [Some(6), Some(2), None] {
+            let args: Vec<String> = build_hls_command(
+                Path::new("/media/in.mkv"),
+                Path::new("/cache/sess"),
+                &RENDITION_LADDER[0..1],
+                &crate::hardware::LadderEncoder::software(),
+                HlsAudioMode::Reencode("aac"),
+                0.0,
+                channels,
+                "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+            )
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+            assert!(
+                !args.iter().any(|a| a.starts_with("-ac:")),
+                "no channel cap for {channels:?} channels: {args:?}"
+            );
+        }
+
+        // Passthrough (`-c:a copy`) carries the bitstream verbatim — never capped.
+        let passthrough: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..1],
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Passthrough,
+            0.0,
+            Some(8),
+            "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        assert!(
+            !passthrough.iter().any(|a| a.starts_with("-ac:")),
+            "passthrough is never channel-capped: {passthrough:?}"
+        );
+    }
+
+    #[test]
+    fn vaapi_decodable_codec_set_covers_vaapi_sources_and_excludes_mpeg4() {
+        // Issue 19: the GPU ladder is only possible for VAAPI-decodable
+        // sources — mpeg4 ASP (`No support for codec mpeg4 profile 15`) can't
+        // feed `scale_vaapi` and must start on the CPU chain.
+        for codec in ["h264", "HEVC", "vp9", "av1", "mpeg2video", "vc1"] {
+            assert!(
+                vaapi_decodable_codec(Some(codec)),
+                "{codec} should be VAAPI-decodable"
+            );
+        }
+        assert!(!vaapi_decodable_codec(Some("mpeg4")));
+        assert!(!vaapi_decodable_codec(Some("vp6")));
+        assert!(
+            !vaapi_decodable_codec(None),
+            "unprobed sources can't use the gpu ladder"
         );
     }
 
@@ -1372,6 +1513,7 @@ mod tests {
             &crate::hardware::LadderEncoder::software(),
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
         .get_args()
@@ -1391,6 +1533,7 @@ mod tests {
             &crate::hardware::LadderEncoder::software(),
             HlsAudioMode::Reencode("aac"),
             4440.0,
+            None,
             "[0:v]split=1[v0];[0:v]scale=1920:1080[v0out]",
         )
         .get_args()
@@ -1418,6 +1561,7 @@ mod tests {
             &crate::hardware::LadderEncoder::software(),
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
         )
         .get_args()
@@ -1463,6 +1607,7 @@ mod tests {
             &crate::hardware::LadderEncoder::software(),
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
         )
         .get_args()
@@ -1506,6 +1651,7 @@ mod tests {
             &enc,
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
         )
         .get_args()
@@ -1556,6 +1702,7 @@ mod tests {
             &enc,
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
         )
         .get_args()
@@ -1599,6 +1746,7 @@ mod tests {
             &enc,
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
         )
         .get_args()
@@ -1656,6 +1804,7 @@ mod tests {
             &enc,
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=1[v0];[v0]scale=1920:1080,format=yuv420p[v0out]",
         )
         .get_args()
@@ -1704,8 +1853,10 @@ mod tests {
         };
         let chain = tier_filter_chain(0, &RENDITION_LADDER[0], &enc);
         assert!(
-            chain.starts_with("[v0]scale_vaapi=w=1920:h=1080:force_original_aspect_ratio=decrease"),
-            "gpu ladder must use scale_vaapi: {chain}"
+            chain.starts_with(
+                "[v0]scale_vaapi=w=1920:h=1080:force_original_aspect_ratio=decrease:format=nv12"
+            ),
+            "gpu ladder must use scale_vaapi with an explicit nv12 conversion (Issue 19): {chain}"
         );
         assert!(
             !chain.contains("hwupload") && !chain.contains("format=yuv420p"),
@@ -1740,7 +1891,8 @@ mod tests {
             &enc,
             HlsAudioMode::Reencode("aac"),
             0.0,
-            "[0:v]split=1[v0];[v0]scale_vaapi=w=1920:h=1080:force_original_aspect_ratio=decrease[v0out]",
+            None,
+            "[0:v]split=1[v0];[v0]scale_vaapi=w=1920:h=1080:force_original_aspect_ratio=decrease:format=nv12[v0out]",
         )
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())
@@ -1762,6 +1914,7 @@ mod tests {
             &enc.without_gpu_ladder(),
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
         .get_args()
@@ -1794,6 +1947,7 @@ mod tests {
             &enc,
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
         .get_args()
@@ -1825,6 +1979,7 @@ mod tests {
             &sw,
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
         .get_args()
@@ -1853,6 +2008,7 @@ mod tests {
             &probe_failed,
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
         )
         .get_args()
@@ -1945,6 +2101,7 @@ mod tests {
             &broken,
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
         )
         .await
         .expect("HLS transcode should start");

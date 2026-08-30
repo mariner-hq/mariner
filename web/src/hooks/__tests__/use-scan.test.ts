@@ -72,79 +72,6 @@ describe("scanReducer", () => {
     expect(state).toEqual(INITIAL_SCAN_STATE);
   });
 
-  it("captures trickplay_enqueued from scan.completed", () => {
-    const done = scanReducer(INITIAL_SCAN_STATE, {
-      event: "scan.completed",
-      duration_secs: 5,
-      scan: { issues: [], files_inserted: 17 },
-      trickplay_enqueued: 17,
-    });
-    expect(done.phase).toBe("complete");
-    expect(done.trickplayQueued).toBe(17);
-  });
-
-  it("updates trickplay progress from batch_progress events", () => {
-    // scan.completed sets the queued anchor.
-    const afterScan = scanReducer(INITIAL_SCAN_STATE, {
-      event: "scan.completed",
-      scan: { issues: [] },
-      trickplay_enqueued: 17,
-    });
-    const state = scanReducer(afterScan, {
-      event: "trickplay.batch_progress",
-      done: 8,
-      total: 10,
-      generated: 6,
-      already_fresh: 2,
-      failed: 1,
-    });
-    expect(state.phase).toBe("complete");
-    expect(state.trickplayDone).toBe(8);
-    expect(state.trickplayTotal).toBe(17); // anchored to queued, not batch total
-    expect(state.trickplayFailed).toBe(1);
-  });
-
-  it("increments trickplayDone from generated events", () => {
-    let state = scanReducer(INITIAL_SCAN_STATE, {
-      event: "trickplay.batch_progress",
-      done: 5,
-      total: 17,
-    });
-    state = scanReducer(state, { event: "trickplay.generated" });
-    expect(state.trickplayDone).toBe(6);
-  });
-
-  it("caps trickplayDone at total from generated events", () => {
-    const state = scanReducer(
-      { phase: "complete", trickplayDone: 17, trickplayTotal: 17 },
-      { event: "trickplay.generated" },
-    );
-    expect(state.trickplayDone).toBe(17);
-  });
-
-  it("never regresses trickplayTotal", () => {
-    const afterScan = scanReducer(INITIAL_SCAN_STATE, {
-      event: "scan.completed",
-      scan: { issues: [] },
-      trickplay_enqueued: 17,
-    });
-    expect(afterScan.trickplayQueued).toBe(17);
-
-    const first = scanReducer(afterScan, {
-      event: "trickplay.batch_progress",
-      done: 10,
-      total: 17,
-    });
-    expect(first.trickplayTotal).toBe(17);
-
-    const second = scanReducer(first, {
-      event: "trickplay.batch_progress",
-      done: 12,
-      total: 14,
-    });
-    expect(second.trickplayTotal).toBe(17);
-  });
-
   it("handles a page-refresh scenario where scan.completed was missed", () => {
     // On page refresh, localStorage restores the state from before the
     // refresh. SSE events resume, but scan.completed was already published
@@ -200,27 +127,7 @@ describe("scanReducer", () => {
     expect(fresh.enrichTotal).toBeUndefined();
     expect(fresh.enrichFailed).toBeUndefined();
     expect(fresh.probeDone).toBeUndefined();
-    expect(fresh.trickplayDone).toBeUndefined();
     expect(fresh.enrichmentFailedPaths).toBeUndefined();
-  });
-
-  it("anchors trickplayTotal to live batch_progress total when trickplayQueued is 0", () => {
-    // In the async-pool architecture trickplayQueued is always 0 — the
-    // live batch_progress total (tp + pen) is the authoritative count.
-    const afterScan = scanReducer(INITIAL_SCAN_STATE, {
-      event: "scan.completed",
-      scan: { issues: [] },
-      trickplay_enqueued: 0,
-    });
-    expect(afterScan.trickplayQueued).toBe(0);
-
-    const state = scanReducer(afterScan, {
-      event: "trickplay.batch_progress",
-      done: 7,
-      total: 15,
-    });
-    expect(state.trickplayTotal).toBe(15);
-    expect(state.trickplayDone).toBe(7);
   });
 
   it("captures probeFailed from probe.batch_progress", () => {
@@ -348,7 +255,7 @@ describe("scanReducer", () => {
     });
     expect(secondProbe.probeStartedAt).toBe(probeStart);
 
-    // Enrichment and trickplay each get their own independent start.
+    // Enrichment gets its own independent start.
     const withEnrich = scanReducer(INITIAL_SCAN_STATE, {
       event: "enrichment.progress",
       done: 1,
@@ -356,15 +263,6 @@ describe("scanReducer", () => {
       failed: 0,
     });
     expect(withEnrich.enrichStartedAt).toBeTypeOf("number");
-    const withTrick = scanReducer(INITIAL_SCAN_STATE, {
-      event: "trickplay.batch_progress",
-      done: 1,
-      total: 10,
-      generated: 1,
-      already_fresh: 0,
-      failed: 0,
-    });
-    expect(withTrick.trickplayStartedAt).toBeTypeOf("number");
   });
 });
 
@@ -393,14 +291,12 @@ describe("phase elapsed helpers (Part 3)", () => {
     expect(phasesElapsed({})).toEqual({
       enrichElapsed: undefined,
       probeElapsed: undefined,
-      trickplayElapsed: undefined,
     });
     vi.useFakeTimers();
     vi.setSystemTime(10_000);
     expect(phasesElapsed({ enrichStartedAt: 9_000 })).toEqual({
       enrichElapsed: "1s",
       probeElapsed: undefined,
-      trickplayElapsed: undefined,
     });
     vi.useRealTimers();
   });
@@ -420,17 +316,7 @@ describe("isBackgroundProcessing", () => {
     expect(isBackgroundProcessing({ phase: "complete", enrichTotal: 100, enrichDone: 100, probeTotal: 50, probeDone: 50 })).toBe(false);
   });
 
-  it("is true when trickplay is still running", () => {
-    expect(isBackgroundProcessing({ phase: "complete", trickplayQueued: 17, trickplayDone: 12, trickplayTotal: 17 })).toBe(true);
-  });
-
-  it("is true when trickplay is active even with trickplayQueued=0 (async-pool architecture)", () => {
-    // trickplayQueued is always 0 now — trickplay is fed by probe.
-    // The gate should be trickplayTotal > 0, not trickplayQueued > 0.
-    expect(isBackgroundProcessing({ phase: "complete", trickplayDone: 7, trickplayTotal: 15 })).toBe(true);
-  });
-
-  it("is false when all three pools are complete (triggers localStorage cleanup)", () => {
+  it("is false when all pools are complete (triggers localStorage cleanup)", () => {
     expect(
       isBackgroundProcessing({
         phase: "complete",
@@ -438,8 +324,6 @@ describe("isBackgroundProcessing", () => {
         enrichTotal: 17,
         probeDone: 15,
         probeTotal: 15,
-        trickplayDone: 14,
-        trickplayTotal: 14,
       }),
     ).toBe(false);
   });
@@ -519,18 +403,6 @@ describe("aggregateScanProgress", () => {
     expect(state.enrichDone).toBe(25);
     expect(state.enrichTotal).toBe(120);
     expect(state.enrichFailed).toBe(1);
-  });
-
-  it("sums trickplay counters across libraries", () => {
-    const state = aggregateScanProgress([
-      { phase: "complete", trickplayQueued: 17, trickplayDone: 17, trickplayTotal: 17, trickplayFailed: 1 },
-      { phase: "complete", trickplayQueued: 8, trickplayDone: 8, trickplayTotal: 8 },
-    ]);
-    expect(state.phase).toBe("complete");
-    expect(state.trickplayQueued).toBe(25);
-    expect(state.trickplayDone).toBe(25);
-    expect(state.trickplayTotal).toBe(25);
-    expect(state.trickplayFailed).toBe(1);
   });
 });
 
@@ -699,8 +571,6 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
       enrichTotal: 17,
       probeDone: 15,
       probeTotal: 15,
-      trickplayDone: 14,
-      trickplayTotal: 14,
     };
     expect(isBackgroundProcessing(fullyDone)).toBe(false);
   });
@@ -725,26 +595,19 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
       done: 15,
       total: 15,
     });
-    // Trickplay done.
-    state = scanReducer(state, {
-      event: "trickplay.batch_progress",
-      done: 14,
-      total: 14,
-    });
 
     expect(state.phase).toBe("complete");
     expect(isBackgroundProcessing(state)).toBe(false);
   });
 
-  it("isBackgroundProcessing returns false when only enrichment runs (no probe/trickplay configured)", () => {
-    // User disabled probe and trickplay in config — only enrichment pool spawned.
+  it("isBackgroundProcessing returns false when only enrichment runs (no probe configured)", () => {
+    // User disabled probe in config — only the enrichment pool spawned.
     expect(
       isBackgroundProcessing({
         phase: "complete",
         enrichDone: 13,
         enrichTotal: 17,
         probeTotal: 0,
-        trickplayTotal: 0,
       }),
     ).toBe(true);
 
@@ -755,13 +618,12 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
         enrichDone: 17,
         enrichTotal: 17,
         probeTotal: 0,
-        trickplayTotal: 0,
       }),
     ).toBe(false);
   });
 
-  it("isBackgroundProcessing returns false when probe runs but trickplay is disabled (no items enqueued)", () => {
-    // Probe finished with all already_fresh — no trickplay tasks created.
+  it("isBackgroundProcessing returns false when probe runs but finished with no outstanding items", () => {
+    // Probe finished with all already_fresh — nothing left to process.
     expect(
       isBackgroundProcessing({
         phase: "complete",
@@ -769,7 +631,6 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
         enrichTotal: 17,
         probeDone: 17,
         probeTotal: 17,
-        trickplayTotal: 0,
       }),
     ).toBe(false);
   });

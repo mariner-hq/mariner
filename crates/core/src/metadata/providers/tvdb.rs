@@ -92,6 +92,20 @@ struct TvdbApiResponse<T> {
     status: Option<String>,
 }
 
+/// Deserialize an explicitly-`null` JSON value as `T::default()`.
+///
+/// `#[serde(default)]` only covers a MISSING field; TVDb returns
+/// `"contentRatings": null` on some records (e.g. `movies/{id}/extended`),
+/// which fails to deserialize into `Vec` ("invalid type: null, expected a
+/// sequence") and aborts the whole detail fetch (Issue 7).
+fn deserialize_null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + serde::Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// A single search result from `GET /search`.
 #[derive(Debug, Deserialize)]
 struct TvdbSearchResult {
@@ -186,7 +200,7 @@ struct TvdbSeason {
 /// (those are base records); they require this per-season call.
 #[derive(Debug, Deserialize)]
 struct TvdbSeasonExtendedDetail {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_as_default")]
     trailers: Vec<TvdbTrailer>,
 }
 
@@ -197,7 +211,11 @@ struct TvdbSeasonExtendedDetail {
 /// `remoteIds[]` (e.g. `sourceName: "IMDB"`, `id: "tt0000111"`).
 #[derive(Debug, Deserialize)]
 struct TvdbPeopleExtendedDetail {
-    #[serde(rename = "remoteIds", default)]
+    #[serde(
+        rename = "remoteIds",
+        default,
+        deserialize_with = "deserialize_null_as_default"
+    )]
     remote_ids: Vec<TvdbRemoteId>,
 }
 
@@ -215,12 +233,17 @@ struct TvdbMovieExtendedDetail {
     #[serde(default)]
     overview: Option<String>,
     #[serde(default)]
+    #[allow(dead_code)] // documents the API shape; never surfaced (Issue 13)
     score: Option<f64>,
-    #[serde(rename = "contentRatings", default)]
+    #[serde(
+        rename = "contentRatings",
+        default,
+        deserialize_with = "deserialize_null_as_default"
+    )]
     content_ratings: Vec<TvdbContentRating>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_as_default")]
     genres: Vec<TvdbGenre>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_as_default")]
     characters: Vec<TvdbCharacter>,
 }
 
@@ -245,17 +268,29 @@ struct TvdbSeriesExtendedDetail {
     overview: Option<String>,
     #[serde(default)]
     score: Option<f64>,
-    #[serde(rename = "contentRatings", default)]
+    #[serde(
+        rename = "contentRatings",
+        default,
+        deserialize_with = "deserialize_null_as_default"
+    )]
     content_ratings: Vec<TvdbContentRating>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_as_default")]
     genres: Vec<TvdbGenre>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_as_default")]
     characters: Vec<TvdbCharacter>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_as_default")]
     seasons: Vec<TvdbSeason>,
-    #[serde(rename = "episodes", default)]
+    #[serde(
+        rename = "episodes",
+        default,
+        deserialize_with = "deserialize_null_as_default"
+    )]
     episodes: Vec<TvdbEpisode>,
-    #[serde(rename = "remoteIds", default)]
+    #[serde(
+        rename = "remoteIds",
+        default,
+        deserialize_with = "deserialize_null_as_default"
+    )]
     remote_ids: Vec<TvdbRemoteId>,
     #[serde(default)]
     slug: Option<String>,
@@ -269,11 +304,11 @@ struct TvdbSeriesExtendedDetail {
     original_language: Option<String>,
     #[serde(rename = "originalNetwork", default)]
     original_network: Option<TvdbCompany>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_as_default")]
     companies: Vec<TvdbCompany>,
     #[serde(default)]
     status: Option<TvdbStatus>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_as_default")]
     trailers: Vec<TvdbTrailer>,
 }
 
@@ -800,12 +835,17 @@ impl TvdbProvider {
     /// and fetches absolute URLs — a relative URL fails reqwest with "builder
     /// error" in the image service and 500s every episode poster (Issue 7).
     /// Prefix the CDN when the value is a path; absolute URLs pass through.
+    /// Empty/whitespace values (character records carry `"image": ""` for
+    /// people without photos) become no-image rather than seeding a `""`
+    /// that 502s the image service's origin fetch (Issue 11).
     fn absolutize_image_url(url: Option<String>) -> Option<String> {
-        url.map(|u| {
-            if u.starts_with('/') {
-                format!("{TVDB_ARTWORK_BASE}{u}")
+        url.and_then(|u| {
+            if u.trim().is_empty() {
+                None
+            } else if u.starts_with('/') {
+                Some(format!("{TVDB_ARTWORK_BASE}{u}"))
             } else {
-                u
+                Some(u)
             }
         })
     }
@@ -1020,7 +1060,10 @@ impl MatchProvider for TvdbProvider {
                     poster_url: Self::absolutize_image_url(detail.image),
                     provider: "tvdb".to_string(),
                     release_date: None,
-                    vote_average: detail.score,
+                    // TVDb's `score` is a raw search/relevance signal (0-100k),
+                    // NOT a /10 rating — never surface it as `vote_average`
+                    // (Issue 13).
+                    vote_average: None,
                     vote_count: None,
                     content_rating: Self::pick_content_rating(&detail.content_ratings),
                     genres,
@@ -1241,7 +1284,10 @@ impl MatchProvider for TvdbProvider {
                     poster_url: Self::absolutize_image_url(detail.image),
                     provider: "tvdb".to_string(),
                     release_date: detail.first_aired.as_deref().map(str::to_owned),
-                    vote_average: detail.score,
+                    // TVDb's `score` is a raw search/relevance signal (0-100k),
+                    // NOT a /10 rating — never surface it as `vote_average`
+                    // (Issue 13); `score` below stays as the popularity signal.
+                    vote_average: None,
                     vote_count: None,
                     content_rating: Self::pick_content_rating(&detail.content_ratings),
                     genres,
@@ -1452,6 +1498,26 @@ mod tests {
             Some("https://artworks.thetvdb.com/poster.jpg".into())
         );
         assert_eq!(TvdbProvider::absolutize_image_url(None), None);
+    }
+
+    /// Issue 11: character records carry `"image": ""` for people without
+    /// photos — empty/whitespace URLs must become no-image instead of seeding
+    /// a `""` that 502s the image service's origin fetch. Relative CDN paths
+    /// are still prefixed and absolute URLs still pass through.
+    #[test]
+    fn absolutize_image_url_treats_empty_as_none() {
+        assert_eq!(TvdbProvider::absolutize_image_url(Some("".into())), None);
+        assert_eq!(TvdbProvider::absolutize_image_url(Some("  ".into())), None);
+        assert_eq!(
+            TvdbProvider::absolutize_image_url(Some("/banners/episodes/72227/78314.jpg".into())),
+            Some("https://artworks.thetvdb.com/banners/episodes/72227/78314.jpg".into())
+        );
+        assert_eq!(
+            TvdbProvider::absolutize_image_url(Some(
+                "https://artworks.thetvdb.com/poster.jpg".into()
+            )),
+            Some("https://artworks.thetvdb.com/poster.jpg".into())
+        );
     }
 
     /// Set up a mock server and a `TvdbProvider` pointed at it.
@@ -1823,11 +1889,51 @@ mod tests {
         assert_eq!(meta.media_type, ProviderMediaType::Movie);
         assert_eq!(meta.runtime, Some(148));
         assert_eq!(meta.content_rating.as_deref(), Some("PG-13"));
-        assert!((meta.vote_average.unwrap() - 8.4).abs() < 0.01);
+        // Issue 13: TVDb's `score` is a relevance signal, not a /10 rating —
+        // it must never populate `vote_average`.
+        assert_eq!(meta.vote_average, None);
         assert_eq!(meta.provider, "tvdb");
         // Poster URL should be present.
         let poster = meta.poster_url.expect("poster_url should be present");
         assert!(poster.starts_with("https://artworks.thetvdb.com"));
+    }
+
+    /// Issue 7: `GET /movies/{id}/extended` returns `"contentRatings": null`
+    /// (and `"genres": null`, `"characters": null`) for movies — an explicit
+    /// JSON null must deserialize as an empty default instead of aborting the
+    /// whole detail fetch (32 Arabic movie fallbacks failed on this).
+    #[tokio::test]
+    async fn tvdb_fetch_details_movie_tolerates_null_list_fields() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/movies/12345/extended"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {
+                    "name": "Inception",
+                    "year": "2010",
+                    "runtime": 148,
+                    "image": "https://artworks.thetvdb.com/poster.jpg",
+                    "score": 8.4,
+                    "contentRatings": null,
+                    "genres": null,
+                    "characters": null
+                },
+                "status": "success"
+            })))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tvdb-movie-12345")
+            .await
+            .expect("fetch_details should succeed with null list fields");
+
+        assert_eq!(meta.title, "Inception");
+        assert_eq!(meta.content_rating, None);
+        assert!(meta.genres.is_empty());
+        assert!(meta.cast.is_empty());
     }
 
     #[tokio::test]
@@ -1873,7 +1979,10 @@ mod tests {
         assert_eq!(meta.runtime, Some(47));
         assert_eq!(meta.content_rating.as_deref(), Some("TV-MA"));
         assert_eq!(meta.release_date.as_deref(), Some("2008-01-20"));
-        assert!((meta.vote_average.unwrap() - 8.9).abs() < 0.01);
+        // Issue 13: TVDb's `score` is a relevance signal, not a /10 rating —
+        // it must never populate `vote_average` (the series `score` stays as
+        // the popularity signal on `ProviderMetadata::score`).
+        assert_eq!(meta.vote_average, None);
         assert_eq!(meta.provider, "tvdb");
         assert_eq!(meta.slug.as_deref(), Some("breaking-bad"));
 

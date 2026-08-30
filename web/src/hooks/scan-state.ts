@@ -41,7 +41,6 @@ export interface ScanProgressState {
    *  show honest per-phase elapsed time instead of a single opaque bar. */
   enrichStartedAt?: number;
   probeStartedAt?: number;
-  trickplayStartedAt?: number;
   /** Files that couldn't be read during the walk. */
   issues?: number;
   /** Items that failed enrichment. */
@@ -52,14 +51,6 @@ export interface ScanProgressState {
   itemsAdded?: number;
   /** Items successfully enriched with metadata. */
   itemsEnriched?: number;
-  /** Items enqueued for background trickplay generation (scan.completed). */
-  trickplayQueued?: number;
-  /** Trickplay items done so far (generated + already_fresh). */
-  trickplayDone?: number;
-  /** Trickplay items total (from batch_progress). */
-  trickplayTotal?: number;
-  /** Trickplay items that failed generation. */
-  trickplayFailed?: number;
 }
 
 export const INITIAL_SCAN_STATE: ScanProgressState = { phase: "idle" };
@@ -97,8 +88,7 @@ export function formatElapsed(seconds: number): string {
 export function phasesElapsed(state: {
   enrichStartedAt?: number;
   probeStartedAt?: number;
-  trickplayStartedAt?: number;
-}): { enrichElapsed?: string; probeElapsed?: string; trickplayElapsed?: string } {
+}): { enrichElapsed?: string; probeElapsed?: string } {
   const each = (startedAt: number | undefined): string | undefined => {
     const secs = phaseElapsedSeconds(startedAt);
     return secs > 0 ? formatElapsed(secs) : undefined;
@@ -106,7 +96,6 @@ export function phasesElapsed(state: {
   return {
     enrichElapsed: each(state.enrichStartedAt),
     probeElapsed: each(state.probeStartedAt),
-    trickplayElapsed: each(state.trickplayStartedAt),
   };
 }
 
@@ -141,9 +130,6 @@ export function isBackgroundProcessing(state: {
   enrichRunComplete?: boolean;
   probeDone?: number;
   probeTotal?: number;
-  trickplayDone?: number;
-  trickplayTotal?: number;
-  trickplayQueued?: number;
   phase?: unknown;
 }): boolean {
   const enrichActive =
@@ -155,11 +141,7 @@ export function isBackgroundProcessing(state: {
     isShowFirstRun(state) && state.enrichRunComplete !== true;
   const probeActive =
     (state.probeTotal ?? 0) > 0 && (state.probeDone ?? 0) < (state.probeTotal ?? 0);
-  const trickplayQueued = state.trickplayQueued ?? 0;
-  const trickplayTotal = Math.max(state.trickplayTotal ?? 0, trickplayQueued);
-  const trickplayActive =
-    trickplayTotal > 0 && (state.trickplayDone ?? 0) < trickplayTotal;
-  return enrichActive || showFirstActive || probeActive || trickplayActive;
+  return enrichActive || showFirstActive || probeActive;
 }
 
 /** Reduce one SSE payload into the scan progress state. */
@@ -181,7 +163,6 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
         durationSecs: num(payload.duration_secs),
         issues: scan?.issues?.length,
         itemsAdded: num(scan?.files_inserted),
-        trickplayQueued: num(payload.trickplay_enqueued),
       };
     }
     case "probe.batch_progress":
@@ -205,34 +186,6 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
         enrichRunComplete: payload.run_complete === true,
         enrichmentFailedPaths: parseStringArray(payload.failed_paths),
       };
-    case "trickplay.batch_progress":
-      return {
-        ...state,
-        trickplayStartedAt: state.trickplayStartedAt ?? Date.now(),
-        trickplayDone: num(payload.done),
-        // Blend the live batch_progress total with any prior anchors so
-        // the counter never regresses. trickplayQueued is included
-        // defensively — in the current async-pool architecture the
-        // orchestrator sets it to 0 (probe feeds trickplay), but the
-        // field still exists in the scan.completed event.
-        trickplayTotal: Math.max(
-          state.trickplayTotal ?? 0,
-          state.trickplayQueued ?? 0,
-          num(payload.total) ?? 0,
-        ),
-        trickplayFailed: num(payload.failed),
-      };
-    case "trickplay.generated": {
-      const current = state.trickplayDone ?? 0;
-      const ceiling = Math.max(
-        state.trickplayTotal ?? 0,
-        state.trickplayQueued ?? 0,
-      );
-      return {
-        ...state,
-        trickplayDone: Math.min(current + 1, ceiling || current + 1),
-      };
-    }
     default:
       return state;
   }
@@ -290,13 +243,8 @@ export function aggregateScanProgress(states: readonly ScanProgressState[]): Agg
     itemsEnriched: sumValues(states, (state) => state.itemsEnriched),
     issues: sumValues(states, (state) => state.issues),
     enrichmentFailures: sumValues(states, (state) => state.enrichmentFailures),
-    trickplayQueued: sumValues(states, (state) => state.trickplayQueued),
-    trickplayDone: sumValues(states, (state) => state.trickplayDone),
-    trickplayTotal: sumValues(states, (state) => state.trickplayTotal),
-    trickplayFailed: sumValues(states, (state) => state.trickplayFailed),
     enrichStartedAt: minEpoch(states, (s) => s.enrichStartedAt),
     probeStartedAt: minEpoch(states, (s) => s.probeStartedAt),
-    trickplayStartedAt: minEpoch(states, (s) => s.trickplayStartedAt),
     enrichmentFailedPaths: (() => {
       const paths = states.flatMap((state) => state.enrichmentFailedPaths ?? []);
       return paths.length > 0 ? paths : undefined;

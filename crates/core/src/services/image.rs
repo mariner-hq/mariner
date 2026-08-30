@@ -435,15 +435,28 @@ impl ImageService {
         let Some(image) = row else {
             // No artwork row: redirect to the stored origin URL when one
             // exists (legacy items keep working); otherwise nothing to show.
+            // An empty/whitespace stored URL means "no image" — never
+            // redirect to "" (Issue 11: it would origin-fetch the empty URL).
             return match fallback {
-                Some(url) => Ok(ImageResolution::Redirect(url)),
-                None => Err(ImageServiceError::NotFound {
+                Some(url) if !url.trim().is_empty() => Ok(ImageResolution::Redirect(url)),
+                _ => Err(ImageServiceError::NotFound {
                     owner_type,
                     owner_id: owner_id.to_owned(),
                     kind: kind.to_owned(),
                 }),
             };
         };
+
+        // An empty/whitespace origin URL means "no image" (e.g. TVDb people
+        // without photos seed `url = ""`) — never origin-fetch or redirect
+        // to it, regardless of cache/disabled state.
+        if image.url.trim().is_empty() {
+            return Err(ImageServiceError::NotFound {
+                owner_type,
+                owner_id: owner_id.to_owned(),
+                kind: kind.to_owned(),
+            });
+        }
 
         // Per-row cache path: {cache_dir}/{owner_id}/{kind}/{image_id}. The
         // row id disambiguates variants of the same kind (the art picker serves
@@ -1092,6 +1105,52 @@ mod tests {
             .resolve_person(&person.id)
             .await
             .expect_err("no headshot");
+        assert!(
+            matches!(err, ImageServiceError::NotFound { .. }),
+            "expected NotFound, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn person_with_empty_image_url_is_not_found() {
+        // Issue 11 regression: a headshot row seeded with an empty url (TVDb
+        // people without photos) must never origin-fetch "" — NotFound, no
+        // fetch attempted (the mock expects zero requests).
+        let (_server, _origin) = mock_png_origin(0).await;
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true)
+                .with_write_actor(db.handle.clone());
+
+        let person = seed_person(&db.handle, "Empty Url").await;
+        seed_person_image(&db.handle, &person.id, "").await;
+
+        let err = service
+            .resolve_person(&person.id)
+            .await
+            .expect_err("empty url must not fetch");
+        assert!(
+            matches!(err, ImageServiceError::NotFound { .. }),
+            "expected NotFound, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn person_with_empty_headshot_url_fallback_is_not_found() {
+        // Issue 11 regression: the no-row fallback must not redirect to an
+        // empty stored headshot URL — NotFound instead of a redirect to "".
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true);
+
+        let person = seed_person_with_headshot(&db.handle, "Empty Fallback", "").await;
+
+        let err = service
+            .resolve_person(&person.id)
+            .await
+            .expect_err("empty fallback url must not redirect");
         assert!(
             matches!(err, ImageServiceError::NotFound { .. }),
             "expected NotFound, got {err:?}"

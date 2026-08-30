@@ -24,7 +24,7 @@ type LibraryResponse = components["schemas"]["LibraryResponse"];
 
 /** One library card: name, type badge, path, item count, and a status footer
  *  ([`ScanStatusSection`]). The footer is live-only: walk progress while
- *  scanning, additive background pool lines (enrichment/probe/trickplay) while
+ *  scanning, additive background pool lines (enrichment/probe) while
  *  any is active — once everything is done it collapses to the relative-time
  *  last-scan summary. */
 export function LibraryCard({ library, onDelete }: { library: LibraryResponse; onDelete: () => void }) {
@@ -37,7 +37,7 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
   // walk is the only exclusive branch; the pool lines are additive.
   const scanning = library.scan_status === "scanning" || ticker?.phase === "walk";
   // Scan button gating only: walk + API background phase + ticker-reported
-  // background work (trickplay). NB: `ticker` is undefined on a fresh mount —
+  // background work. NB: `ticker` is undefined on a fresh mount —
   // never dereference it bare.
   const processing = library.enrichment_status === "running" || library.probe_status === "running";
   const busyForScan = scanning || processing || isBackgroundProcessing(ticker ?? {});
@@ -107,7 +107,7 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
 }
 
 /** The card's status footer: walk progress while scanning, additive background
- *  pool lines (enrichment/probe/trickplay) while any is active, otherwise the
+ *  pool lines (enrichment/probe) while any is active, otherwise the
  *  relative-time summary — plus the start-scan error line. */
 function ScanStatusSection({
   library,
@@ -129,10 +129,6 @@ function ScanStatusSection({
   const enrichFailed = ticker?.enrichFailed ?? library.enrichment_failed;
   const probeDone = ticker?.probeDone ?? library.probe_done;
   const probeTotal = ticker?.probeTotal ?? library.probe_total;
-  const trickplayQueued = ticker?.trickplayQueued ?? 0;
-  const trickplayDone = ticker?.trickplayDone ?? 0;
-  const trickplayTotal = Math.max(ticker?.trickplayTotal ?? 0, trickplayQueued);
-  const trickplayActive = trickplayTotal > 0 && trickplayDone < trickplayTotal;
 
   // The API's persisted counters are the enqueue snapshot (done=0) while a
   // run is in flight — rendering them before the first SSE progress tick
@@ -144,10 +140,10 @@ function ScanStatusSection({
   const hasLiveEnrichment = ticker?.enrichTotal !== undefined || showFirstRun;
   const hasLiveProbe = ticker?.probeTotal !== undefined;
 
-  // Live elapsed per phase — honest timings, so the long tail (trickplay
-  // churn on a slow machine) is attributed to the right pool instead of
-  // looking like a slow probe/walk. Only rendered once a phase has begun.
-  const { enrichElapsed, probeElapsed, trickplayElapsed } = phasesElapsed(ticker ?? {});
+  // Live elapsed per phase — honest timings, so the long tail is attributed
+  // to the right pool instead of looking like a slow probe/walk. Only
+  // rendered once a phase has begun.
+  const { enrichElapsed, probeElapsed } = phasesElapsed(ticker ?? {});
 
   const enrichmentLine =
     library.enrichment_status === "running" ? (
@@ -169,20 +165,11 @@ function ScanStatusSection({
       </p>
     ) : null;
 
-  // Trickplay has no persisted status — the ticker is its only source; it
-  // disappears once generation finishes so it can't leave a stuck ✓ label.
-  const trickplayLine = trickplayActive ? (
-    <p className="flex items-center gap-1.5">
-      <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
-      {strings.scan.bgTrickplay(trickplayDone, trickplayTotal, trickplayElapsed)}
-    </p>
-  ) : null;
-
   // A pool is "active" when it's still processing. Once none are active, the
   // footer shows only the relative-time summary — the scan's stats lines are
   // live-only (never a stuck ✓ Complete label or a post-scan recount).
   const hasActivePool =
-    library.enrichment_status === "running" || library.probe_status === "running" || trickplayActive;
+    library.enrichment_status === "running" || library.probe_status === "running";
 
   return (
     <>
@@ -197,7 +184,6 @@ function ScanStatusSection({
         <div className="space-y-1 text-xs text-on-surface-variant">
           {enrichmentLine}
           {probeLine}
-          {trickplayLine}
         </div>
       ) : (
         <p className="text-xs text-on-surface-variant">

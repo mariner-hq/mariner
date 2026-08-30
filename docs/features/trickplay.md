@@ -4,7 +4,7 @@ Status: **Shipped** (MAR-044, v2 complete 2026-08-08)
 
 ## What it does
 
-Generates sprite-sheet JPEGs from video files during library scans for hover/scrub
+Generates sprite-sheet JPEGs from video files for hover/scrub
 thumbnail previews in the player seek bar. Each media item gets one sprite sheet
 and a JSON manifest mapping frame timestamps to grid positions.
 

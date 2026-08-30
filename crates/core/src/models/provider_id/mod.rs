@@ -195,10 +195,14 @@ pub async fn find_entity_ids_by_keys_on(
 }
 
 /// Build the `QueryBuilder` for the dynamic `SELECT entity_id, provider,
-/// provider_key ... WHERE entity_type = ? AND ((provider = ? AND
-/// provider_key = ?) OR ...)`. Provider sources are lowercased for symmetry
-/// with the insert-side normalization; `ORDER BY entity_id` keeps the reuse
-/// pick deterministic when candidates match multiple rows.
+/// provider_key ... WHERE entity_type = ? AND (provider, provider_key) IN
+/// ((?, ?), ...)`. The row-value IN keeps the expression-tree depth constant
+/// however many candidates are bound — the old per-candidate OR chain grew
+/// ~3 nodes per term, defeating the `idx_provider_ids_key` index and, for a
+/// big movie's 500-700 cast/crew/genre/company ids, exceeding SQLite's
+/// 1000-depth limit. Provider sources are lowercased for symmetry with the
+/// insert-side normalization; `ORDER BY entity_id` keeps the reuse pick
+/// deterministic when candidates match multiple rows.
 fn entity_id_keys_builder(
     entity_type: ProviderIdEntity,
     candidates: &[(String, String)],
@@ -207,24 +211,15 @@ fn entity_id_keys_builder(
         "SELECT entity_id, provider, provider_key FROM provider_ids WHERE entity_type = ",
     );
     builder.push_bind(entity_type.as_str());
-    builder.push(" AND (");
-    let mut first = true;
-    for (provider, key) in candidates {
-        if first {
-            first = false;
-        } else {
-            builder.push(" OR ");
-        }
-        builder.push("(provider = ");
+    builder.push(" AND (provider, provider_key) IN ");
+    builder.push_tuples(candidates, |mut b, (provider, key)| {
         // Lowercased for symmetry with the insert-side normalization; the
         // `ORDER BY` makes the reuse pick deterministic when candidates match
         // multiple rows.
-        builder.push_bind(provider.to_ascii_lowercase());
-        builder.push(" AND provider_key = ");
-        builder.push_bind(key);
-        builder.push(")");
-    }
-    builder.push(") ORDER BY entity_id");
+        b.push_bind(provider.to_ascii_lowercase());
+        b.push_bind(key);
+    });
+    builder.push(" ORDER BY entity_id");
     builder
 }
 

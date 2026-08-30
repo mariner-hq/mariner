@@ -12,7 +12,7 @@ management, feature backends, wire-up, new pages, cleanup) — plan at
 | Overview | `GET /system/info`, `GET /system/storage`, `GET /activity-feed` | live uptime, stat tiles (libraries / media items / TV shows / movies · users / active sessions / missing metadata / needs review), storage by media type, recent activity (human-readable event labels) |
 | Users + user detail | `GET /users`, `GET /users/{id}/stats`, `GET /sessions` (last-active column) | create/edit/delete users, library access (admin accounts always see all libraries), watch stats |
 | Libraries | `GET /libraries`, `GET /libraries/detect-folders?path=` | add/edit/delete (modal form), detect-folders follows the typed path, per-library schedule |
-| Scan | `GET /libraries/{id}/trickplay-status`, scan-schedules | scan start/cancel, schedule editor, trickplay status |
+| Scan | `GET /libraries/{id}/trickplay-status`, scan-schedules | scan start/cancel, schedule editor, manual trickplay generate ("generate thumbnails now") |
 | Storage | `GET /system/storage`, `GET /admin/downloads` | per-library bytes, caches (capitalised + tooltips), data-dir gauge, per-row download delete |
 | Backups | `/backups` CRUD | create, download, delete, restore (applied on next restart); readable file names (`SERVER_DATE_TIME_mariner_backup.db`) + creator username |
 | Duplicates | `GET /admin/duplicates` | remove an item (file stays on disk), keep (local dismissal) |

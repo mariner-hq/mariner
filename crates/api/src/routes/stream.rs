@@ -445,7 +445,12 @@ async fn build_transcode_response(
     } else {
         let input = StdPath::new(&meta.file_path);
         let mut session = service
-            .start_transcode(input, profile, start_seconds)
+            .start_transcode(
+                input,
+                profile,
+                start_seconds,
+                meta.tech_info.as_ref().and_then(|t| t.audio_channels),
+            )
             .await?;
         let stdout = session
             .take_stdout()

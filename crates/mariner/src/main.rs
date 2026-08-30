@@ -425,6 +425,28 @@ async fn main() {
         "hardware decoding"
     );
 
+    // Per-codec GPU-ladder capability (Issue 19 follow-up): the full-GPU
+    // ladder needs the device to SURFACE-decode the source codec. The h264/
+    // hevc verdict is the decode probe above; AV1 is the notable exception
+    // (VCN-2 has no AV1 hw decode), so probe it separately and tell the HLS
+    // service — AV1 sources start on the CPU chain when the device can't.
+    // Gated on the ladder actually being in play (VAAPI mechanism, gpu_ladder
+    // on, hw decode engaged): otherwise the probe would burn a libaom-av1
+    // encode + hw decode at every boot for a signal nothing consumes, and the
+    // static allowlist governs instead.
+    let av1_hw_decode = if hls_encoder.uses_gpu_ladder() && hls_encoder.hw_decode_enabled() {
+        hardware::probe_codec_decode(
+            encode_mechanism,
+            encode_device,
+            config.hardware.probe,
+            "av1",
+        )
+        .await
+    } else {
+        true
+    };
+    tracing::info!(av1_hw_decode, "HLS AV1 hardware decode");
+
     // Build trickplay service and background worker pool. The pool lives for
     // the lifetime of the server — workers pull from a bounded channel and
     // exit when the pool is dropped.
@@ -580,7 +602,7 @@ async fn main() {
     // Wire the HLS service with the configured cache dir + TTL and the
     // resolved `[hardware]` encoder (the AppState default is ./data/hls,
     // software-only).
-    state = state.with_hls(wire_hls_service(&config, hls_encoder));
+    state = state.with_hls(wire_hls_service(&config, hls_encoder, av1_hw_decode));
 
     // Wire the remux (Direct Stream) service from `[remux]` — the AppState
     // default is ./data/remux with the stock concurrency/TTL.
@@ -1289,7 +1311,7 @@ fn wire_download_service(
 /// `[hardware]` encoder profile when the startup detection Enabled it.
 /// Mirrors `wire_download_service` — the AppState default (`./data/hls`,
 /// software-only) is replaced in main.rs.
-fn wire_hls_service(config: &Config, encoder: LadderEncoder) -> HlsService {
+fn wire_hls_service(config: &Config, encoder: LadderEncoder, av1_hw_decode: bool) -> HlsService {
     // The constructor creates the cache dir (idempotent) and canonicalizes it
     // for the session traversal guard — no need to duplicate that here.
     let encoder_name = encoder.name;
@@ -1305,7 +1327,8 @@ fn wire_hls_service(config: &Config, encoder: LadderEncoder) -> HlsService {
     )
     .with_encoder(encoder)
     .with_gpu_ladder(config.hls.full_gpu_ladder)
-    .with_audio_passthrough(config.hls.audio_passthrough_codecs.clone());
+    .with_audio_passthrough(config.hls.audio_passthrough_codecs.clone())
+    .with_av1_gpu_ladder(av1_hw_decode);
 
     tracing::info!(
         cache_dir = %service.cache_dir().display(),

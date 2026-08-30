@@ -411,7 +411,6 @@ describe("SetupWizardPage", () => {
       library_id: "lib-1",
       duration_secs: 3,
       scan: { issues: [], files_inserted: 10 },
-      trickplay_enqueued: 10,
     });
 
     // The Continue button should appear now — click it.

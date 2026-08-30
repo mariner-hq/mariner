@@ -2,7 +2,7 @@
 //!
 //! The [`ScannerService`] owns the single-library filesystem walk. After the
 //! walk, items are enqueued into independent background worker pools for
-//! enrichment, probing, and trickplay — the scan completes immediately.
+//! enrichment and probing — the scan completes immediately.
 //! Each pool has its own concurrency and publishes SSE progress events.
 //!
 //! Pipeline: `ScanStarted` → walk (`ScanWalkProgress`) → enqueue into pools
@@ -39,7 +39,7 @@ pub enum ScanOrchestratorError {
     AlreadyScanning,
     /// A background pool (enrichment/probe) is still active for this
     /// library — the pipeline must not be re-triggered until it drains.
-    #[error("a scan is already running for this library — enrichment/probing/trickplay still in progress")]
+    #[error("a scan is already running for this library — enrichment/probing still in progress")]
     Busy,
     /// No scan pipeline is running for this library.
     #[error("no scan is running for this library")]
@@ -188,9 +188,7 @@ impl ScanOrchestratorService {
         // Background pools (enrichment/probe) still active → the pipeline
         // must not be re-triggered (Step 6). The walk registry covers
         // only the walk, which finishes in ms — without this gate a re-scan
-        // would re-enqueue mid-run. Trickplay is deliberately NOT gated: it
-        // is never fed by scans (on-demand + the manual pass feed it), so its
-        // activity must not block a re-scan.
+        // would re-enqueue mid-run.
         if self
             .enrichment_pool
             .as_ref()
@@ -467,9 +465,9 @@ impl ScanOrchestratorService {
         // 'running' write is guaranteed to land before any worker completion
         // write. A 0-work pool leaves the previous run's summary untouched
         // (it is the last completed run's final counters, like last_scan_at).
-        // Note: trickplay is NOT enqueued here — it's fed by the probe pool
-        // (each successfully probed item is automatically enqueued for
-        // sprite generation, eliminating the timing race).
+        // Trickplay is deliberately NOT enqueued here — user decision
+        // (2026-08-30): the scan pipeline never feeds sprite generation
+        // (on-demand + the manual admin pass feed it, MAR-044 model).
         if !cancel.load(Ordering::Relaxed) {
             // Enrichment pool: only items that need metadata — and, after the
             // first completed run, only items/shows new or changed this scan
@@ -617,7 +615,6 @@ impl ScanOrchestratorService {
                 library_id,
                 scan,
                 duration_secs: finished.saturating_sub(started) as u64,
-                trickplay_enqueued: 0,
             })
             .await;
 
@@ -1245,10 +1242,8 @@ mod tests {
     }
 
     /// Step 6: start() rejects with Busy while any scan-fed background pool is
-    /// active — enrichment (run_active) and probe (run_active). Trickplay is
-    /// deliberately NOT gated: it is never fed by scans (on-demand + the
-    /// manual pass feed it), so its activity must not block a re-scan. The
-    /// walk registry still yields AlreadyScanning.
+    /// active — enrichment (run_active) and probe (run_active). The walk
+    /// registry still yields AlreadyScanning.
     #[tokio::test]
     async fn start_rejects_busy_background_pools() {
         use crate::metadata::gateway::Gateway;

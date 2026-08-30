@@ -5,8 +5,6 @@
 > reframed tickets. No sub-steps — each line is a task to pick up, not a spec.
 
 ## Active (in flight)
-- MAR-125 — Fix HLS full-GPU ladder for 10-bit HEVC (`scale_vaapi` nv12 format)
-- MAR-127 — Fix HLS audio passthrough breaking desktop Chrome (ac3/eac3 default)
 - MAR-128 — Verify HLS codec selection (HEVC/AV1) on Edge/Safari + VCN-2 fallback
 
 ## Lane 1 — Table Stakes
