@@ -251,11 +251,12 @@ impl HwAccel {
                 args.push(fmt.to_owned());
             }
         }
-        // `-skip_frame nokey` mirrors the runtime generation path: it's what
-        // makes keyframe-only decode fast; exercise it here too.
+        // The probe clips are 1 s / 30-frame synthetic sources — there is no
+        // keyframe-skip perf win to mirror, and `-skip_frame nokey` is
+        // deliberately omitted: the static ffmpeg build decodes ZERO frames
+        // for AV1 with it (test-drive 6, NAS-verified), which would falsely
+        // fail the per-codec gate on devices that CAN hw-decode AV1.
         args.extend([
-            "-skip_frame".into(),
-            "nokey".into(),
             "-i".into(),
             clip.to_string_lossy().into_owned(),
             "-f".into(),
