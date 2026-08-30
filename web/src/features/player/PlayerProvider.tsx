@@ -9,7 +9,7 @@ import {
 } from "@/features/player/lib/direct-play";
 import { INITIAL_MEDIA, mediaReducer } from "@/features/player/lib/media-reducer";
 import { SESSION_KEEPALIVE_MS } from "@/features/player/lib/player-constants";
-import { BASE_LIVE, isResumable, type LiveState } from "@/features/player/lib/player-utils";
+import { BASE_LIVE, isResumable, isServableSubtitleFormat, type LiveState } from "@/features/player/lib/player-utils";
 import { takePlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { qualityOptionsFromTiers } from "@/features/player/lib/quality-options";
 import { cn } from "@/lib/utils";
@@ -656,7 +656,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* ---- The effective subtitle track: the selection, or a forced track
      while subtitles are off (forced tracks display regardless). ---- */
   const effectiveSubtitleId =
-    subtitle ?? subtitleTracks?.find((track) => track.forced)?.id ?? null;
+    subtitle ??
+    subtitleTracks?.find((track) => track.forced && isServableSubtitleFormat(track.format))?.id ??
+    null;
 
   /* ---- The stage: video + chrome (page mode) or the mini-player card.
      Rendered at the auth-guard level so the element survives navigation. The

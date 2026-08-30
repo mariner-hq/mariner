@@ -2024,13 +2024,16 @@ headers, Range responses, and body streaming only.
     E). Teardown always drops the segment-dir + source-file page caches
     first (Fix B), then removes the dir and deregisters.
 -   **Audio passthrough (MAR-127):** when the source's primary audio codec
-    is in `hls.audio_passthrough_codecs` (default `["ac3", "eac3"]`,
-    verified against ffmpeg 8/9), the ladder emits per-variant `-c:a copy`
-    instead of a 128k AAC stereo re-encode, preserving the original 5.1
-    bitstream. The auto-generated master playlist's `CODECS` attribute
-    advertises the real codec (ac-3/ec-3), so hls.js and other players
-    filter out variants they can't decode — no client-side codec list to
-    keep in sync. dts/truehd stay AAC (no browser MSE support; TrueHD can't
+    is in `hls.audio_passthrough_codecs` (**empty by default since Issue 12 —
+    desktop Chrome's MSE has no AC-3 decode path, so a non-empty whitelist
+    makes hls.js filter out every variant and playback hangs; passthrough is
+    OFF unless the deploy explicitly whitelists codecs for clients that can
+    carry the bitstream — Safari, TV apps**), the ladder emits per-variant
+    `-c:a copy` instead of a 128k AAC stereo re-encode, preserving the
+    original 5.1 bitstream. The auto-generated master playlist's `CODECS`
+    attribute advertises the real codec (ac-3/ec-3), so hls.js and other
+    players filter out variants they can't decode — no client-side codec list
+    to keep in sync. dts/truehd stay AAC (no browser MSE support; TrueHD can't
     mux to TS). New `SettingKind::StringList` (comma-separated admin text
     field; env var / JSON value as an array).
 -   **Output video codec (MAR-128):** the ladder's encoder follows

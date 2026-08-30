@@ -205,13 +205,16 @@ max_sessions_per_user = 1
 
 # Source audio codecs whose bitstream the HLS ladder copies into every variant
 # instead of re-encoding to 128k AAC stereo (`-c:a copy`, WI-6 / MAR-127) —
-# preserves 5.1 ac3/eac3 where the browser can play it. The master playlist's
+# preserves 5.1 ac3/eac3 where the CLIENT can play it. The master playlist's
 # CODECS attribute reflects the real codec, so players that can't play it
 # filter the variants out. dts/truehd stay AAC (no browser MSE support;
 # TrueHD can't mux to TS). Comma-separated in the env var.
-# Default: ["ac3", "eac3"]
+# Default: [] (OFF since Issue 12 — desktop Chrome's MSE has no AC-3, so a
+# non-empty whitelist makes hls.js filter out every variant and playback
+# hangs. Set it to ["ac3", "eac3"] only for clients that can carry the
+# bitstream: Safari, TV apps.)
 # Environment variable: MARINER_HLS__AUDIO_PASSTHROUGH_CODECS
-audio_passthrough_codecs = ["ac3", "eac3"]
+audio_passthrough_codecs = []
 
 # The HLS ladder's output video codec (WI-7 / MAR-128): "h264" (the
 # always-available default), "hevc", or "av1". HEVC/AV1 are hardware-only —

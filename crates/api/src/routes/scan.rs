@@ -2,11 +2,10 @@
 //!
 //! `POST /libraries/{id}/scan` starts a walk → enqueue pipeline in the
 //! background and returns 202 immediately. After the filesystem walk, items
-//! are enqueued into independent worker pools (enrichment, probe, trickplay)
-//! and the scan completes. Live progress arrives over the SSE stream
+//! are enqueued into independent worker pools (enrichment, probe) and the
+//! scan completes. Live progress arrives over the SSE stream
 //! (`/events`) as `scan.started`, `scan.walk_progress`,
-//! `enrichment.progress`, `probe.batch_progress`,
-//! `trickplay.batch_progress`, and `scan.completed`.
+//! `enrichment.progress`, `probe.batch_progress`, and `scan.completed`.
 
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
@@ -36,7 +35,7 @@ use crate::error::ErrorBody;
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
         (status = 404, description = "Library not found", body = ErrorBody),
-        (status = 409, description = "A scan or background enrichment/probing/trickplay is already running for this library", body = ErrorBody),
+        (status = 409, description = "A scan or background enrichment/probing is already running for this library", body = ErrorBody),
         (status = 422, description = "Library path is not set", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     )

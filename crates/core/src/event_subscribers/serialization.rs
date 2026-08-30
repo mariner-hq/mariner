@@ -165,7 +165,6 @@ mod tests {
                 library_id: LibraryId::new(),
                 scan: scan_report(),
                 duration_secs: 7,
-                trickplay_enqueued: 0,
             }),
             Box::new(TrickplayGenerated {
                 item_id: ItemId::new(),

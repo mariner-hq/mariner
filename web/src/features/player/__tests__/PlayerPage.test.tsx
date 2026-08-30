@@ -362,6 +362,37 @@ describe("PlayerPage", () => {
     expect(screen.getByText(strings.player.forced)).toBeInTheDocument();
   });
 
+  it("auto-selects a servable subtitle track and hides unsupported bitmap tracks", async () => {
+    const api = setupMocks();
+    // The bitmap default would 422 on fetch — the player must skip it and
+    // auto-select the first servable default instead. Both are marked default
+    // so the array order is what decides: bitmap first would win without the
+    // servable-format filter.
+    api("subtitles.items.subtitles.get").mockResolvedValue({
+      data: [
+        { id: "sub-bitmap", media_item_id: "item-1", language: "en", format: "hdmv_pgs_subtitle", source: "embedded", forced: false, is_default: true, created_at: 0, updated_at: 0 },
+        { id: "sub-srt", media_item_id: "item-1", language: "de", format: "srt", source: "external", forced: false, is_default: true, created_at: 0, updated_at: 0 },
+      ],
+      error: undefined,
+    });
+
+    renderPlayerPage();
+    // The auto-selected (and therefore fetched) track is the servable one.
+    await waitFor(() =>
+      expect(api("subtitles.items.subtitles.getById.get")).toHaveBeenCalledWith(
+        "item-1",
+        "sub-srt",
+        expect.objectContaining({ parseAs: "text" }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: strings.player.settings }));
+    fireEvent.click(await screen.findByRole("tab", { name: strings.player.subtitles }));
+    expect(screen.getByText("de")).toBeInTheDocument();
+    // The bitmap track is listed by the server but not servable — no option.
+    expect(screen.queryByText("en")).not.toBeInTheDocument();
+  });
+
   it("toggles playback with the spacebar and fullscreens on double-click", async () => {
     setupMocks();
     renderPlayerPage();

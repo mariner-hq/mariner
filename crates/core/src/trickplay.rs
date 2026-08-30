@@ -178,6 +178,48 @@ impl HwAccel {
         }
     }
 
+    /// Probe whether this device can hardware-decode ONE specific codec,
+    /// using the same encode-clip + runtime-hwaccel-flags shape as
+    /// [`validate`](Self::validate). Unlike `validate` (whose h264/hevc arms
+    /// must ALL pass to claim hardware decode), this is a per-codec capability
+    /// question — a device that can't hw-decode AV1 (VCN-2) still gets the
+    /// h264/hevc verdict. Consumed by the HLS GPU-ladder gate: a codec the
+    /// device can't surface-decode must start on the CPU chain instead of
+    /// paying a guaranteed startup failure + fallback (Issue 19 follow-up).
+    ///
+    /// Returns `Ok(())` when nothing is to probe (no mechanism) or the codec
+    /// decodes; a failed clip ENCODE (missing software encoder) is treated as
+    /// "cannot verify" — an un-runnable arm, conservative-false.
+    pub async fn validate_codec(
+        &self,
+        ffmpeg: &str,
+        device: u32,
+        codec: &str,
+    ) -> Result<(), String> {
+        if matches!(self, HwAccel::None) {
+            return Ok(());
+        }
+        let encoded = match codec {
+            "h264" => encode_probe_clip(ffmpeg).await,
+            "hevc" => encode_hevc_probe_clip(ffmpeg).await,
+            "av1" => encode_av1_probe_clip(ffmpeg).await,
+            other => return Err(format!("unknown decode-probe codec: {other}")),
+        };
+        let clip = match encoded {
+            Ok(clip) => clip,
+            Err(e) => {
+                tracing::debug!(codec, error = %e, "probe clip encode unavailable");
+                return Err(e);
+            }
+        };
+        let result = self.decode_probe_clip(ffmpeg, device, &clip).await;
+        // Async unlink (ADR-016): never block the async runtime on fs IO.
+        if let Err(e) = tokio::fs::remove_file(&clip).await {
+            tracing::debug!(error = %e, "failed to clean up hwaccel probe clip");
+        }
+        result
+    }
+
     /// Decode the given H.264 clip with this mechanism's runtime hwaccel
     /// flags. Returns `Ok(())` when the decode succeeds, else the trimmed
     /// ffmpeg stderr.
@@ -315,6 +357,45 @@ async fn encode_hevc_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
         Err(e) => {
             let _ = tokio::fs::remove_file(&clip).await;
             Err(format!("failed to encode hevc probe clip: {e}"))
+        }
+    }
+}
+
+/// Encode the tiny AV1 probe clip (8-bit `yuv420p` via software `libaom-av1`
+/// at its fastest `-cpu-used 8`, the artifact's AV1 encode path), then return
+/// it. Mirrors [`encode_probe_clip`]: the encode is software source
+/// preparation; the hwaccel is applied on decode. Used by the per-codec
+/// GPU-ladder capability probe (Issue 19 follow-up) — a device that can't
+/// hardware-decode AV1 (e.g. the NAS's VCN-2) must not run AV1 sources
+/// through `scale_vaapi`.
+async fn encode_av1_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
+    let clip = probe_clip_path();
+    let mut args: Vec<String> = vec![
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        "testsrc=duration=1:size=320x180:rate=30".into(),
+        "-frames:v".into(),
+        "30".into(),
+        "-c:v".into(),
+        "libaom-av1".into(),
+        "-cpu-used".into(),
+        "8".into(),
+        "-b:v".into(),
+        "500k".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-f".into(),
+        "mp4".into(),
+    ];
+    let path_str = clip.to_string_lossy().into_owned();
+    args.push(path_str);
+
+    match run_probe(ffmpeg, &args, HwAccel::PROBE_TIMEOUT).await {
+        Ok(()) => Ok(clip),
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&clip).await;
+            Err(format!("failed to encode av1 probe clip: {e}"))
         }
     }
 }

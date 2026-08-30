@@ -9,6 +9,7 @@ import { ResumeDialog } from "@/features/player/components/ResumeDialog";
 import { SettingsPanel } from "@/features/player/components/SettingsPanel";
 import { NEXT_UP_COUNTDOWN, usePlayer } from "@/features/player/hooks/use-player";
 import { itemDisplayTitle } from "@/lib/item-title";
+import { isServableSubtitleFormat } from "@/features/player/lib/player-utils";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { AudioTrackOption } from "@/features/player/lib/settings-options";
@@ -158,12 +159,14 @@ export const PlayerShell = memo(function PlayerShell() {
   // 4 Hz position-tick re-renders (the mapping is derived from subtitleTracks).
   const subtitleOptions = useMemo(
     () =>
-      subtitleTracks.map((track) => ({
-        id: track.id,
-        label: track.language ? track.language : strings.player.default,
-        language: track.language ?? "",
-        forced: track.forced,
-      })),
+      subtitleTracks
+        .filter((track) => isServableSubtitleFormat(track.format))
+        .map((track) => ({
+          id: track.id,
+          label: track.language ? track.language : strings.player.default,
+          language: track.language ?? "",
+          forced: track.forced,
+        })),
     [subtitleTracks],
   );
 

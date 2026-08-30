@@ -10,7 +10,6 @@ import {
   type ScanProgressState,
 } from "@/hooks/scan-state";
 import { useGenerateTrickplay } from "@/hooks/use-trickplay-generate";
-import { useTrickplayStatus } from "@/hooks/use-trickplay-status";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { intervalLabel } from "@/pages/admin/scan/schedule-options";
@@ -20,8 +19,8 @@ type LibraryResponse = components["schemas"]["LibraryResponse"];
 type ScanScheduleResponse = components["schemas"]["ScanScheduleResponse"];
 
 /** One library's scan row: live per-phase status (counters from the SSE
- *  ticker refined by the API status), schedule summary, and Run Now / Schedule
- *  actions. */
+ *  ticker refined by the API status), schedule summary, the manual thumbnail
+ *  generate action, and Run Now / Schedule buttons. */
 export function ScanRow({
   library,
   schedule,
@@ -34,32 +33,18 @@ export function ScanRow({
   const startScan = useStartScan();
   const generateTrickplay = useGenerateTrickplay(library.id);
   const ticker = useScanProgress(library.id);
-  // Poll the trickplay pool only while this library has a run active (or the
-  // pool still has queued work) — the same predicate the page uses for the
-  // libraries list, so idle rows don't hit the endpoint every 10s.
-  const trickplay = useTrickplayStatus(
-    library.id,
-    library.scan_status === "scanning" ||
-      library.enrichment_status === "running" ||
-      library.probe_status === "running",
-  );
   const [error, setError] = useState<string | null>(null);
-  // The last generate-pass report, rendered inline until the next action —
-  // the status chip (below) tracks the queue to done once it starts moving.
+  // The last generate-pass report, rendered inline until the next action.
   const [report, setReport] = useState<components["schemas"]["TrickplayGenerateResponse"] | null>(null);
 
   const scanning = library.scan_status === "scanning" || ticker?.phase === "walk";
   const processing =
     library.enrichment_status === "running" || library.probe_status === "running";
   // Same rule as the card (Step 9): walk + API background phase + ticker-
-  // reported background work (trickplay included via the ticker). The server
-  // 409 (rendered below via onError) is the backstop for the sub-second
-  // cold-mount window. NB: `ticker` is undefined on a fresh mount.
+  // reported background work. The server 409 (rendered below via onError) is
+  // the backstop for the sub-second cold-mount window. NB: `ticker` is
+  // undefined on a fresh mount.
   const disabled = scanning || processing || isBackgroundProcessing(ticker ?? {});
-
-  // Trickplay has no persisted per-library status — the pool snapshot is the
-  // only source; the chip shows only while items are still queued.
-  const trickplayStatus = trickplay.data;
 
   return (
     <TableRow>
@@ -72,7 +57,6 @@ export function ScanRow({
           library={library}
           ticker={ticker}
           scanning={scanning}
-          trickplayStatus={trickplayStatus}
         />
       </TableCell>
       <TableCell>
@@ -147,27 +131,25 @@ export function ScanRow({
 }
 
 /** The status cell: a walk spinner while scanning, then live per-phase
- *  progress lines (enrichment / probe / trickplay with counters + honest
- *  elapsed) rather than an opaque spinner. Trickplay comes from the polled
- *  pool snapshot; enrichment/probe counters from the SSE ticker refined by the
- *  API status. Falls back to the terminal "last complete" once all is done. */
+ *  progress lines (enrichment / probe with counters + honest elapsed) rather
+ *  than an opaque spinner. Enrichment/probe counters come from the SSE
+ *  ticker refined by the API status. Falls back to the terminal "last
+ *  complete" once all is done. */
 function ScanStatusCell({
   library,
   ticker,
   scanning,
-  trickplayStatus,
 }: {
   library: LibraryResponse;
   ticker: ScanProgressState | undefined;
   scanning: boolean;
-  trickplayStatus: components["schemas"]["TrickplayStatusResponse"] | undefined;
 }) {
   const enrichDone = ticker?.enrichDone ?? library.enrichment_done;
   const enrichTotal = ticker?.enrichTotal ?? library.enrichment_total;
   const enrichFailed = ticker?.enrichFailed ?? library.enrichment_failed;
   const probeDone = ticker?.probeDone ?? library.probe_done;
   const probeTotal = ticker?.probeTotal ?? library.probe_total;
-  const { enrichElapsed, probeElapsed, trickplayElapsed } = phasesElapsed(ticker ?? {});
+  const { enrichElapsed, probeElapsed } = phasesElapsed(ticker ?? {});
 
   // Don't show misleading "0 processed" before the first SSE tick. A
   // show-first (TV) run reports the episodes-written count instead of item
@@ -179,10 +161,7 @@ function ScanStatusCell({
 
   const enrichRunning = library.enrichment_status === "running";
   const probeRunning = library.probe_status === "running";
-  const trickplayQueued = (trickplayStatus?.queue_depth ?? 0) > 0;
-  const hasActivePool = enrichRunning || probeRunning || trickplayQueued;
-  const trickplayDone = trickplayStatus?.generated ?? ticker?.trickplayDone ?? 0;
-  const trickplayTotal = (trickplayStatus?.generated ?? 0) + (trickplayStatus?.queue_depth ?? 0);
+  const hasActivePool = enrichRunning || probeRunning;
 
   // Completed-run summary (persisted final counters) — movies report item
   // counts, show-first (TV) runs report episodes written (D7).
@@ -221,12 +200,6 @@ function ScanStatusCell({
               {hasLiveProbe
                 ? strings.scan.bgProbe(probeDone, probeTotal, probeElapsed)
                 : strings.scan.probing}
-            </span>
-          )}
-          {trickplayQueued && (
-            <span className="inline-flex items-center gap-1">
-              <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" aria-hidden="true" />
-              {strings.scan.bgTrickplay(trickplayDone, trickplayTotal, trickplayElapsed)}
             </span>
           )}
         </>

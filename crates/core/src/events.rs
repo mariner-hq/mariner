@@ -365,8 +365,11 @@ impl DomainEvent for StreamStarted {
 
 /// Emitted when a scan pipeline starts for a library.
 ///
-/// The pipeline is walk → probe → enrich → trickplay, driven by the
-/// [`ScanOrchestratorService`](crate::scanner::ScanOrchestratorService).
+/// The pipeline is walk → enqueue into the enrichment/probe pools, driven by
+/// the [`ScanOrchestratorService`](crate::scanner::ScanOrchestratorService).
+/// Trickplay generation is deliberately OUTSIDE this pipeline (user decision
+/// 2026-08-30): it is fed on-demand and by the manual admin pass, never by
+/// scans.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ScanStarted {
     /// The library being scanned.
@@ -416,9 +419,9 @@ impl DomainEvent for ScanWalkProgress {
 }
 
 /// Emitted when a scan pipeline's walk phase completes for a library.
-/// Enrichment, probing, and trickplay run as independent
-/// background pools and publish their own progress events — this event
-/// signals only that the filesystem walk finished and items were enqueued.
+/// Enrichment and probing run as independent background pools and publish
+/// their own progress events — this event signals only that the filesystem
+/// walk finished and items were enqueued.
 ///
 /// Published by the orchestrator after it has persisted `last_scan_at`
 /// and returned the status to `idle`.
@@ -430,8 +433,6 @@ pub struct ScanCompleted {
     pub scan: ScanReport,
     /// Wall-clock duration of the walk phase in seconds.
     pub duration_secs: u64,
-    /// Number of items enqueued for background trickplay generation.
-    pub trickplay_enqueued: u64,
 }
 
 impl ScanCompleted {

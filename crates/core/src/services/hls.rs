@@ -163,12 +163,24 @@ const DEFAULT_TEARDOWN_GRACE_SECONDS: u64 = 180;
 const DEFAULT_PAUSE_GRACE_SECONDS: u64 = 20;
 
 /// Source audio codecs the ladder copies instead of re-encoding to AAC
-/// (WI-6 / MAR-127) — mirrors the config default; verified on ffmpeg 8/9
-/// that the TS muxer accepts per-variant `-c:a copy` and browsers play
-/// ac3/eac3 in TS MSE.
+/// (WI-6 / MAR-127) — mirrors the config default (EMPTY by default since
+/// Issue 12: ac3/eac3 passthrough is unplayable on desktop Chrome, so the
+/// feature stays off unless the deploy explicitly whitelists codecs for
+/// Safari/TV clients).
 fn default_hls_audio_passthrough_codecs() -> Vec<String> {
-    vec!["ac3".to_owned(), "eac3".to_owned()]
+    Vec::new()
 }
+
+/// How long `start_session` waits for ffmpeg to write `master.m3u8` before
+/// returning the session (Issue 14). The client polls the master immediately
+/// after `/hls` responds; without this wait the first 1-3 requests 404 (the
+/// playlist appears only after the first segment lands, ~200-500 ms on the
+/// NAS). Bounded so a pathological first segment never blocks the response
+/// forever — the client's manifest retry covers the rare miss.
+const MASTER_PLAYLIST_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Poll interval while waiting for `master.m3u8`.
+const MASTER_PLAYLIST_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// How often the session-lifetime task checks the dir mtime for idleness.
 const IDLE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
@@ -307,9 +319,17 @@ pub struct HlsService {
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
     /// Source audio codecs whose bitstream the ladder copies instead of
     /// re-encoding to AAC (`-c:a copy`, WI-6 / MAR-127). Config
-    /// `hls.audio_passthrough_codecs`; ac3/eac3 by default (verified: the TS
-    /// muxer accepts per-variant copy and browsers play ac3/eac3 in TS MSE).
+    /// `hls.audio_passthrough_codecs`; EMPTY by default since Issue 12 —
+    /// ac3/eac3 passthrough is unplayable on desktop Chrome (MSE has no
+    /// AC-3), so the feature is opt-in for clients that can carry it.
     audio_passthrough_codecs: Vec<String>,
+    /// Whether AV1 sources may run the full-GPU ladder — false when the boot
+    /// per-codec decode probe proved the device can't hw-decode AV1 (e.g. the
+    /// NAS's VCN-2): those sources start on the CPU chain instead of paying a
+    /// guaranteed `scale_vaapi` startup failure + fallback (Issue 19
+    /// follow-up). Defaults true so non-wired callers keep the static
+    /// allowlist behavior.
+    av1_gpu_ladder: bool,
 }
 
 impl HlsService {
@@ -365,13 +385,24 @@ impl HlsService {
             teardown_grace: Duration::from_secs(DEFAULT_TEARDOWN_GRACE_SECONDS),
             sessions: Arc::new(Mutex::new(HashMap::new())),
             audio_passthrough_codecs: default_hls_audio_passthrough_codecs(),
+            av1_gpu_ladder: true,
         }
+    }
+
+    /// Set whether AV1 sources may use the full-GPU ladder (Issue 19
+    /// follow-up). The binary passes the boot per-codec decode probe's verdict
+    /// (`hardware::probe_codec_decode(..., "av1")`); the constructor defaults
+    /// to true (static-allowlist behavior) for non-wired callers.
+    pub fn with_av1_gpu_ladder(mut self, on: bool) -> Self {
+        self.av1_gpu_ladder = on;
+        self
     }
 
     /// Set the source audio codecs whose bitstream the ladder copies instead
     /// of re-encoding to AAC (WI-6 / MAR-127). Config
     /// `hls.audio_passthrough_codecs` — call with the resolved config; the
-    /// constructor defaults to `["ac3", "eac3"]` (verified working).
+    /// constructor defaults to empty (Issue 12: Chrome can't play ac3/eac3 in
+    /// MSE, so passthrough is opt-in for Safari/TV clients).
     pub fn with_audio_passthrough(mut self, codecs: Vec<String>) -> Self {
         self.audio_passthrough_codecs = codecs;
         self
@@ -552,15 +583,34 @@ impl HlsService {
         // per session in case a hardware encoder dies at spawn.
         let sw_video_enc: &str = video_encoder_for("h264")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("h264".into()))?;
-        let encoder = self.encoder.clone();
+        let mut encoder = self.encoder.clone();
+        // Issue 19: the full-GPU ladder needs a VAAPI-decodable source —
+        // `scale_vaapi` consumes hardware surfaces, so a codec outside the
+        // set (mpeg4 ASP) makes the ladder impossible and every session paid
+        // a guaranteed startup failure + CPU-chain fallback. Start such
+        // sources on the CPU chain directly (same encoder, auto-download
+        // decode); the ladder-stage fallback loop below still guards the
+        // unexpected cases.
+        if encoder.uses_gpu_ladder() {
+            let codec = tech_info.as_ref().and_then(|t| t.video_codec.as_deref());
+            // AV1 is GPU-ladder-safe only when the boot per-codec decode probe
+            // proved the device can hw-decode it — VCN-2 can't, so its 581 AV1
+            // files would each pay a guaranteed `scale_vaapi` startup failure
+            // + fallback (Issue 19 follow-up). Other codecs keep the static
+            // VAAPI-decodable set.
+            let codec_ok = match codec {
+                Some(c) if c.eq_ignore_ascii_case("av1") => self.av1_gpu_ladder,
+                _ => true,
+            };
+            if !codec_ok || !hls::vaapi_decodable_codec(codec) {
+                encoder = encoder.without_gpu_ladder();
+            }
+        }
 
         // Audio: AAC re-encode by default (required for wide HLS compatibility)
         // — or bitstream passthrough (`-c:a copy`, WI-6 / MAR-127) when the
-        // source's primary audio codec is in the configured whitelist (ac3/eac3
-        // by default), preserving 5.1 instead of downconverting to 128k AAC
-        // stereo. hls.js reads the master playlist's CODECS (auto-generated by
-        // ffmpeg) for capability filtering, so an engine that can't play ac3
-        // in TS simply won't select these variants.
+        // source's primary audio codec is in the configured whitelist (empty
+        // by default since Issue 12 — Chrome can't play ac3/eac3 in TS MSE).
         let audio_enc = audio_encoder_for("aac")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("aac".into()))?;
         let audio_mode = hls::audio_mode_for(
@@ -568,6 +618,11 @@ impl HlsService {
             &self.audio_passthrough_codecs,
             audio_enc,
         );
+        // Issue 20: ADTS can't carry >7-channel configurations (Atmos
+        // 5.1.2/7.1.4) — the re-encode caps at 6ch (5.1) so the session
+        // starts instead of dying at "channelConfiguration > 7 is not
+        // supported in ADTS".
+        let audio_channels = tech_info.as_ref().and_then(|t| t.audio_channels);
 
         // A new session replaces the same client's previous session (quick
         // back/forward navigation re-opens the same tab) before waiting for
@@ -612,6 +667,7 @@ impl HlsService {
             &encoder,
             audio_mode,
             options.start_seconds,
+            audio_channels,
         )
         .await?;
 
@@ -671,12 +727,35 @@ impl HlsService {
                 &next,
                 audio_mode,
                 options.start_seconds,
+                audio_channels,
             )
             .await?;
             active_encoder = next;
             if active_encoder.name == sw_video_enc {
                 fell_back_to_software = true;
             }
+        }
+
+        // Issue 14: don't hand the client a session whose master playlist
+        // isn't written yet — the first 1-3 `master.m3u8` polls 404'd (the
+        // playlist appears only after the first segment lands). Wait a bounded
+        // grace for it; the client's manifest retry covers a pathological slow
+        // first segment.
+        let master_path = session_dir.join("master.m3u8");
+        let master_deadline = std::time::Instant::now() + MASTER_PLAYLIST_WAIT;
+        while std::time::Instant::now() < master_deadline {
+            if tokio::fs::try_exists(&master_path).await.unwrap_or(false) {
+                break;
+            }
+            tokio::time::sleep(MASTER_PLAYLIST_POLL).await;
+        }
+        if !tokio::fs::try_exists(&master_path).await.unwrap_or(false) {
+            // Pathological first segment — the client's manifest retry covers
+            // it, but make it diagnosable in the logs.
+            tracing::debug!(
+                session_id = %session_id,
+                "master.m3u8 not written within the startup grace — the client's manifest retry covers it"
+            );
         }
 
         // Effective decode mode for this session — the per-session confirmation

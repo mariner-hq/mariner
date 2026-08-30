@@ -323,12 +323,15 @@ impl TranscodeService {
     /// a semaphore, then tries the hardware runner (if available and
     /// codec-compatible) before falling back to software. `start_seconds` > 0
     /// fast-seeks the input so an anchored session (WI-5 v2 remux fallback)
-    /// resumes at the playhead instead of from 0.
+    /// resumes at the playhead instead of from 0. `audio_channels` (the
+    /// source's primary-audio channel count from the probe) caps the AAC
+    /// re-encode at 6ch (Issue 20).
     pub async fn start_transcode(
         &self,
         input: &Path,
         profile: &TranscodeProfile,
         start_seconds: f64,
+        audio_channels: Option<i64>,
     ) -> Result<TranscodeSession, TranscodeServiceError> {
         let _permit = self.semaphore.acquire().await.map_err(|_| {
             TranscodeServiceError::Runner(TranscodeError::SpawnError(
@@ -354,7 +357,7 @@ impl TranscodeService {
             None => "",
         };
 
-        let extra_flags = build_extra_flags(base_flags, sw_video_enc, audio_enc);
+        let extra_flags = build_extra_flags(base_flags, sw_video_enc, audio_enc, audio_channels);
 
         // Try hardware path if available and codec-compatible. `hardware` is
         // always set whenever `hardware_runner` is (they're built together),
@@ -504,13 +507,24 @@ pub(crate) fn v4l2_m2m_video_encoder_for(sw_encoder: &str) -> Option<&'static st
 ///
 /// -vn: skip video when profile is audio-only (prevents video leak)
 /// -an: skip audio when profile is video-only (prevents audio leak)
-fn build_extra_flags<'a>(base_flags: &[&'a str], video_enc: &str, audio_enc: &str) -> Vec<&'a str> {
+/// -ac: cap the AAC re-encode at 6ch (Issue 20) — ADTS can't carry >7
+///      channel configurations, so a 5.1.2/7.1.4 source (8ch) would kill the
+///      session with "channelConfiguration > 7 is not supported in ADTS".
+fn build_extra_flags<'a>(
+    base_flags: &[&'a str],
+    video_enc: &str,
+    audio_enc: &str,
+    audio_channels: Option<i64>,
+) -> Vec<&'a str> {
     let mut flags: Vec<&str> = base_flags.to_vec();
     if video_enc.is_empty() && !audio_enc.is_empty() {
         flags.push("-vn");
     }
     if audio_enc.is_empty() && !video_enc.is_empty() {
         flags.push("-an");
+    }
+    if audio_enc == "aac" && audio_channels.is_some_and(|ch| ch > 6) {
+        flags.extend(["-ac", "6"]);
     }
     flags
 }
@@ -950,7 +964,7 @@ mod tests {
             audio_codec: Some("aac".into()),
         };
         let err = service
-            .start_transcode(Path::new("/nonexistent"), &profile, 0.0)
+            .start_transcode(Path::new("/nonexistent"), &profile, 0.0, None)
             .await
             .expect_err("should fail");
         match err {
@@ -968,7 +982,7 @@ mod tests {
             audio_codec: Some("aac".into()),
         };
         let err = service
-            .start_transcode(Path::new("/nonexistent"), &profile, 0.0)
+            .start_transcode(Path::new("/nonexistent"), &profile, 0.0, None)
             .await
             .expect_err("should fail");
         match err {
@@ -1191,6 +1205,7 @@ mod tests {
                     audio_codec: Some("aac".into()),
                 },
                 0.0,
+                None,
             )
             .await;
 
@@ -1217,6 +1232,7 @@ mod tests {
                     audio_codec: Some("aac".into()),
                 },
                 0.0,
+                None,
             )
             .await;
 
@@ -1239,6 +1255,7 @@ mod tests {
                     audio_codec: Some("aac".into()),
                 },
                 0.0,
+                None,
             )
             .await;
 
@@ -1261,6 +1278,7 @@ mod tests {
                     audio_codec: Some("aac".into()),
                 },
                 0.0,
+                None,
             )
             .await;
 
@@ -1288,6 +1306,7 @@ mod tests {
                     audio_codec: Some("opus".into()),
                 },
                 0.0,
+                None,
             )
             .await;
 

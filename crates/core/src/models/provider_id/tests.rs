@@ -151,6 +151,70 @@ async fn provider_source_names_are_case_insensitive_at_the_registry_boundary() {
     );
 }
 
+/// Issue 8 regression: the multi-candidate lookup must use a row-value IN.
+/// The old per-candidate OR chain built a left-deep expression tree that both
+/// defeated the `idx_provider_ids_key` index and exceeded SQLite's 1000-depth
+/// limit for the WriteActor's id-first reconcile (500-700 cast/crew/genre/
+/// company ids for a big movie in ONE query) — aborting enrichment. 450
+/// candidates must resolve without error and return exactly the matches.
+#[tokio::test]
+async fn multi_candidate_lookup_handles_450_pairs_without_expression_tree_error() {
+    let db = test_support::test_db().await;
+    let entity_a = ProviderIdRowId::new().to_string();
+    let entity_b = ProviderIdRowId::new().to_string();
+
+    // Seed a few matching rows first, then query with 450 candidates.
+    upsert_many(
+        &db.handle,
+        &[
+            sample_row(&entity_a, "imdb", "tt0903747"),
+            sample_row(&entity_b, "tmdb", "tmdb-tv-1396"),
+        ],
+    )
+    .await
+    .expect("upsert");
+
+    let mut candidates: Vec<(String, String)> = (0..448)
+        .map(|i| (format!("provider-{i}"), format!("key-{i}")))
+        .collect();
+    // Two of the 450 must match; the rest are noise. The uppercase source
+    // name also exercises the insert-side lowercase normalization.
+    candidates.push(("IMDB".to_owned(), "tt0903747".to_owned()));
+    candidates.push(("tmdb".to_owned(), "tmdb-tv-1396".to_owned()));
+    assert_eq!(candidates.len(), 450);
+
+    let ids = find_entity_ids_by_keys(&db.pool, ProviderIdEntity::Show, &candidates)
+        .await
+        .expect("450-candidate pool lookup must not hit the expression-tree limit");
+    assert_eq!(
+        ids.len(),
+        2,
+        "only the two matching candidates resolve: {ids:?}"
+    );
+    assert!(ids.contains(&entity_a));
+    assert!(ids.contains(&entity_b));
+
+    // The WriteActor's connection-based batched variant shares the same
+    // builder and must behave identically.
+    let mut conn = db.pool.acquire().await.expect("acquire connection");
+    let map = find_entity_ids_with_keys_on(&mut conn, ProviderIdEntity::Show, &candidates)
+        .await
+        .expect("450-candidate conn lookup must not hit the expression-tree limit");
+    assert_eq!(
+        map.len(),
+        2,
+        "only the two matching candidates resolve: {map:?}"
+    );
+    assert_eq!(
+        map.get(&("imdb".to_owned(), "tt0903747".to_owned())),
+        Some(&entity_a)
+    );
+    assert_eq!(
+        map.get(&("tmdb".to_owned(), "tmdb-tv-1396".to_owned())),
+        Some(&entity_b)
+    );
+}
+
 #[tokio::test]
 async fn delete_for_entity_clears_all_rows_for_the_entity() {
     let db = test_support::test_db().await;

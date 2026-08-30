@@ -941,6 +941,36 @@ pub async fn probe_h264_decode(
     hw.validate(crate::trickplay::FFMPEG, device).await
 }
 
+/// Whether the device can hardware-decode a specific codec — a per-codec
+/// capability probe for the HLS GPU-ladder gate (Issue 19 follow-up).
+/// `validate_codec` mirrors the h264/hevc boot probe's encode-clip +
+/// runtime-hwaccel-flags shape, and the VAAPI arm verifies the "Decode to
+/// surface" engagement marker, so a device that silently falls back to
+/// software (e.g. AV1 on VCN-2) reports `false`. A device that CAN'T decode
+/// the codec must not feed `scale_vaapi`; the session then starts on the CPU
+/// chain instead of paying a guaranteed startup failure + fallback.
+///
+/// Returns `true` when there is nothing to probe (software mechanism or
+/// `probe` disabled) or the codec hw-decodes.
+pub async fn probe_codec_decode(
+    mechanism: Mechanism,
+    device: u32,
+    probe: bool,
+    codec: &str,
+) -> bool {
+    use crate::trickplay::HwAccel;
+    if !probe {
+        return true;
+    }
+    let hw = HwAccel::from_config(mechanism.label());
+    if !hw.is_active() {
+        return true;
+    }
+    hw.validate_codec(crate::trickplay::FFMPEG, device, codec)
+        .await
+        .is_ok()
+}
+
 /// The `-vf` filter graph for the startup probe, or `None` when the encoder
 /// takes CPU frames directly (then a `-pix_fmt yuv420p` override is applied).
 /// `filter_suffix()` is comma-led because it appends to the HLS ladder's
@@ -1589,6 +1619,22 @@ mod tests {
         assert_eq!(
             probe_ladder_encoder(&h264_encoder(&sel("nvenc:0", true)), false).await,
             Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_codec_decode_skips_when_disabled_or_software() {
+        // The per-codec GPU-ladder capability probe (Issue 19 follow-up)
+        // never fails closed when there is nothing to probe: disabled probing
+        // and software mechanisms report "capable" (the static allowlist
+        // governs).
+        assert!(
+            probe_codec_decode(Mechanism::Vaapi, 0, false, "av1").await,
+            "probe disabled → capable"
+        );
+        assert!(
+            probe_codec_decode(Mechanism::None, 0, true, "av1").await,
+            "software mechanism → capable (nothing to probe)"
         );
     }
 }

@@ -510,14 +510,16 @@ pub struct HlsConfig {
 
     /// Source audio codecs whose bitstream the HLS ladder copies into every
     /// variant instead of re-encoding to 128k AAC stereo (`-c:a copy`, WI-6 /
-    /// MAR-127) — preserves 5.1 ac3/eac3 where the browser can play it. The
+    /// MAR-127) — preserves 5.1 ac3/eac3 where the client can play it. The
     /// TS muxer carries ac3/eac3 and the auto-generated master playlist's
-    /// `CODECS` attribute reflects the real codec, so players that can't play
-    /// it filter the variants out. dts/truehd stay AAC (no browser MSE
-    /// support; TrueHD can't mux to TS). Comma-separated in the env var.
-    /// Requires a restart to apply.
+    /// `CODECS` attribute reflects the real codec. dts/truehd stay AAC (no
+    /// browser MSE support; TrueHD can't mux to TS). Comma-separated in the
+    /// env var. Requires a restart to apply.
     ///
-    /// Default: `["ac3", "eac3"]` (verified against ffmpeg 8/9).
+    /// Default: **empty (passthrough OFF)** since Issue 12 — desktop Chrome's
+    /// MSE has no AC-3 decode path, so an ac3/eac3 whitelist makes hls.js
+    /// filter out every variant (endless loading). Set it (e.g. `ac3,eac3`)
+    /// only for clients that can carry the bitstream (Safari, TV apps).
     #[serde(default = "default_hls_audio_passthrough_codecs")]
     pub audio_passthrough_codecs: Vec<String>,
 
@@ -571,11 +573,11 @@ const fn default_hls_full_gpu_ladder() -> bool {
 }
 
 /// Source audio codecs the HLS ladder copies instead of re-encoding to AAC
-/// (WI-6 / MAR-127). Verified against ffmpeg 8/9: the TS muxer accepts
-/// per-variant `-c:a copy` of the same input stream, and Chrome/Edge play
-/// ac3/eac3 in TS MSE.
+/// (WI-6 / MAR-127). EMPTY by default since Issue 12: ac3/eac3 passthrough
+/// is unplayable on desktop Chrome (MSE has no AC-3), so the feature is
+/// opt-in for clients that can carry the bitstream (Safari, TV apps).
 fn default_hls_audio_passthrough_codecs() -> Vec<String> {
-    vec!["ac3".to_owned(), "eac3".to_owned()]
+    Vec::new()
 }
 
 fn default_hls_output_video_codec() -> String {
@@ -2374,13 +2376,12 @@ impl Config {
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .collect();
-            if codecs.is_empty() {
-                return Err(ConfigError::InvalidEnvVar {
-                    key: "MARINER_HLS__AUDIO_PASSTHROUGH_CODECS".into(),
-                    value: val,
-                    detail: "expected a comma-separated list of codecs (e.g. \"ac3,eac3\")".into(),
-                });
-            }
+            // Issue 12: an empty value (the consumer compose's default
+            // `MARINER_HLS__AUDIO_PASSTHROUGH_CODECS=""`) is the legitimate
+            // "passthrough off" state — never a boot failure. A value that
+            // parses to nothing (whitespace, stray commas) is treated the
+            // same: bogus codec names are harmless (they never match a real
+            // codec), so a hard error here only risks bricking boot.
             self.hls.audio_passthrough_codecs = codecs;
         }
 
@@ -3058,8 +3059,8 @@ mod tests {
             );
             assert_eq!(
                 config.hls.audio_passthrough_codecs,
-                vec!["ac3".to_owned(), "eac3".to_owned()],
-                "default hls.audio_passthrough_codecs should be [ac3, eac3]"
+                Vec::<String>::new(),
+                "default hls.audio_passthrough_codecs should be empty (Issue 12: passthrough off for Chrome)"
             );
             assert_eq!(
                 config.hls.output_video_codec, "h264",
@@ -3414,10 +3415,12 @@ port = 8080
         );
 
         with_env_var("MARINER_HLS__AUDIO_PASSTHROUGH_CODECS", "  ", || {
-            let err = Config::load(None).expect_err("an empty codec list is invalid");
+            // Issue 12: an empty/whitespace value means "passthrough off" —
+            // the consumer compose's default, not a boot error.
+            let config = Config::load(None).expect("an empty codec list is the off state");
             assert!(
-                format!("{err}").contains("MARINER_HLS__AUDIO_PASSTHROUGH_CODECS"),
-                "the error should name the offending env var: {err}"
+                config.hls.audio_passthrough_codecs.is_empty(),
+                "an empty codec list must leave passthrough off"
             );
         });
 

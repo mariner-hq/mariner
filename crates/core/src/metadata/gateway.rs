@@ -377,10 +377,9 @@ impl std::fmt::Debug for SearchSelection {
 /// Selection ladder (first step that yields exactly one candidate wins):
 /// 1. Dedupe by `provider_id` (searches can return the same entry twice).
 /// 2. Zero results → [`ProviderError::NotFound`]; exactly one → pick.
-/// 3. Unique exact-title match (normalized title equals the parsed title).
-/// 4. With a parsed year: unique year match WITHIN the exact-title set.
-/// 5. With a parsed year: unique year match across ALL results.
-/// 6. Otherwise ambiguous — never auto-pick (A1).
+/// 3. With a parsed year: unique year match across ALL results.
+/// 4. Unique exact-title match (normalized title equals the parsed title).
+/// 5. Otherwise ambiguous — never auto-pick (A1).
 fn select_best(
     results: Vec<ProviderSearchResult>,
     parsed: &ParsedFilename,
@@ -401,39 +400,12 @@ fn select_best(
 
     let parsed_title = normalize_title(&parsed.title);
 
-    // Exact-title set: candidates whose normalized title equals the parsed
-    // title. Exactly one → pick; several → disambiguate by year below.
-    let exact: Vec<&ProviderSearchResult> = results
-        .iter()
-        .filter(|r| normalize_title(&r.title) == parsed_title)
-        .collect();
-
-    if exact.len() == 1 {
-        return Ok(SearchSelection {
-            provider_id: exact[0].provider_id.clone(),
-        });
-    }
-
+    // With a parsed year, a unique year match across ALL results is tried
+    // first — TVDb names US editions "Example Title (US)" / "House of Cards
+    // (US)" / "Genius (2017)" while the UK originals hold the bare title,
+    // so an exact-title set can contain only the wrong edition while the
+    // parsed year uniquely identifies the right entry (Issue 9).
     if let Some(parsed_year) = parsed.year {
-        // Year match within the exact-title set first — same title plus the
-        // right year is the strongest signal (franchise remakes share a
-        // title; the year picks the right entry).
-        if exact.len() > 1 {
-            let year_matches: Vec<&ProviderSearchResult> = exact
-                .iter()
-                .copied()
-                .filter(|r| r.year == Some(parsed_year))
-                .collect();
-            if year_matches.len() == 1 {
-                return Ok(SearchSelection {
-                    provider_id: year_matches[0].provider_id.clone(),
-                });
-            }
-        }
-
-        // Then across ALL results — the only disambiguator left for
-        // transliterated titles whose provider-side title differs slightly
-        // from the parsed one.
         let year_matches: Vec<&ProviderSearchResult> = results
             .iter()
             .filter(|r| r.year == Some(parsed_year))
@@ -443,6 +415,19 @@ fn select_best(
                 provider_id: year_matches[0].provider_id.clone(),
             });
         }
+    }
+
+    // Exact-title set: candidates whose normalized title equals the parsed
+    // title. Exactly one → pick; several → ambiguous (fall through).
+    let exact: Vec<&ProviderSearchResult> = results
+        .iter()
+        .filter(|r| normalize_title(&r.title) == parsed_title)
+        .collect();
+
+    if exact.len() == 1 {
+        return Ok(SearchSelection {
+            provider_id: exact[0].provider_id.clone(),
+        });
     }
 
     // Multiple results, couldn't disambiguate — do NOT auto-pick (never
@@ -1142,6 +1127,32 @@ mod tests {
         let parsed = parsed("Example Title", Some(1999));
         let sel = select_best(results, &parsed).unwrap();
         assert_eq!(sel.provider_id, "matrix");
+    }
+
+    #[tokio::test]
+    async fn select_best_year_across_all_beats_unique_exact_title() {
+        // Issue 9 regression: TVDb names US editions "Example Title (US)" while
+        // the UK original holds the bare title, so the exact-title set can
+        // contain only the WRONG edition. The unique year match across ALL
+        // results must be tried first — picking the exact-title entry at the
+        // wrong year would match a 2005 file to the 2001 UK original.
+        let results = vec![
+            ProviderSearchResult {
+                provider_id: "uk-original".into(),
+                title: "Example Title".into(),
+                year: Some(2001),
+                media_type: ProviderMediaType::Movie,
+            },
+            ProviderSearchResult {
+                provider_id: "us-edition".into(),
+                title: "Example Title (US)".into(),
+                year: Some(2005),
+                media_type: ProviderMediaType::Movie,
+            },
+        ];
+        let parsed = parsed("Example Title", Some(2005));
+        let sel = select_best(results, &parsed).unwrap();
+        assert_eq!(sel.provider_id, "us-edition");
     }
 
     #[tokio::test]

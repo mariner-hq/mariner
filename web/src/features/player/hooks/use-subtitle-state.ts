@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DEFAULT_SUBTITLE_STYLE, type SubtitleStyle } from "@/features/player/hooks/use-player";
 import { SUBTITLE_STYLE_KEY } from "@/features/player/lib/player-constants";
-import { sanitizeSubtitleStyle } from "@/features/player/lib/player-utils";
+import { isServableSubtitleFormat, sanitizeSubtitleStyle } from "@/features/player/lib/player-utils";
 import type { components } from "@/types/api";
 
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
@@ -42,7 +42,9 @@ export function useSubtitleState(activeItemId: string, subtitleTracks: SubtitleR
      user has already chosen (including choosing Off). */
   useEffect(() => {
     if (subtitleChosenRef.current || subtitle !== null) return;
-    const defaultTrack = subtitleTracks?.find((track) => track.is_default);
+    const defaultTrack = subtitleTracks?.find(
+      (track) => track.is_default && isServableSubtitleFormat(track.format),
+    );
     if (defaultTrack) setSubtitleState(defaultTrack.id);
   }, [subtitleTracks, subtitle]);
 

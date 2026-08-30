@@ -56,3 +56,5 @@
 - MAR-048 — Webhooks / activity feed
 - MAR-123 — HLS session lifecycle
 - MAR-124 — HLS pause watchdog (SIGSTOP/SIGCONT)
+- MAR-125 — HLS full-GPU ladder fixed for 10-bit HEVC (`scale_vaapi` nv12) + non-VAAPI codec gate + AV1 decode-capability probe
+- MAR-127 — HLS audio passthrough default flipped off (Chrome-safe; opt-in whitelist)

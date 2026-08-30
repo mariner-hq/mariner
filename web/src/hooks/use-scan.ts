@@ -10,13 +10,15 @@ import { loadScanProgress, saveScanProgress } from "@/hooks/scan-persistence";
  * Live scan-pipeline hooks (MAR-101).
  *
  * With the async pool architecture the scan completes immediately after the
- * filesystem walk. Enrichment (metadata), probing (ffprobe), and trickplay
- * (sprite generation) run as independent background pools and publish their
- * own SSE events — the scan is already "complete" while those still run.
+ * filesystem walk. Enrichment (metadata) and probing (ffprobe) run as
+ * independent background pools and publish their own SSE events — the scan
+ * is already "complete" while those still run. Trickplay generation is
+ * deliberately NOT part of this pipeline (user decision 2026-08-30): it is
+ * fed on-demand and by the manual admin pass, never by scans.
  *
  * Events: `scan.started` → `scan.walk_progress` → `scan.completed` (seconds),
- * then `enrichment.progress` / `probe.batch_progress` / `trickplay.batch_progress`
- * in parallel (minutes to hours).
+ * then `enrichment.progress` / `probe.batch_progress` in parallel (minutes
+ * to hours).
  *
  * The pure state machinery (reducer, aggregation, persistence) lives in
  * `scan-state.ts` / `scan-persistence.ts`; this module only owns the hooks.
@@ -29,8 +31,6 @@ export const SCAN_EVENT_NAMES = [
   "probe.batch_progress",
   "enrichment.progress",
   "scan.completed",
-  "trickplay.batch_progress",
-  "trickplay.generated",
 ] as const;
 
 /** Live scan progress for one library; `undefined` until the first event.
