@@ -1629,434 +1629,206 @@ infrastructure). A feature folder colocates the implementation, makes
 the feature's footprint visible at a glance, and keeps the global
 directories unambiguous (React colocation guidance).
 
+------------------------------------------------------------------------
+
 ## ADR-066: `LibraryItem` — browse surfaces return structured, tagged entries
+Browse/listing endpoints return a discriminated `LibraryItem` DTO, never a
+flat `ItemResponse` pile: `kind`-tagged entries (`movie`/`music`/`tv`), where
+a TV entry carries its full show → seasons → episodes subtree.
 
-The API's browse/listing endpoints return a discriminated `LibraryItem`
-DTO instead of flat `ItemResponse` arrays mixed across media kinds. A
-library browse is a list of `kind`-tagged entries — `movie`, `music`, or
-`tv` — where a TV entry carries its full show → seasons → episodes
-subtree. The presentation layer never receives a flat pile in which a
-show's episodes are interspersed with movies/tracks.
+- DTOs (`dto.rs`): `LibraryItemResponse` (`#[serde(tag = "kind")]` —
+  `Movie { item }` / `Music { item }` / `Tv { show, seasons }`),
+  `TvSeasonEntryResponse { season, episodes }`,
+  `PaginatedLibraryItemsResponse { items, total, offset, limit }`.
+- Every browse surface returns it: library items (type-aware by library
+  type), movies, genre items, person credits, search, collections, smart
+  playlists, guest-share items.
+- `ItemResponse` stays for file-tight lists where a flat list is unambiguous:
+  item detail, season episode grids, favorites, continue-watching.
+- `ShowResponse.episode_count` is gone — derive `seasons[].episodes.length`
+  client-side (single source of truth, no counter to drift).
+- The merged-table union (`SearchMatch` + hydration) is gone; the internal
+  union query remains only as a pagination/ordering id source, shows hydrated
+  via `hydrate_shows` (batch, no N+1).
+- New UI code switches on `kind` (`web/src/lib/library-item.ts` helpers);
+  never sniff fields to decide a kind; show-level surfaces consume shows,
+  not episode piles.
 
-### Decisions
+A media item is a file; a show owns episodes. Flattening pushed shape-sniffing
+into every consumer — a discriminated entry encodes the structure at the API
+boundary and the server walks a show's subtree once.
 
--   New response DTOs (`crates/api/src/routes/dto.rs`): `LibraryItemResponse`
-    (`#[serde(tag = "kind")]`: `Movie { item }` / `Music { item }` /
-    `Tv { show, seasons }`), `TvSeasonEntryResponse { season, episodes }`,
-    and `PaginatedLibraryItemsResponse { items, total, offset, limit }`.
--   Every browse/listing endpoint returns this shape uniformly:
-    `/libraries/{id}/items`, `/libraries/{id}/movies`, `/genres/{id}/items`,
-    `/people/{id}/credits`, `/search`, `/collections/{id}/items`,
-    `/smart-playlists/{id}/items`, and guest-share library items. `/libraries/{id}/items`
-    is **type-aware by library type** (TV → `kind:"tv"`; movie/music → items).
--   `ItemResponse` stays for **file-tight** surfaces where a flat list is
-    unambiguous: item detail, season episode grids, `favorites` (a favorite is
-    one playable file; resume is per file), and continue-watching.
--   `ShowResponse` no longer carries `episode_count`. The count is derived on
-    the client from `seasons[].episodes.length` — a single source of truth
-    (no duplicated counter to drift).
--   The merged-table union machinery (`SearchMatch` + `hydrate_matches` and the
-    item+show flattening) is gone. The internal union query remains only as a
-    **pagination/ordering id source**; matched shows are hydrated into
-    `LibraryItem::Tv` with their full seasons/episodes via `hydrate_shows`
-    (batch fetch, no N+1). Show-membership EXISTS queries (`count_*_shows`)
-    are legitimate genre/person → episode membership semantics, not flattening.
-
-### Rules for new UI code
-
--   Render/route a `LibraryItemResponse` by `kind` (`kind==="tv"` → show,
-    else item): movie/music read `.item`, tv reads `.show`/`.seasons`. The
-    shared helpers live in `web/src/lib/library-item.ts`. Never sniff fields
-    (`"episode_count" in x`, `season_id != null`) to decide a kind.
--   When a show must be shown at show level (e.g. admin health missing
-    metadata), consume shows, never episode piles.
-
-### Rationale
-
-A media item is a file; a TV show is a logical entity owning episodes.
-Flattening them into one `ItemResponse` list pushed shape-sniffing into
-every consumer and made each sibling page re-derive structure (the
-"joined-table workaround"). A discriminated entry encodes the structure
-at the API boundary, so the client switches on `kind` and the server
-walks a show's subtree once.
+------------------------------------------------------------------------
 
 ## ADR-067: Multiprovider IDs & no-waste multi-source enrichment
+Identity is resolved through ids, never names. Every provider id for every
+entity lives in a polymorphic `provider_ids` registry; enrichment harvests
+every relevant provider field (not a lossy subset) for movies, TV and music.
 
-Mariner records every provider id for every entity in a polymorphic
-`provider_ids` registry and resolves identity through ids (IMDb-first
-bridge + each provider's own id, decision D2) instead of fuzzy names;
-existing `people`/`genres` MAR-024 deferrals are fulfilled additively.
-Enrichment harvests **every relevant provider field for movies, TV
-(shows/seasons/episodes), and music** — not a lossy subset (D8): genres
-(id+name), companies/networks, country/region content ratings, status,
-original language/country, dates, vote counts, translations, artwork,
-trailers/videos (new `media_item_trailers` + `tv_show_trailers` +
-`tv_season_trailers` tables), and remote ids. TV enrichment is
-show-first: one provider fetch yields the full season+episode tree,
-written by a single serial `EnrichShowFull` command, episodes matched
-to local files by `(season_number, episode_number)`,
-NFO/override-preserving, unmapped episodes skipped with a WARN (D3).
-Movies keep the per-item path but the write persists the same breadth
-(incl. trailers) via `EnrichItemFull`/`enrich_item`.
+- **`provider_ids` registry (migration `20260824000001`):** one row per
+  `(entity_type, provider, provider_key)`; `entity_id` is polymorphic → **no
+  SQL FK** (deliberate ADR-024/030 exception — a typed newtype can't reference
+  whatever table `entity_type` names). Deletion is enforced by the write-actor
+  delete handlers (`delete_for_entity`), not CASCADE; all writes via WriteActor.
+- **Source priority (D1):** match-provider-wins, secondary fills nulls only.
+- **Identity (D2, IMDb-first bridge):** shared remote ids (TVDb remits
+  IMDb/TMDB/EIDR; TMDb remits `imdb_id`/`tvdb_id`) + each provider's own id.
+  No name matching for identity.
+- **Show-first pipeline:** a TV scan enqueues one `EnrichmentTask::Show` per
+  show (zero per-episode tasks); `EnrichShowFull` writes show + seasons +
+  episodes + provider ids + trailers in one serial command, episodes matched
+  to local files by `(season, episode)`, NFO/override-preserving. Progress
+  stays item-honest (`episodes_written` on `BulkEnrichmentProgress`); admin
+  `enqueue_show` enqueues the same single show task.
+- **Per-season fan-out (D9):** serial, gateway-paced, lenient — a failed
+  season fetch WARNs and leaves the season without episodes.
+- **Manual resolve (D4):** routes through the full write path
+  (`EnrichShowFull`/`EnrichItemFull`) — additive across providers, never
+  clobbers.
+- **Id-only reconcile:** `write_cast`/`write_crew`/`write_genres`/
+  `write_companies` reuse an existing row claiming any candidate id, seed
+  every observed id, else create. People collapse cross-provider via the
+  harvested IMDb id; genres reconcile per-provider by id only (no shared
+  genre id across providers), with one recorded exception: name reuse when
+  id-first misses, because `genres.name` is UNIQUE — matched by **normalized**
+  name ("Science Fiction" ≡ "Science-Fiction"). Companies are first-class
+  (`companies` + `media_x_company`).
+- **No-waste (D8):** movies/music persist the same breadth as TV
+  (`EnrichItemFull`: status/tagline/budget/revenue/remote ids/cast/crew/
+  trailers). Show-level cast/crew are a recorded deferral — attached to
+  episodes, no show-level join rows yet.
+- **No config toggles (D5):** rollback = merging phases in order; every phase
+  is additive. Phase 6 (legacy dedupe/backfill) dropped — the system boots
+  fresh on the id-first path.
 
-### Decisions
+**Amendment (2026-08-29, production finding):** search-time **cross-provider
+consensus** is the sanctioned name-matching exception to D2 — when every
+provider rejects its candidates as ambiguous, align the rejects by normalized
+title (+ year) and trust a candidate returned by >1 DISTINCT provider.
+Search-time disambiguation only; it never writes identity (persisted under
+the provider id, id-first as always).
 
--   **`provider_ids` registry (migration `20260824000001`):** one row per
-    `(entity_type, provider, provider_key)` — `entity_type` is one of
-    `movie/show/season/episode/person/genre/company` and `entity_id` is
-    **polymorphic**, so the table has **no SQL FK** and the column is a bare
-    `String` (`NewProviderId.entity_id` — a deliberate ADR-024/030 exception
-    recorded here: a typed newtype cannot exist for a column that references
-    whatever table `entity_type` names; music artists/albums have **no**
-    registry entity, the CHECK is the source of truth). The write-actor delete
-    handlers are the enforcement point: every delete handler that removes one
-    of those entity kinds issues a follow-up `delete_for_entity` on
-    `provider_ids` (a deliberate exception to a mechanical `ON DELETE
-    CASCADE`, documented in the migration). All writes go through the
-    WriteActor; reads via `crates/core/src/models/provider_id/`.
--   **Per-field source priority (D1):** match-provider-wins,
-    secondary-fills-nulls-only.
--   **IMDb-first bridge (D2):** identity is resolved through shared remote
-    ids (TVDb remits IMDb + TheMovieDB.com + EIDR; TMDb remits `imdb_id` +
-    `tvdb_id`), plus each provider's own id. No name matching for identity.
--   **Show-first pipeline (Phase 4):** a TV-library scan enqueues one
-    `EnrichmentTask::Show` per show needing enrichment and **zero**
-    per-episode `Item` tasks; `EnrichShowFull` writes the show, seasons,
-    episodes (guarded), provider ids, and trailers in one serial command.
-    Progress stays item-honest (D7): show tasks never inflate the item
-    counters; `episodes_written` rides on `BulkEnrichmentProgress` and is
-    surfaced on the scan-row UI. Movie/music libraries keep the per-item
-    path. Admin `enqueue_show` enqueues a **single** `EnrichmentTask::Show`
-    (per-episode `Item` tasks were dropped in review: they re-ran the same
-    provider searches and re-clobbered the rows `EnrichShowFull` just wrote
-    — the command's `episodes_written` reply already carries the accounting).
--   **TMDb per-season episode fan-out (D9):** serial, gateway-paced, and
-    lenient — a failed `tv/{id}/season/{n}` call is WARNed and the season is
-    kept without episodes (distinguishable from an empty result). It runs
-    unconditionally for every season; the plan's rate-tier gate is a recorded
-    deferral (an episode-less season is already visible via the WARN).
--   **Manual-resolve records ids (D4):** the manual apply paths route
-    through the **full** write path (`EnrichShowFull` for shows,
-    `EnrichItemFull` for movies), so a manual re-pick via a different
-    provider is additive (no column clobber) and drops nothing (the
-    Request-C parity fix).
--   **Id-only reconcile (Phase 7, no name matching):** `write_cast` /
-    `write_crew` / `write_genres` / `write_companies` are id-first:
-    collect the entity's provider id + remote ids, reuse an existing row
-    that already claims any of them, seed every observed id, and only then
-    create a new row. People collapse cross-provider via the harvested
-    per-person IMDb id (TVDb `/people/{id}/extended`, TMDb `/person/{id}`
-    — serial, lenient, rate-limit-aware). Genres reconcile per-provider
-    by id only (TMDb and TVDb use different genre numberings; there is no
-    shared genre id — an inherent data limitation), with one recorded
-    exception: when id-first misses, the **name** is reused because
-    `genres.name` is `UNIQUE` — unambiguous there in a way person/movie
-    name matching never is (safe exception to the no-name-matching rule).
-    Name reuse matches by **normalized** name (lowercase, punctuation/
-    whitespace collapsed — "Science Fiction" ≡ "Science-Fiction"), since
-    the two providers spell the same genre differently and exact-name
-    reuse alone would duplicate genres across providers (amended
-    2026-08-26). Companies are now first-class (`companies` +
-    `media_x_company` join + provider ids + reconcile + delete cleanup)
-    instead of being silently dropped.
--   **No-waste contract (D8) applies to movies and music equally** — not
-    just TV: `EnrichItemFull` persists `status`/`tagline`/`budget`/
-    `revenue`/`original_*`/`vote_*`, remote ids, genres, cast/crew, and
-    trailers for movies; music keeps the classic `EnrichItem` (item
-    linkage) but inherits the same extended columns. Show-level cast/crew
-    are a **recorded deferral**: `EnrichShowFull` attaches the show's
-    genres and companies to each matched episode (genre/person browse
-    derives show membership from episode tags, MAR-019), but the show's
-    own `characters[]`/`credits` are not persisted as show-level join rows
-    — no show-level cast/crew tables exist yet (deferred; not silently
-    dropped — the fields are harvested by the mappers and re-derivable).
--   **No config toggles (D5):** rollback is by merging phases in order
-    (each is additive).
--   **Phase 6 dropped (2026-08-25):** the legacy dedupe/merge/backfill
-    tooling is redundant — the system boots fresh on the id-first write
-    path with zero legacy data, so duplicates/orphans cannot be created.
+A single loose `provider_id` column can't express multi-provider provenance,
+and names can't prove identity. Id-first reconcile makes enrichment additive
+and idempotent — re-runs and manual applies never clobber, nothing a provider
+returned is dropped.
 
-### Rationale
+------------------------------------------------------------------------
 
-A single loose `provider_id` column per table cannot express
-multi-provider provenance or cross-provider identity, and name matching
-cannot prove identity (two unrelated movies can share a name). The
-polymorphic registry + id-only reconcile makes enrichment additive and
-idempotent: every encounter of an id chains to the same row, re-runs and
-manual applies never clobber, and nothing is dropped that a provider
-bothered to return. The no-FK exception is contained and enforced by the
-single-writer architecture (ADR-014 write path; the WriteActor is the
-single-writer exception per ADR-022) rather than spread across the
-schema.
+## ADR-068: Artwork variants + first-class local image cache
+Artwork is a first-class subsystem, not a hotlinked poster URL: every item
+keeps poster + backdrop (episodes keep their still), harvested per provider,
+stored as variants, and served through a **local fetch-through cache** so the
+UI works offline. Origin URLs in the DB stay the source of truth; the cache
+is derived data.
 
-**Amendment (2026-08-29, production-issues Issue 1):** search-time
-**cross-provider consensus** is a sanctioned exception to D2's
-no-name-matching rule. When every match provider rejects its candidates as
-ambiguous, the gateway aligns the rejected candidates across providers by
-normalized title (+ year) and trusts a candidate returned by more than one
-DISTINCT provider (details fetched from each contributing provider's own
-candidate id). This is search-time disambiguation only — it never writes
-identity: the chosen entry is persisted under its provider id in the
-`provider_ids` registry, id-first as always. The name is used solely to
-align candidates for agreement.
+- **Variant table (`media_item_images`, migration `…_artwork_images.sql`):**
+  every variant (kind, provider, url, dims, language, score, sort) + cache
+  state (`content_type`, `cached_at`, `cached_size`). `poster_url` + new
+  `backdrop_url` on `media_metadata`/`tv_shows`/`tv_seasons` stay the
+  denormalized read fast-path (list DTOs never pay a group-join); the write
+  path updates them from the best row per kind. `ON DELETE RESTRICT`, added
+  to the FK-order cascades (ADR-011).
+- **Deterministic cache path** (`{cache_dir}/{owner_id}/{kind}/{image_id}`,
+  no extension; content-type from the row) so cleanup is one
+  `remove_dir_all` per item via the existing `CacheCleaner`. Eviction =
+  delete file + clear `cached_*`.
+- **Providers harvest images:** TMDb `backdrop_path` (already in every
+  payload — zero extra requests); TVDb `series|movies/{id}/artworks` with the
+  type map resolved via `artwork/types` (never hardcoded ids); NFO `<fanart>`.
+  iTunes/MusicBrainz stay poster-only.
+- **Movie `still_url` fix:** movies write a real `backdrop_url`; `still_url`
+  stays episode-only.
+- **Serving:** `GET /items/{id}/images/{kind}` (auth-gated) — cache hit →
+  serve; miss → fetch origin (shared rate-limited client), validate it's an
+  image, store, serve; origin failure → 302 to origin. Bounded semaphore +
+  per-key in-flight dedupe. CSP `img-src 'self' https: data:` (`https:` keeps
+  the 302-to-origin fallback and still-hotlinked headshots rendering — the
+  cache is a progressive fill, not a hard block).
+- **People headshots** (regression fix): `people_images` gives people the
+  same variant shape; `GET /people/{id}/images/headshot` serves through the
+  cache; `reconcile_people` upserts a headshot per member and refreshes
+  `people.headshot_url` — including reused people.
+- **Config `[images]`:** `cache_dir`, `enabled` (false → DTOs return origin
+  URLs), `max_concurrent_downloads`, `max_cache_mb`, `prefetch`.
+- **Cleanup split:** sync `CacheCleaner` for item/library deletion;
+  `ImageMaintenance` (a `MaintenanceTask`: orphan sweep, size-capped LRU)
+  from startup + a daily loop — the scheduled-jobs runner later (the trait is
+  the seam).
+- **No TTL, no backfill:** artwork is long-lived (size-capped LRU, not TTL);
+  pre-alpha repo has no legacy data to seed.
+- **Art picker:** `GET /items/{id}/images` (variants + best-of-kind
+  `selected`), variant serve, and `PUT …/select` promoting via a **metadata
+  override** (`poster_url`/`backdrop_url`) — the choice survives
+  re-enrichment and maintenance can never prune it. Refresh (`ArtworkFetcher`)
+  and local asset files deferred.
 
-## ADR-068: Artwork variants (backdrop) + first-class local image cache
+Hotlinking one provider URL makes the UI hostage to third-party availability.
+The Jellyfin model — fetch through a local cache, never hotlink — needs zero
+migration (existing URLs become the fetch source), the denormalized columns
+keep every DTO read path untouched, and the single-writer architecture keeps
+the new table's writes inside the WriteActor (ADR-014).
 
-Mariner treats artwork as a first-class subsystem instead of a hotlinked
-poster URL: every item keeps **poster + backdrop** art (episodes keep
-their still), harvested per provider, persisted in a `media_item_images`
-variant table, and served through a **local fetch-through cache** so the
-UI works offline. The cache is derived data (origin URLs in the DB are
-the source of truth), cleanup rides the existing `CacheCleaner` (ADR-016)
-on item/library delete, and maintenance (eviction, orphan sweep, missing-
-art backfill) is a `MaintenanceTask` wired to startup + scan-complete
-today and to the roadmap's scheduled-jobs runner later.
-
-### Decisions
-
--   **Variant table + denormalized read columns (A1/A2):** new
-    `media_item_images` table (migration `2026…_artwork_images.sql`)
-    stores every variant (kind, provider, url, width/height, language,
-    score, sort) **and** the cache state (`content_type`, `cached_at`,
-    `cached_size`). The existing `poster_url` columns plus a new
-    `backdrop_url` column on `media_metadata`/`tv_shows`/`tv_seasons`
-    stay the read fast-path so list DTOs never pay a group-join (the
-    same trap the cast/crew rollup avoided) — the write path updates
-    them from the best row per kind. `media_item_images` uses `ON
-    DELETE RESTRICT` and is added to the FK-order delete cascades
-    (ADR-011), not a new cascade exception.
--   **Cache is derived, deterministically (A3):** the file path is
-    `{images.cache_dir}/{media_item_id}/{kind}` — no extension, content-
-    type from the row — so cleanup is one `remove_dir_all` per item,
-    identical to the per-item subtitle/trickplay dirs `CacheCleaner`
-    already removes (it gains the images dir). Eviction = delete file +
-    clear `cached_*`; a changed origin URL (re-enrich) simply writes a
-    new row.
--   **Providers harvest `images` (the ADR-067 scaffold becomes real):**
-    TMDb deserializes `backdrop_path` (already in every payload we
-    fetch — zero extra requests); TVDb calls `series/{id}/artworks` /
-    `movies/{id}/artworks` (one lenient call, the `people/{id}/extended`
-    pattern) resolving the type map via `artwork/types` — **never
-    hardcoded type IDs** (A4, anti-fabrication); NFO gains Kodi
-    `<fanart>`. The kind vocabulary is poster/backdrop/still: TVDb's
-    `artworks` response also yields `still`/`thumbnail` entries, which are
-    kept as `still` rows (episode frames double as poster fallbacks for
-    items). iTunes/MusicBrainz stay poster-only (no landscape art).
-    The `ArtworkFetcher` trait is implemented on TMDb + TVDb as the
-    on-demand **refresh** path for the picker; detail flows keep riding
-    `MatchProvider::fetch_details`.
--   **Movie `still_url` fix (A5):** the historical "still_url ≈
-    backdrop/poster" binding is removed — movies write a real
-    `backdrop_url`; `still_url` stays NULL for movies and remains
-    episode-only.
--   **Serving (Phase 2):** `GET /api/v1/items/{id}/images/{kind}` —
-    auth-gated, OpenAPI-annotated, reusing the `serve.rs` helper. Cache
-    hit → serve; miss → fetch the origin URL through the shared
-    rate-limit-aware `HttpClient`, validate the content-type is an
-    image, store, serve; origin failure → 302 to the origin (the client's
-    fallback). A bounded semaphore caps concurrent origin
-    fetches; per-key in-flight dedupe prevents double-fetch. The web
-    client points `ArtImage` at the local route and the CSP is
-    `img-src 'self' https: data:` — `https:` is required so the proxy's
-    302-to-origin fallback (no row, fetch failure, `enabled = false`)
-    and the still-hotlinked cast/crew headshots render instead of
-    showing as broken images; the local cache is a progressive fill, not
-    a hard block.
--   **People headshots (regression fix, 2026-08-27):** the one image
-    class the proxy did not serve was people — `headshot_url` hotlinked
-    and blocked by the strict CSP. `people_images` (migration
-    `20260827000002_people_images.sql`) gives people the same
-    variant-row shape as the three owner tables (only the owner key
-    column differs); `GET /api/v1/people/{id}/images/headshot` serves
-    through the cache (fill-through on miss, 302 to the stored URL for
-    legacy people), the DTOs rewrite `headshot_url` to the local route,
-    and the write path (reconcile_people, covering cast + crew) upserts
-    a `headshot` row per headshotted member AND refreshes
-    `people.headshot_url` — including REUSED people, so a person who
-    a headshot on a later enrichment is healed (a single
-    VALUES-CTE update, guarded to skip no-ops; scalar subqueries rather
-    than `UPDATE ... FROM` so system-linked SQLite < 3.33 works).
-    `ImageMaintenance` sweeps people rows like the other three tables.
--   **Config (A7):** new `[images]` section — `cache_dir`, `enabled`
-    (false → DTOs return origin URLs and the proxy 302s to origin),
-    `max_concurrent_downloads`, `max_cache_mb`, `prefetch` — following
-    the `[downloads]`/`[hls]`/`[trickplay]` pattern (env vars
-    `MARINER_IMAGES__*`, defaults under `./data/images`), exposed via
-    the admin settings store, synced to `mariner.toml.example`.
--   **Cleanup split (A6):** synchronous `CacheCleaner` for item/library
-    deletion; a `MaintenanceTask` (`ImageMaintenance`: orphan sweep,
-    size-cap LRU eviction) for sweeps — run from startup + a daily loop
-    today (the existing `main.rs` interval-loop pattern, alongside the
-    download/subtitle/activity-feed loops), by the roadmap's scheduled-jobs
-    runner later (recorded deferral, the trait is the seam).
--   **No TTL for images:** unlike downloads, artwork is long-lived;
-    eviction is size-capped LRU + orphan sweep, and re-enrichment with a
-    changed URL refreshes naturally via the unique constraint.
--   **No backfill (2026-08-27):** the repo is pre-alpha with no legacy
-    data, so the maintenance pass has no seeding/backfill step — the
-    cache starts clean and every item gets rows at enrichment. The
-    plan's backfill item is dropped.
--   **Per-row cache path (2026-08-27, Phase 5 refinement):** the
-    deterministic path is `{images.cache_dir}/{owner_id}/{kind}/{image_id}`
-    — the row id disambiguates variants of the same kind now that the art
-    picker serves every poster/backdrop through the cache (two rows of one
-    kind must never share a file). The per-owner dir stays the
-    `CacheCleaner` unit.
--   **Art picker (Phase 5, 2026-08-27):** `GET /items/{id}/images` lists
-    every variant (with best-of-kind `selected`); `GET
-    /items/{id}/images/variant/{image_id}` serves one variant through the
-    cache; `PUT /items/{id}/images/{image_id}/select` promotes a variant
-    by writing a **metadata override** (`poster_url` / `backdrop_url` —
-    `backdrop_url` joined `OVERRIDE_FIELDS`). Overrides are the right
-    mechanism: the choice survives re-enrichment, the proxy's
-    override-aware fallback serves it, and it lives outside the image rows
-    so maintenance pruning can never delete it. Refresh (`ArtworkFetcher`)
-    and local asset files (`poster.jpg` etc.) are deferred to the backlog
-    — the picker covers the interactive path.
-
-### Rationale
-
-Hotlinking one provider URL makes the whole UI hostage to third-party
-availability and gives designers a single portrait image to fake every
-layout. Jellyfin's model — download at scan, serve locally, never
-hotlink — is the industry answer, and Mariner can stage it: the proxy
-cache needs zero migration (existing rows' URLs become the fetch source),
-prefetch makes first render offline-safe, and the variant table is the
-same cost now as a retrofit later (A1). The denormalized read columns
-keep every existing DTO read path untouched and N+1-free (A2), the
-single-writer architecture keeps the new table's writes inside the
-WriteActor (ADR-014), and the `MaintenanceTask` seam means the roadmap's
-scheduler finds the work already defined and tested rather than
-inventing it.
+------------------------------------------------------------------------
 
 ## ADR-069: Playback serving — three-way plan, remux cache, HLS session lifecycle, audio passthrough & output codec
+Playback is a three-way ladder — **direct play → remux (Direct Stream) →
+transcode** — decided once in core (`StreamService::serving_plan`) and mapped
+to HTTP by a thin `/stream` handler. `MediaServePlan` = `Direct` |
+`RemuxComplete` (Range-able fMP4) | `RemuxGrowing` (chunked growing file) |
+`Transcode`.
 
-Playback is a three-way serving ladder — **direct play → remux (Direct
-Stream) → transcode** — decided once in core and mapped to HTTP by the
-API layer. `StreamService::serving_plan` (`crates/core/src/services/stream.rs`)
-takes a `ServingRequest` (item, probed technical info, requested profile,
-source identity, anchor) and returns a `MediaServePlan` — `Direct` (serve
-the source file, Range-able), `RemuxComplete { path }` (serve the finalized
-fMP4 through Range), `RemuxGrowing { handle }` (stream the still-growing
-file chunked; `None` on a HEAD probe for an unbuilt target), or
-`Transcode { profile }`. The `/items/{id}/stream` handler (and the guest
-`/share/{token}/items/{id}/stream` variant) is a thin plan-mapper —
-headers, Range responses, and body streaming only.
+- **Decision lives in core (ADR-022):** direct when the browser plays the
+  source; remux when the codecs play but the container doesn't; everything
+  else — unplayable codecs, `.failed` tombstone, no probe — transcodes. No
+  HTTP types cross into `core`.
+- **ADR-021 exception:** `RemuxRunner::remux` takes
+  `tokio_util::sync::CancellationToken` — tokio-util is transport-neutral
+  async plumbing, already a core dependency; a bespoke type would add
+  ceremony.
+- **Remux cache is anchor-keyed:** `(item_id, source mtime, size,
+  start_seconds)` → `<cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>.mp4`.
+  Changed source = fresh key; ffmpeg fast-seeks to the anchor and rebases
+  timestamps, so media time 0 IS the resume point.
+- **Stream-then-finalize (WI-5 v2):** first play streams the growing file
+  (chunked); the same URL flips to Range serving when the `.done` marker
+  appears (player polls HEAD). Stale partials (file, no marker, no job) are
+  deleted and re-run. A re-anchor cancels the in-flight job; closing
+  mid-growth keeps the job (rewatch cache-hit).
+- **`.failed` tombstone → transcode** (no doomed ffmpeg re-spawn per request);
+  swept on a ~1 h TTL cadence so transient failures retry.
+- **Guests consume, never build:** a guest stream uses existing cache entries
+  but never spawns a remux (`may_build=false` — a share link must not mint
+  cache files or drive ffmpeg churn); falls back to transcode (rate-limited
+  120/min); per-item anchor cap (newest 3) bounds disk growth.
+- **`[remux]` config:** `cache_dir` (`./data/remux`), `max_concurrent` (2),
+  `ttl_seconds` (7 d). An in-flight map dedupes concurrent first-requests.
+- **Pause watchdog (MAR-124):** no `.ts` request for `pause_grace_seconds`
+  (20 s) → SIGSTOP the transcode (5 s tick); the next segment request SIGCONTs
+  it. Playlist polls deliberately don't count. `-hls_list_size 0` segments
+  are immutable, so a mid-write SIGSTOP can never serve a partial.
+- **Slot semantics (M5):** a SUSPENDED transcode RELEASES the global +
+  per-user permits (a paused tab must not pin the single slot), re-acquired
+  (bounded 5 s) before SIGCONT. Abandoned paused sessions are torn down after
+  `teardown_grace_seconds` (180 s).
+- **Completed-session reaping (Fix D/E/B):** the session task outlives the
+  transcode; a completed session's dir is reaped after teardown grace;
+  `end_session` removes the dir itself; teardown drops segment + source page
+  caches first.
+- **Audio passthrough (MAR-127):** when the primary codec is in
+  `hls.audio_passthrough_codecs` — **empty by default** (desktop Chrome's MSE
+  has no AC-3; opt-in for Safari/TV apps) — the ladder emits `-c:a copy` per
+  variant instead of a 128k AAC re-encode; the master playlist `CODECS`
+  advertises the real codec so players filter variants they can't decode.
+  dts/truehd stay AAC.
+- **Output video codec (MAR-128):** `hls.output_video_codec` = `h264`
+  (default) / `hevc` / `av1`; HEVC/AV1 are hardware-only, gated by a
+  per-codec startup probe, fail-closed to H.264. Full-GPU VAAPI ladders
+  (MAR-125) gated by `hls.full_gpu_ladder`, retrying down to the CPU chain
+  then software.
 
-### Decisions
-
--   **The three-way decision lives in core (ADR-022):** direct play is the
-    default when the browser can play the source; a profile-carrying request
-    whose codecs are playable but whose container isn't (e.g. h264/aac in
-    matroska) routes to remux; everything else — unplayable codecs, a
-    `.failed` tombstone, an absent probe — falls to the transcode ladder.
-    The plan is a core domain type: no HTTP/transport types cross into
-    `crates/core` (the ADR-021/022 boundary).
--   **ADR-021 exception — `tokio_util::sync::CancellationToken` in the
-    `RemuxRunner` core trait:** `RemuxRunner::remux` takes a
-    `tokio_util::sync::CancellationToken` rather than a hand-rolled core
-    type, so the re-anchor/shutdown cancellation wiring is the standard
-    tokio idiom. Accepted and recorded here: tokio-util is a
-    transport-neutral async utility (not HTTP/Axum), tokio is already a core
-    dependency, and a bespoke cancellation type would add ceremony without
-    value.
--   **The remux cache is anchor-keyed (MAR-119):** the key is
-    `(item_id, source mtime, source size, start_seconds)` →
-    `<remux.cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>.mp4`. A
-    changed source file gets a fresh key, and a resume/far-seek anchored at
-    `start_seconds` is a distinct entry from a full play — ffmpeg fast-seeks
-    to the anchor and the mp4 muxer rebases timestamps to ~0, so media time
-    0 IS the resume point.
--   **Stream-then-finalize contract (WI-5 v2):** a first play spawns the
-    remux as a background job and returns a `GrowingRemux` handle
-    immediately — the route streams the partial file (chunked, no Range) and
-    flips the SAME URL to Range serving once the `.done` marker appears (the
-    player polls HEAD). A stale partial (file, no marker, no job — a crashed
-    process) is never served; it is deleted and re-run. A re-anchor
-    (different `start_seconds`) cancels the in-flight job; a closed player
-    does NOT cancel its job — it finishes and becomes a rewatch cache-hit.
--   **`.failed` tombstone → transcode fallback:** a failed remux run writes a
-    `.failed` marker beside the target; the decision layer routes those
-    targets straight to transcode instead of re-spawning a doomed ffmpeg on
-    every request. The tombstone is swept by the TTL cleanup pass (and, on a
-    ~1 h cadence, so a transient failure retries the remux instead of
-    languishing in the fallback).
--   **Guests consume, never build (share-token flows, 2026-08-29):** a guest
-    stream request may use an existing cache entry (completed, or a job a
-    privileged user already started) but never spawns a remux job
-    (`may_build=false`) — an attacker holding a share link must not be able
-    to mint anchor-keyed cache files or drive ffmpeg churn. An unbuilt target
-    falls back to transcode (bounded by the transcode semaphore and the
-    per-token guest stream rate limit, 120/min), and the per-item anchor cap
-    (newest 3 completed entries) bounds disk growth for everyone.
--   **`[remux]` config + cleanup:** `cache_dir` (`./data/remux`),
-    `max_concurrent` (2 — a semaphore bounds parallel subprocesses,
-    ADR-015 surface), and `ttl_seconds` (7 days — the second-line eviction
-    bounding disk growth, since a remuxed fMP4 is ~1× the source size). An
-    in-flight map dedupes concurrent first-requests for the same target so
-    two tabs on the same movie never remux twice.
--   **HLS pause watchdog (MAR-124):** when no `.ts` segment has been
-    requested for `hls.pause_grace_seconds` (default 20 s), the session task
-    SIGSTOPs the transcode (5 s tick). Playlist polls deliberately do NOT
-    count as activity: a paused hls.js client keeps polling the playlist,
-    and that must not defeat the pause. The next segment request SIGCONTs
-    the transcode. Safe by construction: with `-hls_list_size 0` referenced
-    segments are immutable, so a mid-write SIGSTOP can never serve a partial
-    segment.
--   **Slot semantics + teardown grace (MAR-123, amended 2026-08-29 for M5):**
-    the global and per-user transcode permits are held by the session task
-    and released when the transcode ends or the watchdog tears the session
-    down. While the transcode is SUSPENDED (pause watchdog, WI-2) the permits
-    are RELEASED — a paused tab must not pin the single global slot
-    (forty-five-fc Medium: with the default `max_concurrent_sessions = 1` one
-    paused tab previously blocked every other HLS session). On the next `.ts`
-    request the session task re-acquires both permits (bounded 5 s per pause
-    tick, retried) and only then SIGCONTs — a running transcode always holds
-    its permits. An abandoned paused session is torn down after
-    `teardown_grace_seconds` (default 180 s), releasing its slot, so a paused
-    tab can delay but never permanently pin the single transcode slot (the
-    bounded slot wait + per-user caps bound the rest).
--   **Completed-session reaping (MAR-123, Fix D):** the session task
-    outlives the transcode; a completed session's dir is reaped after
-    `teardown_grace_seconds` instead of lingering until the TTL cleanup, and
-    the task exits only via a watchdog abort (idle or cancelled).
-    `end_session` removes the session dir itself (no task delegation, Fix
-    E). Teardown always drops the segment-dir + source-file page caches
-    first (Fix B), then removes the dir and deregisters.
--   **Audio passthrough (MAR-127):** when the source's primary audio codec
-    is in `hls.audio_passthrough_codecs` (**empty by default since Issue 12 —
-    desktop Chrome's MSE has no AC-3 decode path, so a non-empty whitelist
-    makes hls.js filter out every variant and playback hangs; passthrough is
-    OFF unless the deploy explicitly whitelists codecs for clients that can
-    carry the bitstream — Safari, TV apps**), the ladder emits per-variant
-    `-c:a copy` instead of a 128k AAC stereo re-encode, preserving the
-    original 5.1 bitstream. The auto-generated master playlist's `CODECS`
-    attribute advertises the real codec (ac-3/ec-3), so hls.js and other
-    players filter out variants they can't decode — no client-side codec list
-    to keep in sync. dts/truehd stay AAC (no browser MSE support; TrueHD can't
-    mux to TS). New `SettingKind::StringList` (comma-separated admin text
-    field; env var / JSON value as an array).
--   **Output video codec (MAR-128):** the ladder's encoder follows
-    `hls.output_video_codec` — `h264` (always-available default), `hevc`, or
-    `av1`. HEVC/AV1 are hardware-only (the artifact's software encoders are
-    far too slow for a live ladder) and gated by a per-codec startup probe;
-    any failure — no mechanism, unsupported codec×mechanism pair, or failed
-    probe (e.g. av1_vaapi on the NAS's VCN-2) — fails CLOSED to the H.264
-    ladder. `hot: false` — restart to apply. Full-GPU VAAPI ladders
-    (`-hwaccel_output_format vaapi` + `scale_vaapi` per tier, MAR-125) are
-    gated by `hls.full_gpu_ladder` (default true), retrying down to the CPU
-    chain (same encoder, auto-download) then software at startup.
-
-### Rationale
-
-The three-way ladder spends CPU only when the browser can't play the source
-itself: direct play stays the zero-cost default, remux covers the common
-"codecs playable, container not" case with `-c copy` (no re-encode), and
-transcode is the universal fallback. Making the remux cache a pure function
-of (source identity, anchor) turns every rewatch/resume into an instant cache
-hit while the TTL bounds disk growth, and putting the decision in core keeps
-the HTTP layer a dumb plan-mapper (ADR-021/022). The HLS lifecycle work turns
-a fire-and-forget transcode into a supervised, reaped session: the pause
-watchdog stops burning CPU for a paused tab, teardown grace bounds how long
-completed/abandoned sessions hold the single slot, and the per-codec output
+Spend CPU only when the browser can't play the source. The anchor-keyed cache
+makes every rewatch/resume an instant cache hit; the lifecycle work turns a
+fire-and-forget transcode into a supervised, reaped session; the per-codec
 probes make the new config surface fail-closed.
+
