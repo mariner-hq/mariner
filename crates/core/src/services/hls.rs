@@ -584,28 +584,13 @@ impl HlsService {
         let sw_video_enc: &str = video_encoder_for("h264")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("h264".into()))?;
         let mut encoder = self.encoder.clone();
-        // Issue 19: the full-GPU ladder needs a VAAPI-decodable source —
-        // `scale_vaapi` consumes hardware surfaces, so a codec outside the
-        // set (mpeg4 ASP) makes the ladder impossible and every session paid
-        // a guaranteed startup failure + CPU-chain fallback. Start such
-        // sources on the CPU chain directly (same encoder, auto-download
-        // decode); the ladder-stage fallback loop below still guards the
-        // unexpected cases.
-        if encoder.uses_gpu_ladder() {
-            let codec = tech_info.as_ref().and_then(|t| t.video_codec.as_deref());
-            // AV1 is GPU-ladder-safe only when the boot per-codec decode probe
-            // proved the device can hw-decode it — VCN-2 can't, so its 581 AV1
-            // files would each pay a guaranteed `scale_vaapi` startup failure
-            // + fallback (Issue 19 follow-up). Other codecs keep the static
-            // VAAPI-decodable set.
-            let codec_ok = match codec {
-                Some(c) if c.eq_ignore_ascii_case("av1") => self.av1_gpu_ladder,
-                _ => true,
-            };
-            if !codec_ok || !hls::vaapi_decodable_codec(codec) {
-                encoder = encoder.without_gpu_ladder();
-            }
-        }
+        // Issue 19 (+ follow-up): resolve the effective ladder shape for the
+        // source codec — GPU ladder only for VAAPI-decodable codecs (AV1 only
+        // when the device hw-decodes it), and AV1 on a device that can't
+        // hw-decode it drops decode hwaccel entirely (see
+        // [`hls::resolve_session_encoder`]). Pure — extracted for unit tests.
+        let codec = tech_info.as_ref().and_then(|t| t.video_codec.as_deref());
+        encoder = hls::resolve_session_encoder(encoder, codec, self.av1_gpu_ladder);
 
         // Audio: AAC re-encode by default (required for wide HLS compatibility)
         // — or bitstream passthrough (`-c:a copy`, WI-6 / MAR-127) when the

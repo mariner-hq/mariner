@@ -357,6 +357,43 @@ pub fn vaapi_decodable_codec(codec: Option<&str>) -> bool {
     )
 }
 
+/// Resolve the effective ladder encoder for a source codec (Issue 19 +
+/// follow-up, refined 2026-08-30). Two gates:
+/// - The full-GPU ladder (`scale_vaapi`) only for VAAPI-decodable codecs, and
+///   AV1 only when the boot per-codec probe proved the device hw-decodes it —
+///   otherwise the CPU chain (no ladder-attempt + fallback penalty).
+/// - AV1 on a device that can't hw-decode it must ALSO drop decode hwaccel:
+///   the CPU chain's `-hwaccel vaapi` auto-download decode does NOT fall back
+///   to dav1d — ffmpeg's vaapi AV1 decoder fails to init ("No support for
+///   codec av1 profile 0") and the session dies with zero frames (the master
+///   playlist never appears). Pure dav1d decode + the hardware encoder (via
+///   the graph's hwupload) is the surviving shape.
+///
+/// Pure — extracted for unit tests.
+pub fn resolve_session_encoder(
+    encoder: crate::hardware::LadderEncoder,
+    codec: Option<&str>,
+    av1_gpu_ladder: bool,
+) -> crate::hardware::LadderEncoder {
+    let mut encoder = encoder;
+    if encoder.uses_gpu_ladder() {
+        let codec_ok = match codec {
+            Some(c) if c.eq_ignore_ascii_case("av1") => av1_gpu_ladder,
+            _ => true,
+        };
+        if !codec_ok || !vaapi_decodable_codec(codec) {
+            encoder = encoder.without_gpu_ladder();
+        }
+    }
+    if encoder.hw_decode_enabled()
+        && codec.is_some_and(|c| c.eq_ignore_ascii_case("av1"))
+        && !av1_gpu_ladder
+    {
+        encoder = encoder.with_hw_decode(false);
+    }
+    encoder
+}
+
 /// * `input` — path to the source media file.
 /// * `output_dir` — session directory; tier subdirs are created inside it.
 /// * `tiers` — active rendition tiers (already filtered/capped).
@@ -1527,6 +1564,61 @@ mod tests {
         assert!(
             !vaapi_decodable_codec(None),
             "unprobed sources can't use the gpu ladder"
+        );
+    }
+
+    #[test]
+    fn resolve_session_encoder_drops_decode_hwaccel_for_av1_without_hw_decode() {
+        // Issue 19 follow-up (refined 2026-08-30): on a device that can't
+        // hw-decode AV1 (VCN-2), the CPU chain's `-hwaccel vaapi`
+        // auto-download decode does NOT fall back to dav1d — ffmpeg's vaapi
+        // AV1 decoder fails to init ("No support for codec av1 profile 0")
+        // and the session dies with zero frames. AV1 must decode in pure
+        // software (no decode hwaccel) while keeping the h264_vaapi encoder.
+        use crate::hardware::{LadderEncoder, LadderEncoderMechanism, OutputCodec};
+        let vaapi_h264 = LadderEncoder {
+            codec: OutputCodec::H264,
+            mechanism: LadderEncoderMechanism::Vaapi,
+            name: "h264_vaapi",
+            flags: Vec::new(),
+            input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
+            decode_hw: true,
+            gpu_ladder: true,
+        };
+
+        // Device CAN hw-decode AV1: GPU ladder stays, decode hwaccel stays.
+        let enc = resolve_session_encoder(vaapi_h264.clone(), Some("av1"), true);
+        assert!(
+            enc.uses_gpu_ladder() && enc.hw_decode_enabled(),
+            "capable device keeps the AV1 GPU ladder + hw decode"
+        );
+
+        // Device CANNOT hw-decode AV1: CPU chain AND no decode hwaccel
+        // (pure dav1d) — the encoder itself stays h264_vaapi.
+        let enc = resolve_session_encoder(vaapi_h264.clone(), Some("av1"), false);
+        assert!(
+            !enc.uses_gpu_ladder(),
+            "no GPU ladder without AV1 hw decode"
+        );
+        assert!(
+            !enc.hw_decode_enabled(),
+            "AV1 decode must be pure software (dav1d)"
+        );
+        assert!(
+            enc.decode_flags().is_empty(),
+            "no -hwaccel in the decode flags for AV1: {:?}",
+            enc.decode_flags()
+        );
+        assert_eq!(
+            enc.name, "h264_vaapi",
+            "the encoder stays hardware (dav1d -> hwupload -> h264_vaapi)"
+        );
+
+        // Non-AV1 codecs keep hw decode (h264/hevc decode fine on VCN-2).
+        let enc = resolve_session_encoder(vaapi_h264, Some("hevc"), false);
+        assert!(
+            enc.hw_decode_enabled(),
+            "hevc keeps hw decode regardless of the av1 probe"
         );
     }
 
