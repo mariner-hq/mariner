@@ -390,13 +390,19 @@ async fn encode_hevc_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// Encode the tiny AV1 probe clip (8-bit `yuv420p` via software `libaom-av1`
-/// at its fastest `-cpu-used 8`, the artifact's AV1 encode path), then return
-/// it. Mirrors [`encode_probe_clip`]: the encode is software source
-/// preparation; the hwaccel is applied on decode. Used by the per-codec
-/// GPU-ladder capability probe (Issue 19 follow-up) — a device that can't
-/// hardware-decode AV1 (e.g. the NAS's VCN-2) must not run AV1 sources
-/// through `scale_vaapi`.
+/// Encode the tiny AV1 probe clip (10-bit `yuv420p10le` via software
+/// `libaom-av1` at its fastest `-cpu-used 8`, the artifact's AV1 encode
+/// path), then return it. Mirrors [`encode_probe_clip`]: the encode is
+/// software source preparation; the hwaccel is applied on decode. Used by the
+/// per-codec GPU-ladder capability probe (Issue 19 follow-up).
+///
+/// The clip is 10-bit because that is the only AV1 content the ladder ever
+/// sees: the web client routes >8-bit sources to HLS and 8-bit AV1 direct-
+/// plays/remuxes, so an HLS AV1 session is always 10-bit. Probing 8-bit
+/// over-claimed on VCN-2 — the device surface-decodes 8-bit AV1 but fails
+/// 10-bit (trickplay on Doctor Strange: `hwaccel generation failed`), so
+/// `av1_hw_decode=true` wrongly armed the GPU ladder for every 10-bit AV1
+/// session, which then paid the startup-failure + fallback penalty.
 async fn encode_av1_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
     let clip = probe_clip_path();
     let mut args: Vec<String> = vec![
@@ -413,7 +419,7 @@ async fn encode_av1_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
         "-b:v".into(),
         "500k".into(),
         "-pix_fmt".into(),
-        "yuv420p".into(),
+        "yuv420p10le".into(),
         "-f".into(),
         "mp4".into(),
     ];
@@ -895,7 +901,7 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
         output_path: &Path,
         tile_rows: u32,
     ) -> Result<bool, TrickplayError> {
-        self.generate_sprite_impl(input, output_path, tile_rows, None)
+        self.generate_sprite_impl(input, output_path, tile_rows, None, true)
             .await
     }
 
@@ -910,11 +916,16 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
             // Resolve the video stream whose codec matches the probe — a
             // still-image cover track (embedded MJPEG sprite) would otherwise
             // win ffmpeg's default "best video" selection by resolution and
-            // yield an empty sprite (see `resolve_video_stream_index`).
+            // yield an empty sprite (see `resolve_video_stream`).
             Some(codec) => self.resolve_video_stream(input, codec).await,
             None => None,
         };
-        self.generate_sprite_impl(input, output_path, tile_rows, stream_map)
+        // AV1 skips `-skip_frame nokey`: the static build's dav1d decodes
+        // ZERO frames with it on AV1 input (NAS-verified test-drive 6:
+        // frame=0, empty output) — AV1 sprites decode fully instead (slow,
+        // ~14 min for a 2h movie, but correct).
+        let skip_keyframes = !video_codec.is_some_and(|c| c.eq_ignore_ascii_case("av1"));
+        self.generate_sprite_impl(input, output_path, tile_rows, stream_map, skip_keyframes)
             .await
     }
 
@@ -933,6 +944,7 @@ impl FfmpegTrickplayRunner {
         output_path: &Path,
         tile_rows: u32,
         stream_map: Option<usize>,
+        skip_keyframes: bool,
     ) -> Result<bool, TrickplayError> {
         // Circuit-breaker (Part 2): once degraded we skip the hwaccel attempt
         // and go straight to software, UNLESS the device set changed — then we
@@ -942,7 +954,15 @@ impl FfmpegTrickplayRunner {
         let try_hw = self.hwaccel.is_active() && self.can_attempt_hw().await;
         if try_hw {
             let start = Instant::now();
-            match generate_sprite_with_ffmpeg(self, input, output_path, tile_rows, stream_map).await
+            match generate_sprite_with_ffmpeg(
+                self,
+                input,
+                output_path,
+                tile_rows,
+                stream_map,
+                skip_keyframes,
+            )
+            .await
             {
                 Ok(()) => {
                     // Pathological slowness guard: a hwaccel job that *succeeds*
@@ -983,9 +1003,15 @@ impl FfmpegTrickplayRunner {
             hwaccel: HwAccel::None,
             ..self.clone()
         };
-        let result =
-            generate_sprite_with_ffmpeg(&sw_runner, input, output_path, tile_rows, stream_map)
-                .await;
+        let result = generate_sprite_with_ffmpeg(
+            &sw_runner,
+            input,
+            output_path,
+            tile_rows,
+            stream_map,
+            skip_keyframes,
+        )
+        .await;
         // Same one-pass full-file decode — drop the source's pages even when
         // the software retry failed (it may have read most of the file before
         // erroring). Best-effort: never masks the generation error.
@@ -1057,6 +1083,7 @@ async fn generate_sprite_with_ffmpeg(
     output_path: &Path,
     tile_rows: u32,
     stream_map: Option<usize>,
+    skip_keyframes: bool,
 ) -> Result<(), TrickplayError> {
     // Build the filter graph: fps + scale + tile. Geometry is hot — read the
     // effective values so a settings change applies to the next generation job
@@ -1073,15 +1100,20 @@ async fn generate_sprite_with_ffmpeg(
     let mut cmd = tokio::process::Command::new(&runner.ffmpeg);
     cmd.arg("-hide_banner").arg("-loglevel").arg("error");
 
-    // Decode only keyframes. `fps=1/N` in the filter graph discards most
-    // decoded frames, but ffmpeg still decodes and scales EVERY input frame to
-    // find them — for a 2h film that's ~200k frames just to keep ~600. That
-    // full pass is the dominant cost (a single sprite took ~284s). Skipping
-    // non-keyframes (~1-2/sec of encoded video) cuts the decode set by 20-30x
-    // while still sampling one thumbnail per interval, so sprite generation
-    // drops to a few seconds. (Note: `-skip_frame nokey` needs software
-    // decode — hardware hwaccel below degrades to this faster keyframe path.)
-    cmd.arg("-skip_frame").arg("nokey");
+    // Decode only keyframes — the 20-30x speed win. `fps=1/N` in the filter
+    // graph discards most decoded frames, but ffmpeg still decodes and scales
+    // EVERY input frame to find them; for a 2h film that's ~200k frames just
+    // to keep ~600. Skipping non-keyframes cuts the decode set by 20-30x.
+    // (Note: `-skip_frame nokey` needs software decode — hardware hwaccel
+    // below degrades to this faster keyframe path.)
+    //
+    // SKIPPED for AV1 (Issue 22, test-drive 6): the static build's dav1d
+    // decodes ZERO frames with `-skip_frame nokey` on AV1 input (NAS-verified:
+    // frame=0, "Output file is empty") — AV1 sprites decode fully instead
+    // (~14 min for a 2h movie on the NAS APU, but correct).
+    if skip_keyframes {
+        cmd.arg("-skip_frame").arg("nokey");
+    }
 
     // Inject hwaccel flags before `-i` when hardware decode is active.
     if runner.hwaccel.is_active() {
@@ -1602,12 +1634,68 @@ esac
     }
 
     #[tokio::test]
+    async fn av1_sprite_generation_omits_skip_frame_nokey() {
+        // Test-drive 6 (NAS-verified): the static build's dav1d decodes ZERO
+        // frames with `-skip_frame nokey` on AV1 input (frame=0, "Output file
+        // is empty") — AV1 sprites must decode fully. Non-AV1 codecs keep
+        // the keyframe-only fast path.
+        let dir = test_tmp("skip_frame_av1");
+        let log = dir.join("log");
+        let stub = write_args_logging_stub(&dir, &log);
+        let runner = FfmpegTrickplayRunner::with_executable(
+            stub,
+            10,
+            320,
+            180,
+            10,
+            3,
+            0,
+            0,
+            HwAccel::None,
+            0,
+        );
+        let input = dir.join("in.mkv");
+        std::fs::write(&input, b"fake").unwrap();
+        let output = dir.join("sprite.jpg");
+
+        assert!(runner
+            .generate_sprite_with_codec(&input, &output, 76, Some("av1"))
+            .await
+            .is_ok());
+        let calls = read_log(&log);
+        let av1_call = calls
+            .iter()
+            .find(|c| c.contains("-vf"))
+            .expect("av1 generation ran");
+        assert!(
+            !av1_call.contains("-skip_frame"),
+            "AV1 must not use -skip_frame nokey (zero frames on the static build): {av1_call}"
+        );
+
+        std::fs::remove_file(&output).unwrap();
+        assert!(runner
+            .generate_sprite_with_codec(&input, &output, 76, Some("hevc"))
+            .await
+            .is_ok());
+        let calls = read_log(&log);
+        let hevc_call = calls
+            .iter()
+            .rev()
+            .find(|c| c.contains("-vf"))
+            .expect("hevc generation ran");
+        assert!(
+            hevc_call.contains("-skip_frame nokey"),
+            "non-AV1 codecs keep the keyframe-only fast path: {hevc_call}"
+        );
+    }
+
+    #[tokio::test]
     async fn empty_sprite_output_fails_instead_of_storing_a_phantom_row() {
-        // A successful exit that produces NO output file (the cover-track
-        // zero-frame case on the NAS) must fail the generation — the
-        // post-exit guard turns the silent empty sprite into a logged failure
-        // instead of a DB row whose sprite.jpg 404s forever and re-triggers
-        // the self-heal (Issue 22).
+        // A successful exit that produces NO output file (the zero-frame case
+        // on the NAS — `-skip_frame nokey` + AV1 decodes nothing) must fail
+        // the generation — the post-exit guard turns the silent empty sprite
+        // into a logged failure instead of a DB row whose sprite.jpg 404s
+        // forever and re-triggers the self-heal (Issue 22).
         let dir = test_tmp("empty_sprite");
         let script = r#"#!/bin/sh
 case "$0" in
