@@ -163,6 +163,22 @@ describe("decidePlaybackMode", () => {
     expect(decidePlaybackMode(video, summary())).toBe("direct");
   });
 
+  it("routes >8-bit sources to HLS even when the browser claims to play them (10-bit AV1 black screen)", () => {
+    // Doctor Strange (NAS test drive 2026-08-30): 10-bit AV1 + opus in
+    // matroska — the browser's canPlayType says "maybe" for video/x-matroska
+    // and direct play renders BLACK video with working audio. The HLS
+    // transcode (8-bit H.264 output) always works, so >8-bit sources must
+    // never direct-play or remux.
+    const video = videoWith(() => "probably");
+    const tenBit = summary({ container: "matroska,webm", video_codec: "av1", audio_codec: "opus", video_pix_fmt: "yuv420p10le" });
+    expect(decidePlaybackMode(video, tenBit)).toBe("hls");
+    // p010 (VAAPI decode path) and 12-bit formats gate too.
+    expect(decidePlaybackMode(video, summary({ ...tenBit, video_pix_fmt: "p010" }))).toBe("hls");
+    expect(decidePlaybackMode(video, summary({ ...tenBit, video_pix_fmt: "yuv420p12le" }))).toBe("hls");
+    // 8-bit AV1 stays direct — Land of Fear plays fine (same container, 8-bit).
+    expect(decidePlaybackMode(video, summary({ ...tenBit, video_pix_fmt: "yuv420p" }))).toBe("direct");
+  });
+
   it("falls to remux when the container is not playable but the codecs are", () => {
     // Accept video/mp4 but reject video/x-matroska.
     const video = videoWith((probe) => (probe.startsWith("video/mp4") ? "maybe" : ""));

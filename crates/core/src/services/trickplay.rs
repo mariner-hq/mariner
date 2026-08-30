@@ -418,7 +418,12 @@ impl TrickplayService {
         );
 
         let hwaccel_used = runner
-            .generate_sprite(source_path, &sprite_path, tile_rows)
+            .generate_sprite_with_codec(
+                source_path,
+                &sprite_path,
+                tile_rows,
+                tech.video_codec.as_deref(),
+            )
             .await?;
 
         if hwaccel_used {
