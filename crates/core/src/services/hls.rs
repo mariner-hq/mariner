@@ -663,14 +663,7 @@ impl HlsService {
         // chain (same encoder, auto-download decode) → software — in a fresh
         // session dir so the client's session stays valid. Pure-software
         // sessions have an empty chain and skip the loop entirely.
-        let sw_encoder = crate::hardware::LadderEncoder::software();
-        let mut fallbacks: Vec<crate::hardware::LadderEncoder> = Vec::new();
-        if encoder.uses_gpu_ladder() {
-            fallbacks.push(encoder.without_gpu_ladder());
-        }
-        if encoder.name != sw_video_enc {
-            fallbacks.push(sw_encoder.clone());
-        }
+        let fallbacks = hls::session_fallbacks(&encoder, codec, sw_video_enc);
         let mut active_encoder = encoder;
         let mut fell_back_to_software = false;
         for next in fallbacks {

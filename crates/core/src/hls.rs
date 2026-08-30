@@ -394,6 +394,37 @@ pub fn resolve_session_encoder(
     encoder
 }
 
+/// The ladder fallback chain for a session: the CPU-chain variant of the
+/// ladder encoder (when it uses the GPU ladder), then pure software.
+///
+/// AV1's CPU-chain variant drops decode hwaccel (Issue 19 follow-up,
+/// test-drive 6): the boot probe's synthetic clip surface-decodes even on
+/// VCN-2, but REAL AV1 files are refused by the vaapi decoder ("No support
+/// for codec av1 profile 0") — so the CPU chain must decode in software
+/// (dav1d), or it dies too and the session limps to pure software (libx264,
+/// losing the hardware ENCODER as well).
+///
+/// Pure — extracted for unit tests.
+pub fn session_fallbacks(
+    encoder: &crate::hardware::LadderEncoder,
+    codec: Option<&str>,
+    sw_video_enc: &str,
+) -> Vec<crate::hardware::LadderEncoder> {
+    let sw_encoder = crate::hardware::LadderEncoder::software();
+    let mut fallbacks = Vec::new();
+    if encoder.uses_gpu_ladder() {
+        let mut cpu_chain = encoder.without_gpu_ladder();
+        if codec.is_some_and(|c| c.eq_ignore_ascii_case("av1")) {
+            cpu_chain = cpu_chain.with_hw_decode(false);
+        }
+        fallbacks.push(cpu_chain);
+    }
+    if encoder.name != sw_video_enc {
+        fallbacks.push(sw_encoder);
+    }
+    fallbacks
+}
+
 /// * `input` — path to the source media file.
 /// * `output_dir` — session directory; tier subdirs are created inside it.
 /// * `tiers` — active rendition tiers (already filtered/capped).
@@ -1620,6 +1651,46 @@ mod tests {
             enc.hw_decode_enabled(),
             "hevc keeps hw decode regardless of the av1 probe"
         );
+    }
+
+    #[test]
+    fn session_fallbacks_use_dav1d_for_av1_cpu_chain() {
+        // Issue 19 follow-up (test-drive 6): the boot probe's synthetic clip
+        // surface-decodes even on VCN-2, but REAL AV1 files are refused by
+        // the vaapi decoder — so the CPU-chain fallback for AV1 must drop
+        // decode hwaccel (dav1d + h264_vaapi) or the session limps to pure
+        // software (libx264, no HW encoder).
+        use crate::hardware::{LadderEncoder, LadderEncoderMechanism, OutputCodec};
+        let vaapi_h264 = LadderEncoder {
+            codec: OutputCodec::H264,
+            mechanism: LadderEncoderMechanism::Vaapi,
+            name: "h264_vaapi",
+            flags: Vec::new(),
+            input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
+            decode_hw: true,
+            gpu_ladder: true,
+        };
+
+        // AV1: CPU-chain fallback decodes in software (dav1d), keeps h264_vaapi.
+        let fb = session_fallbacks(&vaapi_h264, Some("av1"), "libx264");
+        assert_eq!(fb.len(), 2, "CPU chain + software");
+        assert_eq!(fb[0].name, "h264_vaapi");
+        assert!(
+            !fb[0].hw_decode_enabled(),
+            "AV1 CPU-chain fallback must decode via dav1d"
+        );
+        assert_eq!(fb[1].name, "libx264");
+
+        // HEVC: CPU-chain fallback keeps hw decode (h264/hevc decode fine).
+        let fb = session_fallbacks(&vaapi_h264, Some("hevc"), "libx264");
+        assert!(
+            fb[0].hw_decode_enabled(),
+            "hevc CPU-chain fallback keeps hw decode"
+        );
+
+        // Software encoder: no ladder, same name → empty chain (skip the loop).
+        let sw = LadderEncoder::software();
+        assert!(session_fallbacks(&sw, Some("h264"), "libx264").is_empty());
     }
 
     #[test]
