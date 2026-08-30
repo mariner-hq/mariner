@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import type { SelectOption } from "@/components/ui/Select";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { useResetSetting, useUpdateSetting } from "@/hooks/use-settings";
@@ -21,6 +22,15 @@ import {
 import type { components } from "@/types/api";
 
 type SettingValueResponse = components["schemas"]["SettingValueResponse"];
+
+/** Select options for `hls.output_video_codec` — the registry kind is plain
+ *  String, but the valid values are fixed (WI-7), so a dropdown beats a text
+ *  input. */
+const HLS_OUTPUT_CODEC_OPTIONS: readonly SelectOption[] = [
+  { value: "h264", label: "h264" },
+  { value: "hevc", label: "hevc" },
+  { value: "av1", label: "av1" },
+];
 
 function errorMessage(error: unknown): string {
   return isApiError(error) ? error.message : strings.common.unknownError;
@@ -177,7 +187,9 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
             const current = key in drafts ? drafts[key] : setting.value;
             const options = isHardwareDriverKey(key)
               ? hardwareDriverOptions(hardwareDevices ?? [], valueString(current))
-              : undefined;
+              : key === "hls.output_video_codec"
+                ? HLS_OUTPUT_CODEC_OPTIONS
+                : undefined;
             return (
               <SettingField
                 key={key}

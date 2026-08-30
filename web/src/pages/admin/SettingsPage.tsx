@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, Cpu, Download, Gauge, Image as ImageIcon, KeyRound, Play, Radio, Server, Sparkles, Terminal, Timer, Zap } from "lucide-react";
+import { Activity, Cpu, Download, FileOutput, Gauge, Image as ImageIcon, KeyRound, Play, Radio, Server, Sparkles, Terminal, Timer, Zap } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Button } from "@/components/ui/Button";
 import { ComingSoonPanel } from "@/components/admin/ComingSoonPanel";
@@ -49,8 +49,20 @@ const PLAYBACK_CARD_KEYS = [
   "trickplay.tile_columns",
   "trickplay.ffmpeg_threads",
   "trickplay.filter_threads",
+  "trickplay.hwaccel_time_budget_secs",
+  "trickplay.hwaccel_recovery_grace_secs",
 ];
-const STREAMING_CARD_KEYS = ["hls.segment_ttl_seconds", "hls.max_concurrent_sessions"];
+const STREAMING_CARD_KEYS = [
+  "hls.segment_ttl_seconds",
+  "hls.max_concurrent_sessions",
+  "hls.max_sessions_per_user",
+  "hls.pause_grace_seconds",
+  "hls.teardown_grace_seconds",
+  "hls.full_gpu_ladder",
+  "hls.audio_passthrough_codecs",
+  "hls.output_video_codec",
+];
+const REMUX_CARD_KEYS = ["remux.max_concurrent", "remux.ttl_seconds"];
 const HARDWARE_CARD_KEYS = [
   "hardware.encoding.enabled",
   "hardware.encoding.device",
@@ -87,6 +99,7 @@ const CARD_DEFINITIONS = [
   { titleKey: "hardware", icon: Cpu, keys: HARDWARE_CARD_KEYS },
   { titleKey: "playback", icon: Play, keys: PLAYBACK_CARD_KEYS },
   { titleKey: "streamingCard", icon: Radio, keys: STREAMING_CARD_KEYS },
+  { titleKey: "remuxCard", icon: FileOutput, keys: REMUX_CARD_KEYS },
   { titleKey: "enrichmentCard", icon: Sparkles, keys: ENRICHMENT_CARD_KEYS },
   { titleKey: "downloads", icon: Download, keys: DOWNLOADS_CARD_KEYS },
   { titleKey: "images", icon: ImageIcon, keys: IMAGES_CARD_KEYS },
@@ -106,6 +119,7 @@ const CARD_TITLES: Record<CardTitleKey, string> = {
   playback: strings.settings.playback,
   hardware: strings.settings.hardware,
   streamingCard: strings.settings.settings.streamingCard,
+  remuxCard: strings.settings.settings.remuxCard,
   enrichmentCard: strings.settings.settings.enrichmentCard,
   events: strings.settings.settings.events,
 };
