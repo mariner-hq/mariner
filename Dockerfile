@@ -2,7 +2,7 @@
 #
 # Mariner — multi-stage Docker image (MAR-039).
 #
-# Design decisions (see .agents/tasks.md MAR-039):
+# Design decisions:
 #   • One image, no variant matrix — software transcoding always available,
 #     hardware transcoding (NVENC, MAR-029) opt-in via GPU passthrough at
 #     runtime (NVIDIA Container Toolkit). Documented in docs/deployment.md.

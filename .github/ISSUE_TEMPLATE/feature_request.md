@@ -37,5 +37,5 @@ implementation can start: -->
 
 ## Related task
 
-<!-- Does this map to a pending MAR-### in .agents/tasks.md, or should it be
-added to the queue? -->
+<!-- Does this map to a pending MAR-### in .agents/tasks/TASKS.md, or should
+it be added to the queue? -->

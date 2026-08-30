@@ -29,7 +29,8 @@ docs/
 .agents/
   context.md    -- living codebase state, updated after every task
   decisions.md  -- architecture decisions (ADRs), read before every task
-  tasks.md      -- task queue, the only file you update day-to-day
+  tasks/        -- task queue: ROADMAP.md (vision), TASKS.md (active + backlog,
+                   the queue you update day-to-day), COMPLETED.md (shipped work)
   skills/       -- reusable agent skills (e.g. eagle-eye)
 scripts/
   run.sh        -- pre-flight automation + hands off to the agent
@@ -62,11 +63,12 @@ client files. `--all` runs the full gate.
 ## Before writing any code
 1. Read `.agents/context.md` -- current codebase state
 2. Read `.agents/decisions.md` -- architecture decisions, follow without exception
-3. Read `.agents/tasks.md` -- identify the first pending task under `## Active`;
-   note its `Scope:` tag (backend / frontend / mixed / infra) — it decides
-   which verification gates and doc-sync checklist apply when you finish.
-   (Mapping: backend → rust+bridge, frontend → web, mixed → rust+bridge+web,
-   infra → docs; see ADR-032 for scope classes.)
+3. Read `.agents/tasks/TASKS.md` -- identify the first pending task under
+   `## Active (in flight)`; classify its scope (backend / frontend / mixed /
+   infra) from what the task touches — it decides which verification gates
+   and doc-sync checklist apply when you finish. (Mapping: backend →
+   rust+bridge, frontend → web, mixed → rust+bridge+web, infra → docs; see
+   ADR-032 for scope classes.)
 4. For any API/streaming/metadata task, check `docs/` for existing notes
    before inventing a protocol or provider shape
 5. Read `docs/architecture.md` if your task touches schema, scanning,
@@ -172,7 +174,7 @@ gates pass.
 
 ## After completing a task
 - Update `.agents/context.md` with current state (terse, no bloat)
-- Mark the task done in `.agents/tasks.md`
+- Move the finished task to `.agents/tasks/COMPLETED.md`
 - Sync the documentation for the scope your task touched:
   - Backend (`Scope: backend` / `mixed`): `mariner.toml.example` for new
     config fields, `docs/architecture.md` for schema/flow changes (ADR-012

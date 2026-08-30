@@ -44,7 +44,7 @@ inside a task.
 ## ADR-004: Direct-play-first scope
 Phase 1 ships headless scanning + direct play only. No transcoding, no
 hardware acceleration, no Live TV/DVR. Do not scope-creep a task into
-Phase 2 territory without updating `.agents/tasks.md` first.
+Phase 2 territory without updating `.agents/tasks/TASKS.md` first.
 
 ------------------------------------------------------------------------
 
@@ -141,7 +141,7 @@ Inline (`//`) comments are reserved for non-obvious intent, constraints,
 or tradeoffs; delete a comment that merely restates the code. Do not
 reference task or decision identifiers (`MAR-XXX`, `ADR-XXX`, issue
 numbers) in code comments -- those live in `.agents/decisions.md`,
-`.agents/tasks.md`, and `docs/`.
+`.agents/tasks/TASKS.md`, and `docs/`.
 
 **Amendment (2026-08-16):** *citing* a task/decision identifier in a code
 comment is permitted when it explains *why* code exists or where a

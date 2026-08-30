@@ -1428,7 +1428,7 @@ build order.
 | Subtitle extraction | MAR-030 (shipped) / MAR-031 | Discovery + on-demand extraction + WebVTT conversion shipped (MAR-030); HLS track-selection UI shipped with the player (M10, 2026-08-17) |
 | Idle RAM measurement | MAR-043 (descoped) | Scanner throughput measured; RSS deferred. Benchmark-suite task descoped -- revisit when a production workload exists |
 | Remote access | MAR-035 (shipped) | TLS, trusted proxies, forwarded headers, reverse proxy docs shipped |
-| Web UI feature pages | MAR-074 follow-ups | Pipeline, shell, auth flow, and serving shipped (MAR-074 / ADR-031). Library grid (M1), item detail (M2), search (M3), favorites/collections/smart playlists (M4/M4.5), the video player (M10 — HLS playback, subtitles, trickplay seek previews, resume, next-up, quality selector), and the admin panel are real-API-backed; party mode and the activity-feed page remain mock-backed pending their API swaps (swap-gated in `.agents/tasks.md`) |
+| Web UI feature pages | MAR-074 follow-ups | Pipeline, shell, auth flow, and serving shipped (MAR-074 / ADR-031). Library grid (M1), item detail (M2), search (M3), favorites/collections/smart playlists (M4/M4.5), the video player (M10 — HLS playback, subtitles, trickplay seek previews, resume, next-up, quality selector), and the admin panel are real-API-backed; party mode and the activity-feed page remain mock-backed pending their API swaps |
 | E2E browser tests | MAR-074 follow-ups | Playwright deferred until the first real feature pages exist (login → browse → play flow) |
 
 Shipped 2026-08-02 (see `docs/plans/api-endpoint-roadmap.md`): collections CRUD

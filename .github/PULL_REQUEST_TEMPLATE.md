@@ -32,8 +32,8 @@ touches a design decision, it should be linked to an ADR entry in
 - [ ] Docs are in sync (ADR-012): any new config fields are in
       `mariner.toml.example`, architecture-affecting changes updated
       `docs/architecture.md`, and `.agents/context.md` reflects the new
-      state (plus `.agents/tasks.md` if the change maps to a tracked
-      task).
+      state (plus `.agents/tasks/TASKS.md` if the change maps to a
+      tracked task).
 
 <!-- Check the boxes that apply to this PR (leave others unchecked and explain
 in the PR body if a checked item isn't obvious): -->

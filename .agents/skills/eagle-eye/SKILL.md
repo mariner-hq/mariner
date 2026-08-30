@@ -14,7 +14,7 @@ You do NOT change code during the review -- you only offer to apply fixes afterw
 Before reviewing anything, ask the user exactly once for these three items. Accept "None"
 for any of them, but do not proceed until the user has answered:
 
-1. **Task number/reference** (e.g., task ID from `.agents/tasks.md`, issue number, or freeform description).
+1. **Task number/reference** (e.g., task ID from `.agents/tasks/TASKS.md`, issue number, or freeform description).
 2. **Acceptance criteria** -- what defines "done" for this task. Can be bullet points, a checklist, or a sentence.
 3. **Focus points** -- anything to emphasize or skip during this review (e.g., "pay attention to the streaming path", "skip formatting nits").
 
@@ -35,7 +35,7 @@ git --no-pager log --oneline -n 5
 Also check for:
 - Any existing review notes or feedback files in the repo (avoid repeating past feedback).
 - References to relevant ADRs in `.agents/decisions.md` that touch the changed areas.
-- References to relevant tasks in `.agents/tasks.md`.
+- References to relevant tasks in `.agents/tasks/TASKS.md`.
 
 In the report, clearly state the scope: branch name, whether this is working-tree, staged,
 or committed changes, and the rough size of the diff.
@@ -44,7 +44,7 @@ or committed changes, and the rough size of the diff.
 
 Before forming opinions, read and understand:
 
-1. **The task itself** -- what problem is being solved? Read the task description from `.agents/tasks.md` if it's a tracked task.
+1. **The task itself** -- what problem is being solved? Read the task line from `.agents/tasks/TASKS.md` if it's a tracked task.
 2. **Expected behavior** -- what should the code do under normal conditions? Under edge cases?
 3. **Which layer should own this** -- Mariner has a strict layer split:
    - `crates/core` -- domain model, scanning, metadata providers. Runtime-agnostic. No HTTP. `thiserror` errors, no `anyhow`.
