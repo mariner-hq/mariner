@@ -661,6 +661,20 @@ fn build_hls_command(
                 if audio_channels.is_some_and(|ch| ch > 6) {
                     cmd.arg(format!("-ac:a:{i}")).arg("6");
                 }
+                // Issue 21: ac3/eac3 decode to `5.1(side)` (SL/SR surround),
+                // which the native AAC encoder can't express as a standard
+                // ADTS channel config — it emits a Program Config Element
+                // (channel_configuration=0), and hls.js (no PCE parser) fails
+                // the first segment with `CHUNK_DEMUXER_ERROR_APPEND_FAILED`.
+                // Normalizing 6ch to the standard 5.1 layout (BL/BR) is a pure
+                // channel reorder for 5.1(side) and a no-op for aac 5.1.
+                // Verified on ffmpeg 8.0.1: ADTS config 6, layout 5.1. 7/8ch
+                // sources are covered by the >6 cap above (`-ac 6` downmixes
+                // to standard 5.1 — The Martian proves the output plays).
+                if audio_channels.is_some_and(|ch| ch == 6) {
+                    cmd.arg(format!("-filter:a:{i}"))
+                        .arg("aformat=channel_layouts=5.1");
+                }
             }
             HlsAudioMode::Passthrough => {
                 cmd.arg(format!("-c:a:{i}")).arg("copy");
@@ -1439,6 +1453,61 @@ mod tests {
         assert!(
             !passthrough.iter().any(|a| a.starts_with("-ac:")),
             "passthrough is never channel-capped: {passthrough:?}"
+        );
+    }
+
+    #[test]
+    fn build_hls_command_normalizes_6ch_reencode_to_standard_5_1() {
+        // Issue 21: ac3/eac3 decode to `5.1(side)` (SL/SR), which the native
+        // AAC encoder can't express as a standard ADTS channel config — it
+        // emits a PCE (channel_configuration=0) that hls.js can't parse,
+        // failing every segment with `CHUNK_DEMUXER_ERROR_APPEND_FAILED`
+        // (Dreamcatcher/1408: two loading states, then playback failed). A
+        // 6ch re-encode must carry `aformat=channel_layouts=5.1` — a pure
+        // reorder for 5.1(side), a no-op for standard 5.1.
+        let six_ch: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..2],
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            Some(6),
+            "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        for i in ["0", "1"] {
+            assert!(
+                six_ch.contains(&format!("-filter:a:{i}"))
+                    && six_ch.contains(&"aformat=channel_layouts=5.1".to_owned()),
+                "variant {i} must normalize a 6ch re-encode to standard 5.1: {six_ch:?}"
+            );
+            assert!(
+                !(six_ch.contains(&format!("-ac:a:{i}")) && six_ch.contains(&"6".to_owned())),
+                "a 6ch source must not get the >6 downmix cap: {six_ch:?}"
+            );
+        }
+
+        // Stereo (2ch) has a standard config — no layout filter, no up-mix.
+        let stereo: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..1],
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            Some(2),
+            "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        assert!(
+            !stereo.iter().any(|a| a.starts_with("-filter:a")),
+            "stereo must not carry a layout filter: {stereo:?}"
         );
     }
 

@@ -149,6 +149,19 @@ export function canRemuxPlay(video: HTMLVideoElement | null, summary: TechnicalS
   return acceptsAny(video, probesFor("video/mp4", codecs));
 }
 
+/** Whether the probed source has >8-bit video. Native high-bit-depth decode
+ *  is unreliable across engines — 10-bit AV1 renders BLACK video with working
+ *  audio in Chromium (Doctor Strange, NAS test drive 2026-08-30), while the
+ *  HLS transcode always outputs 8-bit H.264. Such sources skip direct/remux
+ *  and go to HLS — the transcode path is the only one that always works. */
+function isHighBitDepth(summary: TechnicalSummary | null): boolean {
+  const fmt = summary?.video_pix_fmt?.toLowerCase() ?? "";
+  // ffmpeg 10/12-bit formats: `*10le`/`*12le` suffixes, `p010`/`p012`
+  // (VAAPI NV12-family), `yuv420p10`/`yuv422p10`/`yuv444p10` families.
+  // 8-bit formats (`nv12`, `yuv420p`, `yuvj420p`, …) match nothing here.
+  return /(10le|12le|10be|12be|p01[026]|yuv420p1[02]|yuv422p1[02]|yuv444p1[02])/.test(fmt);
+}
+
 /** Decide how an item plays: direct when the browser plays the source
  *  container+codecs; remux (Direct Stream) when it can't play the container
  *  but the codecs are fMP4-remuxable; HLS (transcode) otherwise. */
@@ -156,6 +169,8 @@ export function decidePlaybackMode(
   video: HTMLVideoElement | null,
   summary: TechnicalSummary | null,
 ): Exclude<PlaybackMode, null> {
+  // >8-bit sources never direct-play or remux (see `isHighBitDepth`).
+  if (isHighBitDepth(summary)) return "hls";
   if (canDirectPlay(video, summary)) return "direct";
   if (canRemuxPlay(video, summary)) return "remux";
   return "hls";

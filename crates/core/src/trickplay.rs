@@ -157,7 +157,7 @@ impl HwAccel {
                     continue;
                 }
             };
-            let result = self.decode_probe_clip(ffmpeg, device, &clip).await;
+            let result = self.decode_probe_clip(ffmpeg, device, &clip, false).await;
             // Async unlink (ADR-016): never block the async runtime on fs IO.
             if let Err(e) = tokio::fs::remove_file(&clip).await {
                 tracing::debug!(error = %e, "failed to clean up hwaccel probe clip");
@@ -212,7 +212,7 @@ impl HwAccel {
                 return Err(e);
             }
         };
-        let result = self.decode_probe_clip(ffmpeg, device, &clip).await;
+        let result = self.decode_probe_clip(ffmpeg, device, &clip, true).await;
         // Async unlink (ADR-016): never block the async runtime on fs IO.
         if let Err(e) = tokio::fs::remove_file(&clip).await {
             tracing::debug!(error = %e, "failed to clean up hwaccel probe clip");
@@ -220,18 +220,36 @@ impl HwAccel {
         result
     }
 
-    /// Decode the given H.264 clip with this mechanism's runtime hwaccel
+    /// Decode the given probe clip with this mechanism's runtime hwaccel
     /// flags. Returns `Ok(())` when the decode succeeds, else the trimmed
     /// ffmpeg stderr.
+    ///
+    /// `hw_output` requests the device-surface shape
+    /// (`-hwaccel_output_format vaapi` on VAAPI): the decode must produce
+    /// device surfaces, so a codec the device can't surface-decode hard-fails
+    /// here instead of silently auto-downloading to CPU. The HLS GPU-ladder
+    /// gate ([`validate_codec`](Self::validate_codec)) probes this way — the
+    /// auto-download form false-positived for AV1 on VCN-2 (the boot probe
+    /// claimed `av1_hw_decode=true` while the real trickplay run then failed
+    /// with "hwaccel generation failed"). The boot [`validate`](Self::validate)
+    /// keeps the auto-download shape: trickplay's runtime filter chain
+    /// consumes CPU-side frames, and h264/hevc pass either way.
     async fn decode_probe_clip(
         &self,
         ffmpeg: &str,
         device: u32,
         clip: &Path,
+        hw_output: bool,
     ) -> Result<(), String> {
         let mut args: Vec<String> = vec!["-hwaccel".into(), self.ffmpeg_flag().to_owned()];
         for flag in &self.extra_flags(device) {
             args.push(flag.clone());
+        }
+        if hw_output {
+            if let Some(fmt) = self.hw_output_format() {
+                args.push("-hwaccel_output_format".into());
+                args.push(fmt.to_owned());
+            }
         }
         // `-skip_frame nokey` mirrors the runtime generation path: it's what
         // makes keyframe-only decode fast; exercise it here too.
@@ -251,6 +269,17 @@ impl HwAccel {
             // surfaces their stderr on failure.
             HwAccel::Vaapi => run_decode_probe(ffmpeg, &args, Self::PROBE_TIMEOUT).await,
             _ => run_probe(ffmpeg, &args, Self::PROBE_TIMEOUT).await,
+        }
+    }
+
+    /// The `-hwaccel_output_format` value that keeps decoded frames on the
+    /// device, for mechanisms whose runtime shape is surface decode (VAAPI).
+    /// Other mechanisms keep the auto-download probe form until a verified
+    /// runtime shape exists.
+    fn hw_output_format(&self) -> Option<&str> {
+        match self {
+            HwAccel::Vaapi => Some("vaapi"),
+            _ => None,
         }
     }
 
@@ -516,6 +545,23 @@ pub trait TrickplayRunner: Send + Sync {
         output_path: &Path,
         tile_rows: u32,
     ) -> Result<bool, TrickplayError>;
+
+    /// Generate a sprite with an explicit probed video codec. The default
+    /// implementation is plain [`generate_sprite`](Self::generate_sprite);
+    /// [`FfmpegTrickplayRunner`] overrides it to select the video stream
+    /// whose codec matches the probe — some files embed a still-image cover
+    /// (an MJPEG sprite sheet) as the FIRST video stream, and ffmpeg's
+    /// default "best video" selection (highest resolution) picks that over
+    /// the real movie track, silently producing an empty sprite.
+    async fn generate_sprite_with_codec(
+        &self,
+        input: &Path,
+        output_path: &Path,
+        tile_rows: u32,
+        _video_codec: Option<&str>,
+    ) -> Result<bool, TrickplayError> {
+        self.generate_sprite(input, output_path, tile_rows).await
+    }
 
     /// Whether this runner is configured to use hardware acceleration.
     fn uses_hwaccel(&self) -> bool;
@@ -849,6 +895,45 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
         output_path: &Path,
         tile_rows: u32,
     ) -> Result<bool, TrickplayError> {
+        self.generate_sprite_impl(input, output_path, tile_rows, None)
+            .await
+    }
+
+    async fn generate_sprite_with_codec(
+        &self,
+        input: &Path,
+        output_path: &Path,
+        tile_rows: u32,
+        video_codec: Option<&str>,
+    ) -> Result<bool, TrickplayError> {
+        let stream_map = match video_codec {
+            // Resolve the video stream whose codec matches the probe — a
+            // still-image cover track (embedded MJPEG sprite) would otherwise
+            // win ffmpeg's default "best video" selection by resolution and
+            // yield an empty sprite (see `resolve_video_stream_index`).
+            Some(codec) => self.resolve_video_stream(input, codec).await,
+            None => None,
+        };
+        self.generate_sprite_impl(input, output_path, tile_rows, stream_map)
+            .await
+    }
+
+    fn uses_hwaccel(&self) -> bool {
+        self.hwaccel.is_active()
+    }
+}
+
+impl FfmpegTrickplayRunner {
+    /// The circuit-breaker + hwaccel/software fallback body shared by
+    /// [`generate_sprite`](TrickplayRunner::generate_sprite) and
+    /// [`generate_sprite_with_codec`](TrickplayRunner::generate_sprite_with_codec).
+    async fn generate_sprite_impl(
+        &self,
+        input: &Path,
+        output_path: &Path,
+        tile_rows: u32,
+        stream_map: Option<usize>,
+    ) -> Result<bool, TrickplayError> {
         // Circuit-breaker (Part 2): once degraded we skip the hwaccel attempt
         // and go straight to software, UNLESS the device set changed — then we
         // re-arm and re-probe once so a hot-plugged/replaced GPU isn't ignored
@@ -857,7 +942,8 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
         let try_hw = self.hwaccel.is_active() && self.can_attempt_hw().await;
         if try_hw {
             let start = Instant::now();
-            match generate_sprite_with_ffmpeg(self, input, output_path, tile_rows).await {
+            match generate_sprite_with_ffmpeg(self, input, output_path, tile_rows, stream_map).await
+            {
                 Ok(()) => {
                     // Pathological slowness guard: a hwaccel job that *succeeds*
                     // but exceeds the budget is still a reason to fail closed —
@@ -897,7 +983,9 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
             hwaccel: HwAccel::None,
             ..self.clone()
         };
-        let result = generate_sprite_with_ffmpeg(&sw_runner, input, output_path, tile_rows).await;
+        let result =
+            generate_sprite_with_ffmpeg(&sw_runner, input, output_path, tile_rows, stream_map)
+                .await;
         // Same one-pass full-file decode — drop the source's pages even when
         // the software retry failed (it may have read most of the file before
         // erroring). Best-effort: never masks the generation error.
@@ -906,8 +994,37 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
         Ok(false)
     }
 
-    fn uses_hwaccel(&self) -> bool {
-        self.hwaccel.is_active()
+    /// Resolve the index of the video stream whose codec matches `codec`,
+    /// via a header-only ffprobe pass. Returns `None` when the probe fails
+    /// or no stream matches — the caller then falls back to ffmpeg's default
+    /// stream selection (status quo).
+    async fn resolve_video_stream(&self, input: &Path, codec: &str) -> Option<usize> {
+        // The ffprobe binary next to this runner's ffmpeg (the mariner image
+        // ships both on PATH; a test stub path yields a missing ffprobe →
+        // `None` → no map, status quo).
+        let ffprobe = self.ffmpeg.replacen("ffmpeg", "ffprobe", 1);
+        let mut cmd = tokio::process::Command::new(&ffprobe);
+        cmd.arg("-hide_banner")
+            .arg("-v")
+            .arg("error")
+            .arg("-select_streams")
+            .arg("v")
+            .arg("-show_entries")
+            .arg("stream=index,codec_name")
+            .arg("-of")
+            .arg("csv=p=0")
+            .arg(input);
+        let output = match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
+            Ok(Ok(out)) if out.status.success() => out,
+            _ => return None,
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        stdout.lines().find_map(|line| {
+            let mut it = line.split(',');
+            let idx = it.next()?.trim().parse::<usize>().ok()?;
+            let codec_name = it.next()?.trim();
+            codec_name.eq_ignore_ascii_case(codec).then_some(idx)
+        })
     }
 }
 
@@ -939,6 +1056,7 @@ async fn generate_sprite_with_ffmpeg(
     input: &Path,
     output_path: &Path,
     tile_rows: u32,
+    stream_map: Option<usize>,
 ) -> Result<(), TrickplayError> {
     // Build the filter graph: fps + scale + tile. Geometry is hot — read the
     // effective values so a settings change applies to the next generation job
@@ -973,9 +1091,19 @@ async fn generate_sprite_with_ffmpeg(
         }
     }
 
-    cmd.arg("-i")
-        .arg(input.as_os_str())
-        .arg("-vf")
+    cmd.arg("-i").arg(input.as_os_str());
+
+    // Explicit stream selection (Issue 22): map the video stream the caller
+    // resolved (the one matching the probe's codec) instead of letting ffmpeg
+    // pick "best" by resolution — a still-image cover track (an embedded
+    // MJPEG sprite sheet at 0.0001 fps, first in the file) would win by
+    // resolution and decode to zero frames, an empty sprite, and a phantom
+    // DB row. `None` keeps the status-quo default selection.
+    if let Some(idx) = stream_map {
+        cmd.arg("-map").arg(format!("0:v:{idx}"));
+    }
+
+    cmd.arg("-vf")
         .arg(&vf)
         .arg("-q:v")
         .arg(runner.effective_jpeg_quality().to_string())
@@ -1003,6 +1131,21 @@ async fn generate_sprite_with_ffmpeg(
         return Err(TrickplayError::GenerationFailed {
             path: input.display().to_string(),
             stderr: stderr.trim().to_string(),
+        });
+    }
+
+    // Guard (Issue 22): an exit-0 with no output file means the selected
+    // video stream yielded zero frames (a still/cover track, or a decoder
+    // that produced nothing) — fail loudly instead of storing a phantom row
+    // that 404s forever and re-triggers the self-heal. The hwaccel arm's
+    // failure here falls through to the software retry, which re-checks.
+    // Existence (not size) is the test: ffmpeg's image2 muxer never creates
+    // the file unless a frame arrives, so a present file means frames flowed.
+    if tokio::fs::metadata(output_path).await.is_err() {
+        return Err(TrickplayError::GenerationFailed {
+            path: input.display().to_string(),
+            stderr: "ffmpeg exited 0 but produced no sprite file — the selected video stream yielded no frames (embedded still/cover track?)"
+                .to_owned(),
         });
     }
 
@@ -1273,6 +1416,34 @@ esac
             .collect()
     }
 
+    /// Write a stub ffmpeg that logs the FULL argument line of every
+    /// invocation and always succeeds — used to assert the probe arg shape
+    /// (`-hwaccel_output_format vaapi` on the codec probe, absent on the
+    /// boot validate).
+    fn write_args_logging_stub(dir: &Path, log: &Path) -> String {
+        let script = format!(
+            r#"#!/bin/sh
+out=""
+for a in "$@"; do out="$a"; done
+case "$*" in
+  *-hwaccel*)
+    echo "hwaccel $*" >> "{log}"
+    echo "Decode to surface" >&2; touch "$out"; exit 0;;
+  *)
+    echo "other $*" >> "{log}"
+    touch "$out"; exit 0;;
+esac
+"#,
+            log = log.display()
+        );
+        let path = dir.join("ffmpeg-stub.sh");
+        std::fs::write(&path, script).unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
     #[tokio::test]
     async fn decode_probe_encodes_then_decodes_with_hwaccel_flags() {
         // Encode succeeds, hwaccel decode succeeds → validate is OK.
@@ -1319,6 +1490,161 @@ esac
         let stub = write_stub_ffmpeg(&dir, &dir.join("log"), "ok");
         // No hwaccel → nothing to probe.
         assert!(HwAccel::None.validate(&stub, 0).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn validate_codec_probes_surface_decode_shape_for_vaapi() {
+        // The HLS GPU-ladder gate must probe the device-surface shape
+        // (`-hwaccel_output_format vaapi`): the auto-download form
+        // false-positived for AV1 on VCN-2 (the boot probe claimed
+        // `av1_hw_decode=true` while the real trickplay run then failed with
+        // "hwaccel generation failed"). The boot `validate` (trickplay gate)
+        // keeps the auto-download shape — its runtime filter chain consumes
+        // CPU-side frames.
+        let dir = test_tmp("probe_surface");
+        let log = dir.join("log");
+        let stub = write_args_logging_stub(&dir, &log);
+
+        assert!(HwAccel::Vaapi.validate_codec(&stub, 0, "av1").await.is_ok());
+        let calls = read_log(&log);
+        let decode_call = calls
+            .iter()
+            .find(|c| c.contains("-hwaccel"))
+            .expect("decode probe ran");
+        assert!(
+            decode_call.contains("-hwaccel_output_format vaapi"),
+            "validate_codec must probe the surface shape: {decode_call}"
+        );
+
+        let dir2 = test_tmp("probe_autodl");
+        let log2 = dir2.join("log");
+        let stub2 = write_args_logging_stub(&dir2, &log2);
+        assert!(HwAccel::Vaapi.validate(&stub2, 0).await.is_ok());
+        let boot_calls = read_log(&log2);
+        let boot_decode = boot_calls
+            .iter()
+            .find(|c| c.contains("-hwaccel"))
+            .expect("boot decode probe ran");
+        assert!(
+            !boot_decode.contains("-hwaccel_output_format"),
+            "boot validate must keep the auto-download shape: {boot_decode}"
+        );
+    }
+
+    #[tokio::test]
+    async fn generate_sprite_with_codec_maps_the_probed_video_stream() {
+        // Cover-track file (a still MJPEG first, the real av1 second):
+        // ffmpeg's default "best video" selection (highest resolution) picks
+        // the cover and the sprite comes out EMPTY. The codec-aware runner
+        // must map the stream the probe identified (`0:v:1` here).
+        let dir = test_tmp("cover_track");
+        let log = dir.join("log");
+        let script = format!(
+            r#"#!/bin/sh
+case "$0" in
+  *ffprobe*)
+    echo "0,mjpeg"
+    echo "1,av1"
+    exit 0;;
+esac
+out=""
+for a in "$@"; do out="$a"; done
+case "$*" in
+  *-hwaccel*)
+    echo "hwaccel $*" >> "{log}"
+    echo "Decode to surface" >&2; touch "$out"; exit 0;;
+  *)
+    echo "other $*" >> "{log}"
+    touch "$out"; exit 0;;
+esac
+"#,
+            log = log.display()
+        );
+        // The runner derives its ffprobe from the ffmpeg path ("ffmpeg" →
+        // "ffprobe"), so the stub must exist under both names.
+        for name in ["ffmpeg-stub.sh", "ffprobe-stub.sh"] {
+            let path = dir.join(name);
+            std::fs::write(&path, &script).unwrap();
+            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+            std::fs::set_permissions(&path, permissions).unwrap();
+        }
+        let runner = FfmpegTrickplayRunner::with_executable(
+            dir.join("ffmpeg-stub.sh").to_string_lossy().into_owned(),
+            10,
+            320,
+            180,
+            10,
+            3,
+            0,
+            0,
+            HwAccel::None,
+            0,
+        );
+        let input = dir.join("in.mkv");
+        std::fs::write(&input, b"fake").unwrap();
+        let output = dir.join("sprite.jpg");
+
+        let ok = runner
+            .generate_sprite_with_codec(&input, &output, 76, Some("av1"))
+            .await
+            .unwrap();
+        assert!(!ok, "software path reports no hwaccel");
+        let calls = read_log(&log);
+        let sprite_call = calls
+            .iter()
+            .find(|c| c.contains("-vf"))
+            .expect("sprite generation ran");
+        assert!(
+            sprite_call.contains("-map 0:v:1"),
+            "sprite generation must map the probed video stream: {sprite_call}"
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_sprite_output_fails_instead_of_storing_a_phantom_row() {
+        // A successful exit that produces NO output file (the cover-track
+        // zero-frame case on the NAS) must fail the generation — the
+        // post-exit guard turns the silent empty sprite into a logged failure
+        // instead of a DB row whose sprite.jpg 404s forever and re-triggers
+        // the self-heal (Issue 22).
+        let dir = test_tmp("empty_sprite");
+        let script = r#"#!/bin/sh
+case "$0" in
+  *ffprobe*)
+    exit 1;;  # probe unavailable → no stream map (status-quo selection)
+esac
+exit 0  # "successful" ffmpeg run that writes nothing
+"#;
+        let path = dir.join("ffmpeg-stub.sh");
+        std::fs::write(&path, script).unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        let runner = FfmpegTrickplayRunner::with_executable(
+            path.to_string_lossy().into_owned(),
+            10,
+            320,
+            180,
+            10,
+            3,
+            0,
+            0,
+            HwAccel::None,
+            0,
+        );
+        let input = dir.join("in.mkv");
+        std::fs::write(&input, b"fake").unwrap();
+        let output = dir.join("sprite.jpg");
+
+        let err = runner
+            .generate_sprite_with_codec(&input, &output, 76, Some("av1"))
+            .await
+            .expect_err("no output file must fail generation");
+        assert!(
+            err.to_string().contains("no sprite file"),
+            "error names the empty output: {err}"
+        );
     }
 
     // ── Part 2: runtime circuit-breaker ───────────────────────────────────
