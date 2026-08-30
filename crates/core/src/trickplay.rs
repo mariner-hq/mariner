@@ -921,13 +921,29 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
             Some(codec) => self.resolve_video_stream(input, codec).await,
             None => None,
         };
-        // AV1 skips `-skip_frame nokey`: the static build's dav1d decodes
-        // ZERO frames with it on AV1 input (NAS-verified test-drive 6:
-        // frame=0, empty output) — AV1 sprites decode fully instead (slow,
-        // ~14 min for a 2h movie, but correct).
-        let skip_keyframes = !video_codec.is_some_and(|c| c.eq_ignore_ascii_case("av1"));
-        self.generate_sprite_impl(input, output_path, tile_rows, stream_map, skip_keyframes)
-            .await
+        let is_av1 = video_codec.is_some_and(|c| c.eq_ignore_ascii_case("av1"));
+        // Adaptive keyframe-skip fast path: `-skip_frame nokey` (keyframe-only
+        // decode, the 20-30x win) works on well-formed AV1, but some real-world
+        // AV1 files are keyframe-less — av1an chunk-concat remuxes (test-drive
+        // 7, Doctor Strange: every frame is INTER) make dav1d decode ZERO
+        // frames, ffmpeg exits 0 with no sprite. Retry those once with a full
+        // decode. Non-AV1 codecs keep the single fast attempt — they cannot be
+        // keyframe-less.
+        let attempt = |skip_keyframes| {
+            self.generate_sprite_impl(input, output_path, tile_rows, stream_map, skip_keyframes)
+        };
+        match attempt(true).await {
+            Err(TrickplayError::GenerationFailed {
+                empty_output: true, ..
+            }) if is_av1 => {
+                tracing::warn!(
+                    path = %input.display(),
+                    "AV1 keyframe-skip decoded no frames — retrying with a full decode (keyframe-less stream?)"
+                );
+                attempt(false).await
+            }
+            other => other,
+        }
     }
 
     fn uses_hwaccel(&self) -> bool {
@@ -1108,10 +1124,11 @@ async fn generate_sprite_with_ffmpeg(
     // (Note: `-skip_frame nokey` needs software decode — hardware hwaccel
     // below degrades to this faster keyframe path.)
     //
-    // SKIPPED for AV1 (Issue 22, test-drive 6): the static build's dav1d
-    // decodes ZERO frames with `-skip_frame nokey` on AV1 input (NAS-verified:
-    // frame=0, "Output file is empty") — AV1 sprites decode fully instead
-    // (~14 min for a 2h movie on the NAS APU, but correct).
+    // AV1 is adaptive at the caller (`generate_sprite_with_codec`): the fast
+    // path is attempted first, but a keyframe-less AV1 stream (av1an
+    // chunk-concat remuxes — test-drive 7: Doctor Strange is all-INTER) makes
+    // dav1d decode ZERO frames, ffmpeg exits 0 with no sprite, and the item
+    // is retried once with a full decode.
     if skip_keyframes {
         cmd.arg("-skip_frame").arg("nokey");
     }
@@ -1164,6 +1181,7 @@ async fn generate_sprite_with_ffmpeg(
         return Err(TrickplayError::GenerationFailed {
             path: input.display().to_string(),
             stderr: stderr.trim().to_string(),
+            empty_output: false,
         });
     }
 
@@ -1179,6 +1197,7 @@ async fn generate_sprite_with_ffmpeg(
             path: input.display().to_string(),
             stderr: "ffmpeg exited 0 but produced no sprite file — the selected video stream yielded no frames (embedded still/cover track?)"
                 .to_owned(),
+            empty_output: true,
         });
     }
 
@@ -1250,9 +1269,16 @@ pub enum TrickplayError {
     #[error("failed to spawn ffmpeg: {0}")]
     SpawnError(String),
 
-    /// ffmpeg ran but returned a non-zero exit code.
+    /// ffmpeg ran but failed to produce a sprite.
     #[error("ffmpeg generation failed for {path}: {stderr}")]
-    GenerationFailed { path: String, stderr: String },
+    GenerationFailed {
+        path: String,
+        stderr: String,
+        /// Exit 0 but no sprite file was written (the selected stream decoded
+        /// zero frames). Distinct from a nonzero ffmpeg exit so callers can
+        /// retry the item differently — the AV1 keyframe-less fallback.
+        empty_output: bool,
+    },
 
     /// Failed to serialize the manifest JSON.
     #[error("manifest serialization error: {0}")]
@@ -1635,12 +1661,11 @@ esac
     }
 
     #[tokio::test]
-    async fn av1_sprite_generation_omits_skip_frame_nokey() {
-        // Test-drive 6 (NAS-verified): the static build's dav1d decodes ZERO
-        // frames with `-skip_frame nokey` on AV1 input (frame=0, "Output file
-        // is empty") — AV1 sprites must decode fully. Non-AV1 codecs keep
-        // the keyframe-only fast path.
-        let dir = test_tmp("skip_frame_av1");
+    async fn av1_sprite_generation_tries_keyframe_fast_path_first() {
+        // Test-drive 7: `-skip_frame nokey` works on well-formed AV1, so the
+        // AV1 path must ATTEMPT the keyframe-only fast path first (instead of
+        // always decoding fully).
+        let dir = test_tmp("skip_frame_av1_fast");
         let log = dir.join("log");
         let stub = write_args_logging_stub(&dir, &log);
         let runner = FfmpegTrickplayRunner::with_executable(
@@ -1664,39 +1689,122 @@ esac
             .await
             .is_ok());
         let calls = read_log(&log);
-        let av1_call = calls
-            .iter()
-            .find(|c| c.contains("-vf"))
-            .expect("av1 generation ran");
-        assert!(
-            !av1_call.contains("-skip_frame"),
-            "AV1 must not use -skip_frame nokey (zero frames on the static build): {av1_call}"
+        let gen: Vec<_> = calls.iter().filter(|c| c.contains("-vf")).collect();
+        assert_eq!(
+            gen.len(),
+            1,
+            "well-formed AV1 succeeds on the fast path: {calls:?}"
         );
+        assert!(
+            gen[0].contains("-skip_frame nokey"),
+            "AV1 must attempt the keyframe-only fast path: {}",
+            gen[0]
+        );
+    }
 
-        std::fs::remove_file(&output).unwrap();
+    #[tokio::test]
+    async fn av1_sprite_generation_retries_full_decode_when_keyframe_skip_is_empty() {
+        // Test-drive 7 (NAS-verified): some real-world AV1 files are
+        // keyframe-less (av1an chunk-concat remuxes — Doctor Strange is
+        // all-INTER), so `-skip_frame nokey` decodes ZERO frames and ffmpeg
+        // exits 0 with no sprite. The AV1 path must retry the item once with a
+        // full decode. Non-AV1 codecs keep the single keyframe-only attempt.
+        let dir = test_tmp("skip_frame_av1_retry");
+        let log = dir.join("log");
+        let script = format!(
+            r#"#!/bin/sh
+case "$0" in
+  *ffprobe*)
+    exit 1;;  # probe unavailable → no stream map (status-quo selection)
+esac
+out=""
+for a in "$@"; do out="$a"; done
+case "$*" in
+  *-skip_frame*)
+    echo "skip $*" >> "{log}"
+    exit 0;;  # keyframe-less AV1: "successful" run that writes no sprite
+  *)
+    echo "full $*" >> "{log}"
+    touch "$out"; exit 0;;
+esac
+"#,
+            log = log.display()
+        );
+        for name in ["ffmpeg-stub.sh", "ffprobe-stub.sh"] {
+            let path = dir.join(name);
+            std::fs::write(&path, &script).unwrap();
+            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+            std::fs::set_permissions(&path, permissions).unwrap();
+        }
+        let runner = FfmpegTrickplayRunner::with_executable(
+            dir.join("ffmpeg-stub.sh").to_string_lossy().into_owned(),
+            10,
+            320,
+            180,
+            10,
+            3,
+            0,
+            0,
+            HwAccel::None,
+            0,
+        );
+        let input = dir.join("in.mkv");
+        std::fs::write(&input, b"fake").unwrap();
+        let output = dir.join("sprite.jpg");
+
+        // AV1: fast attempt decodes nothing → the full-decode retry succeeds.
         assert!(runner
-            .generate_sprite_with_codec(&input, &output, 76, Some("hevc"))
+            .generate_sprite_with_codec(&input, &output, 76, Some("av1"))
             .await
             .is_ok());
-        let calls = read_log(&log);
-        let hevc_call = calls
-            .iter()
-            .rev()
-            .find(|c| c.contains("-vf"))
-            .expect("hevc generation ran");
         assert!(
-            hevc_call.contains("-skip_frame nokey"),
-            "non-AV1 codecs keep the keyframe-only fast path: {hevc_call}"
+            output.exists(),
+            "the full-decode retry must write the sprite"
+        );
+        let calls = read_log(&log);
+        let gen: Vec<_> = calls.iter().filter(|c| c.contains("-vf")).collect();
+        assert_eq!(gen.len(), 2, "fast attempt + full-decode retry: {calls:?}");
+        assert!(
+            gen[0].contains("-skip_frame nokey"),
+            "first attempt is the keyframe fast path: {}",
+            gen[0]
+        );
+        assert!(
+            !gen[1].contains("-skip_frame"),
+            "retry drops keyframe skipping: {}",
+            gen[1]
+        );
+
+        // Non-AV1: the empty fast path is NOT retried (can't be keyframe-less).
+        std::fs::remove_file(&output).unwrap();
+        let err = runner
+            .generate_sprite_with_codec(&input, &output, 76, Some("hevc"))
+            .await
+            .expect_err("non-AV1 must not retry the empty fast path");
+        assert!(
+            err.to_string().contains("no sprite file"),
+            "error names the empty output: {err}"
+        );
+        let calls = read_log(&log);
+        let hevc_gen: Vec<_> = calls.iter().filter(|c| c.contains("-vf")).collect();
+        assert_eq!(
+            hevc_gen.len(),
+            gen.len() + 1,
+            "non-AV1 stays single-attempt: {calls:?}"
         );
     }
 
     #[tokio::test]
     async fn empty_sprite_output_fails_instead_of_storing_a_phantom_row() {
         // A successful exit that produces NO output file (the zero-frame case
-        // on the NAS — `-skip_frame nokey` + AV1 decodes nothing) must fail
-        // the generation — the post-exit guard turns the silent empty sprite
-        // into a logged failure instead of a DB row whose sprite.jpg 404s
-        // forever and re-triggers the self-heal (Issue 22).
+        // — e.g. a still cover track, or a keyframe-less stream on the
+        // keyframe path) must fail the generation — the post-exit guard turns
+        // the silent empty sprite into a logged failure instead of a DB row
+        // whose sprite.jpg 404s forever and re-triggers the self-heal (Issue
+        // 22). HEVC here: the AV1 empty-output retry is covered by
+        // `av1_sprite_generation_retries_full_decode_when_keyframe_skip_is_empty`,
+        // so this asserts the guard itself on a single attempt.
         let dir = test_tmp("empty_sprite");
         let script = r#"#!/bin/sh
 case "$0" in
@@ -1727,7 +1835,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
         let output = dir.join("sprite.jpg");
 
         let err = runner
-            .generate_sprite_with_codec(&input, &output, 76, Some("av1"))
+            .generate_sprite_with_codec(&input, &output, 76, Some("hevc"))
             .await
             .expect_err("no output file must fail generation");
         assert!(
