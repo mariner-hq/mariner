@@ -212,6 +212,10 @@ id_type!(UserFavoriteId, "A user favorite row's unique identifier.");
 id_type!(PlaybackStateId, "A playback state row's unique identifier.");
 id_type!(SubtitleId, "A subtitle track row's unique identifier.");
 id_type!(TrickplayId, "A trickplay data row's unique identifier.");
+id_type!(
+    MediaMarkerId,
+    "A media marker row's unique identifier (MAR-045)."
+);
 id_type!(DownloadId, "A download record's unique identifier.");
 id_type!(BackupId, "A database backup row's unique identifier.");
 id_type!(ScanScheduleId, "A scan schedule row's unique identifier.");

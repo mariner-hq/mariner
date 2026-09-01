@@ -1,0 +1,107 @@
+# Skip Intro / Credits Markers
+
+Status: **Shipped** (MAR-045 — phase 1a/1b + 2A/2B + structural credits addendum; full design in `docs/plans/mar-045-skip-intro-credits.md`)
+
+## What it does
+
+Shows a **Skip Intro** / **Skip Credits** pill in the player when a real
+marker exists for the current position — never a guess. Clicking (or pressing
+`s`) seeks to the end of the marker. The pill auto-dismisses after a 5 s
+countdown but never auto-skips; for credits it additionally appears as a
+persistent, countdown-free heads-up 30 s before the outro starts
+(the "T-30 showcase").
+
+## Marker sources (three layers, D-2)
+
+| Source | How it's produced | Precedence |
+|---|---|---|
+| `embedded` | ffprobe chapters during probing; titles conservatively classified (`intro`, `credits`, `chapter`) | lowest |
+| `detection` | background cross-episode audio analysis (2A/2B) + per-episode structural credits, fused (addendum) | middle |
+| `manual` | admin edits on the item page (`SkipMarkersSection`) | highest — survives re-analysis |
+
+Per kind (intro/credits), the player uses the highest-precedence row; manual
+overrides replace rows of that kind regardless of source but are
+non-destructive to other sources underneath (clear removes only the manual
+layer).
+
+## Detection
+
+- **Audio consensus (D-6)**: per-season analysis — 1 s frames of mono 8 kHz
+  PCM, a 45-bit spectral hash (band-slope + curvature signs, robust to
+  per-episode mixing), tolerant cross-episode matching (Hamming ≤ 12),
+  majority consensus (ratio 0.5, 2-vote floor) with longest-run alignment.
+  Consensus is **variant-clustered** (B.11 step 4): episodes split into
+  disjoint groups by mutual long-run agreement (`union_find_groups`, pairs
+  must share ≥ 15 s), and each group ≥ `min_episodes_for_detection` runs the
+  gate on its own members — a minority intro variant (e.g. 7/12 + 5/12
+  split) no longer washes out. Runs are scanned from window position 0
+  (the `COLD_OPEN_GUARD` is 0 since the class-1 spectral-only hash has no
+  first-frame weakness), so a start-of-episode intro is marked from 0
+  (13RW `[0,27]`, Vikings `[0,53]`, 11.21.63 E01 `[0,55]`). Confidence normalizes per cluster
+  (votes / (cluster_size − 1)), so a minority group's strong agreement
+  isn't diluted by episodes that don't share it. A **season-coverage
+  classification prior** (`min_season_coverage`, default 0.5) then earns the
+  label: the union of qualifying clusters must cover ≥ the threshold of the
+  season's episodes, or the window emits nothing — recurring ≠ intro (the
+  Al Haqaeb theme-musical sting covers 6/30 = 20% and is dropped; real
+  intros cover 100%).
+  Runs in a bounded worker pool
+  (`markers.max_concurrent`), keyed per season, gated by a freshness
+  fingerprint (episode id/mtime/size/duration) with a hard retry ceiling and
+  backoff. Pool status via `GET /api/v1/libraries/{id}/markers-status`
+  (admin — pool counters + failed rows); manual sweep via
+  `POST /api/v1/admin/markers/analyze`.
+- **Feed model — exactly trickplay (2026-08-31):** analysis is fed
+  **on-demand** — the first `GET /items/{id}/markers` enqueues the item's
+  season through the single freshness predicate (D-10) and reports
+  `analysis_status` (`absent`/`pending` → the player polls 5 s × 12, like
+  trickplay's 404 self-heal; `completed`/`failed` → terminal) — plus the
+  **manual admin pass**. Scans never feed it. Politeness is item-aware: the
+  season containing the item being watched analyzes during playback;
+  everything else parks until playback ends.
+- **Structural credits (D-11..D-17, amended)**: a per-episode scan of the
+  credits window for a sustained near-black run (ffmpeg `blackdetect`,
+  `-skip_frame nokey` + `fps=1` for a bounded decode), gated by run length
+  (≥ 25 s) **and** distance from the file end (≤ 120 s); among qualifying
+  runs the one ending nearest the file end wins (end-anchored selection —
+  credits are the last thing in an episode, so a long mid-window dark
+  stretch must never outvote them). The run **start is refined** by a
+  targeted full-decode probe (≤ 45 s back, same strict `pic_th`) that
+  recovers text-dense early-credits frames the keyframe-sampled grid
+  misses (13RW E02: real start 2977 vs phase-1 2997) without admitting
+  dark scenes (they're 30–55 % black on the true grid — the threshold
+  stays the FP guard). Catches credits whose music differs per episode —
+  invisible to audio consensus.
+  Audio and structural evidence are **fused** per episode (D-11 amendment,
+  2026-09-01): overlapping/contiguous intervals merge into one marker
+  (union), otherwise the longer interval wins — audio consensus can find
+  only a *shared subset* of the credits (13RW's color-card tail, ~30 s of
+  a 86–113 s credits block), so neither signal unconditionally wins.
+  Provenance recorded in `detection_method` ('audio' | 'structural' |
+  'fused'), never read by the player.
+
+Corpus-validated against the owner's real library (B.12.5): 11.21.63 8/8,
+13 Reasons Why 12/13, Al Haqaeb E24 (real short outro) caught, Al-Zeer and
+Al Kherba FP-free; structural cost 0.1–0.9 s/episode after the `-skip_frame
+nokey` + silence-off runtime fixes.
+
+## Config (`[markers]`)
+
+`enabled`, `auto_detect`, `max_concurrent`,
+`max_shows_per_scan`, `intro/credits_scan_window_seconds`,
+`intro/credits_window_fraction`, `min_episodes_for_detection`,
+`consensus_ratio`, `fingerprint_tolerance`, `min_season_coverage`,
+`max_analysis_attempts`,
+`analysis_backoff_base_seconds`, and the structural block
+(`auto_detect_structural`, `structural_min_run_seconds`,
+`structural_end_anchor_seconds`, `structural_scan_fps`,
+`structural_use_silence_hint`, `blackdetect_pic_th`, `blackdetect_refine_pic_th`,
+`blackdetect_pix_th`).
+Env surface: `MARINER_MARKERS__*`.
+
+## Player UX
+
+Eligibility resolved client-side (`web/src/features/player/hooks/use-skip-marker.ts`):
+intro `[start−5, end+5]`; credits `[start−30, min(end+5, duration−0.5)]` with
+a `showcase` flag for the pre-window heads-up. Countdown hides, never skips;
+re-entry after leaving the window re-shows the pill.

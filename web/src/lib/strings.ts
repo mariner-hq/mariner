@@ -140,6 +140,19 @@ export const strings = {
     notFound: "This item drifted offshore",
     notFoundBody: "It may have been removed or the link is stale.",
     showMore: "Show more",
+    // Skip intro/credits markers editor (MAR-045) — admin-only on the item
+    // page. The manual layer is non-destructive: clearing restores the
+    // automatic markers.
+    skipMarkers: "Skip markers",
+    skipMarkersHint: "Set the intro and credits intervals the player can skip. Clearing restores the automatic markers.",
+    skipMarkersFailed: "Couldn't save markers. Check the times and try again.",
+    // The editor's two column headings. The pill-facing copy (with the
+    // countdown) stays under strings.player — these are plain column headings
+    // for the editor (they match the pill label without the countdown).
+    skipMarkersIntro: "Skip Intro",
+    skipMarkersCredits: "Skip Credits",
+    save: "Save",
+    clear: "Clear",
     showLess: "Show less",
     rating: "Rating",
     metadataProvider: "Metadata provider",
@@ -327,6 +340,13 @@ export const strings = {
     resumeBody: "Welcome back",
     resumeFrom: (time: string) => `Resume from ${time}`,
     restart: "Restart from beginning",
+    // Skip intro/credits pill (design 07 P7.7, MAR-045). The countdown rides
+    // on the same string so the label and the timer read as one unit.
+    skipIntro: (seconds: number) => `Skip Intro · ${seconds}s`,
+    skipCredits: (seconds: number) => `Skip Credits · ${seconds}s`,
+    // The credits "T-30 showcase" — shown ahead of the outro as a heads-up
+    // that the episode is ending; no countdown (it does not auto-dismiss).
+    skipCreditsHeadsUp: "Skip Credits",
     upNext: "Up Next",
     startingIn: (seconds: number) => `Starting in ${seconds}`,
     autoplayNext: "Autoplay next",

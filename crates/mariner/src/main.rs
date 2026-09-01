@@ -476,6 +476,33 @@ async fn main() {
     // Attach the runtime config store to the hot-read services.
     state.auth_service = state.auth_service.with_config_store(config_store.clone());
 
+    // Skip intro/credits marker service (MAR-045). Null when disabled by
+    // config — the markers endpoints then return 503 (trickplay contract).
+    if config.markers.enabled {
+        let marker_svc =
+            mariner_core::services::MarkerService::new(pool.clone(), write_actor_handle.clone());
+        state = state.with_markers(marker_svc);
+    } else {
+        tracing::info!("markers disabled by config");
+    }
+
+    // Phase 2B: per-season analysis service + worker pool (MAR-045). Built
+    // only when markers are enabled — the pool lives for the server's
+    // lifetime (workers exit when it drops). Fed exactly like trickplay:
+    // on-demand (the GET-markers read-side self-heal) + the manual admin
+    // sweep — never by scans.
+    let (marker_analysis_svc, marker_pool) =
+        match build_marker_analysis_service(pool.clone(), &config, write_actor_handle.clone()) {
+            Some((svc, pool)) => (Some(svc), Some(pool)),
+            None => (None, None),
+        };
+    if let Some(ref pool) = marker_pool {
+        state = state.with_markers_pool(pool.clone());
+    }
+    if let Some(svc) = marker_analysis_svc.clone() {
+        state = state.with_marker_analysis(svc);
+    }
+
     // Wire the admin introspection services with config-backed paths. The
     // system service owns uptime (started_at) and the server display name;
     // the item service owns the delete-path cache directories.
@@ -680,6 +707,22 @@ async fn main() {
         tp.set_politeness(Arc::new(move |item_id| {
             hls.active_sessions() > 0 && !hls.is_item_active(&item_id)
         }));
+    }
+
+    // Marker analysis politeness — item-aware like trickplay: park while any
+    // transcode session is live, EXCEPT for the season containing the item
+    // being watched, whose analysis is wanted right now (the on-demand
+    // self-heal: first play triggers analysis and the pill appears during
+    // that watch). Everything else parks until playback ends. Analysis is
+    // fed by on-demand (GET-markers self-heal) and the manual admin pass,
+    // never by scans, so this never delays scan or probe work.
+    if let Some(ref mp) = marker_pool {
+        let hls = state.hls_service.clone();
+        mp.set_politeness(Arc::new(
+            move |item_ids: &[mariner_core::domain::ItemId]| {
+                hls.active_sessions() > 0 && !item_ids.iter().any(|id| hls.is_item_active(id))
+            },
+        ));
     }
 
     // Wire the shared webhook + activity-feed services into app state so the
@@ -1272,6 +1315,85 @@ async fn build_trickplay_service(
     // so `generate_on_demand` routes through the shared worker pool.
     let worker_pool = service.clone().spawn_pool();
     let service = service.with_pool(worker_pool.clone());
+    Some((service, worker_pool))
+}
+
+// ── Marker analysis service builder (MAR-045, phase 2B) ────────────────────
+
+/// Build the per-season analysis service + worker pool. Returns `None` when
+/// markers are disabled (the 503 contract). The thresholds are initial guesses
+/// (plan B.2.6) — 2A corpus validation tunes them; nothing here is
+/// architecture (D-9).
+fn build_marker_analysis_service(
+    pool: sqlx::SqlitePool,
+    config: &Config,
+    write_actor: WriteActorHandle,
+) -> Option<(
+    mariner_core::services::MarkerAnalysisService,
+    mariner_core::services::MarkerWorkerPool,
+)> {
+    use mariner_core::services::MarkerAnalysisService;
+
+    if !config.markers.enabled || !config.markers.auto_detect {
+        tracing::info!("marker analysis disabled by config");
+        return None;
+    }
+
+    // Algorithm version: bump to force a library-wide re-analysis when the
+    // detector or its tuning changes (D-7 freshness). 6 since 2026-09-02:
+    // MIN_RUN_LEN adopted 20 → 15 (BB 16–17 s title cards now detected) —
+    // any Completed row recorded at 5 would otherwise stay "fresh" and never
+    // re-analyze the sub-20 s intros it missed.
+    const ALGORITHM_VERSION: i64 = 6;
+
+    let service = MarkerAnalysisService::new(
+        pool,
+        write_actor,
+        ALGORITHM_VERSION,
+        mariner_core::services::AnalysisSettings {
+            intro_window_seconds: config.markers.intro_scan_window_seconds,
+            credits_window_seconds: config.markers.credits_scan_window_seconds,
+            intro_window_fraction: config.markers.intro_window_fraction,
+            credits_window_fraction: config.markers.credits_window_fraction,
+            min_episodes_for_detection: config.markers.min_episodes_for_detection,
+            consensus_ratio: config.markers.consensus_ratio,
+            fingerprint_tolerance: config.markers.fingerprint_tolerance,
+            min_season_coverage: config.markers.min_season_coverage,
+            max_analysis_attempts: config.markers.max_analysis_attempts,
+            analysis_backoff_base_seconds: config.markers.analysis_backoff_base_seconds,
+        },
+        mariner_core::services::StructuralConfig {
+            auto_detect: config.markers.auto_detect_structural,
+            min_run_seconds: config.markers.structural_min_run_seconds,
+            end_anchor_seconds: config.markers.structural_end_anchor_seconds,
+            scan_fps: config.markers.structural_scan_fps,
+            use_silence_hint: config.markers.structural_use_silence_hint,
+            blackdetect_pic_th: config.markers.blackdetect_pic_th,
+            blackdetect_refine_pic_th: config.markers.blackdetect_refine_pic_th,
+            blackdetect_pix_th: config.markers.blackdetect_pix_th,
+        },
+    );
+
+    tracing::info!(
+        "marker analysis configured: intro_window={}s, credits_window={}s, min_episodes={}, consensus_ratio={}, min_season_coverage={}, max_concurrent={}, max_attempts={}, backoff_base={}s",
+        config.markers.intro_scan_window_seconds,
+        config.markers.credits_scan_window_seconds,
+        config.markers.min_episodes_for_detection,
+        config.markers.consensus_ratio,
+        config.markers.min_season_coverage,
+        config.markers.max_concurrent,
+        config.markers.max_analysis_attempts,
+        config.markers.analysis_backoff_base_seconds,
+    );
+
+    // Workers pull from the bounded channel; `with_worker_pool` attaches the
+    // pool to the clone kept for the orchestrator so scan-completion enqueue
+    // routes through the same pool (trickplay pattern).
+    let worker_pool = mariner_core::services::MarkerWorkerPool::spawn(
+        config.markers.max_concurrent,
+        service.clone(),
+    );
+    let service = service.with_worker_pool(worker_pool.clone());
     Some((service, worker_pool))
 }
 

@@ -1,5 +1,18 @@
 # Mariner -- Agent Instructions
 
+## Founding premise (the first ADR — unnumbered; read first)
+
+**This repo is a WIP — not published, not live, not prod, not even
+ALPHA/RC.** There are no users, no deployed system, and no existing data we
+must preserve. That means: breaking changes are welcome, legacy-data
+migrations/backfills are a smell (delete the migration, break the old
+state), and **every line of code is judged on code quality and architecture
+above all** — the "we can't, it would break prod" hedge does not exist here.
+When a clean architecture and a compatibility hack disagree, the clean
+architecture wins. The repo IS the artifact. See the founding premise (the
+first, unnumbered ADR) in `.agents/decisions.md` — it governs every ADR
+below.
+
 ## Repo structure
 ```
 crates/

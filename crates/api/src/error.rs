@@ -15,8 +15,8 @@ use mariner_core::scanner::{ScanError, ScanOrchestratorError};
 use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
     ActivityFeedError, BackupError, DownloadServiceError, EnrichmentError, HlsServiceError,
-    RemuxError, ScheduleError, ServiceError, SettingsError, StreamError, SubtitleServiceError,
-    TrickplayServiceError, WebhookError,
+    MarkerServiceError, RemuxError, ScheduleError, ServiceError, SettingsError, StreamError,
+    SubtitleServiceError, TrickplayServiceError, WebhookError,
 };
 use mariner_core::transcode::TranscodeError;
 use serde::Serialize;
@@ -101,6 +101,18 @@ pub enum ApiError {
     /// the client exceeded the per-key attempt budget.
     #[error("{0}")]
     TooManyRequests(String),
+}
+
+impl From<MarkerServiceError> for ApiError {
+    fn from(e: MarkerServiceError) -> Self {
+        match e {
+            MarkerServiceError::Model(inner) => ApiError::Model(inner),
+            MarkerServiceError::InvalidMarker(msg) => ApiError::UnprocessableEntity(msg),
+            // Analysis failures (ffmpeg extraction, write actor, worker pool)
+            // are server-side conditions, not client mistakes — 500.
+            MarkerServiceError::Analysis(msg) => ApiError::Internal(msg),
+        }
+    }
 }
 
 impl From<ServiceError> for ApiError {

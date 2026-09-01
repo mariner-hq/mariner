@@ -11,6 +11,7 @@ function makeHandlers(): PlayerShortcutHandlers & Record<string, ReturnType<type
     toggleFullscreen: vi.fn(),
     togglePip: vi.fn(),
     closeOverlays: vi.fn(),
+    skip: vi.fn(),
   };
 }
 
@@ -30,7 +31,7 @@ describe("usePlayerShortcuts", () => {
     // The provider is mounted at the auth-guard level, so an inactive player
     // must leave native Space/arrow behavior (scrolling) untouched — this is
     // the ADR-049 regression guard.
-    const events = [" ", "k", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "m", "f", "p", "Escape"].map(press);
+    const events = [" ", "k", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "m", "f", "p", "s", "Escape"].map(press);
 
     expect(handlers.togglePlay).not.toHaveBeenCalled();
     expect(handlers.seekBy).not.toHaveBeenCalled();
@@ -78,6 +79,8 @@ describe("usePlayerShortcuts", () => {
     expect(handlers.toggleFullscreen).toHaveBeenCalledTimes(1);
     press("p");
     expect(handlers.togglePip).toHaveBeenCalledTimes(1);
+    press("s");
+    expect(handlers.skip).toHaveBeenCalledTimes(1);
     press("Escape");
     expect(handlers.closeOverlays).toHaveBeenCalledTimes(1);
   });

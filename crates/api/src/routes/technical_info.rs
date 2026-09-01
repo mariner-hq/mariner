@@ -144,6 +144,7 @@ mod tests {
                     codec: Some("subrip".to_owned()),
                     language: Some("eng".to_owned()),
                 }],
+                chapters: vec![],
             },
         )
         .await

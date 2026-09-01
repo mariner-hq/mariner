@@ -1414,6 +1414,7 @@ dependencies = [
  "async-trait",
  "axum",
  "mariner-core",
+ "serde",
  "serde_json",
  "sqlx",
  "tempfile",
@@ -1430,6 +1431,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "mariner-core",
+ "serde",
+ "serde_json",
  "sqlx",
  "tempfile",
  "tokio",

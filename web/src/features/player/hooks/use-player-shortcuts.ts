@@ -11,6 +11,8 @@ export interface PlayerShortcutHandlers {
   togglePip: () => void;
   /** Escape fallback — e.g. leave fullscreen. Modals close via their own trap. */
   closeOverlays: () => void;
+  /** Skip the active intro/credits marker (no-op when no pill is shown). */
+  skip: () => void;
 }
 
 /**
@@ -74,6 +76,9 @@ export function usePlayerShortcuts(handlers: PlayerShortcutHandlers, active: boo
           break;
         case "p":
           h.togglePip();
+          break;
+        case "s":
+          h.skip();
           break;
         case "Escape":
           h.closeOverlays();

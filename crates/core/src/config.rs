@@ -822,12 +822,250 @@ const fn default_true() -> bool {
     true
 }
 
+const fn default_false() -> bool {
+    false
+}
+
 const fn default_trickplay_hwaccel_time_budget() -> u64 {
     60
 }
 
 const fn default_trickplay_hwaccel_recovery_grace() -> u64 {
     900
+}
+
+// ---------------------------------------------------------------------------
+// Marker (skip intro/credits) configuration
+// ---------------------------------------------------------------------------
+
+/// Skip intro/credits markers configuration (MAR-045).
+///
+/// The embedded-chapter extraction (part of every probe) and the manual
+/// admin override endpoints are always available when `enabled`; the
+/// automatic cross-episode detection pipeline (phase 2A/2B) is built on the
+/// same toggle — when disabled, markers endpoints return 503 (trickplay
+/// convention).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MarkersConfig {
+    /// Master switch. When `false`, the marker service is not constructed and
+    /// the markers endpoints return 503 (same contract as trickplay).
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Automatic cross-episode intro/credits detection (phase 2). When
+    /// `false`, only embedded chapters and manual markers exist.
+    #[serde(default = "default_true")]
+    pub auto_detect: bool,
+    /// Analysis worker pool size (phase 2).
+    #[serde(default = "default_markers_max_concurrent")]
+    pub max_concurrent: usize,
+    /// Intro scan window cap (seconds) — the analysis decodes at most the
+    /// first `min(cap, duration × fraction)` seconds of each episode
+    /// (phase 2A, prototype). 600 — corpus-tuned (B.11 follow-up): 11.21.63
+    /// cold opens push the intro as far as 356 s (owner ground truth
+    /// 2026-09-01: E06 05:56, E07 04:39, E08 05:38), and a 300 s window
+    /// excluded/truncated exactly those episodes.
+    #[serde(default = "default_markers_intro_window_seconds")]
+    pub intro_scan_window_seconds: u32,
+    /// Credits scan window cap (seconds), anchored at the episode end
+    /// (phase 2A, prototype).
+    #[serde(default = "default_markers_window_seconds")]
+    pub credits_scan_window_seconds: u32,
+    /// Window fraction — `window = min(cap, max(60, duration × fraction))`
+    /// (phase 2A, prototype; only binds below 2× the cap, i.e. short-form
+    /// content).
+    #[serde(default = "default_markers_window_fraction")]
+    pub intro_window_fraction: f64,
+    #[serde(default = "default_markers_window_fraction")]
+    pub credits_window_fraction: f64,
+    /// Minimum episodes in a season for cross-episode detection (D-6).
+    #[serde(default = "default_markers_min_episodes")]
+    pub min_episodes_for_detection: u32,
+    /// Fraction of *other* episodes that must agree for a position to count
+    /// as consensus (D-6). Corpus-tuned (B.11): 0.5 — the class-1 fix showed
+    /// 0.6 (5 of 8 votes on 11.21.63) exceeds the episodes that actually
+    /// share fragile intro audio; 0.5 detects 5/8 there (E01–E05, verified
+    /// E01–E03 exact) while the FP guards stay clean. The ratio scales with
+    /// season size (13RW: 6 of 12, 13/13 detected at conf 0.99).
+    #[serde(default = "default_markers_consensus_ratio")]
+    pub consensus_ratio: f64,
+    /// Hamming bound for "the same second of audio" (re-encoded copies
+    /// differ by a handful of fingerprint bits, never zero). Corpus-tuned
+    /// (B.11): 12 sits at the class-1 fix's sweet spot — the 45-bit
+    /// spectral-only hash scores 96% on acoustically-fragile shared intros
+    /// (11.21.63) and 2/53 on different content, where tolerance 8 on the
+    /// old 47-bit hash missed the fragile intros entirely.
+    #[serde(default = "default_markers_fingerprint_tolerance")]
+    pub fingerprint_tolerance: u32,
+    /// A window's recurring-segment clusters must together cover at least
+    /// this fraction of the season's episodes to earn the intro/credits
+    /// label (classification-stage prior, B.11 step 4 follow-up). Kills
+    /// recurring non-intro content — a musical sting in 6/30 episodes is
+    /// real repetition but not an intro. Corpus-confirmed (2026-09-01):
+    /// Al Haqaeb's theme-music FP covers 6/30 = 20% (dropped), while real
+    /// intros cover 100% (11.21.63 8/8, 13RW 13/13) and variant splits keep
+    /// full union coverage (7/12 + 5/12 = 100%).
+    #[serde(default = "default_markers_min_season_coverage")]
+    pub min_season_coverage: f64,
+    /// Hard ceiling on automatic retries of failed analysis (D-7). Past it,
+    /// the show stays `failed` and is surfaced via the status route.
+    #[serde(default = "default_markers_max_analysis_attempts")]
+    pub max_analysis_attempts: u32,
+    /// Exponential backoff base (seconds) for failed-analysis retries (D-7).
+    #[serde(default = "default_markers_backoff_base")]
+    pub analysis_backoff_base_seconds: u64,
+    /// Structural credits detection (addendum D-11..D-17): a single-episode
+    /// black-frame detector for credits whose music is episode-specific and
+    /// therefore invisible to audio consensus. Runs for EVERY episode and its
+    /// verdict is FUSED with the audio one per episode (D-11 amendment) —
+    /// neither signal unconditionally wins.
+    #[serde(default = "default_true")]
+    pub auto_detect_structural: bool,
+    /// Minimum sustained black-run length (seconds) inside the credits window
+    /// for a structural marker. Corpus-tuned (B.12.5): 25 s sits between the
+    /// longest measured narrative fade (Al-Zeer, 23 s) and the shortest real
+    /// outro (Al Haqaeb E24, 27 s; 11.21.63 runs 27–54 s; 13RW 86–113 s).
+    /// The end-anchor gate (`structural_end_anchor_seconds`) rejects long runs
+    /// deep inside the window that pass this gate.
+    #[serde(default = "default_structural_min_run_seconds")]
+    pub structural_min_run_seconds: u32,
+    /// A structural black run qualifies only when it ends within this many
+    /// seconds of the file end. Kills the class of false positives the length
+    /// gate can't: short narrative fades positioned deep inside the credits
+    /// window (corpus B.12.5: Al-Zeer E36's 10 s fade sits 162 s from EOF;
+    /// real credits end ≤ ~104 s from EOF, including 13RW's color-card tail).
+    #[serde(default = "default_structural_end_anchor_seconds")]
+    pub structural_end_anchor_seconds: u32,
+    /// Black-frame sampling rate (fps) for the structural pass — resource /
+    /// precision tradeoff (D-15).
+    #[serde(default = "default_structural_scan_fps")]
+    pub structural_scan_fps: f64,
+    /// Whether silence detection narrows the black-frame search start (D-14:
+    /// a hint, never a requirement — credits with background music are the
+    /// common case). Default OFF: the silence pass is an extra ffmpeg decode
+    /// (~0.3–0.5 s/episode) that never fired on the ~120-episode corpus — the
+    /// end-anchored blackdetect + end-anchor gate make it redundant.
+    #[serde(default = "default_false")]
+    pub structural_use_silence_hint: bool,
+    /// ffmpeg `blackdetect` picture-black ratio threshold — the PHASE-1
+    /// existence gate (D-16 two-tier). Corpus measurement 2026-09-02:
+    /// relaxing to 0.80 was tried for text-over-black credits (the ATTWN
+    /// shape) and REVERTED — real ATTWN typography is below 80 % black
+    /// (still missed) while Carnival Row's dark pre-credits scenes sit at
+    /// 80–90 % (runs extended ~175 s early). The black-ratio signal cannot
+    /// separate the two classes; text-over-black needs a content
+    /// discriminator, not a threshold. 0.90 stays: it covers full credits
+    /// and keeps dark scenes out.
+    #[serde(default = "default_blackdetect_pic_th")]
+    pub blackdetect_pic_th: f64,
+    /// ffmpeg `blackdetect` picture-black ratio threshold for the START-
+    /// REFINEMENT probe (D-16 two-tier): stays strict (0.90) because the
+    /// backward chain is where dark non-credits scenes previously chained in
+    /// (Vikings E08, 13RW E10, Al-Zeer E23/E27). Phase 1 may be relaxed; the
+    /// chain must not be.
+    #[serde(default = "default_blackdetect_refine_pic_th")]
+    pub blackdetect_refine_pic_th: f64,
+    /// ffmpeg `blackdetect` per-pixel threshold (D-16).
+    #[serde(default = "default_blackdetect_pix_th")]
+    pub blackdetect_pix_th: f64,
+}
+
+impl Default for MarkersConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_true(),
+            auto_detect: default_true(),
+            max_concurrent: default_markers_max_concurrent(),
+            intro_scan_window_seconds: default_markers_intro_window_seconds(),
+            credits_scan_window_seconds: default_markers_window_seconds(),
+            intro_window_fraction: default_markers_window_fraction(),
+            credits_window_fraction: default_markers_window_fraction(),
+            min_episodes_for_detection: default_markers_min_episodes(),
+            consensus_ratio: default_markers_consensus_ratio(),
+            fingerprint_tolerance: default_markers_fingerprint_tolerance(),
+            min_season_coverage: default_markers_min_season_coverage(),
+            max_analysis_attempts: default_markers_max_analysis_attempts(),
+            analysis_backoff_base_seconds: default_markers_backoff_base(),
+            auto_detect_structural: default_true(),
+            structural_min_run_seconds: default_structural_min_run_seconds(),
+            structural_end_anchor_seconds: default_structural_end_anchor_seconds(),
+            structural_scan_fps: default_structural_scan_fps(),
+            structural_use_silence_hint: default_false(),
+            blackdetect_pic_th: default_blackdetect_pic_th(),
+            blackdetect_refine_pic_th: default_blackdetect_refine_pic_th(),
+            blackdetect_pix_th: default_blackdetect_pix_th(),
+        }
+    }
+}
+
+const fn default_markers_max_concurrent() -> usize {
+    2
+}
+
+const fn default_markers_window_seconds() -> u32 {
+    300
+}
+
+const fn default_markers_intro_window_seconds() -> u32 {
+    600
+}
+
+const fn default_markers_window_fraction() -> f64 {
+    0.5
+}
+
+const fn default_markers_min_episodes() -> u32 {
+    3
+}
+
+const fn default_markers_consensus_ratio() -> f64 {
+    0.5
+}
+
+const fn default_markers_fingerprint_tolerance() -> u32 {
+    12
+}
+
+const fn default_markers_min_season_coverage() -> f64 {
+    0.5
+}
+
+const fn default_markers_max_analysis_attempts() -> u32 {
+    5
+}
+
+const fn default_markers_backoff_base() -> u64 {
+    3600
+}
+
+const fn default_structural_min_run_seconds() -> u32 {
+    25
+}
+
+const fn default_structural_end_anchor_seconds() -> u32 {
+    120
+}
+
+const fn default_structural_scan_fps() -> f64 {
+    1.0
+}
+
+/// 0.90 — the corpus-validated value: covers full credits, keeps dark scenes
+/// out. 0.80 was measured and rejected (2026-09-02): admits Carnival Row's
+/// dark pre-credits scenes, still misses real ATTWN text-over-black.
+const fn default_blackdetect_pic_th() -> f64 {
+    0.90
+}
+
+/// The strict threshold for the start-refinement chain — the backward chain
+/// is where dark non-credits scenes previously chained in (Vikings E08, 13RW
+/// E10, Al-Zeer E23/E27), so it stays at 0.90 even if phase 1 is ever relaxed
+/// again.
+const fn default_blackdetect_refine_pic_th() -> f64 {
+    0.90
+}
+
+const fn default_blackdetect_pix_th() -> f64 {
+    0.10
 }
 
 // ---------------------------------------------------------------------------
@@ -1161,6 +1399,10 @@ pub struct Config {
     #[serde(default)]
     pub trickplay: TrickplayConfig,
 
+    /// Skip intro/credits markers configuration (MAR-045).
+    #[serde(default)]
+    pub markers: MarkersConfig,
+
     /// Artwork image cache configuration (ADR-068).
     #[serde(default)]
     pub images: ImagesConfig,
@@ -1345,6 +1587,34 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Usize,
         env_var: Some("MARINER_TRICKPLAY__MAX_CONCURRENT"),
         hot: false, // pool size fixed at spawn
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "markers.enabled",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_MARKERS__ENABLED"),
+        hot: false, // service constructed at startup
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "markers.auto_detect",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_MARKERS__AUTO_DETECT"),
+        hot: false, // analysis service constructed at startup
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "markers.max_concurrent",
+        kind: SettingKind::Usize,
+        env_var: Some("MARINER_MARKERS__MAX_CONCURRENT"),
+        hot: false, // pool size fixed at spawn
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "markers.auto_detect_structural",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_MARKERS__AUTO_DETECT_STRUCTURAL"),
+        hot: false, // read per analysis pass at the worker
         section: SettingSection::Playback,
     },
     SettingDef {
@@ -1944,6 +2214,12 @@ impl Config {
             "trickplay.enabled" => serde_json::json!(self.trickplay.enabled),
             "trickplay.jpeg_quality" => serde_json::json!(self.trickplay.jpeg_quality),
             "trickplay.max_concurrent" => serde_json::json!(self.trickplay.max_concurrent),
+            "markers.enabled" => serde_json::json!(self.markers.enabled),
+            "markers.auto_detect" => serde_json::json!(self.markers.auto_detect),
+            "markers.max_concurrent" => serde_json::json!(self.markers.max_concurrent),
+            "markers.auto_detect_structural" => {
+                serde_json::json!(self.markers.auto_detect_structural)
+            }
             "trickplay.interval_seconds" => serde_json::json!(self.trickplay.interval_seconds),
             "trickplay.thumb_width" => serde_json::json!(self.trickplay.thumb_width),
             "trickplay.thumb_height" => serde_json::json!(self.trickplay.thumb_height),
@@ -2038,6 +2314,18 @@ impl Config {
             }
             "trickplay.enabled" => {
                 self.trickplay.enabled = value.as_bool().unwrap_or(true);
+            }
+            "markers.enabled" => {
+                self.markers.enabled = value.as_bool().unwrap_or(true);
+            }
+            "markers.auto_detect" => {
+                self.markers.auto_detect = value.as_bool().unwrap_or(true);
+            }
+            "markers.max_concurrent" => {
+                self.markers.max_concurrent = value.as_u64().unwrap_or(2) as usize;
+            }
+            "markers.auto_detect_structural" => {
+                self.markers.auto_detect_structural = value.as_bool().unwrap_or(true);
             }
             "trickplay.jpeg_quality" => {
                 self.trickplay.jpeg_quality = value.as_u64().unwrap_or(3) as u32;
@@ -2605,6 +2893,204 @@ impl Config {
             self.trickplay.enabled = b;
         }
 
+        // ── markers (skip intro/credits, MAR-045) ──
+        if let Ok(val) = std::env::var("MARINER_MARKERS__ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.markers.enabled = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__AUTO_DETECT") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__AUTO_DETECT".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.markers.auto_detect = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__MAX_CONCURRENT") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__MAX_CONCURRENT".into(),
+                value: val,
+                detail: "expected positive integer".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_MARKERS__MAX_CONCURRENT".into(),
+                    value: n.to_string(),
+                    detail: "max_concurrent must be >= 1".into(),
+                });
+            }
+            self.markers.max_concurrent = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__INTRO_SCAN_WINDOW_SECONDS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__INTRO_SCAN_WINDOW_SECONDS".into(),
+                value: val,
+                detail: "expected non-negative integer (seconds)".into(),
+            })?;
+            self.markers.intro_scan_window_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__CREDITS_SCAN_WINDOW_SECONDS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__CREDITS_SCAN_WINDOW_SECONDS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.markers.credits_scan_window_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__INTRO_WINDOW_FRACTION") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__INTRO_WINDOW_FRACTION".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.intro_window_fraction = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__CREDITS_WINDOW_FRACTION") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__CREDITS_WINDOW_FRACTION".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.credits_window_fraction = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__MIN_EPISODES_FOR_DETECTION") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__MIN_EPISODES_FOR_DETECTION".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.markers.min_episodes_for_detection = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__CONSENSUS_RATIO") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__CONSENSUS_RATIO".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.consensus_ratio = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__MIN_SEASON_COVERAGE") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__MIN_SEASON_COVERAGE".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.min_season_coverage = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__FINGERPRINT_TOLERANCE") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__FINGERPRINT_TOLERANCE".into(),
+                value: val,
+                detail: "expected non-negative integer (hamming bits)".into(),
+            })?;
+            self.markers.fingerprint_tolerance = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__MAX_ANALYSIS_ATTEMPTS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__MAX_ANALYSIS_ATTEMPTS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.markers.max_analysis_attempts = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__ANALYSIS_BACKOFF_BASE_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__ANALYSIS_BACKOFF_BASE_SECONDS".into(),
+                value: val,
+                detail: "expected non-negative integer (seconds)".into(),
+            })?;
+            self.markers.analysis_backoff_base_seconds = n;
+        }
+
+        // ── markers structural credits (addendum D-11..D-17) ──
+        if let Ok(val) = std::env::var("MARINER_MARKERS__AUTO_DETECT_STRUCTURAL") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__AUTO_DETECT_STRUCTURAL".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.markers.auto_detect_structural = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__STRUCTURAL_MIN_RUN_SECONDS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__STRUCTURAL_MIN_RUN_SECONDS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.markers.structural_min_run_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__STRUCTURAL_END_ANCHOR_SECONDS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__STRUCTURAL_END_ANCHOR_SECONDS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.markers.structural_end_anchor_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__STRUCTURAL_SCAN_FPS") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__STRUCTURAL_SCAN_FPS".into(),
+                value: val,
+                detail: "expected positive number".into(),
+            })?;
+            self.markers.structural_scan_fps = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__STRUCTURAL_USE_SILENCE_HINT") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__STRUCTURAL_USE_SILENCE_HINT".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.markers.structural_use_silence_hint = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__BLACKDETECT_PIC_TH") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__BLACKDETECT_PIC_TH".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.blackdetect_pic_th = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__BLACKDETECT_REFINE_PIC_TH") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__BLACKDETECT_REFINE_PIC_TH".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.blackdetect_refine_pic_th = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__BLACKDETECT_PIX_TH") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__BLACKDETECT_PIX_TH".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.blackdetect_pix_th = f;
+        }
+
         // ── images (artwork cache, ADR-068) ──
         if let Ok(val) = std::env::var("MARINER_IMAGES__CACHE_DIR") {
             self.images.cache_dir = PathBuf::from(val);
@@ -2924,6 +3410,27 @@ mod tests {
         "MARINER_ENRICHMENT__METADATA_LANGUAGE",
         "MARINER_ACTIVITY_FEED__RETENTION_DAYS",
         "MARINER_ACTIVITY_FEED__MAX_ROWS",
+        "MARINER_MARKERS__ENABLED",
+        "MARINER_MARKERS__AUTO_DETECT",
+        "MARINER_MARKERS__MAX_CONCURRENT",
+        "MARINER_MARKERS__INTRO_SCAN_WINDOW_SECONDS",
+        "MARINER_MARKERS__CREDITS_SCAN_WINDOW_SECONDS",
+        "MARINER_MARKERS__INTRO_WINDOW_FRACTION",
+        "MARINER_MARKERS__CREDITS_WINDOW_FRACTION",
+        "MARINER_MARKERS__MIN_EPISODES_FOR_DETECTION",
+        "MARINER_MARKERS__CONSENSUS_RATIO",
+        "MARINER_MARKERS__FINGERPRINT_TOLERANCE",
+        "MARINER_MARKERS__MIN_SEASON_COVERAGE",
+        "MARINER_MARKERS__MAX_ANALYSIS_ATTEMPTS",
+        "MARINER_MARKERS__ANALYSIS_BACKOFF_BASE_SECONDS",
+        "MARINER_MARKERS__AUTO_DETECT_STRUCTURAL",
+        "MARINER_MARKERS__STRUCTURAL_MIN_RUN_SECONDS",
+        "MARINER_MARKERS__STRUCTURAL_END_ANCHOR_SECONDS",
+        "MARINER_MARKERS__STRUCTURAL_SCAN_FPS",
+        "MARINER_MARKERS__STRUCTURAL_USE_SILENCE_HINT",
+        "MARINER_MARKERS__BLACKDETECT_PIC_TH",
+        "MARINER_MARKERS__BLACKDETECT_REFINE_PIC_TH",
+        "MARINER_MARKERS__BLACKDETECT_PIX_TH",
     ];
 
     /// Create a temporary directory for test artifacts.
@@ -3798,6 +4305,29 @@ enabled = false
 hwaccel_time_budget_secs = 45
 hwaccel_recovery_grace_secs = 900
 
+[markers]
+enabled = false
+auto_detect = false
+max_concurrent = 3
+intro_scan_window_seconds = 240
+credits_scan_window_seconds = 200
+intro_window_fraction = 0.4
+credits_window_fraction = 0.35
+min_episodes_for_detection = 4
+consensus_ratio = 0.7
+fingerprint_tolerance = 9
+min_season_coverage = 0.6
+max_analysis_attempts = 3
+analysis_backoff_base_seconds = 1800
+auto_detect_structural = false
+structural_min_run_seconds = 30
+structural_end_anchor_seconds = 90
+structural_scan_fps = 0.5
+structural_use_silence_hint = true
+blackdetect_pic_th = 0.8
+blackdetect_refine_pic_th = 0.85
+blackdetect_pix_th = 0.15
+
 [images]
 cache_dir = "./data/images"
 enabled = true
@@ -4045,6 +4575,57 @@ field_enrichers = [{ name = "wikipedia" }]
             assert_eq!(
                 config.trickplay.hwaccel_recovery_grace_secs, 900,
                 "trickplay.hwaccel_recovery_grace_secs should come from the [trickplay] section"
+            );
+
+            // [markers] fields — the test catches structural drift (ADR-015):
+            // every field must load from TOML, not defaults.
+            assert!(
+                !config.markers.enabled,
+                "markers.enabled should come from the [markers] section"
+            );
+            assert!(
+                !config.markers.auto_detect,
+                "markers.auto_detect should come from the [markers] section"
+            );
+            assert_eq!(
+                config.markers.max_concurrent, 3,
+                "markers.max_concurrent should come from the [markers] section"
+            );
+            assert_eq!(
+                config.markers.intro_scan_window_seconds, 240,
+                "markers.intro_scan_window_seconds should come from the [markers] section"
+            );
+            assert_eq!(
+                config.markers.credits_scan_window_seconds, 200,
+                "markers.credits_scan_window_seconds should come from the [markers] section"
+            );
+            assert_eq!(
+                config.markers.intro_window_fraction, 0.4,
+                "markers.intro_window_fraction should come from the [markers] section"
+            );
+            assert_eq!(
+                config.markers.credits_window_fraction, 0.35,
+                "markers.credits_window_fraction should come from the [markers] section"
+            );
+            assert_eq!(
+                config.markers.min_episodes_for_detection, 4,
+                "markers.min_episodes_for_detection should come from the [markers] section"
+            );
+            assert_eq!(
+                config.markers.consensus_ratio, 0.7,
+                "markers.consensus_ratio should come from the [markers] section"
+            );
+            assert_eq!(
+                config.markers.min_season_coverage, 0.6,
+                "markers.min_season_coverage should come from the [markers] section"
+            );
+            assert_eq!(
+                config.markers.max_analysis_attempts, 3,
+                "markers.max_analysis_attempts should come from the [markers] section"
+            );
+            assert_eq!(
+                config.markers.analysis_backoff_base_seconds, 1800,
+                "markers.analysis_backoff_base_seconds should come from the [markers] section"
             );
 
             // [images] fields (ADR-068).

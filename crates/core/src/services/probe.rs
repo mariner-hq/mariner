@@ -697,6 +697,7 @@ impl ProbeRunner for OkProbeRunner {
                 channels: Some(2),
             }],
             subtitle_tracks: vec![],
+            chapters: vec![],
         })
     }
 }

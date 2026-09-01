@@ -14,6 +14,7 @@ import { takePlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { qualityOptionsFromTiers } from "@/features/player/lib/quality-options";
 import { cn } from "@/lib/utils";
 import { useChromeState } from "@/features/player/hooks/use-chrome-state";
+import { skipActionRef } from "@/features/player/hooks/use-skip-marker";
 import {
   AUTO_QUALITY_ID,
   PlayerContext,
@@ -80,6 +81,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     refetchHls,
     subtitleTracks,
     trickplay,
+    markers,
     nextUp,
     nextUpDurationMinutes,
     playbackState,
@@ -527,6 +529,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       closeOverlays: () => {
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
       },
+      skip: () => skipActionRef.current?.(),
     },
     activeItemId.length > 0,
   );
@@ -564,6 +567,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       season: season ?? null,
       subtitleTracks: subtitleTracks ?? [],
       trickplay: trickplay ?? null,
+      markers: markers ?? null,
       nextUp: nextUp ?? null,
       nextUpSeason: nextUpSeason ?? null,
       nextUpDurationMinutes,
@@ -638,7 +642,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }),
     [
       item, season, subtitleTracks, trickplay, nextUp, nextUpSeason, playbackState,
-      nextUpDurationMinutes,
+      nextUpDurationMinutes, markers,
       hlsError, shouldOfferResume, resumePosition, qualityLevels, activeQuality,
       qualityControllable,
       playing, volume, muted, isFullscreen,

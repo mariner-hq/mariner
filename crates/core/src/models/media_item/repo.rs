@@ -89,6 +89,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, Mode
 /// Return the library a media item belongs to — a single-column lookup for
 /// scope checks that do not need the full row.
 /// Returns `MediaItemNotFound` when the item does not exist.
+/// Find the library a media item belongs to.
 pub async fn find_library_id(pool: &SqlitePool, id: ItemId) -> Result<LibraryId, ModelError> {
     sqlx::query_as::<_, (LibraryId,)>("SELECT library_id FROM media_items WHERE id = ?1")
         .bind(id.clone())
@@ -96,6 +97,18 @@ pub async fn find_library_id(pool: &SqlitePool, id: ItemId) -> Result<LibraryId,
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?
         .map(|(library_id,)| library_id)
+        .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
+}
+
+/// Find the season a media item belongs to — `None` for movies/music (no
+/// season).
+pub async fn find_season_id(pool: &SqlitePool, id: ItemId) -> Result<Option<SeasonId>, ModelError> {
+    sqlx::query_as::<_, (Option<SeasonId>,)>("SELECT season_id FROM media_items WHERE id = ?1")
+        .bind(id.clone())
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+        .map(|(season_id,)| season_id)
         .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
 
@@ -1073,6 +1086,30 @@ pub async fn find_probe_needing_by_library_id(
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Season ids of a TV library with at least one probed episode — the
+/// marker-analysis candidate set for the admin sweep (the freshness
+/// predicate itself lives in `MarkerAnalysisService`, D-10).
+pub async fn find_season_ids_needing_analysis(
+    pool: &SqlitePool,
+    library_id: LibraryId,
+) -> Result<Vec<SeasonId>, ModelError> {
+    let rows = sqlx::query_as::<_, (SeasonId,)>(
+        "SELECT mi.season_id \
+             FROM media_items mi \
+             JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+             WHERE mi.library_id = ?1 \
+               AND mi.season_id IS NOT NULL \
+               AND mi.missing_since IS NULL \
+               AND ti.duration_seconds IS NOT NULL \
+             GROUP BY mi.season_id",
+    )
+    .bind(library_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows.into_iter().map(|(season_id,)| season_id).collect())
 }
 
 /// Count items missing a fresh trickplay sprite — the manual "generate now"

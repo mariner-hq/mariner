@@ -1,0 +1,20 @@
+//! Media markers (chapters / intro / credits) model and repository.
+//!
+//! External modules import only the types re-exported here; the repository
+//! functions are crate-internal (see the cfg'd re-exports below).
+
+mod model;
+mod repo;
+
+pub use model::*;
+
+// Repo functions are crate-internal: re-exported `pub(crate)` in production
+// builds and `pub` under the `test-utils` feature for cross-crate tests.
+#[cfg(feature = "test-utils")]
+pub use repo::*;
+#[cfg(not(feature = "test-utils"))]
+#[allow(unused_imports)]
+pub(crate) use repo::*;
+
+#[cfg(test)]
+mod tests;

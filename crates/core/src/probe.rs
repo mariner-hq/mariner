@@ -95,6 +95,9 @@ pub struct ProbedTechnicalInfo {
     pub audio_tracks: Vec<ProbedAudioTrack>,
     /// Every subtitle stream in the file, in stream order.
     pub subtitle_tracks: Vec<ProbedSubtitleTrack>,
+    /// Every embedded chapter in the file, in chapter order (ffprobe
+    /// `-show_chapters`). Empty when the container has no chapters.
+    pub chapters: Vec<ProbedChapter>,
 }
 
 impl Default for ProbedTechnicalInfo {
@@ -116,6 +119,7 @@ impl Default for ProbedTechnicalInfo {
             duration_seconds: None,
             audio_tracks: Vec::new(),
             subtitle_tracks: Vec::new(),
+            chapters: Vec::new(),
         }
     }
 }
@@ -142,6 +146,92 @@ pub struct ProbedSubtitleTrack {
     pub codec: Option<String>,
     /// ISO 639 language tag from the stream's tags, if reported.
     pub language: Option<String>,
+}
+
+/// One embedded chapter probed from the file (`ffprobe -show_chapters`).
+///
+/// Chapter timestamps are absolute content times. `end_time` may be absent
+/// for point-like chapters — such chapters can never be classified as an
+/// intro/credits skip marker (no skip target, D-4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbedChapter {
+    /// Absolute start time in seconds (from `start_time`).
+    pub start_seconds: f64,
+    /// Absolute end time in seconds (from `end_time`), when ffprobe reported one.
+    pub end_seconds: Option<f64>,
+    /// The chapter's title from `tags.title`, if any.
+    pub title: Option<String>,
+}
+
+impl ProbedChapter {
+    /// Classify the chapter title as intro / credits per the D-3 phrase table.
+    ///
+    /// Explicit phrase matching only — never substring semantics, and never a
+    /// position-based inference. Returns `None` (a plain chapter) for
+    /// non-matching titles and for chapters without an `end_time` (no skip
+    /// target). False negatives are fine (no pill); false positives are not.
+    pub fn classify(&self) -> Option<crate::models::MarkerKind> {
+        use crate::models::MarkerKind;
+        let title = self.title.as_deref()?;
+        self.end_seconds?;
+        let normalized = normalize_chapter_title(title);
+        if normalized.is_empty() {
+            return None;
+        }
+        let words: Vec<&str> = normalized.split(' ').collect();
+        let contains = |phrase: &str| {
+            words
+                .windows(phrase.split(' ').count())
+                .any(|w| w.iter().copied().eq(phrase.split(' ')))
+        };
+        let is_exact = |phrase: &str| normalized == phrase;
+
+        const INTRO_PHRASES: [&str; 5] = [
+            "opening credits",
+            "opening titles",
+            "title sequence",
+            "main title",
+            "intro",
+        ];
+        const CREDITS_PHRASES: [&str; 5] = [
+            "end credits",
+            "closing credits",
+            "end titles",
+            "closing titles",
+            "credits",
+        ];
+
+        if INTRO_PHRASES.iter().any(|p| contains(p)) || is_exact("opening") {
+            Some(MarkerKind::Intro)
+        } else if CREDITS_PHRASES.iter().any(|p| contains(p))
+            || is_exact("end")
+            || is_exact("closing")
+        {
+            Some(MarkerKind::Credits)
+        } else {
+            None
+        }
+    }
+}
+
+/// Lowercase and collapse runs of non-alphanumeric characters to single
+/// spaces, so "Opening Credits" and "opening.credits" both normalize to
+/// "opening credits".
+fn normalize_chapter_title(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut pending_space = false;
+    for ch in title.chars() {
+        if ch.is_alphanumeric() {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.extend(ch.to_lowercase());
+        } else {
+            pending_space = true;
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -195,6 +285,7 @@ pub async fn probe_file_with_ffprobe(
             "json",
             "-show_format",
             "-show_streams",
+            "-show_chapters",
         ])
         .arg(path)
         .output()
@@ -239,6 +330,7 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
     let mut resolution_height = None;
     let mut audio_tracks = Vec::new();
     let mut subtitle_tracks = Vec::new();
+    let mut chapters = Vec::new();
 
     // `stream` is borrowed from `output.streams`; its `String` fields cannot be
     // moved out of the borrow, so each site clones them into the owned result.
@@ -289,6 +381,26 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
     }
 
     let format = output.format.as_ref();
+    for chapter in &output.chapters {
+        let start_seconds = chapter
+            .start_time
+            .as_deref()
+            .and_then(|t| t.parse::<f64>().ok());
+        let end_seconds = chapter
+            .end_time
+            .as_deref()
+            .and_then(|t| t.parse::<f64>().ok());
+        // Chapters without a parseable start are unusable — skip them rather
+        // than emitting a bogus marker.
+        if let Some(start_seconds) = start_seconds {
+            chapters.push(ProbedChapter {
+                start_seconds,
+                end_seconds,
+                title: chapter.tags.as_ref().and_then(|t| t.title.clone()),
+            });
+        }
+    }
+
     Ok(ProbedTechnicalInfo {
         container: format.and_then(|f| f.format_name.clone()),
         video_codec,
@@ -306,6 +418,7 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
             .and_then(|d| d.parse::<f64>().ok()),
         audio_tracks,
         subtitle_tracks,
+        chapters,
     })
 }
 
@@ -318,6 +431,8 @@ struct FfprobeOutput {
     #[serde(default)]
     streams: Vec<FfprobeStream>,
     format: Option<FfprobeFormat>,
+    #[serde(default)]
+    chapters: Vec<FfprobeChapter>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -349,6 +464,21 @@ struct FfprobeFormat {
     format_name: Option<String>,
     /// Emitted as a string by ffprobe (e.g. "123.456000").
     duration: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FfprobeChapter {
+    /// ffprobe emits timestamps as strings, e.g. "93.000".
+    start_time: Option<String>,
+    end_time: Option<String>,
+    #[serde(default)]
+    tags: Option<FfprobeChapterTags>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct FfprobeChapterTags {
+    #[serde(default)]
+    title: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -518,5 +648,120 @@ mod tests {
             .await
             .expect_err("probe must fail");
         assert!(matches!(err, ProbeError::FfprobeNotFound(_)));
+    }
+
+    #[test]
+    fn parse_ffprobe_json_parses_chapters() {
+        let json = r#"{
+          "streams": [
+            {"index": 0, "codec_name": "h264", "codec_type": "video"}
+          ],
+          "format": {"format_name": "matroska,webm", "duration": "3600.000000"},
+          "chapters": [
+            {"id": 0, "start_time": "0.000", "end_time": "93.000", "tags": {"title": "Opening Credits"}},
+            {"id": 1, "start_time": "93.000", "end_time": "3400.000", "tags": {"title": "Main Feature"}},
+            {"id": 2, "start_time": "3400.000", "end_time": "3600.000", "tags": {"title": "End Credits"}}
+          ]
+        }"#;
+
+        let probed = parse_ffprobe_json(json).expect("parse fixture");
+        assert_eq!(probed.chapters.len(), 3);
+        assert_eq!(probed.chapters[0].start_seconds, 0.0);
+        assert_eq!(probed.chapters[0].end_seconds, Some(93.0));
+        assert_eq!(probed.chapters[0].title.as_deref(), Some("Opening Credits"));
+        assert_eq!(probed.chapters[2].start_seconds, 3400.0);
+    }
+
+    #[test]
+    fn parse_ffprobe_json_chapter_edge_cases() {
+        // No chapters key at all, a chapter without tags, a chapter without an
+        // end_time, and an unparseable start_time (skipped).
+        let json = r#"{
+          "streams": [],
+          "format": {"format_name": "mp4", "duration": "600.000000"},
+          "chapters": [
+            {"id": 0, "start_time": "0.000", "end_time": "60.000"},
+            {"id": 1, "start_time": "60.000", "tags": {"title": "Point Chapter"}},
+            {"id": 2, "start_time": "not-a-time", "tags": {"title": "Broken"}}
+          ]
+        }"#;
+
+        let probed = parse_ffprobe_json(json).expect("parse fixture");
+        assert_eq!(probed.chapters.len(), 2);
+        assert_eq!(probed.chapters[0].title, None);
+        assert_eq!(probed.chapters[1].start_seconds, 60.0);
+        assert_eq!(probed.chapters[1].end_seconds, None);
+    }
+
+    #[test]
+    fn classify_uses_conservative_phrase_matching() {
+        use crate::models::MarkerKind;
+
+        let chapter = |start: f64, end: Option<f64>, title: Option<&str>| ProbedChapter {
+            start_seconds: start,
+            end_seconds: end,
+            title: title.map(str::to_owned),
+        };
+
+        // Intro phrases (word-boundary) and the exact "opening" title.
+        assert_eq!(
+            chapter(0.0, Some(90.0), Some("Opening Credits")).classify(),
+            Some(MarkerKind::Intro)
+        );
+        assert_eq!(
+            chapter(0.0, Some(90.0), Some("Main Title")).classify(),
+            Some(MarkerKind::Intro)
+        );
+        assert_eq!(
+            chapter(0.0, Some(90.0), Some("intro")).classify(),
+            Some(MarkerKind::Intro)
+        );
+        assert_eq!(
+            chapter(0.0, Some(90.0), Some("Opening")).classify(),
+            Some(MarkerKind::Intro)
+        );
+
+        // Credits phrases and the exact "end"/"closing" titles.
+        assert_eq!(
+            chapter(0.0, Some(90.0), Some("End Credits")).classify(),
+            Some(MarkerKind::Credits)
+        );
+        assert_eq!(
+            chapter(0.0, Some(90.0), Some("Credits")).classify(),
+            Some(MarkerKind::Credits)
+        );
+        // "The End" is a whole-title "end" mismatch — never guessed.
+        assert_eq!(chapter(0.0, Some(90.0), Some("The End")).classify(), None);
+        assert_eq!(
+            chapter(0.0, Some(90.0), Some("closing")).classify(),
+            Some(MarkerKind::Credits)
+        );
+
+        // Never guesses: substring matches are not enough.
+        assert_eq!(chapter(0.0, Some(90.0), Some("Endurance")).classify(), None);
+        assert_eq!(
+            chapter(0.0, Some(90.0), Some("Opening Scene")).classify(),
+            None
+        );
+        assert_eq!(chapter(0.0, Some(90.0), Some("Chapter 1")).classify(), None);
+        assert_eq!(
+            chapter(0.0, Some(90.0), Some("The End? (Part 1)")).classify(),
+            None
+        );
+        assert_eq!(chapter(0.0, Some(90.0), None).classify(), None);
+        assert_eq!(chapter(0.0, Some(90.0), Some("")).classify(), None);
+
+        // No end_time → never classified (no skip target, D-4).
+        assert_eq!(chapter(0.0, None, Some("End Credits")).classify(), None);
+
+        // Case/punctuation normalization.
+        assert_eq!(
+            chapter(0.0, Some(90.0), Some("opening.credits!")).classify(),
+            Some(MarkerKind::Intro)
+        );
+        assert_eq!(
+            chapter(0.0, Some(90.0), Some("MAIN TITLE")).classify(),
+            Some(MarkerKind::Intro)
+        );
     }
 }

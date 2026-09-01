@@ -6,9 +6,9 @@
 
 use crate::domain::{
     AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
-    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId,
-    MediaSubtitleTrackId, MediaTechnicalInfoId, PersonId, ProviderIdRowId, SeasonId, ShowId,
-    TrailerId,
+    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
+    MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId, PersonId, ProviderIdRowId,
+    SeasonId, ShowId, TrailerId,
 };
 use crate::filename_parser::ParsedFilename;
 use crate::metadata::{
@@ -18,10 +18,11 @@ use crate::metadata::{
 use crate::models::{
     album::{self, NewAlbum},
     artist::{self, Artist},
+    marker_analysis::{AnalysisStatus, AttemptCountOp},
     media_item::NewMediaItem,
     tv_season::{self, TvSeason},
     tv_show::{self, TvShow},
-    LibraryType, ModelError,
+    LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker,
 };
 use crate::probe::ProbedTechnicalInfo;
 use crate::util::normalize_genre_name;
@@ -296,6 +297,40 @@ pub enum WriteCommand {
         probed: Box<ProbedTechnicalInfo>,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+    /// Replace all markers of one (item, kind, source) with `markers` — the
+    /// source-scoped write of D-2. An empty slice clears that layer's rows.
+    ReplaceMarkers {
+        item_id: ItemId,
+        kind: MarkerKind,
+        source: MarkerSource,
+        markers: Vec<NewMarker>,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Delete every `manual` row of the kind — restore the automatic
+    /// (embedded/detection) markers without touching them (D-2).
+    ClearManualMarkers {
+        item_id: ItemId,
+        kind: MarkerKind,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Upsert the per-(show, season) analysis record (D-7). `attempt_count`
+    /// is an [`AttemptCountOp`]: the actor resolves the stored value for
+    /// `Preserve`/`Bump` on its own connection (single writer, no race).
+    UpsertMarkerAnalysis {
+        show_id: ShowId,
+        season_id: SeasonId,
+        status: AnalysisStatus,
+        episode_set_hash: String,
+        episode_count: i64,
+        algorithm_version: i64,
+        intro_found: bool,
+        credits_found: bool,
+        last_error: Option<String>,
+        analyzed_at: Option<i64>,
+        attempt_count: AttemptCountOp,
+        now: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
     InsertBatch {
         items: Vec<NewMediaItem>,
         reply: oneshot::Sender<Result<u64, WriteError>>,
@@ -424,6 +459,8 @@ pub enum TableName {
     PeopleImages,
     Companies,
     MediaItemCompanies,
+    MediaMarkers,
+    MarkerAnalysis,
 }
 
 impl TableName {
@@ -468,6 +505,8 @@ impl TableName {
             TableName::PeopleImages => "people_images",
             TableName::Companies => "companies",
             TableName::MediaItemCompanies => "media_item_companies",
+            TableName::MediaMarkers => "media_markers",
+            TableName::MarkerAnalysis => "marker_analysis",
         }
     }
 }
@@ -830,6 +869,51 @@ impl WriteActor {
                 item_id, probed, ..
             } => self
                 .execute_probe_item(item_id.clone(), probed)
+                .await
+                .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::ReplaceMarkers {
+                item_id,
+                kind,
+                source,
+                markers,
+                ..
+            } => self
+                .execute_replace_markers(item_id.clone(), *kind, *source, markers)
+                .await
+                .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::ClearManualMarkers { item_id, kind, .. } => self
+                .execute_clear_manual_markers(item_id.clone(), *kind)
+                .await
+                .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::UpsertMarkerAnalysis {
+                show_id,
+                season_id,
+                status,
+                episode_set_hash,
+                episode_count,
+                algorithm_version,
+                intro_found,
+                credits_found,
+                last_error,
+                analyzed_at,
+                attempt_count,
+                now,
+                ..
+            } => self
+                .execute_upsert_marker_analysis(
+                    show_id,
+                    season_id,
+                    *status,
+                    episode_set_hash,
+                    *episode_count,
+                    *algorithm_version,
+                    *intro_found,
+                    *credits_found,
+                    last_error.as_deref(),
+                    *analyzed_at,
+                    *attempt_count,
+                    *now,
+                )
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::InsertBatch { items, .. } => self
@@ -2013,6 +2097,206 @@ impl WriteActor {
             .await?;
         }
 
+        // Embedded markers: replace the whole embedded layer for the item,
+        // then insert each chapter, and for classified chapters an
+        // intro/credits row derived from it (D-3 provenance). Source-scoped
+        // delete keeps detection/manual rows untouched (D-2).
+        self.execute_replace_embedded_markers(&item_id, probed, now)
+            .await?;
+
+        Ok(())
+    }
+
+    /// Replace the item's `embedded` markers from a probe result: every chapter
+    /// becomes a `chapter` row; chapters whose title classifies (D-3) also
+    /// yield an `intro`/`credits` row pointing back at their chapter row.
+    async fn execute_replace_embedded_markers(
+        &mut self,
+        item_id: &ItemId,
+        probed: &ProbedTechnicalInfo,
+        now: i64,
+    ) -> Result<(), WriteError> {
+        sqlx::query("DELETE FROM media_markers WHERE media_item_id = ?1 AND source = 'embedded'")
+            .bind(item_id)
+            .execute(&mut self.conn)
+            .await?;
+
+        for chapter in &probed.chapters {
+            let chapter_id = MediaMarkerId::new();
+            let classification = chapter.classify();
+            sqlx::query(
+                "INSERT INTO media_markers \
+                     (id, media_item_id, kind, start_seconds, end_seconds, source, \
+                      confidence, derived_from_chapter_id, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )
+            .bind(&chapter_id)
+            .bind(item_id)
+            .bind(MarkerKind::Chapter)
+            .bind(chapter.start_seconds)
+            .bind(chapter.end_seconds)
+            .bind(MarkerSource::Embedded)
+            .bind(Option::<f64>::None)
+            .bind(Option::<MediaMarkerId>::None)
+            .bind(now)
+            .bind(now)
+            .execute(&mut self.conn)
+            .await?;
+
+            if let (Some(kind), Some(end_seconds)) = (classification, chapter.end_seconds) {
+                sqlx::query(
+                    "INSERT INTO media_markers \
+                         (id, media_item_id, kind, start_seconds, end_seconds, source, \
+                          confidence, derived_from_chapter_id, created_at, updated_at) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                )
+                .bind(MediaMarkerId::new())
+                .bind(item_id)
+                .bind(kind)
+                .bind(chapter.start_seconds)
+                .bind(end_seconds)
+                .bind(MarkerSource::Embedded)
+                .bind(0.9)
+                .bind(&chapter_id)
+                .bind(now)
+                .bind(now)
+                .execute(&mut self.conn)
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Replace one (item, kind, source) marker layer with the given rows
+    /// (D-2). Deletes that layer's rows of the kind, then inserts `markers`.
+    async fn execute_replace_markers(
+        &mut self,
+        item_id: ItemId,
+        kind: MarkerKind,
+        source: MarkerSource,
+        markers: &[NewMarker],
+    ) -> Result<(), WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        sqlx::query(
+            "DELETE FROM media_markers WHERE media_item_id = ?1 AND kind = ?2 AND source = ?3",
+        )
+        .bind(&item_id)
+        .bind(kind)
+        .bind(source)
+        .execute(&mut self.conn)
+        .await?;
+
+        for marker in markers {
+            sqlx::query(
+                "INSERT INTO media_markers \
+                     (id, media_item_id, kind, start_seconds, end_seconds, source, \
+                      confidence, derived_from_chapter_id, detection_method, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )
+            .bind(MediaMarkerId::new())
+            .bind(&item_id)
+            .bind(marker.kind)
+            .bind(marker.start_seconds)
+            .bind(marker.end_seconds)
+            .bind(marker.source)
+            .bind(marker.confidence)
+            .bind(&marker.derived_from_chapter_id)
+            .bind(marker.detection_method)
+            .bind(now)
+            .bind(now)
+            .execute(&mut self.conn)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Delete every `manual` row of the kind — restoring the automatic
+    /// (embedded/detection) markers without touching them (D-2).
+    async fn execute_clear_manual_markers(
+        &mut self,
+        item_id: ItemId,
+        kind: MarkerKind,
+    ) -> Result<(), WriteError> {
+        sqlx::query(
+            "DELETE FROM media_markers WHERE media_item_id = ?1 AND kind = ?2 AND source = 'manual'",
+        )
+        .bind(&item_id)
+        .bind(kind)
+        .execute(&mut self.conn)
+        .await?;
+        Ok(())
+    }
+
+    /// Upsert the per-(show, season) analysis record (D-7). `attempt_count`
+    /// semantics are decided by the caller via [`AttemptCountOp`]: `Bump`
+    /// resolves the CURRENT stored value here (single-writer actor, so two
+    /// concurrent failures can never both read the same count); `Preserve`
+    /// keeps it; `Reset` writes 0.
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_upsert_marker_analysis(
+        &mut self,
+        show_id: &ShowId,
+        season_id: &SeasonId,
+        status: AnalysisStatus,
+        episode_set_hash: &str,
+        episode_count: i64,
+        algorithm_version: i64,
+        intro_found: bool,
+        credits_found: bool,
+        last_error: Option<&str>,
+        analyzed_at: Option<i64>,
+        attempt_count: AttemptCountOp,
+        now: i64,
+    ) -> Result<(), WriteError> {
+        // attempt_count needs the CURRENT stored value for Preserve/Bump —
+        // resolve it before the upsert (single-writer actor, so no race).
+        let stored_attempts: Option<i64> =
+            sqlx::query_as("SELECT attempt_count FROM marker_analysis WHERE season_id = ?1")
+                .bind(season_id)
+                .fetch_optional(&mut self.conn)
+                .await?
+                .map(|(n,)| n);
+        let attempt_count = match attempt_count {
+            AttemptCountOp::Reset => 0,
+            AttemptCountOp::Preserve => stored_attempts.unwrap_or(0),
+            AttemptCountOp::Bump => stored_attempts.unwrap_or(0) + 1,
+        };
+
+        sqlx::query(
+            "INSERT INTO marker_analysis \
+                 (show_id, season_id, status, episode_set_hash, episode_count, \
+                  algorithm_version, intro_found, credits_found, last_error, \
+                  attempt_count, analyzed_at, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+                 ON CONFLICT(show_id, season_id) DO UPDATE SET \
+                 status = excluded.status, \
+                 episode_set_hash = excluded.episode_set_hash, \
+                 episode_count = excluded.episode_count, \
+                 algorithm_version = excluded.algorithm_version, \
+                 intro_found = excluded.intro_found, \
+                 credits_found = excluded.credits_found, \
+                 last_error = excluded.last_error, \
+                 attempt_count = excluded.attempt_count, \
+                 analyzed_at = excluded.analyzed_at, \
+                 updated_at = excluded.updated_at",
+        )
+        .bind(show_id)
+        .bind(season_id)
+        .bind(status)
+        .bind(episode_set_hash)
+        .bind(episode_count)
+        .bind(algorithm_version)
+        .bind(intro_found)
+        .bind(credits_found)
+        .bind(last_error)
+        .bind(attempt_count)
+        .bind(analyzed_at)
+        .bind(now)
+        .bind(now)
+        .execute(&mut self.conn)
+        .await?;
         Ok(())
     }
 
@@ -3548,7 +3832,10 @@ impl WriteActor {
             | WriteCommand::GenericInsert { reply, .. }
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }
-            | WriteCommand::GenericUpsert { reply, .. } => ReplyChannel::Rows(reply),
+            | WriteCommand::GenericUpsert { reply, .. }
+            | WriteCommand::ReplaceMarkers { reply, .. }
+            | WriteCommand::ClearManualMarkers { reply, .. }
+            | WriteCommand::UpsertMarkerAnalysis { reply, .. } => ReplyChannel::Rows(reply),
             #[cfg(any(test, feature = "test-utils"))]
             WriteCommand::TestPanic { reply, .. } => ReplyChannel::Rows(reply),
         }

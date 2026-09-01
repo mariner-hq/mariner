@@ -42,11 +42,11 @@ use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
     DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, ImageService,
-    ItemService, LibraryService, MusicService, OidcService, OverrideService, PersonService,
-    PlaybackService, ProbeService, ProbeWorkerPool, RemuxService, ScheduleService, SearchService,
-    SettingsService, ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService,
-    SubtitleService, SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool,
-    UserService, WebhookService,
+    ItemService, LibraryService, MarkerService, MusicService, OidcService, OverrideService,
+    PersonService, PlaybackService, ProbeService, ProbeWorkerPool, RemuxService, ScheduleService,
+    SearchService, SettingsService, ShareService, ShowService, SmartPlaylistService, StorageDirs,
+    StreamService, SubtitleService, SystemService, TranscodeService, TrickplayService,
+    TrickplayWorkerPool, UserService, WebhookService,
 };
 use sqlx::SqlitePool;
 use std::net::IpAddr;
@@ -152,6 +152,10 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::overrides::apply_override,
         routes::overrides::clear_override,
         routes::technical_info::get_technical_info,
+        routes::markers::get_markers,
+        routes::markers::update_markers,
+        routes::markers::get_markers_status,
+        routes::markers::analyze_markers,
         routes::shows::list_shows,
         routes::shows::get_show,
         routes::shows::get_show_seasons,
@@ -453,6 +457,15 @@ pub struct AppState {
     /// [`AppState::with_trickplay_pool`]. Workers process enqueued tasks
     /// (on-demand + the admin manual pass) without blocking request handling.
     pub trickplay_pool: Option<TrickplayWorkerPool>,
+    /// Skip intro/credits markers. Optional — set via [`AppState::with_markers`]
+    /// from config in the binary; routes 503 until then (MAR-045).
+    pub markers_service: Option<MarkerService>,
+    /// Marker analysis worker pool. Optional — set via [`AppState::with_markers_pool`]
+    /// so the status endpoint can report it (MAR-045, phase 2B).
+    pub markers_pool: Option<mariner_core::services::MarkerWorkerPool>,
+    /// Marker analysis service. Optional — set via [`AppState::with_marker_analysis`]
+    /// so the admin analyze endpoint can enqueue sweeps (MAR-045, phase 2B).
+    pub marker_analysis: Option<mariner_core::services::MarkerAnalysisService>,
     /// Local artwork cache (ADR-068). Optional — set via [`AppState::with_images`]
     /// from config in the binary; routes 503 until then (test AppStates that
     /// don't exercise images are unaffected).
@@ -584,6 +597,9 @@ impl AppState {
             ),
             trickplay_service: None,
             trickplay_pool: None,
+            markers_service: None,
+            markers_pool: None,
+            marker_analysis: None,
             image_service: None,
             oidc_service: None,
             events,
@@ -748,6 +764,30 @@ impl AppState {
     /// endpoint can report it.
     pub fn with_trickplay_pool(mut self, pool: TrickplayWorkerPool) -> Self {
         self.trickplay_pool = Some(pool);
+        self
+    }
+
+    /// Attach a marker service — called from `main.rs` after the service is
+    /// constructed from config (MAR-045).
+    pub fn with_markers(mut self, service: MarkerService) -> Self {
+        self.markers_service = Some(service);
+        self
+    }
+
+    /// Attach the marker analysis worker pool — called from `main.rs` so the
+    /// status endpoint can report it (MAR-045, phase 2B).
+    pub fn with_markers_pool(mut self, pool: mariner_core::services::MarkerWorkerPool) -> Self {
+        self.markers_pool = Some(pool);
+        self
+    }
+
+    /// Attach the marker analysis service — called from `main.rs` so the
+    /// admin analyze endpoint can enqueue sweeps (MAR-045, phase 2B).
+    pub fn with_marker_analysis(
+        mut self,
+        service: mariner_core::services::MarkerAnalysisService,
+    ) -> Self {
+        self.marker_analysis = Some(service);
         self
     }
 
@@ -960,6 +1000,24 @@ impl axum::extract::FromRef<AppState> for Option<OidcService> {
 impl axum::extract::FromRef<AppState> for Option<TrickplayService> {
     fn from_ref(state: &AppState) -> Self {
         state.trickplay_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Option<MarkerService> {
+    fn from_ref(state: &AppState) -> Self {
+        state.markers_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Option<mariner_core::services::MarkerWorkerPool> {
+    fn from_ref(state: &AppState) -> Self {
+        state.markers_pool.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Option<mariner_core::services::MarkerAnalysisService> {
+    fn from_ref(state: &AppState) -> Self {
+        state.marker_analysis.clone()
     }
 }
 

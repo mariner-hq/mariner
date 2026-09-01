@@ -13,6 +13,12 @@ export const client = {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/admin/health", { ...init }),
     },
+    markers: {
+      analyze: {
+        post: (body: components["schemas"]["AnalyzeMarkersRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/markers/analyze", { body, ...init }),
+      },
+    },
     metadata: {
       apply: {
         post: (item_id: string, body: components["schemas"]["ProviderApplyRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
@@ -239,6 +245,12 @@ export const client = {
         },
       },
     },
+    markers: {
+      get: (item_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/items/{item_id}/markers", { params: { path: { item_id } }, ...init }),
+      put: (item_id: string, body: components["schemas"]["UpdateMarkersRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.PUT("/api/v1/items/{item_id}/markers", { params: { path: { item_id } }, body, ...init }),
+    },
     technical_info: {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/items/{id}/technical-info", { params: { path: { id } }, ...init }),
@@ -274,6 +286,10 @@ export const client = {
         api.GET("/api/v1/libraries", { ...init }),
       post: (body: components["schemas"]["CreateLibraryRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/libraries", { body, ...init }),
+    },
+    markers_status: {
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/libraries/{id}/markers-status", { params: { path: { id } }, ...init }),
     },
     movies: {
       get: (id: string, query: paths["/api/v1/libraries/{id}/movies"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

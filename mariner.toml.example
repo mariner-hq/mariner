@@ -357,6 +357,149 @@ hwaccel_time_budget_secs = 60
 # Environment variable: MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS
 hwaccel_recovery_grace_secs = 900
 
+# ── [markers] ────────────────────────────────────────────────────────────────
+# Skip intro/credits markers configuration (MAR-045).
+# Markers come from three layers (D-2): embedded chapters extracted during
+# probing (with conservative title classification), automatic cross-episode
+# audio analysis (phase 2A/2B), and manual admin overrides. The player shows
+# the Skip Intro/Credits pill only when a marker exists — never a guess.
+# Environment variables: MARINER_MARKERS__ENABLED,
+#   ...AUTO_DETECT, ...MAX_CONCURRENT,
+#   ...INTRO_SCAN_WINDOW_SECONDS, ...CREDITS_SCAN_WINDOW_SECONDS,
+#   ...INTRO_WINDOW_FRACTION, ...CREDITS_WINDOW_FRACTION,
+#   ...MIN_EPISODES_FOR_DETECTION, ...CONSENSUS_RATIO,
+#   ...FINGERPRINT_TOLERANCE, ...MIN_SEASON_COVERAGE,
+#   ...MAX_ANALYSIS_ATTEMPTS, ...ANALYSIS_BACKOFF_BASE_SECONDS,
+#   ...AUTO_DETECT_STRUCTURAL, ...STRUCTURAL_MIN_RUN_SECONDS,
+#   ...STRUCTURAL_END_ANCHOR_SECONDS, ...STRUCTURAL_SCAN_FPS,
+#   ...STRUCTURAL_USE_SILENCE_HINT,
+#   ...BLACKDETECT_PIC_TH, ...BLACKDETECT_REFINE_PIC_TH, ...BLACKDETECT_PIX_TH
+[markers]
+# Master switch. When false, the marker service is not constructed and the
+# markers endpoints return 503 (same contract as trickplay).
+# Default: true
+# Environment variable: MARINER_MARKERS__ENABLED
+enabled = true
+# Automatic cross-episode intro/credits detection. When false, only embedded
+# chapters and manual markers exist.
+# Default: true
+# Environment variable: MARINER_MARKERS__AUTO_DETECT
+auto_detect = true
+# Maximum number of parallel analysis jobs.
+# Default: 2
+# Environment variable: MARINER_MARKERS__MAX_CONCURRENT
+max_concurrent = 2
+# Intro scan window cap (seconds) — analysis decodes at most the first
+# min(cap, duration x fraction) seconds of each episode. Corpus-tuned (B.11):
+# 600 — 11.21.63 cold opens push the intro as far as 356 s (owner ground
+# truth: E06 05:56, E07 04:39, E08 05:38); a 300 s window excluded them.
+# Default: 600
+# Environment variable: MARINER_MARKERS__INTRO_SCAN_WINDOW_SECONDS
+intro_scan_window_seconds = 600
+# Credits scan window cap (seconds), anchored at the episode end.
+# Default: 300
+# Environment variable: MARINER_MARKERS__CREDITS_SCAN_WINDOW_SECONDS
+credits_scan_window_seconds = 300
+# Window fraction — only binds below 2× the cap (short-form content);
+# floor 60 s.
+# Default: 0.5
+# Environment variable: MARINER_MARKERS__INTRO_WINDOW_FRACTION
+intro_window_fraction = 0.5
+# Default: 0.5
+# Environment variable: MARINER_MARKERS__CREDITS_WINDOW_FRACTION
+credits_window_fraction = 0.5
+# Minimum episodes in a season for cross-episode detection (D-6).
+# Default: 3
+# Environment variable: MARINER_MARKERS__MIN_EPISODES_FOR_DETECTION
+min_episodes_for_detection = 3
+# Fraction of other episodes that must agree for a position to count as
+# consensus (D-6). Corpus-tuned (B.11): 0.5 — 0.6 exceeded the episodes that
+# actually share fragile intro audio (11.21.63: 5 of 8 fire at 0.5, verified
+# E01-E03 exact); FP guards stay clean.
+# Default: 0.5
+# Environment variable: MARINER_MARKERS__CONSENSUS_RATIO
+consensus_ratio = 0.5
+# Hamming bound for "the same second of audio" — matching is tolerant within
+# this many fingerprint bits because re-encoded copies never match exactly.
+# Corpus-tuned (B.11): 12 sits at the class-1 fix's sweet spot — the 45-bit
+# spectral-only hash scores 96% on acoustically-fragile shared intros
+# (11.21.63) and 2/53 on different content.
+# Default: 12
+# Environment variable: MARINER_MARKERS__FINGERPRINT_TOLERANCE
+fingerprint_tolerance = 12
+# A season's recurring-segment clusters must together cover at least this
+# fraction of its episodes to earn the intro/credits label (classification
+# prior). Kills recurring non-intro content — a musical sting in a minority
+# of episodes is real repetition but not an intro. Precision-first product
+# invariant (P7.7): a season whose recurring segment falls short gets no
+# skip button rather than a wrong one.
+# Default: 0.5
+# Environment variable: MARINER_MARKERS__MIN_SEASON_COVERAGE
+min_season_coverage = 0.5
+# Hard ceiling on automatic retries of failed analysis (D-7). Past it, the
+# season stays failed and is surfaced via the status route.
+# Default: 5
+# Environment variable: MARINER_MARKERS__MAX_ANALYSIS_ATTEMPTS
+max_analysis_attempts = 5
+# Exponential backoff base (seconds) for failed-analysis retries (D-7):
+# 1h, 2h, 4h, ...
+# Default: 3600
+# Environment variable: MARINER_MARKERS__ANALYSIS_BACKOFF_BASE_SECONDS
+analysis_backoff_base_seconds = 3600
+# Structural credits detection (D-11..D-17): single-episode black-frame
+# detection for credits whose music is episode-specific (invisible to audio
+# consensus). Runs for every episode and is FUSED with the audio verdict per
+# episode (D-11 amendment) — neither signal unconditionally wins.
+# Default: true
+# Environment variable: MARINER_MARKERS__AUTO_DETECT_STRUCTURAL
+auto_detect_structural = true
+# Minimum sustained black-run length (seconds) inside the credits window for
+# a structural marker. Corpus-tuned: 25 s sits between the longest measured
+# narrative fade (Al-Zeer, 23 s) and the shortest real outro (Al Haqaeb E24,
+# 27 s; 11.21.63 runs 27-54 s; 13RW 86-113 s). The end-anchor gate below
+# rejects long runs deep inside the window that pass this gate.
+# Default: 25
+# Environment variable: MARINER_MARKERS__STRUCTURAL_MIN_RUN_SECONDS
+structural_min_run_seconds = 25
+# A structural black run qualifies only when it ends within this many seconds
+# of the file end. Kills the false positives the length gate can't: short
+# narrative fades deep inside the credits window (corpus: Al-Zeer E36's 10 s
+# fade sits 162 s from EOF; real credits end <= ~104 s from it).
+# Default: 120
+# Environment variable: MARINER_MARKERS__STRUCTURAL_END_ANCHOR_SECONDS
+structural_end_anchor_seconds = 120
+# Black-frame sampling rate (fps) — resource/precision tradeoff (D-15).
+# Default: 1.0
+# Environment variable: MARINER_MARKERS__STRUCTURAL_SCAN_FPS
+structural_scan_fps = 1.0
+# Whether silence detection narrows the black-frame search start (D-14: a
+# hint, never a requirement). Default OFF: the silence pass is an extra ffmpeg
+# decode (~0.3-0.5 s/episode) that never fired on the ~120-episode corpus —
+# the end-anchored blackdetect + end-anchor gate make it redundant.
+# Default: false
+# Environment variable: MARINER_MARKERS__STRUCTURAL_USE_SILENCE_HINT
+structural_use_silence_hint = false
+# ffmpeg blackdetect picture-black ratio — the PHASE-1 existence gate (D-16
+# two-tier). Corpus-validated at 0.90 (2026-09-02): 0.80 was measured and
+# reverted — it admits dark non-credits scenes (Carnival Row dark pre-credits
+# stretches ran ~175 s early) without recovering text-over-black credits
+# (real ATTWN typography is below 80 % black). Text-over-black needs a
+# content-based discriminator, not a lower threshold.
+# Default: 0.9
+# Environment variable: MARINER_MARKERS__BLACKDETECT_PIC_TH
+blackdetect_pic_th = 0.9
+# ffmpeg blackdetect picture-black ratio for the START-REFINEMENT probe (D-16
+# two-tier): stays STRICT (0.90) even when phase 1 is relaxed, because the
+# backward chain is where dark non-credits scenes previously chained in
+# (Vikings E08, 13RW E10, Al-Zeer E23/E27).
+# Default: 0.9
+# Environment variable: MARINER_MARKERS__BLACKDETECT_REFINE_PIC_TH
+blackdetect_refine_pic_th = 0.9
+# ffmpeg blackdetect per-pixel threshold (D-16).
+# Default: 0.1
+# Environment variable: MARINER_MARKERS__BLACKDETECT_PIX_TH
+blackdetect_pix_th = 0.1
+
 # ── [hardware] ───────────────────────────────────────────────────────────────
 # Unified hardware acceleration — ONE block owns every accelerated operation:
 # encoding (HLS streaming + direct transcode) and decoding (trickplay
