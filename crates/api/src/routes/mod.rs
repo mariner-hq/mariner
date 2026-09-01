@@ -22,6 +22,7 @@ pub mod hls;
 pub mod images;
 pub mod items;
 pub mod libraries;
+pub mod markers;
 pub mod music;
 pub mod openapi;
 pub mod overrides;
@@ -76,6 +77,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(favorites::router())
         .merge(overrides::router())
         .merge(technical_info::router())
+        .merge(markers::router())
         .merge(trickplay::router())
         .merge(shows::router())
         .merge(music::router())

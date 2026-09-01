@@ -9,7 +9,6 @@
 - MAR-145 — Streaming NAS re-verify pass: ac3 PCE fix on 5.1 sources (Dreamcatcher/1408), AV1 dav1d fallback chain, keyframe-less AV1 trickplay, Firefox remux engagement, remux seek-disable contract, MI Rogue Nation "Playback failed" recur check
 
 ## Lane 1 — Table Stakes
-- MAR-045 — Skip intro/credits
 - MAR-090 — Backup/restore
 - MAR-053 — Per-profile subtitle & language memory
 - MAR-071 — Configurable default subtitle/audio track rules

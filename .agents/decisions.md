@@ -1,5 +1,36 @@
 # Architecture Decisions
 
+## Founding premise (first ADR — deliberately unnumbered): Mariner is a WIP — unpublished, quality and architecture above all
+
+Governing premise — read before every other ADR. Mariner is **not a live
+product**: never published anywhere, no users, not deployed, not in ALPHA or
+RC. The repo's only consumers are the people writing it and the code itself.
+
+Consequences — rights, not risks:
+
+- **No existing data is sacred.** No production database to migrate, no
+  legacy state to backfill, no pre-existing probe/progress/analysis to
+  preserve. When a design needs to migrate data that predates the feature,
+  the right answer is usually to drop the migration and break the old state.
+- **Breaking changes are welcome.** API shapes, DTOs, config keys, schema —
+  nothing is frozen. The only cost of a break is the code it touches.
+- **Every line of code is judged on code quality and architecture above
+  all.** The "we can't, it would break prod" hedge does not exist in this
+  repo. When a clean architecture and a compatibility hack disagree, the
+  clean architecture wins — always. The repo is the artifact; there is no
+  deployed system to protect from it.
+- **Legacy-data migrations are a smell, not a virtue.** Canonical example:
+  the pre-MAR-045 chapters backfill existed only to re-probe already-probed
+  items so their rows would contain a newly added field. Under this premise
+  it should simply be deleted — old probe state has no value; a fresh probe
+  is the natural shape.
+
+This premise does not waive product decisions or the "never a guess" UX bar
+(design P7.7). WIP is not permission to cut corners — it is permission to
+**do the right thing without a production excuse**.
+
+------------------------------------------------------------------------
+
 ## ADR-000: Toolchain convention
 Cargo only, stable channel. No nightly features without a new ADR.
 Run `cargo fmt --all` before every commit.
@@ -20,6 +51,19 @@ binary target without a new ADR.
 > `::core` library in doc-test compilation and breaks macros that generate
 > absolute paths like `::core::fmt::...` (e.g. `thiserror`). Always refer to
 > this crate as `mariner-core` in dependency declarations.
+
+**Amendment (2026-09-02, MAR-045):** developer/lab tooling that must never
+ship is consolidated in `mariner-bench` (the sanctioned dev-infrastructure
+crate — ADR-018 enables its `test-utils` core access for exactly this
+purpose). `marker_detect` (`crates/mariner-bench/src/bin/marker_detect.rs`,
+cargo auto-discovered as a second target of that package) is the
+marker-detection corpus/eval harness: a standalone CLI that extracts audio
+windows, fingerprints, and runs the detector against a `ground-truth.json`,
+printing per-show/season recall tables plus an A/B knob over the min-run-
+length floor. It shares `mariner-core`'s detection code but is NOT part of
+the distribution (`scripts/release.sh` ships only `--bin mariner`) and
+never runs in the server path. The `mariner` package itself keeps exactly
+one binary — the server; no lab binary may live there.
 
 ------------------------------------------------------------------------
 
@@ -828,6 +872,19 @@ range-scanned and don't benefit from time-ordering.
   queries; order by a real timestamp/name column when ordering matters.
   `ORDER BY id` is creation order (v7 time-ordering) and may be relied
   on where that semantic is appropriate.
+
+**Amendment (2026-09-02, MAR-045):** `marker_analysis` is the sanctioned
+composite-natural-PK exception to "new tables MUST use `TEXT PRIMARY KEY`
++ app-generated UUID v7": its PK is `(show_id, season_id)`, no synthetic id.
+The row IS the (show, season) analysis state — one row per pair by
+definition (D-7) — so a synthetic id would add a column plus a unique index
+for nothing, and the FK pair is unique by construction (a season belongs to
+exactly one show). Both PK columns are the existing UUID id newtypes
+(`ShowId`/`SeasonId`, TEXT, app-generated); season_id-alone lookups are
+served by the dedicated `idx_marker_analysis_season_id` index (migration
+20260830000004). The feature's other new table, `media_markers`, keeps a
+UUID v7 `MediaMarkerId` PK like everything else — only `marker_analysis`
+deviates.
 
 ------------------------------------------------------------------------
 

@@ -101,6 +101,7 @@ export const playerKeys = {
     ["player", itemId, "hls", startSeconds ?? "pending"] as const,
   subtitles: (itemId: string) => ["player", itemId, "subtitles"] as const,
   trickplay: (itemId: string) => ["player", itemId, "trickplay"] as const,
+  markers: (itemId: string) => ["player", itemId, "markers"] as const,
   nextUp: (itemId: string) => ["player", itemId, "next-up"] as const,
   playbackState: (itemId: string) => ["player", itemId, "playback-state"] as const,
 };

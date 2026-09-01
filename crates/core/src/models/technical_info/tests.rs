@@ -65,6 +65,7 @@ fn movie_probe() -> ProbedTechnicalInfo {
         color_primaries: Some("bt709".to_string()),
         audio_channels: Some(2),
         audio_sample_rate: Some(48000),
+        chapters: vec![],
         audio_tracks: vec![
             ProbedAudioTrack {
                 track_index: 1,
@@ -158,6 +159,7 @@ async fn audio_only_file_round_trips_null_video_fields() {
         color_primaries: None,
         audio_channels: Some(2),
         audio_sample_rate: None,
+        chapters: vec![],
         resolution_width: None,
         resolution_height: None,
         duration_seconds: Some(214.5),
@@ -227,6 +229,7 @@ async fn reprobing_updates_instead_of_duplicating_rows() {
             channels: Some(2),
         }],
         subtitle_tracks: vec![],
+        chapters: vec![],
     };
     let second = store_probe_result(&pool, &db.handle, item_id.clone(), &second_probe)
         .await

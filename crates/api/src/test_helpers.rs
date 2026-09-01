@@ -23,7 +23,12 @@ use mariner_core::test_support::TestDb;
 /// ```
 pub async fn authenticated_test_state() -> (AppState, String, TestDb) {
     let db = test_support::test_db().await;
-    let state = AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+    let state = AppState::new(db.pool.clone(), None)
+        .with_write_actor_all(&db.handle)
+        .with_markers(mariner_core::services::MarkerService::new(
+            db.pool.clone(),
+            db.handle.clone(),
+        ));
 
     let user = state
         .user_service

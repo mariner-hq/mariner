@@ -128,9 +128,6 @@ pub struct ScanOrchestratorService {
 }
 
 impl ScanOrchestratorService {
-    /// Create the orchestrator. `events` must be the fully-populated bus (all
-    /// subscribers registered) so pipeline events reach SSE/webhook/feed.
-    /// Pools are attached via the builder methods below.
     pub fn new(
         pool: SqlitePool,
         scanner: ScannerService,

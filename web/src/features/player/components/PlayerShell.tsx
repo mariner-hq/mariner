@@ -7,6 +7,7 @@ import { PlayerPlayButton } from "@/features/player/components/PlayerPlayButton"
 import { PlayerTopBar } from "@/features/player/components/PlayerTopBar";
 import { ResumeDialog } from "@/features/player/components/ResumeDialog";
 import { SettingsPanel } from "@/features/player/components/SettingsPanel";
+import { SkipMarkerPill } from "@/features/player/components/SkipMarkerPill";
 import { NEXT_UP_COUNTDOWN, usePlayer } from "@/features/player/hooks/use-player";
 import { itemDisplayTitle } from "@/lib/item-title";
 import { isServableSubtitleFormat } from "@/features/player/lib/player-utils";
@@ -220,6 +221,12 @@ export const PlayerShell = memo(function PlayerShell() {
           onForward={forward}
         />
       </div>
+
+      {/* Skip intro/credits pill (P7.7) — keyed by item so a new episode
+          starts with fresh one-shot suppression state. Independent of the
+          chrome idle timer: it is its own attention-grab with its own
+          countdown. */}
+      <SkipMarkerPill key={item?.id ?? "none"} />
 
       {/* Overlays */}
       {shouldOfferResume && resumePosition != null && (

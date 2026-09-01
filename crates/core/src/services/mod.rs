@@ -18,6 +18,7 @@ pub mod hls;
 pub mod image;
 pub mod library;
 pub mod maintenance;
+pub mod markers;
 pub mod music;
 pub mod overrides;
 pub mod parental;
@@ -78,6 +79,11 @@ pub use item::ItemService;
 pub use library::guess_library_type;
 pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};
 pub use maintenance::{run_all, ImageMaintenance, MaintenanceReport, MaintenanceTask};
+pub use markers::{
+    AnalysisSettings, EnqueueResult, ManualUpdate, MarkerAnalysisService, MarkerAnalysisState,
+    MarkerPoolStatus, MarkerService, MarkerServiceError, MarkerTask, MarkerTimes, MarkerWorkerPool,
+    StructuralConfig,
+};
 pub use music::MusicService;
 pub use oidc::{OidcCallbackResult, OidcService};
 pub use overrides::{OverrideDetail, OverrideService};

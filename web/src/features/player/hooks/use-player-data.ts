@@ -85,6 +85,62 @@ export function useTrickplayManifest(itemId: string) {
   });
 }
 
+/** Skip intro/credits markers for the current item. Always 200 (possibly
+ *  empty) — an error is treated as "no markers" and the pill hides quietly.
+ *  Trickplay parity: the server enqueues background detection on first read
+ *  (single enqueue path, D-10); while the season is unanalyzed/pending we
+ *  poll every 5 s across a ~1-minute elapsed window so a first-watch pill
+ *  can appear mid-episode, then give up quietly — completed/failed stop the
+ *  polling. The markers query itself is otherwise 5-min stale like trickplay's
+ *  manifest. */
+const MARKER_POLL_SECONDS = 5_000;
+const MARKER_POLL_ATTEMPTS = 12;
+// The elapsed-window give-up: ~1 minute of coverage, keyed by item id. (An
+// attempt counter drifted for long-lived sessions; a wall-clock window is
+// mount-independent, so re-mounting the query doesn't restart the clock.)
+const MARKER_POLL_WINDOW_MS = MARKER_POLL_SECONDS * MARKER_POLL_ATTEMPTS;
+
+/** When the current item's poll window opened (Date.now()), so a long-lived
+ *  player session doesn't poll forever for a season that never resolves
+ *  (analysis disabled, or a permanently failed row). The window opens the
+ *  first time the interval callback sees the item in a polling state, and
+ *  resets when the item changes. */
+let markerPoll = { itemId: "", pollStartedAt: 0 };
+
+/** The `enabled` override defaults on for the player. Non-player callers (the
+ *  admin markers editor) pass false to hold the query disabled — reading
+ *  markers server-side spawns background season analysis (D-10), which must
+ *  only happen for the player or an admin. */
+export function useMarkers(itemId: string, enabled = true) {
+  return useQuery({
+    queryKey: playerKeys.markers(itemId),
+    queryFn: async () => {
+      try {
+        return assertOk(await client.items.markers.get(itemId));
+      } catch {
+        // 503 (markers disabled) or any failure → no pill, never an error.
+        return null;
+      }
+    },
+    enabled: itemId.length > 0 && enabled,
+    staleTime: 5 * 60_000,
+    refetchInterval: (query) => {
+      const status = query.state.data?.analysis_status;
+      // Terminal (or a failed fetch → no data) is not polling: never open the
+      // clock for it, and never schedule another poll.
+      if (status !== "absent" && status !== "pending") return false;
+      // First time the interval sees this item polling: open the window here
+      // so a query mounted fresh in a completed state never starts the clock.
+      if (markerPoll.itemId !== itemId) {
+        markerPoll = { itemId, pollStartedAt: Date.now() };
+      }
+      if (Date.now() - markerPoll.pollStartedAt >= MARKER_POLL_WINDOW_MS) return false;
+      return MARKER_POLL_SECONDS;
+    },
+    ...SESSION_SCOPED,
+  });
+}
+
 export function useNextUp(itemId: string) {
   return useQuery({
     queryKey: playerKeys.nextUp(itemId),
@@ -152,6 +208,7 @@ export function usePlayerData(
   } = useHlsSession(activeItemId, startSeconds, mode);
   const { data: subtitleTracks } = useSubtitleTracks(activeItemId);
   const { data: trickplay } = useTrickplayManifest(activeItemId);
+  const { data: markers } = useMarkers(activeItemId);
   const { data: nextUp } = useNextUp(activeItemId);
   // The up-next card's runtime comes from the probe, not the metadata value
   // (the app-wide rule) — fetched here (ADR-034: chrome receives data via
@@ -201,6 +258,7 @@ export function usePlayerData(
     refetchHls,
     subtitleTracks,
     trickplay,
+    markers,
     nextUp,
     nextUpDurationMinutes,
     playbackState,

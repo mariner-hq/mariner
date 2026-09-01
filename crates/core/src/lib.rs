@@ -25,7 +25,7 @@ pub mod write_actor;
 pub use domain::{
     ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, DownloadId,
     GenreId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCrewId,
-    MediaItemGenreId, MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId,
+    MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId,
     MetadataOverrideId, PersonId, PlaybackStateId, ProviderIdRowId, ScanScheduleId, SeasonId,
     ShowId, SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
 };
@@ -34,10 +34,11 @@ pub use services::{
     ActivityFeedError, ActivityFeedService, BrowseService, ByteRange, EnrichedItem,
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
     GenreService, GenreWithCount, HlsService, HlsServiceError, HlsSessionInfo, LibraryItem,
-    LibraryService, LibraryWithCount, PaginatedItemsResult, PaginatedLibraryResult,
-    ParseRangeResult, PersonService, PersonWithCount, PlaybackService, PositionUpdate,
-    SearchService, ServiceError, StreamError, StreamMetadata, StreamService, SubtitleService,
-    SubtitleServiceError, TranscodeProfile, TranscodeService, TrickplayPoolStatus,
+    LibraryService, LibraryWithCount, MarkerAnalysisService, MarkerPoolStatus, MarkerService,
+    MarkerServiceError, MarkerTask, MarkerTimes, MarkerWorkerPool, PaginatedItemsResult,
+    PaginatedLibraryResult, ParseRangeResult, PersonService, PersonWithCount, PlaybackService,
+    PositionUpdate, SearchService, ServiceError, StreamError, StreamMetadata, StreamService,
+    SubtitleService, SubtitleServiceError, TranscodeProfile, TranscodeService, TrickplayPoolStatus,
     TrickplayService, TrickplayServiceError, TrickplayTask, TrickplayWorkerPool, TvSeasonEntry,
     TvShowEntry, WebhookError, WebhookService,
 };

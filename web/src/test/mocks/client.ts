@@ -51,6 +51,10 @@ export function createClientMockShape() {
         select: { put: vi.fn() },
         variant: { getById: { get: vi.fn() } },
       },
+      markers: {
+        get: vi.fn(),
+        put: vi.fn(),
+      },
       trickplay: {
         get: vi.fn(),
         "sprite.jpg": { get: vi.fn() },

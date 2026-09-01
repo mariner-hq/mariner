@@ -1701,6 +1701,224 @@ pub struct TrickplayFailureResponse {
     pub error: String,
 }
 
+/// One media marker (chapter / intro / credits segment) — MAR-045.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MarkerDto {
+    /// Marker row id.
+    pub id: String,
+    /// `chapter` | `intro` | `credits`.
+    pub kind: String,
+    /// Absolute start time in seconds.
+    pub start_seconds: f64,
+    /// Absolute end time in seconds — always present for intro/credits
+    /// (the skip target); nullable for point-like chapters.
+    pub end_seconds: Option<f64>,
+    /// `embedded` | `detection` | `manual` — the precedence order the player
+    /// should use per kind (manual > detection > embedded).
+    pub source: String,
+    /// Confidence for interpreted/detected markers; null for manual and for
+    /// plain chapters.
+    pub confidence: Option<f64>,
+}
+
+impl MarkerDto {
+    pub fn from_marker(m: &mariner_core::models::MediaMarker) -> Self {
+        use mariner_core::models::{MarkerKind, MarkerSource};
+        Self {
+            id: m.id.to_string(),
+            kind: match m.kind {
+                MarkerKind::Chapter => "chapter",
+                MarkerKind::Intro => "intro",
+                MarkerKind::Credits => "credits",
+            }
+            .to_owned(),
+            start_seconds: m.start_seconds,
+            end_seconds: m.end_seconds,
+            source: match m.source {
+                MarkerSource::Embedded => "embedded",
+                MarkerSource::Detection => "detection",
+                MarkerSource::Manual => "manual",
+            }
+            .to_owned(),
+            confidence: m.confidence,
+        }
+    }
+}
+
+/// All markers for one media item.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MarkersResponse {
+    /// Markers in player precedence order per kind (manual > detection >
+    /// embedded), then by start time.
+    pub markers: Vec<MarkerDto>,
+    /// The item's season analysis state — the read-side self-heal signal
+    /// (D-10). The player polls while `absent`/`pending` (analysis was just
+    /// enqueued by this very read, or is in flight) so a first-watch pill can
+    /// appear mid-episode; `completed`/`failed` are terminal. Movies report
+    /// `completed` (detection is TV-only, plan A.4).
+    pub analysis_status: String,
+}
+
+impl MarkersResponse {
+    pub fn from_markers(
+        markers: &[mariner_core::models::MediaMarker],
+        analysis_status: mariner_core::services::MarkerAnalysisState,
+    ) -> Self {
+        Self {
+            markers: markers.iter().map(MarkerDto::from_marker).collect(),
+            analysis_status: analysis_status.as_str().to_owned(),
+        }
+    }
+}
+
+/// Body for `PUT /items/{id}/markers` — manual intro/credits override.
+/// Per kind: `{...}` sets the manual marker, `null` clears it (restoring the
+/// automatic embedded/detection markers), absent leaves it untouched. The
+/// outer `Option` is the presence tri-state: `None` = the key was absent
+/// (leave), `Some(None)` = explicit `null` (clear), `Some(Some(t))` = set — a
+/// single-kind request must never touch the other kind's manual layer (H5).
+#[derive(Debug, ToSchema)]
+pub struct UpdateMarkersRequest {
+    /// `null` clears the manual intro; absent leaves it untouched.
+    pub intro: Option<Option<MarkerTimesDto>>,
+    /// `null` clears the manual credits; absent leaves them untouched.
+    pub credits: Option<Option<MarkerTimesDto>>,
+}
+
+impl<'de> Deserialize<'de> for UpdateMarkersRequest {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Raw {
+            #[serde(default, deserialize_with = "deserialize_some")]
+            intro: Option<Option<MarkerTimesDto>>,
+            #[serde(default, deserialize_with = "deserialize_some")]
+            credits: Option<Option<MarkerTimesDto>>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        Ok(UpdateMarkersRequest {
+            intro: raw.intro,
+            credits: raw.credits,
+        })
+    }
+}
+
+/// `deserialize_with` helper: turns the field into `Option<T>` where `None`
+/// means "the key was absent" (serde's `default`) — so the inner `Option`
+/// can carry the explicit `null`/value distinction (H5 tri-state).
+fn deserialize_some<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
+/// One failed (show, season) analysis for the markers-status response — the
+/// admin's list of what needs investigation (plan B.3.3, D-7).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FailedMarkerAnalysisDto {
+    pub show_id: String,
+    pub season_id: String,
+    pub show_name: Option<String>,
+    pub season_number: Option<i64>,
+    pub episode_count: i64,
+    pub attempt_count: i64,
+    pub last_error: Option<String>,
+    pub analyzed_at: Option<i64>,
+}
+
+impl FailedMarkerAnalysisDto {
+    pub fn from_row(r: &mariner_core::models::marker_analysis::FailedAnalysisRow) -> Self {
+        Self {
+            show_id: r.show_id.to_string(),
+            season_id: r.season_id.to_string(),
+            show_name: r.show_name.clone(),
+            season_number: r.season_number,
+            episode_count: r.episode_count,
+            attempt_count: r.attempt_count,
+            last_error: r.last_error.clone(),
+            analyzed_at: r.analyzed_at,
+        }
+    }
+}
+
+/// Marker analysis worker pool status (API response, MAR-045 phase 2B) — the
+/// trickplay-status contract: pool counters + the failed per-show/season rows.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MarkerStatusResponse {
+    /// Seasons waiting in the queue.
+    pub queue_depth: u64,
+    /// Tasks completed since the pool started.
+    pub total_processed: u64,
+    /// Seasons successfully analyzed.
+    pub completed: u64,
+    /// Seasons whose analysis failed.
+    pub failed: u64,
+    /// Failed (show, season) rows — the D-7 "surfaced for investigation" list.
+    pub failed_seasons: Vec<FailedMarkerAnalysisDto>,
+}
+
+impl MarkerStatusResponse {
+    pub fn from_parts(
+        status: &mariner_core::services::MarkerPoolStatus,
+        failed_seasons: Vec<FailedMarkerAnalysisDto>,
+    ) -> Self {
+        Self {
+            queue_depth: status.queue_depth,
+            total_processed: status.total_processed,
+            completed: status.completed,
+            failed: status.failed,
+            failed_seasons,
+        }
+    }
+}
+
+/// Body for the manual marker-analysis sweep trigger (admin action, plan B.3.3).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct AnalyzeMarkersRequest {
+    /// Restrict the pass to one library; absent/null = every library.
+    #[serde(default)]
+    pub library_id: Option<String>,
+    /// Reset the retry gate of failed seasons and force re-analysis — the
+    /// only way to auto-re-try past the hard ceiling (D-7).
+    #[serde(default)]
+    pub force_failed: bool,
+}
+
+/// Result of an admin marker-analysis sweep (plan B.3.3).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AnalyzeMarkersResponse {
+    /// Library the pass was scoped to; null = every library.
+    pub library_id: Option<String>,
+    /// Candidate seasons (probed ≥ min_episodes) — the pass's target set.
+    pub total_pending: usize,
+    /// Tasks accepted by the worker pool.
+    pub enqueued: usize,
+    /// Tasks dropped because the pool was saturated — run the pass again later.
+    pub dropped: usize,
+}
+
+impl AnalyzeMarkersResponse {
+    pub fn from_sweep(library_id: Option<String>, candidates: usize, enqueued: usize) -> Self {
+        Self {
+            library_id,
+            total_pending: candidates,
+            enqueued,
+            dropped: candidates.saturating_sub(enqueued),
+        }
+    }
+}
+
+/// An interval for a manual marker — both ends required (D-4).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct MarkerTimesDto {
+    pub start_seconds: f64,
+    pub end_seconds: f64,
+}
+
 /// Trickplay worker pool status (API response).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TrickplayStatusResponse {

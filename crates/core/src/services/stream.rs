@@ -1005,6 +1005,7 @@ mod tests {
                 channels: None,
             }],
             subtitle_tracks: vec![],
+            chapters: vec![],
         };
         crate::models::technical_info::store_probe_result(
             &pool,

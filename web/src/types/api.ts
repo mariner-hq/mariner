@@ -96,6 +96,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/markers/analyze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/v1/admin/markers/analyze`
+         * @description Admin sweep: enqueue every candidate season missing fresh analysis through
+         *     the single freshness predicate (D-10), scoped to one library or all TV
+         *     libraries. `force_failed: true` resets the retry gate of failed seasons
+         *     (the only way past the hard ceiling, D-7). Mirrors `/admin/trickplay/generate`.
+         */
+        post: operations["analyze_markers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/metadata/providers": {
         parameters: {
             query?: never;
@@ -1249,6 +1272,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{item_id}/markers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/v1/items/{id}/markers`
+         * @description Returns all markers for the item (chapters, intro, credits) ordered by
+         *     player precedence per kind. Always 200 — an item with no markers returns
+         *     an empty list, which the player treats as "no skip button" (never a guess).
+         */
+        get: operations["get_markers"];
+        /**
+         * `PUT /api/v1/items/{id}/markers`
+         * @description Sets or clears manual intro/credits markers (admin only). `Some` replaces
+         *     the manual layer of that kind; `null` clears the manual layer only,
+         *     restoring the automatic (embedded/detection) markers. 204 on success.
+         */
+        put: operations["update_markers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{item_id}/trickplay": {
         parameters: {
             query?: never;
@@ -1386,6 +1437,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/libraries/{id}/markers-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/v1/libraries/{id}/markers-status`
+         * @description Analysis pool counters + the failed (show, season) rows — the D-7
+         *     "surfaced for investigation" list (plan B.3.3, mirror trickplay-status).
+         *     Admin-only: the failed rows carry raw analysis errors (ffmpeg stderr,
+         *     file paths) — diagnostic detail for the admin who investigates them, so
+         *     the endpoint is gated like the other admin surfaces (H4).
+         */
+        get: operations["get_markers_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries/{id}/movies": {
         parameters: {
             query?: never;
@@ -1491,9 +1566,11 @@ export interface paths {
         /**
          * `GET /api/v1/libraries/{id}/trickplay-status`
          * @description Returns the current state of the trickplay background worker pool:
-         *     queue depth, total processed, generated, already-fresh, and failed counts.
-         *     Returns 503 if trickplay is not configured. Any authenticated user may
-         *     read it; the library id is resolved so an unknown library is a 404.
+         *     queue depth, total processed, generated, already-fresh, and failed counts
+         *     (the recent-failure ring carries per-item paths + errors). Admin-only —
+         *     the failure detail is diagnostic for the admin investigating it (H4,
+         *     mirror of the markers-status gate). The library id is resolved so an
+         *     unknown library is a 404.
          */
         get: operations["get_trickplay_status"];
         put?: never;
@@ -2337,6 +2414,27 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        /** @description Body for the manual marker-analysis sweep trigger (admin action, plan B.3.3). */
+        AnalyzeMarkersRequest: {
+            /**
+             * @description Reset the retry gate of failed seasons and force re-analysis — the
+             *     only way to auto-re-try past the hard ceiling (D-7).
+             */
+            force_failed?: boolean;
+            /** @description Restrict the pass to one library; absent/null = every library. */
+            library_id?: string | null;
+        };
+        /** @description Result of an admin marker-analysis sweep (plan B.3.3). */
+        AnalyzeMarkersResponse: {
+            /** @description Tasks dropped because the pool was saturated — run the pass again later. */
+            dropped: number;
+            /** @description Tasks accepted by the worker pool. */
+            enqueued: number;
+            /** @description Library the pass was scoped to; null = every library. */
+            library_id?: string | null;
+            /** @description Candidate seasons (probed ≥ min_episodes) — the pass's target set. */
+            total_pending: number;
+        };
         /** @description Request body for applying a manual override (PUT). */
         ApplyOverrideRequest: {
             /** @description One of the supported override fields (title, year, overview, runtime, poster_url). */
@@ -2586,6 +2684,24 @@ export interface components {
             code: string;
             /** @description A human-readable description of what went wrong. */
             message: string;
+        };
+        /**
+         * @description One failed (show, season) analysis for the markers-status response — the
+         *     admin's list of what needs investigation (plan B.3.3, D-7).
+         */
+        FailedMarkerAnalysisDto: {
+            /** Format: int64 */
+            analyzed_at?: number | null;
+            /** Format: int64 */
+            attempt_count: number;
+            /** Format: int64 */
+            episode_count: number;
+            last_error?: string | null;
+            season_id: string;
+            /** Format: int64 */
+            season_number?: number | null;
+            show_id: string;
+            show_name?: string | null;
         };
         /** @description Body for the manual trickplay generation trigger (admin action). */
         GenerateTrickplayRequest: {
@@ -2930,6 +3046,86 @@ export interface components {
         LoginRequest: {
             password: string;
             username: string;
+        };
+        /** @description One media marker (chapter / intro / credits segment) — MAR-045. */
+        MarkerDto: {
+            /**
+             * Format: double
+             * @description Confidence for interpreted/detected markers; null for manual and for
+             *     plain chapters.
+             */
+            confidence?: number | null;
+            /**
+             * Format: double
+             * @description Absolute end time in seconds — always present for intro/credits
+             *     (the skip target); nullable for point-like chapters.
+             */
+            end_seconds?: number | null;
+            /** @description Marker row id. */
+            id: string;
+            /** @description `chapter` | `intro` | `credits`. */
+            kind: string;
+            /**
+             * @description `embedded` | `detection` | `manual` — the precedence order the player
+             *     should use per kind (manual > detection > embedded).
+             */
+            source: string;
+            /**
+             * Format: double
+             * @description Absolute start time in seconds.
+             */
+            start_seconds: number;
+        };
+        /**
+         * @description Marker analysis worker pool status (API response, MAR-045 phase 2B) — the
+         *     trickplay-status contract: pool counters + the failed per-show/season rows.
+         */
+        MarkerStatusResponse: {
+            /**
+             * Format: int64
+             * @description Seasons successfully analyzed.
+             */
+            completed: number;
+            /**
+             * Format: int64
+             * @description Seasons whose analysis failed.
+             */
+            failed: number;
+            /** @description Failed (show, season) rows — the D-7 "surfaced for investigation" list. */
+            failed_seasons: components["schemas"]["FailedMarkerAnalysisDto"][];
+            /**
+             * Format: int64
+             * @description Seasons waiting in the queue.
+             */
+            queue_depth: number;
+            /**
+             * Format: int64
+             * @description Tasks completed since the pool started.
+             */
+            total_processed: number;
+        };
+        /** @description An interval for a manual marker — both ends required (D-4). */
+        MarkerTimesDto: {
+            /** Format: double */
+            end_seconds: number;
+            /** Format: double */
+            start_seconds: number;
+        };
+        /** @description All markers for one media item. */
+        MarkersResponse: {
+            /**
+             * @description The item's season analysis state — the read-side self-heal signal
+             *     (D-10). The player polls while `absent`/`pending` (analysis was just
+             *     enqueued by this very read, or is in flight) so a first-watch pill can
+             *     appear mid-episode; `completed`/`failed` are terminal. Movies report
+             *     `completed` (detection is TV-only, plan A.4).
+             */
+            analysis_status: string;
+            /**
+             * @description Markers in player precedence order per kind (manual > detection >
+             *     embedded), then by start time.
+             */
+            markers: components["schemas"]["MarkerDto"][];
         };
         /**
          * @description One candidate returned by a provider search (the manual-resolve modal's
@@ -3847,6 +4043,18 @@ export interface components {
             trickplay_enabled?: boolean | null;
             type?: string | null;
         };
+        /**
+         * @description Body for `PUT /items/{id}/markers` — manual intro/credits override.
+         *     Per kind: `{...}` sets the manual marker, `null` clears it (restoring the
+         *     automatic embedded/detection markers), absent leaves it untouched. The
+         *     outer `Option` is the presence tri-state: `None` = the key was absent
+         *     (leave), `Some(None)` = explicit `null` (clear), `Some(Some(t))` = set — a
+         *     single-kind request must never touch the other kind's manual layer (H5).
+         */
+        UpdateMarkersRequest: {
+            credits?: null | components["schemas"]["MarkerTimesDto"];
+            intro?: null | components["schemas"]["MarkerTimesDto"];
+        };
         /** @description The body for `PUT /api/v1/settings/{key}`. */
         UpdateSettingRequest: {
             value: unknown;
@@ -4107,6 +4315,71 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    analyze_markers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalyzeMarkersRequest"];
+            };
+        };
+        responses: {
+            /** @description Analysis pass accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyzeMarkersResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Library not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid library id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Marker analysis not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };
@@ -7272,6 +7545,122 @@ export interface operations {
             };
         };
     };
+    get_markers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Markers (possibly empty) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkersResponse"];
+                };
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Markers not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_markers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMarkersRequest"];
+            };
+        };
+        responses: {
+            /** @description Markers updated */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id or marker times */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Markers not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_trickplay_manifest: {
         parameters: {
             query?: never;
@@ -7771,6 +8160,70 @@ export interface operations {
             };
         };
     };
+    get_markers_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Library id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Marker analysis status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkerStatusResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Library not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Marker analysis not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_movie_library_items: {
         parameters: {
             query?: {
@@ -7875,7 +8328,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description A scan or background enrichment/probing/trickplay is already running for this library */
+            /** @description A scan or background enrichment/probing is already running for this library */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8207,6 +8660,20 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TrickplayStatusResponse"];
                 };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Library not found */
             404: {

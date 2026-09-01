@@ -29,6 +29,7 @@
 - MAR-030 — Subtitle tracks
 - MAR-031 — HLS adaptive-bitrate streaming
 - MAR-044 — Trickplay scrubbing thumbnails
+- MAR-045 — Skip intro/credits
 - MAR-046 — Offline downloads / mobile sync
 - MAR-119 — mkv→fMP4 remux
 - MAR-129 — AV1 playback verified on NAS

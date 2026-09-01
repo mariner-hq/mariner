@@ -6,7 +6,7 @@
 //! background generation for the next request.
 
 use crate::error::ApiError;
-use crate::middleware::AuthUser;
+use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{TrickplayManifestResponse, TrickplayStatusResponse};
 use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
@@ -164,9 +164,11 @@ async fn get_trickplay_sprite(
 /// `GET /api/v1/libraries/{id}/trickplay-status`
 ///
 /// Returns the current state of the trickplay background worker pool:
-/// queue depth, total processed, generated, already-fresh, and failed counts.
-/// Returns 503 if trickplay is not configured. Any authenticated user may
-/// read it; the library id is resolved so an unknown library is a 404.
+/// queue depth, total processed, generated, already-fresh, and failed counts
+/// (the recent-failure ring carries per-item paths + errors). Admin-only —
+/// the failure detail is diagnostic for the admin investigating it (H4,
+/// mirror of the markers-status gate). The library id is resolved so an
+/// unknown library is a 404.
 #[utoipa::path(
     get,
     path = "/api/v1/libraries/{id}/trickplay-status",
@@ -176,6 +178,8 @@ async fn get_trickplay_sprite(
     ),
     responses(
         (status = 200, description = "Pool status snapshot", body = TrickplayStatusResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
         (status = 404, description = "Library not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 503, description = "Trickplay not configured", body = ErrorBody),
@@ -187,7 +191,7 @@ async fn get_trickplay_status(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<TrickplayStatusResponse>, ApiError> {
-    let _ = auth;
+    require_admin(&auth)?;
     let library_id = mariner_core::domain::LibraryId::parse_str(&id)?;
     state.library_service.find_by_id(library_id).await?;
     let pool = pool.ok_or_else(|| {

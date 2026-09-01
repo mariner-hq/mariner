@@ -7,6 +7,7 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
 type PlaybackStateResponse = components["schemas"]["PlaybackStateResponse"];
 type TrickplayManifestResponse = components["schemas"]["TrickplayManifestResponse"];
+type MarkersResponse = components["schemas"]["MarkersResponse"];
 
 /** Seconds before the next-up card auto-plays. */
 export const NEXT_UP_COUNTDOWN = 10;
@@ -56,6 +57,9 @@ export interface PlayerContextValue {
   season: components["schemas"]["SeasonDetailResponse"] | null;
   subtitleTracks: SubtitleResponse[];
   trickplay: TrickplayManifestResponse | null;
+  /** Skip intro/credits markers, precedence-ordered per kind (manual > detection >
+   *  embedded). `null` while loading or when markers are unavailable/disabled. */
+  markers: MarkersResponse | null;
   nextUp: ItemResponse | null;
   nextUpSeason: components["schemas"]["SeasonDetailResponse"] | null;
   /** Runtime in minutes of the next-up item (probed) — `undefined` when
