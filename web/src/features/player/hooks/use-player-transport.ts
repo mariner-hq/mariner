@@ -121,7 +121,13 @@ export function usePlayerTransport({
       // reason.
       const bufferedEnd =
         video && video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
-      if (target < start || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S) {
+      // …but NOT into the final slack of the content: a session re-anchored
+      // at the last seconds has nothing left to transcode, so it never emits
+      // a segment and the player stalls at loading (v1 retest 2026-09-02).
+      // Finish in place instead — native-seek (clamped to the buffered edge)
+      // and let the stream play out to `ended`.
+      const nearContentEnd = total > 0 && target >= total - SEEK_EDGE_SLACK_S;
+      if (!nearContentEnd && (target < start || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S)) {
         autoPlayRef.current = playingRef.current;
         endSessionRef.current();
         dispatch({ type: "position", position: target });
@@ -130,8 +136,10 @@ export function usePlayerTransport({
       }
 
       if (!video) return;
+      const seekTo =
+        nearContentEnd && bufferedEnd > 0 ? Math.min(mediaTarget, bufferedEnd) : mediaTarget;
       try {
-        video.currentTime = Math.max(0, mediaTarget);
+        video.currentTime = Math.max(0, seekTo);
       } catch {
         // Setting currentTime before metadata loads is a no-op in some engines.
       }

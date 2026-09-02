@@ -162,6 +162,41 @@ describe("usePlayerTransport", () => {
     expect(setStartSeconds).not.toHaveBeenCalled();
   });
 
+  it("finishes in place for a seek into the content's final slack (no new session)", () => {
+    const { view, videoRef, setStartSeconds, endSessionRef } = setup();
+    // The transcoder has buffered [0, 2550] of a 2590 s item. Skipping to
+    // the last seconds must NOT re-anchor — a session anchored there has
+    // nothing to transcode and stalls at loading. Native-seek to the
+    // buffered edge and let the stream play out to `ended`.
+    Object.defineProperty(videoRef.current, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 2550,
+      },
+      configurable: true,
+    });
+    act(() => view.result.current.seek(2_589.5)); // within 30 s of the 2590 end
+    expect(setStartSeconds).not.toHaveBeenCalled();
+    expect(endSessionRef.current).not.toHaveBeenCalled();
+    expect(videoRef.current.currentTime).toBe(2550); // clamped to the buffered edge
+  });
+
+  it("seeks exactly when the near-end target is already buffered", () => {
+    const { view, videoRef, setStartSeconds } = setup();
+    Object.defineProperty(videoRef.current, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 2590,
+      },
+      configurable: true,
+    });
+    act(() => view.result.current.seek(2_589));
+    expect(videoRef.current.currentTime).toBe(2_589);
+    expect(setStartSeconds).not.toHaveBeenCalled();
+  });
+
   it("seekBy clamps to the probed total and replays/forwards ±10s", () => {
     const { view, videoRef } = setup({ mode: "direct" });
     act(() => view.result.current.seekBy(2_600)); // beyond the 2_590 total
