@@ -3,26 +3,22 @@ import { useSkipMarker } from "@/features/player/hooks/use-skip-marker";
 import { strings } from "@/lib/strings";
 
 /**
- * The skip intro/credits pill (design 07 P7.7): a floating, translucent,
- * rounded button in the bottom-right, above the controls, with a fast-forward
- * glyph and a countdown ("Skip Intro · 5s") that auto-dismisses — it never
- * auto-skips. Rendered by the shell inside the pointer-transparent stage, so
- * it opts back in with `pointer-events-auto`.
+ * The skip intro/credits pill (MAR-045): a floating, translucent, rounded
+ * button in the bottom-right, above the controls, with a fast-forward glyph.
+ * It is visible while the playhead is inside the marker's eligibility window
+ * and disappears only when the playhead leaves it (v1 feedback 2026-09-02 —
+ * no countdown, no auto-dismiss). Rendered by the shell inside the
+ * pointer-transparent stage, so it opts back in with `pointer-events-auto`.
  *
  * It only ever appears when a real marker exists (embedded, detected, or
  * manual) — never a guess.
  */
 export function SkipMarkerPill() {
-  const { visible, kind, countdown, showcase, onSkip } = useSkipMarker();
+  const { visible, kind, onSkip } = useSkipMarker();
 
   if (!visible || !kind) return null;
 
-  const label =
-    kind === "intro"
-      ? strings.player.skipIntro(countdown)
-      : showcase
-        ? strings.player.skipCreditsHeadsUp
-        : strings.player.skipCredits(countdown);
+  const label = kind === "intro" ? strings.player.skipIntro : strings.player.skipCredits;
 
   return (
     <button

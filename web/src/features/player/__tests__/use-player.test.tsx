@@ -887,8 +887,17 @@ describe("PlayerProvider", () => {
     const { resultRef } = renderPlayer("item-1");
     await waitForHls(resultRef);
 
-    // Transcode window so far: [0, 120]; seek inside it → plain media seek.
+    // Transcode window so far: [0, 120]; seek inside the buffered region →
+    // plain media seek (only a target past the buffered edge re-anchors).
     setMediaState(120, 100);
+    Object.defineProperty(videoEl(), "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 120,
+      },
+      configurable: true,
+    });
     act(() => {
       resultRef.current?.actions.seek(50);
     });

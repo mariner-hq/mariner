@@ -8,11 +8,7 @@ import {
   type PlayerContextValue,
   type PlayerPositionContextValue,
 } from "@/features/player/hooks/use-player";
-import {
-  resolveSkipMarker,
-  SKIP_COUNTDOWN,
-  useSkipMarker,
-} from "@/features/player/hooks/use-skip-marker";
+import { resolveSkipMarker, useSkipMarker } from "@/features/player/hooks/use-skip-marker";
 
 type MarkersResponse = components["schemas"]["MarkersResponse"];
 
@@ -46,23 +42,11 @@ describe("resolveSkipMarker", () => {
 
   it("shows the intro inside its window and targets its end", () => {
     // Entry margin: 5s before the intro starts.
-    expect(resolveSkipMarker(markersOf(INTRO), 55, 3000)).toEqual({
-      kind: "intro",
-      target: 90,
-      showcase: false,
-    });
-    expect(resolveSkipMarker(markersOf(INTRO), 60, 3000)).toEqual({
-      kind: "intro",
-      target: 90,
-      showcase: false,
-    });
+    expect(resolveSkipMarker(markersOf(INTRO), 55, 3000)).toEqual({ kind: "intro", target: 90 });
+    expect(resolveSkipMarker(markersOf(INTRO), 60, 3000)).toEqual({ kind: "intro", target: 90 });
     // The window ends AT the intro's end — a pill past it would seek
     // BACKWARD (the target is the intro end). At the end itself it shows.
-    expect(resolveSkipMarker(markersOf(INTRO), 90, 3000)).toEqual({
-      kind: "intro",
-      target: 90,
-      showcase: false,
-    });
+    expect(resolveSkipMarker(markersOf(INTRO), 90, 3000)).toEqual({ kind: "intro", target: 90 });
     expect(resolveSkipMarker(markersOf(INTRO), 91, 3000)).toBeNull();
     expect(resolveSkipMarker(markersOf(INTRO), 95, 3000)).toBeNull();
   });
@@ -76,37 +60,31 @@ describe("resolveSkipMarker", () => {
     expect(resolveSkipMarker(markersOf(manual, INTRO), 55, 3000)).toEqual({
       kind: "intro",
       target: 85,
-      showcase: false,
     });
   });
 
-  it("credits: eligible [start−30, min(end+5, duration−0.5)] — showcase before the window", () => {
-    // T-30 showcase: the pill is eligible from 30s before the credits start,
-    // flagged so it can show without a countdown.
+  it("credits: eligible [start−30, min(end, duration−0.5)] across the whole band", () => {
+    // The pill is eligible from 30s before the credits start through the
+    // credits' end — one persistent window, no showcase sub-band.
     const toEnd = { ...CREDITS, end_seconds: 2999 };
     expect(resolveSkipMarker(markersOf(toEnd), 1970, 3000)).toEqual({
       kind: "credits",
       target: 2999.5,
-      showcase: true,
     });
     expect(resolveSkipMarker(markersOf(toEnd), 1994, 3000)).toEqual({
       kind: "credits",
       target: 2999.5,
-      showcase: true,
     });
     expect(resolveSkipMarker(markersOf(toEnd), 1969, 3000)).toBeNull();
-    // In the actual window (within 5s of the start) the showcase flag drops.
-    expect(resolveSkipMarker(markersOf(toEnd), 1995, 3000)).toEqual({
-      kind: "credits",
-      target: 2999.5,
-      showcase: false,
-    });
-    // Runs to the file end (end within 2s of duration) → clamp so `ended`
-    // fires and the next-up flow proceeds.
     expect(resolveSkipMarker(markersOf(toEnd), 2000, 3000)).toEqual({
       kind: "credits",
       target: 2999.5,
-      showcase: false,
+    });
+    // Runs to the file end (end within 2s of duration) → clamp so `ended`
+    // fires and the next-up flow proceeds.
+    expect(resolveSkipMarker(markersOf(toEnd), 2999, 3000)).toEqual({
+      kind: "credits",
+      target: 2999.5,
     });
     // Post-credit scenes: land after the credits, before the scene; the pill
     // disappears the moment the playhead passes the credits (D-5) — a click
@@ -115,12 +93,10 @@ describe("resolveSkipMarker", () => {
     expect(resolveSkipMarker(markersOf(withScene), 2000, 3000)).toEqual({
       kind: "credits",
       target: 2800,
-      showcase: false,
     });
     expect(resolveSkipMarker(markersOf(withScene), 2800, 3000)).toEqual({
       kind: "credits",
       target: 2800,
-      showcase: false,
     });
     expect(resolveSkipMarker(markersOf(withScene), 2801, 3000)).toBeNull();
     expect(resolveSkipMarker(markersOf(withScene), 2806, 3000)).toBeNull();
@@ -130,13 +106,12 @@ describe("resolveSkipMarker", () => {
     expect(resolveSkipMarker(markersOf(INTRO, CREDITS), 2010, 3000)).toEqual({
       kind: "credits",
       target: 2150,
-      showcase: false,
     });
   });
 });
 
 /* ------------------------------------------------------------------ */
-/*  Hook state machine — wrapped in the two player contexts            */
+/*  Hook visibility — wrapped in the two player contexts               */
 /* ------------------------------------------------------------------ */
 
 function makePlayerValue(overrides: Partial<PlayerContextValue> = {}): PlayerContextValue {
@@ -241,46 +216,38 @@ function Wrapper({ children, markers, position, seek }: {
 
 describe("useSkipMarker", () => {
   afterEach(() => {
-    vi.useRealTimers();
+    vi.clearAllMocks();
   });
 
-  it("shows while inside the intro window and auto-dismisses at the countdown end (never auto-skips)", () => {
-    vi.useFakeTimers();
+  it("is visible for the whole intro range and hides only when the playhead passes its end", () => {
     const seek = vi.fn();
-    const { result } = renderHook(() => useSkipMarker(), {
+    let position = 55; // entry margin
+    const { rerender, result } = renderHook(() => useSkipMarker(), {
       wrapper: ({ children }) => (
-        <Wrapper markers={markersOf(INTRO)} position={60} seek={seek}>{children}</Wrapper>
+        <Wrapper markers={markersOf(INTRO)} position={position} seek={seek}>{children}</Wrapper>
       ),
     });
 
-    expect(result.current.visible).toBe(true);
-    expect(result.current.kind).toBe("intro");
-    expect(result.current.countdown).toBe(SKIP_COUNTDOWN);
+    // Visible from the entry margin through the marker's end — no auto-dismiss.
+    for (position = 55; position <= 90; position += 1) {
+      rerender();
+      expect(result.current.visible).toBe(true);
+      expect(result.current.kind).toBe("intro");
+    }
 
-    // Countdown runs down but does not seek.
-    act(() => {
-      vi.advanceTimersByTime(SKIP_COUNTDOWN * 1000);
-    });
-    expect(seek).not.toHaveBeenCalled();
+    // The moment the playhead passes the end the pill disappears — a stale
+    // pill would seek BACKWARD.
+    position = 91;
+    rerender();
     expect(result.current.visible).toBe(false);
+
+    // Scrubbing back into the window shows it again (no suppression).
+    position = 60;
+    rerender();
+    expect(result.current.visible).toBe(true);
   });
 
-  it("clicking skips to the marker end and suppresses until the window is exited", () => {
-    const seek = vi.fn();
-    const { result } = renderHook(() => useSkipMarker(), {
-      wrapper: ({ children }) => (
-        <Wrapper markers={markersOf(INTRO)} position={60} seek={seek}>{children}</Wrapper>
-      ),
-    });
-    expect(result.current.visible).toBe(true);
-
-    act(() => result.current.onSkip());
-    expect(seek).toHaveBeenCalledWith(90);
-    expect(result.current.visible).toBe(false);
-  });
-
-  it("re-entry after leaving the window re-shows the pill (no permanent suppression)", () => {
-    vi.useFakeTimers();
+  it("clicking seeks to the marker end; the pill hides once the seek leaves the window", () => {
     const seek = vi.fn();
     let position = 60;
     const { rerender, result } = renderHook(() => useSkipMarker(), {
@@ -290,74 +257,41 @@ describe("useSkipMarker", () => {
     });
     expect(result.current.visible).toBe(true);
 
-    // Auto-dismiss.
-    act(() => {
-      vi.advanceTimersByTime(SKIP_COUNTDOWN * 1000);
-    });
-    expect(result.current.visible).toBe(false);
-
-    // Still inside the window → stays hidden.
-    rerender();
-    expect(result.current.visible).toBe(false);
-
-    // Leave the window, then scrub back in → shows again.
-    position = 200;
-    rerender();
-    expect(result.current.visible).toBe(false);
-    position = 55;
-    rerender();
-    expect(result.current.visible).toBe(true);
-  });
-
-  it("credits seek clamps to just before the end so next-up fires", () => {
-    const toEnd = { ...CREDITS, end_seconds: 2999 };
-    const seek = vi.fn();
-    const { result } = renderHook(() => useSkipMarker(), {
-      wrapper: ({ children }) => (
-        <Wrapper markers={markersOf(toEnd)} position={2000} seek={seek}>{children}</Wrapper>
-      ),
-    });
     act(() => result.current.onSkip());
-    expect(seek).toHaveBeenCalledWith(2999.5);
+    expect(seek).toHaveBeenCalledWith(90);
+
+    // The seek moves the playhead past the end (90 → 90.5+): the pill is a
+    // pure function of the playhead, so it hides without suppression state.
+    position = 95;
+    rerender();
+    expect(result.current.visible).toBe(false);
   });
 
-  it("credits T-30 showcase persists without the countdown; the countdown takes over in the window", () => {
-    vi.useFakeTimers();
+  it("credits pill is visible from the T-30 heads-up through the credits' end", () => {
     const seek = vi.fn();
-    let position = 1970; // start − 30 → showcase zone
+    const toEnd = { ...CREDITS, end_seconds: 2999 };
+    let position = 1970; // start − 30
     const { rerender, result } = renderHook(() => useSkipMarker(), {
       wrapper: ({ children }) => (
-        <Wrapper markers={markersOf(CREDITS)} position={position} seek={seek}>{children}</Wrapper>
+        <Wrapper markers={markersOf(toEnd)} position={position} seek={seek}>{children}</Wrapper>
       ),
     });
 
-    expect(result.current.visible).toBe(true);
-    expect(result.current.showcase).toBe(true);
+    // The whole band is one persistent window — no countdown anywhere.
+    for (position = 1970; position <= 2999; position += 1) {
+      rerender();
+      expect(result.current.visible).toBe(true);
+      expect(result.current.kind).toBe("credits");
+    }
+    position = 3000;
+    rerender();
+    expect(result.current.visible).toBe(false);
 
-    // In the showcase the pill does NOT auto-dismiss — it stays as a
-    // heads-up that the episode is ending.
-    act(() => {
-      vi.advanceTimersByTime(SKIP_COUNTDOWN * 1000 * 3);
-    });
-    expect(result.current.visible).toBe(true);
-
-    // Skipping from the showcase seeks to the credits' end and suppresses.
+    // Skipping from the early heads-up seeks to the credits' end (clamped so
+    // `ended` fires and the next-up flow proceeds).
+    position = 1980;
+    rerender();
     act(() => result.current.onSkip());
-    expect(seek).toHaveBeenCalledWith(2150);
-    expect(result.current.visible).toBe(false);
-
-    // Leave the eligibility window entirely (as the skip seek does), then
-    // re-enter the actual window → countdown behavior returns.
-    position = 2200;
-    rerender();
-    expect(result.current.visible).toBe(false);
-    position = 2000;
-    rerender();
-    expect(result.current.visible).toBe(true);
-    expect(result.current.showcase).toBe(false);
-    act(() => {
-      vi.advanceTimersByTime(SKIP_COUNTDOWN * 1000);
-    });
-    expect(result.current.visible).toBe(false);
+    expect(seek).toHaveBeenCalledWith(2999.5);
   });
 });

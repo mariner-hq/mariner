@@ -71,9 +71,10 @@ describe("usePlayerTransport", () => {
     expect(setStartSeconds).not.toHaveBeenCalled();
   });
 
-  it("re-mints the session for a far seek past the transcoded edge", () => {
+  it("re-mints the session for a far seek past the buffered edge", () => {
     const { view, setStartSeconds, dispatch, endSessionRef, autoPlayRef, playingRef } = setup();
-    // Edge = start(0) + mediaWindowEnd(600); slack 30 → 700 is far.
+    // No buffered data yet → any forward seek past the 30 s slack re-anchors
+    // the session at the target (media 0 == target → exact position).
     act(() => view.result.current.seek(2_000));
     expect(endSessionRef.current).toHaveBeenCalled();
     expect(setStartSeconds).toHaveBeenCalledWith(2_000);
@@ -81,9 +82,37 @@ describe("usePlayerTransport", () => {
     expect(autoPlayRef.current).toBe(playingRef.current);
   });
 
-  it("seeks within the transcoded window directly on the element", () => {
+  it("re-anchors an HLS seek into not-yet-loaded segments (skip-click bug)", () => {
     const { view, videoRef, setStartSeconds } = setup();
-    act(() => view.result.current.seek(300)); // within edge + slack
+    // The transcoder has only produced/buffered [0, 120] so far. A skip click
+    // to 2000 must NOT rely on hls.js waiting for the segment (it snaps to
+    // whatever exists, landing after the target) — the session restarts at
+    // the target so the server fast-forwards the transcode there.
+    Object.defineProperty(videoRef.current, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 120,
+      },
+      configurable: true,
+    });
+    act(() => view.result.current.seek(2_000));
+    expect(setStartSeconds).toHaveBeenCalledWith(2_000);
+    expect(videoRef.current.currentTime).toBe(0);
+  });
+
+  it("seeks within the buffered HLS window directly on the element", () => {
+    const { view, videoRef, setStartSeconds } = setup();
+    // Fully buffered window [0, 600] — a native seek is exact here.
+    Object.defineProperty(videoRef.current, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 600,
+      },
+      configurable: true,
+    });
+    act(() => view.result.current.seek(300));
     expect(videoRef.current.currentTime).toBe(300);
     expect(setStartSeconds).not.toHaveBeenCalled();
   });

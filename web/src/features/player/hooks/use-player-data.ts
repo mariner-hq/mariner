@@ -107,11 +107,7 @@ const MARKER_POLL_WINDOW_MS = MARKER_POLL_SECONDS * MARKER_POLL_ATTEMPTS;
  *  resets when the item changes. */
 let markerPoll = { itemId: "", pollStartedAt: 0 };
 
-/** The `enabled` override defaults on for the player. Non-player callers (the
- *  admin markers editor) pass false to hold the query disabled — reading
- *  markers server-side spawns background season analysis (D-10), which must
- *  only happen for the player or an admin. */
-export function useMarkers(itemId: string, enabled = true) {
+export function useMarkers(itemId: string) {
   return useQuery({
     queryKey: playerKeys.markers(itemId),
     queryFn: async () => {
@@ -122,7 +118,7 @@ export function useMarkers(itemId: string, enabled = true) {
         return null;
       }
     },
-    enabled: itemId.length > 0 && enabled,
+    enabled: itemId.length > 0,
     staleTime: 5 * 60_000,
     refetchInterval: (query) => {
       const status = query.state.data?.analysis_status;
