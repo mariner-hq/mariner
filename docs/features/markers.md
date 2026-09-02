@@ -6,10 +6,12 @@ Status: **Shipped** (MAR-045 — phase 1a/1b + 2A/2B + structural credits addend
 
 Shows a **Skip Intro** / **Skip Credits** pill in the player when a real
 marker exists for the current position — never a guess. Clicking (or pressing
-`s`) seeks to the end of the marker. The pill auto-dismisses after a 5 s
-countdown but never auto-skips; for credits it additionally appears as a
-persistent, countdown-free heads-up 30 s before the outro starts
-(the "T-30 showcase").
+`s`) seeks to the end of the marker. The pill is a pure function of the
+playhead (v1 feedback 2026-09-02): it appears a beat before an intro starts
+and stays visible for the marker's **entire** range, disappearing only when
+the playhead passes the marker's end — no countdown, no auto-dismiss, never
+auto-skips. For credits it appears 30 s before the outro starts and persists
+through the credits (the "T-30 heads-up").
 
 ## Marker sources (three layers, D-2)
 
@@ -17,7 +19,7 @@ persistent, countdown-free heads-up 30 s before the outro starts
 |---|---|---|
 | `embedded` | ffprobe chapters during probing; titles conservatively classified (`intro`, `credits`, `chapter`) | lowest |
 | `detection` | background cross-episode audio analysis (2A/2B) + per-episode structural credits, fused (addendum) | middle |
-| `manual` | admin edits on the item page (`SkipMarkersSection`) | highest — survives re-analysis |
+| `manual` | admin-only override via `PUT /api/v1/items/{id}/markers` (admin-dashboard UI pending — removed from the item page, v1 feedback 2026-09-02) | highest — survives re-analysis |
 
 Per kind (intro/credits), the player uses the highest-precedence row; manual
 overrides replace rows of that kind regardless of source but are
@@ -102,6 +104,10 @@ Env surface: `MARINER_MARKERS__*`.
 ## Player UX
 
 Eligibility resolved client-side (`web/src/features/player/hooks/use-skip-marker.ts`):
-intro `[start−5, end+5]`; credits `[start−30, min(end+5, duration−0.5)]` with
-a `showcase` flag for the pre-window heads-up. Countdown hides, never skips;
-re-entry after leaving the window re-shows the pill.
+intro `[start−5, end]`; credits `[start−30, min(end, duration−0.5)]`. The
+pill is visible across the whole window and hides when the playhead leaves it
+(including passing the marker's end — a stale pill would seek backward);
+re-entry after a real seek re-shows it. Clicking seeks to the marker's end;
+under HLS a skip into not-yet-buffered territory restarts the session at the
+target (media 0 = target) so the seek is exact rather than hls.js snapping to
+whatever segment exists (v1 feedback 2026-09-02).

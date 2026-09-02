@@ -16,7 +16,6 @@ import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { GenreChips } from "./components/GenreChips";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
-import { SkipMarkersSection } from "./components/SkipMarkersSection";
 import { TrailersSection } from "./components/TrailersSection";
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
@@ -191,10 +190,6 @@ export function ItemDetailPage() {
         </div>
 
         <ItemDetailSidebar item={item} technical={technical?.summary ?? null} year={effectiveYear} runtimeMinutes={runtimeMinutes} />
-      </div>
-
-      <div className="mt-8">
-        <SkipMarkersSection itemId={item.id} />
       </div>
 
       <RelatedItems

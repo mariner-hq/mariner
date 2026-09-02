@@ -109,14 +109,19 @@ export function usePlayerTransport({
         return;
       }
 
-      // HLS: the segment isn't available yet when the target is before the
-      // session window (the transcode never emitted those segments) or far
-      // past the transcoded edge. Restart the session at the target so the
-      // server fast-forwards the transcode there — the cheap, correct way to
-      // seek anywhere in a lazily-transcoded stream.
-      const { mediaWindowEnd } = liveRef.current;
-      const edge = start + mediaWindowEnd;
-      if (target < start || mediaTarget > edge + SEEK_EDGE_SLACK_S) {
+      // HLS: a segment only exists once the transcoder has produced it AND
+      // the client has buffered it. A native `currentTime` seek is exact
+      // inside buffered data, but into not-yet-available territory hls.js
+      // (live-window mode) snaps to whatever fragment exists — the skip-
+      // click-into-an-unloaded-segment bug (v1 feedback 2026-09-02) that
+      // landed AFTER the target. Restart the session anchored at the target
+      // instead: the server fast-forwards the transcode there, media 0 ==
+      // target, and the seek is exact — the same mechanism as a mid-episode
+      // resume. `target < start` (before the window) re-anchors for the same
+      // reason.
+      const bufferedEnd =
+        video && video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
+      if (target < start || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S) {
         autoPlayRef.current = playingRef.current;
         endSessionRef.current();
         dispatch({ type: "position", position: target });

@@ -15,35 +15,28 @@ describe("SkipMarkerPill", () => {
     useSkipMarkerMock.mockReset();
   });
 
-  it("renders the intro label with the countdown and skips on click", () => {
+  it("renders the static intro label and skips on click", () => {
     const onSkip = vi.fn();
-    useSkipMarkerMock.mockReturnValue({ visible: true, kind: "intro", countdown: 3, onSkip });
+    useSkipMarkerMock.mockReturnValue({ visible: true, kind: "intro", onSkip });
     render(<SkipMarkerPill />);
 
     const pill = screen.getByRole("button", { name: "Skip intro" });
-    expect(pill).toHaveTextContent(strings.player.skipIntro(3));
+    expect(pill).toHaveTextContent(strings.player.skipIntro);
+    expect(pill).not.toHaveTextContent("·"); // no countdown suffix — the pill persists
     fireEvent.click(pill);
     expect(onSkip).toHaveBeenCalledTimes(1);
   });
 
-  it("renders the credits label for the credits marker", () => {
-    useSkipMarkerMock.mockReturnValue({ visible: true, kind: "credits", countdown: 4, onSkip: vi.fn() });
+  it("renders the static credits label for the credits marker", () => {
+    useSkipMarkerMock.mockReturnValue({ visible: true, kind: "credits", onSkip: vi.fn() });
     render(<SkipMarkerPill />);
     expect(screen.getByRole("button", { name: "Skip credits" })).toHaveTextContent(
-      strings.player.skipCredits(4),
+      strings.player.skipCredits,
     );
   });
 
-  it("renders the heads-up label in the T-30 showcase (no countdown)", () => {
-    useSkipMarkerMock.mockReturnValue({ visible: true, kind: "credits", countdown: 5, showcase: true, onSkip: vi.fn() });
-    render(<SkipMarkerPill />);
-    const pill = screen.getByRole("button", { name: "Skip credits" });
-    expect(pill).toHaveTextContent(strings.player.skipCreditsHeadsUp);
-    expect(pill).not.toHaveTextContent("·"); // no countdown suffix
-  });
-
-  it("renders nothing when hidden", () => {
-    useSkipMarkerMock.mockReturnValue({ visible: false, kind: null, countdown: 5, onSkip: vi.fn() });
+  it("renders nothing when no marker is eligible", () => {
+    useSkipMarkerMock.mockReturnValue({ visible: false, kind: null, onSkip: vi.fn() });
     const { container } = render(<SkipMarkerPill />);
     expect(container.firstChild).toBeNull();
   });
