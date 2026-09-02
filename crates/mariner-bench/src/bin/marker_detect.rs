@@ -1937,8 +1937,10 @@ fn digit_runs(s: &str) -> Vec<(usize, u64)> {
 /// extracts) — encoding-robust: energy envelopes survive re-encoding.
 fn rms_per_second(pcm: &[u8]) -> Vec<f64> {
     let samples: Vec<i16> = pcm
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b))
         .collect();
     samples
         .chunks(8000)

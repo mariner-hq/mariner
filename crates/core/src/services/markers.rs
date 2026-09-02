@@ -815,9 +815,14 @@ fn fft_radix2(buffer: &mut [Complex]) {
 /// so prototype hash variants (the `--lab` tool, future second-order bits)
 /// build on the same energy grid instead of re-deriving the FFT.
 pub fn frame_log_energies(pcm: &[u8]) -> Vec<Vec<f64>> {
+    // Little-endian s16 mono — the runner always decodes 8 kHz s16le, so the
+    // byte stream is even-length; `as_chunks` (like `chunks_exact` before it)
+    // drops a trailing partial byte that cannot occur in practice.
     let samples: Vec<i16> = pcm
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b))
         .collect();
 
     let mut frames = Vec::new();
