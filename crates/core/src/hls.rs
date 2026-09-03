@@ -814,6 +814,18 @@ pub async fn exited_early(
     }
 }
 
+/// Decide whether a fast transcode exit (inside the startup grace) is a
+/// genuine startup failure — the only case the session's encoder-fallback
+/// chain should retry. A SUCCESSFUL exit that already wrote the master
+/// playlist is a legitimately completed tail-anchored session (skip-credits-
+/// to-EOF, scrub into the final seconds): ffmpeg encoded the remaining
+/// content and finalized, so falling back would kill a good session and churn
+/// the whole chain — the endless-loading reports (v1 retest 2026-09-02/03,
+/// observed in the wild as `exit_code 0 "failed at startup"` twice in a row).
+pub fn should_fallback_on_fast_exit(exit_success: bool, master_written: bool) -> bool {
+    !(exit_success && master_written)
+}
+
 // ---------------------------------------------------------------------------
 // Session directory management
 // ---------------------------------------------------------------------------
@@ -2298,6 +2310,21 @@ mod tests {
             .await
             .expect("failed to spawn ffmpeg for test input");
         status.success().then_some(input)
+    }
+
+    #[test]
+    fn should_fallback_on_fast_exit_only_for_genuine_startup_failures() {
+        // A successful exit that already wrote the master playlist is a
+        // legitimately completed tail-anchored session (skip-to-the-end) —
+        // the encoder-fallback chain must KEEP it, or every tail re-anchor
+        // churns through the whole ladder (the endless-loading reports,
+        // v1 retest 2026-09-02/03).
+        assert!(!should_fallback_on_fast_exit(true, true));
+        // A clean exit that encoded NOTHING (no master) is still a failure.
+        assert!(should_fallback_on_fast_exit(true, false));
+        // A non-zero exit is a failure regardless of what was written.
+        assert!(should_fallback_on_fast_exit(false, true));
+        assert!(should_fallback_on_fast_exit(false, false));
     }
 
     #[tokio::test]

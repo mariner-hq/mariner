@@ -121,13 +121,19 @@ The skip rules are therefore deterministic:
 
 1. Target inside the appended bytes → native seek (exact).
 2. Target past the buffered edge → the session restarts AT the target
-   (media 0 == target, the mid-episode-resume mechanism — exact). This
-   includes targets inside the content's final seconds: clamping those to
-   the buffered edge landed at the transcode frontier instead of the end
-   (v1 retest), and a re-anchored tail session is servable — the hls muxer
-   emits the trailing segment(s) + ENDLIST even 0.5 s from EOF, so the
-   stream plays out and `ended` fires (the scrub bar keeps its conservative
-   play-out rule for the final slack).
+   (media 0 == target, the mid-episode-resume mechanism — exact). Re-anchor
+   targets are capped at `end − 1 s` (`HLS_END_RUNWAY_S`), so a
+   credits-to-file-end skip lands one second before the end, the tail plays
+   out and `ended` fires.
+
+Near-end seeks stalled at loading for two days (v1 retest 2026-09-02/03);
+the root cause was server-side, not the tail itself: a re-anchored session
+that encodes the last seconds finishes quickly and exits 0, and the HLS
+service's 4 s startup-failure grace mistook that successful completion for a
+broken encoder — killing the session and churning the whole encoder-fallback
+chain. Fixed in the HLS service: only a non-zero exit, or a clean exit that
+never wrote the master playlist, falls back. The progress bar near-end scrub
+uses the same capped re-anchor, so both surfaces can reach the end.
 
 The pill only shows while the stream is ready — never while the player is
 loading, preparing or buffering, where a click has no servable bytes to act
