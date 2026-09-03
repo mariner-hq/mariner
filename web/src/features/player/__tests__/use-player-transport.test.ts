@@ -162,12 +162,12 @@ describe("usePlayerTransport", () => {
     expect(setStartSeconds).not.toHaveBeenCalled();
   });
 
-  it("finishes in place for a seek into the content's final slack (no new session)", () => {
+  it("re-anchors a seek into the content's final seconds at end − 1 (tail sessions are servable)", () => {
     const { view, videoRef, setStartSeconds, endSessionRef } = setup();
-    // The transcoder has buffered [0, 2550] of a 2590 s item. Skipping to
-    // the last seconds must NOT re-anchor — a session anchored there has
-    // nothing to transcode and stalls at loading. Native-seek to the
-    // buffered edge and let the stream play out to `ended`.
+    // The transcoder has buffered [0, 2550] of a 2590 s item. A scrub/skip to
+    // the last seconds re-anchors at `end − HLS_END_RUNWAY_S` (2589) — tail
+    // sessions are servable since the server no longer kills fast successful
+    // encodes as "startup failures" (v1 retest 2026-09-03).
     Object.defineProperty(videoRef.current, "buffered", {
       value: {
         length: 1,
@@ -176,10 +176,9 @@ describe("usePlayerTransport", () => {
       },
       configurable: true,
     });
-    act(() => view.result.current.seek(2_589.5)); // within 30 s of the 2590 end
-    expect(setStartSeconds).not.toHaveBeenCalled();
-    expect(endSessionRef.current).not.toHaveBeenCalled();
-    expect(videoRef.current.currentTime).toBe(2550); // clamped to the buffered edge
+    act(() => view.result.current.seek(2_589.5)); // within the last seconds of the 2590 end
+    expect(endSessionRef.current).toHaveBeenCalled();
+    expect(setStartSeconds).toHaveBeenCalledWith(2_589); // capped at end − 1
   });
 
   it("seeks exactly when the near-end target is already buffered", () => {
@@ -250,14 +249,14 @@ describe("usePlayerTransport", () => {
     expect(setStartSeconds).not.toHaveBeenCalled();
   });
 
-  it("seekExact re-anchors a skip into the content's final seconds AT the target", () => {
+  it("seekExact re-anchors a skip into the content's final seconds at end − 1", () => {
     const { view, videoRef, setStartSeconds, endSessionRef, dispatch } = setup();
-    // Credits running to the file end: the target sits in the last 30 s.
-    // Clamping such a skip to the buffered edge landed at the transcode
-    // frontier instead of the end (v1 retest 2026-09-03) — the exact path
-    // re-anchors AT the target instead; the server's segmenter emits the
-    // trailing segment(s) + ENDLIST even 0.5 s from EOF, so the stream plays
-    // out and `ended` fires.
+    // Credits running to the file end: the skip target sits in the final
+    // second. It re-anchors at `end − HLS_END_RUNWAY_S` (2589 of 2590) — the
+    // canonical near-end landing — instead of clamping to the buffered edge
+    // (the old "lands at the transcode frontier" behavior) or stalling (the
+    // server no longer kills fast successful tail encodes as startup
+    // failures, v1 retest 2026-09-03).
     Object.defineProperty(videoRef.current, "buffered", {
       value: {
         length: 1,
@@ -268,7 +267,7 @@ describe("usePlayerTransport", () => {
     });
     act(() => view.result.current.seekExact(2_589.5));
     expect(endSessionRef.current).toHaveBeenCalled();
-    expect(setStartSeconds).toHaveBeenCalledWith(2_589.5);
+    expect(setStartSeconds).toHaveBeenCalledWith(2_589); // capped at end − 1
     expect(dispatch).toHaveBeenCalledWith({ type: "position", position: 2_589.5 });
   });
 

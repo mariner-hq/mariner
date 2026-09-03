@@ -663,6 +663,16 @@ impl HlsService {
         // chain (same encoder, auto-download decode) → software — in a fresh
         // session dir so the client's session stays valid. Pure-software
         // sessions have an empty chain and skip the loop entirely.
+        //
+        // Not every fast exit is a failure: a session re-anchored near the
+        // content's end (skip-credits-to-EOF, scrub to the last seconds)
+        // legitimately encodes its short tail and exits 0 within the grace.
+        // Falling back on that would kill a perfectly good session and churn
+        // the whole chain — each attempt re-encoding the tail — the
+        // endless-loading reports (v1 retest 2026-09-02/03; observed in the
+        // wild as exit_code 0 "failed at startup" twice in a row). Only a
+        // genuine startup failure falls back: a non-zero exit, or a clean
+        // exit that never wrote the master playlist (nothing was encoded).
         let fallbacks = hls::session_fallbacks(&encoder, codec, sw_video_enc);
         let mut active_encoder = encoder;
         let mut fell_back_to_software = false;
@@ -674,6 +684,18 @@ impl HlsService {
                 break; // the current stage is healthy — done
             }
             let exit_code = handle.try_wait().ok().flatten();
+            let master_written = tokio::fs::try_exists(session_dir.join("master.m3u8"))
+                .await
+                .unwrap_or(false);
+            let exit_success = exit_code.is_some_and(|s| s.success());
+            if !hls::should_fallback_on_fast_exit(exit_success, master_written) {
+                tracing::info!(
+                    session_id = %session_id,
+                    exit_code = ?exit_code,
+                    "HLS transcode completed within the startup grace (tail-anchored session); keeping it"
+                );
+                break;
+            }
             let stderr = handle
                 .stderr_tail_settled(std::time::Duration::from_secs(2))
                 .await;

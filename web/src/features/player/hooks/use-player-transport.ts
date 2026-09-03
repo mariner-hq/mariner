@@ -3,7 +3,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import {
-  FINAL_SLACK_S,
+  HLS_END_RUNWAY_S,
   SEEK_EDGE_SLACK_S,
 } from "@/features/player/lib/player-constants";
 import { attemptPlay } from "@/features/player/lib/player-utils";
@@ -149,29 +149,27 @@ export function usePlayerTransport({
       // emitted since the last click, until the window was finally passed.
       const bufferedEnd =
         video && video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
-      // The scrub path (below) never re-anchors inside the content's final
-      // slack (a session starting within ~1 GOP/segment of the end used to
-      // stall at loading — v1 retest 2026-09-02): it native-seeks to the
-      // buffered edge and plays out to `ended`. The EXACT path re-anchors
-      // there instead — see below.
-      const inFinalSlack = total > 0 && target >= total - FINAL_SLACK_S;
+      // Re-anchor targets are capped to leave at least `HLS_END_RUNWAY_S` of
+      // content after the anchor: a session re-anchored in the very last
+      // second still has something to encode. Mid-file targets are never
+      // touched by the cap — it only bites for skips/scrubs aimed at the
+      // final second (credits-to-EOF → lands at `end − 1 s`, plays out,
+      // `ended` fires). A fast tail session used to stall at loading, but the
+      // root cause was server-side — the startup-failure fallback killed
+      // successful tail encodes (v1 retest 2026-09-02/03, fixed in the HLS
+      // service) — so re-anchoring near the end is safe now.
       const reAnchor = (anchor: number) => {
         autoPlayRef.current = playingRef.current;
         endSessionRef.current();
         dispatch({ type: "position", position: target });
-        setStartSeconds(anchor);
+        const capped = total > 0 ? Math.min(anchor, Math.max(0, total - HLS_END_RUNWAY_S)) : anchor;
+        setStartSeconds(capped);
       };
 
       if (exact) {
         // Deterministic skip: inside the appended bytes → native (exact).
-        // Before the window start, or past the buffered edge → restart the
-        // session AT the target (media 0 == target — exact regardless of the
-        // transcode state). That includes targets inside the final slack:
-        // clamping those to the buffered edge made a credits-to-file-end skip
-        // land at the transcode frontier instead of the end (v1 retest
-        // 2026-09-03), and a re-anchored tail session is servable — ffmpeg's
-        // hls muxer emits the trailing segment(s) + ENDLIST even 0.5 s from
-        // EOF, so the stream plays out and `ended` fires.
+        // Past the buffered edge → restart the session AT the target (media 0
+        // == target — exact regardless of the transcode state).
         if (target < start) {
           reAnchor(target);
           return;
@@ -189,21 +187,18 @@ export function usePlayerTransport({
         return;
       }
 
-      // Scrub/arrow-key path (committed semantics): a native seek is exact
-      // inside buffered data, and a target within the slack band past the
-      // buffered edge may wait a beat for the next segment; only targets
-      // beyond that (or before the window start, or inside the final slack)
-      // re-anchor / play out.
-      if (!inFinalSlack && (target < start || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S)) {
+      // Scrub/arrow-key path: a native seek is exact inside buffered data,
+      // and a target within the slack band past the buffered edge may wait a
+      // beat for the next segment; only targets beyond that (or before the
+      // window start) re-anchor.
+      if (target < start || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S) {
         reAnchor(target);
         return;
       }
 
       if (!video) return;
-      const seekToTime =
-        inFinalSlack && bufferedEnd > 0 ? Math.min(mediaTarget, bufferedEnd) : mediaTarget;
       try {
-        video.currentTime = Math.max(0, seekToTime);
+        video.currentTime = Math.max(0, mediaTarget);
       } catch {
         // Setting currentTime before metadata loads is a no-op in some engines.
       }
