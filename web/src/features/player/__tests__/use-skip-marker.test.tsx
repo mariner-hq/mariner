@@ -199,13 +199,18 @@ function makePositionValue(position: number, duration = 3000): PlayerPositionCon
   return { position, duration, buffered: position, sessionStart: 0, seekingDisabled: false };
 }
 
-function Wrapper({ children, markers, position, seekExact }: {
+function Wrapper({ children, markers, position, seekExact, state }: {
   children: ReactNode;
   markers: MarkersResponse | null;
   position: number;
   seekExact: ReturnType<typeof vi.fn>;
+  state?: Partial<PlayerContextValue["state"]>;
 }) {
-  const player = makePlayerValue({ markers, actions: { ...makePlayerValue().actions, seekExact } });
+  const player = makePlayerValue({
+    markers,
+    state: { ...makePlayerValue().state, ...state },
+    actions: { ...makePlayerValue().actions, seekExact },
+  });
   return (
     <PlayerContext.Provider value={player}>
       <PlayerPositionContext.Provider value={makePositionValue(position)}>
@@ -279,6 +284,30 @@ describe("useSkipMarker", () => {
     position = 60;
     rerender();
     expect(result.current.visible).toBe(true);
+  });
+
+  it("hides while the stream is loading/preparing/buffering — a skip needs servable bytes", () => {
+    // The click-while-loading report (v1 retest 2026-09-03): the transport
+    // has no servable bytes during these states, so a skip can no-op while
+    // the suppression still hides the pill. The pill must not show at all.
+    const seekExact = vi.fn();
+    for (const busy of [{ loading: true }, { preparingStream: true }, { buffering: true }] as const) {
+      let streamState: Partial<PlayerContextValue["state"]> = { ...busy };
+      const { rerender, result } = renderHook(() => useSkipMarker(), {
+        wrapper: ({ children }) => (
+          <Wrapper markers={markersOf(INTRO)} position={60} seekExact={seekExact} state={streamState}>
+            {children}
+          </Wrapper>
+        ),
+      });
+      expect(result.current.visible).toBe(false);
+
+      // The moment the stream is ready again the pill returns (no
+      // suppression leak across states).
+      streamState = {};
+      rerender();
+      expect(result.current.visible).toBe(true);
+    }
   });
 
   it("credits pill is visible from the T-30 heads-up through the credits' end", () => {

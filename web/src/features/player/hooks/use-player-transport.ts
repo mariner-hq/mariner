@@ -149,11 +149,11 @@ export function usePlayerTransport({
       // emitted since the last click, until the window was finally passed.
       const bufferedEnd =
         video && video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
-      // One guard on the re-anchor: never anchor inside the content's final
-      // slack — a session starting within ~1 GOP/segment of the end encodes
-      // nothing and stalls at loading. Such targets are served by the
-      // existing stream: native-seek to the buffered edge and play out to
-      // `ended`.
+      // The scrub path (below) never re-anchors inside the content's final
+      // slack (a session starting within ~1 GOP/segment of the end used to
+      // stall at loading — v1 retest 2026-09-02): it native-seeks to the
+      // buffered edge and plays out to `ended`. The EXACT path re-anchors
+      // there instead — see below.
       const inFinalSlack = total > 0 && target >= total - FINAL_SLACK_S;
       const reAnchor = (anchor: number) => {
         autoPlayRef.current = playingRef.current;
@@ -166,8 +166,12 @@ export function usePlayerTransport({
         // Deterministic skip: inside the appended bytes → native (exact).
         // Before the window start, or past the buffered edge → restart the
         // session AT the target (media 0 == target — exact regardless of the
-        // transcode state) — except the final slack, where no session can
-        // anchor and the stream simply plays out from the buffered edge.
+        // transcode state). That includes targets inside the final slack:
+        // clamping those to the buffered edge made a credits-to-file-end skip
+        // land at the transcode frontier instead of the end (v1 retest
+        // 2026-09-03), and a re-anchored tail session is servable — ffmpeg's
+        // hls muxer emits the trailing segment(s) + ENDLIST even 0.5 s from
+        // EOF, so the stream plays out and `ended` fires.
         if (target < start) {
           reAnchor(target);
           return;
@@ -176,15 +180,6 @@ export function usePlayerTransport({
           if (!video) return;
           try {
             video.currentTime = Math.max(0, mediaTarget);
-          } catch {
-            // Setting currentTime before metadata loads is a no-op in some engines.
-          }
-          return;
-        }
-        if (inFinalSlack) {
-          if (!video) return;
-          try {
-            video.currentTime = Math.max(0, bufferedEnd);
           } catch {
             // Setting currentTime before metadata loads is a no-op in some engines.
           }

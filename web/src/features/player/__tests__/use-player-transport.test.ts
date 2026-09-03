@@ -250,11 +250,14 @@ describe("usePlayerTransport", () => {
     expect(setStartSeconds).not.toHaveBeenCalled();
   });
 
-  it("seekExact never re-anchors into the content's final slack", () => {
-    const { view, videoRef, setStartSeconds, endSessionRef } = setup();
-    // Credits running to the file end: the target sits in the last 30 s,
-    // where a fresh session encodes nothing and stalls. Serve it from the
-    // existing stream — native-seek to the buffered edge and play out.
+  it("seekExact re-anchors a skip into the content's final seconds AT the target", () => {
+    const { view, videoRef, setStartSeconds, endSessionRef, dispatch } = setup();
+    // Credits running to the file end: the target sits in the last 30 s.
+    // Clamping such a skip to the buffered edge landed at the transcode
+    // frontier instead of the end (v1 retest 2026-09-03) — the exact path
+    // re-anchors AT the target instead; the server's segmenter emits the
+    // trailing segment(s) + ENDLIST even 0.5 s from EOF, so the stream plays
+    // out and `ended` fires.
     Object.defineProperty(videoRef.current, "buffered", {
       value: {
         length: 1,
@@ -264,9 +267,9 @@ describe("usePlayerTransport", () => {
       configurable: true,
     });
     act(() => view.result.current.seekExact(2_589.5));
-    expect(setStartSeconds).not.toHaveBeenCalled();
-    expect(endSessionRef.current).not.toHaveBeenCalled();
-    expect(videoRef.current.currentTime).toBe(2550); // clamped to the buffered edge
+    expect(endSessionRef.current).toHaveBeenCalled();
+    expect(setStartSeconds).toHaveBeenCalledWith(2_589.5);
+    expect(dispatch).toHaveBeenCalledWith({ type: "position", position: 2_589.5 });
   });
 
   it("seekExact seeks natively in direct mode", () => {

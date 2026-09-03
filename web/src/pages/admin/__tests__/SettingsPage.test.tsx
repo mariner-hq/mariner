@@ -39,6 +39,7 @@ const CARD_SESSION = strings.settings.settings.session;
 const CARD_LOGGING = strings.settings.settings.logging;
 const CARD_DOWNLOADS = strings.settings.downloads;
 const CARD_PLAYBACK = strings.settings.playback;
+const CARD_MARKERS = strings.settings.settings.markersCard;
 const CARD_HARDWARE = strings.settings.hardware;
 const CARD_STREAMING = strings.settings.settings.streamingCard;
 const CARD_ENRICHMENT = strings.settings.settings.enrichmentCard;
@@ -57,6 +58,10 @@ const SETTINGS: SettingsResponse = {
     { key: "trickplay.interval_seconds", value: 10, source: "default", restart_required: false, kind: "u32", section: "playback" },
     { key: "hls.segment_ttl_seconds", value: 3600, source: "default", restart_required: true, kind: "u64", section: "streaming" },
     { key: "hls.max_concurrent_sessions", value: 1, source: "default", restart_required: true, kind: "u32", section: "streaming" },
+    { key: "markers.enabled", value: true, source: "file", restart_required: true, kind: "bool", section: "playback" },
+    { key: "markers.auto_detect", value: true, source: "default", restart_required: true, kind: "bool", section: "playback" },
+    { key: "markers.auto_detect_structural", value: true, source: "default", restart_required: true, kind: "bool", section: "playback" },
+    { key: "markers.max_concurrent", value: 2, source: "default", restart_required: true, kind: "usize", section: "playback" },
     { key: "enrichment.metadata_language", value: "en-US", source: "default", restart_required: true, kind: "string", section: "enrichment" },
     { key: "enrichment.probe_enabled", value: true, source: "default", restart_required: true, kind: "bool", section: "enrichment" },
     { key: "enrichment.max_concurrent", value: 1, source: "default", restart_required: true, kind: "usize", section: "enrichment" },
@@ -125,6 +130,7 @@ describe("SettingsPage", () => {
       CARD_LOGGING,
       CARD_DOWNLOADS,
       CARD_PLAYBACK,
+      CARD_MARKERS,
       CARD_HARDWARE,
       CARD_STREAMING,
       CARD_ENRICHMENT,
@@ -132,6 +138,17 @@ describe("SettingsPage", () => {
     ]) {
       expect(screen.getByRole("region", { name: card })).toBeInTheDocument();
     }
+  });
+
+  it("renders the Skip Intro / Credits card with its four settings", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    renderSettings();
+
+    const card = await screen.findByRole("region", { name: CARD_MARKERS });
+    expect(within(card).getByText(strings.settings.settings.markersEnabled)).toBeInTheDocument();
+    expect(within(card).getByText(strings.settings.settings.markersAutoDetect)).toBeInTheDocument();
+    expect(within(card).getByText(strings.settings.settings.markersAutoDetectStructural)).toBeInTheDocument();
+    expect(within(card).getByText(strings.settings.settings.markersMaxConcurrent)).toBeInTheDocument();
   });
 
   it("renders the editable settings with provenance but no restart badges before any save", async () => {

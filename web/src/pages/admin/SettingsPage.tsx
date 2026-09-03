@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, Cpu, Download, FileOutput, Gauge, Image as ImageIcon, KeyRound, Play, Radio, Server, Sparkles, Terminal, Timer, Zap } from "lucide-react";
+import { Activity, Cpu, Download, FileOutput, Gauge, Image as ImageIcon, KeyRound, Play, Radio, Server, SkipForward, Sparkles, Terminal, Timer, Zap } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Button } from "@/components/ui/Button";
 import { ComingSoonPanel } from "@/components/admin/ComingSoonPanel";
@@ -52,6 +52,12 @@ const PLAYBACK_CARD_KEYS = [
   "trickplay.hwaccel_time_budget_secs",
   "trickplay.hwaccel_recovery_grace_secs",
 ];
+const MARKERS_CARD_KEYS = [
+  "markers.enabled",
+  "markers.auto_detect",
+  "markers.auto_detect_structural",
+  "markers.max_concurrent",
+];
 const STREAMING_CARD_KEYS = [
   "hls.segment_ttl_seconds",
   "hls.max_concurrent_sessions",
@@ -98,6 +104,7 @@ const CARD_DEFINITIONS = [
   { titleKey: "signInCard", icon: KeyRound, keys: SIGNIN_CARD_KEYS },
   { titleKey: "hardware", icon: Cpu, keys: HARDWARE_CARD_KEYS },
   { titleKey: "playback", icon: Play, keys: PLAYBACK_CARD_KEYS },
+  { titleKey: "markers", icon: SkipForward, keys: MARKERS_CARD_KEYS },
   { titleKey: "streamingCard", icon: Radio, keys: STREAMING_CARD_KEYS },
   { titleKey: "remuxCard", icon: FileOutput, keys: REMUX_CARD_KEYS },
   { titleKey: "enrichmentCard", icon: Sparkles, keys: ENRICHMENT_CARD_KEYS },
@@ -117,6 +124,7 @@ const CARD_TITLES: Record<CardTitleKey, string> = {
   downloads: strings.settings.downloads,
   images: strings.settings.images,
   playback: strings.settings.playback,
+  markers: strings.settings.settings.markersCard,
   hardware: strings.settings.hardware,
   streamingCard: strings.settings.settings.streamingCard,
   remuxCard: strings.settings.settings.remuxCard,

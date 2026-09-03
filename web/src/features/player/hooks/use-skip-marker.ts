@@ -76,7 +76,9 @@ export const skipActionRef: { current: (() => void) | null } = { current: null }
  * The pill is a function of the playhead: visible while inside a marker's
  * eligibility window ([start − margin, end] for intros; the T-30 heads-up
  * band through the credits for credits) and gone once the playhead passes
- * the marker's end. It never auto-dismisses.
+ * the marker's end. It never auto-dismisses — and it only shows while the
+ * stream is ready (not loading/preparing/buffering): a skip needs servable
+ * bytes, and a click during a load would no-op (v1 retest 2026-09-03).
  *
  * One exception: a CLICK hides it immediately for the current window (until
  * the playhead exits the window — either by passing the marker's end after
@@ -92,8 +94,16 @@ export const skipActionRef: { current: (() => void) | null } = { current: null }
  * ticks while the rest of the chrome stays out of the tick path (ADR-033).
  */
 export function useSkipMarker() {
-  const { markers, actions } = usePlayer();
+  const { markers, actions, state } = usePlayer();
   const { position, duration } = usePlayerPosition();
+
+  // A skip needs a live, attached stream: while the player is loading,
+  // preparing (session start / manifest poll) or buffering (element waiting
+  // on data), a click cannot land deterministically — the transport has no
+  // servable bytes and the exact seek may no-op (the click-then-nothing
+  // report, v1 retest 2026-09-03). Hide the pill for those states; it
+  // reappears the moment the stream is ready (or after a re-anchor reload).
+  const streamReady = !state.loading && !state.preparingStream && !state.buffering;
 
   // Latest marker + seek action through refs: the provider rebuilds its
   // actions object every render, and the pill's / shortcut's callbacks must
@@ -130,7 +140,7 @@ export function useSkipMarker() {
     };
   }, [onSkip]);
 
-  const visible = marker !== null && !suppressed;
+  const visible = streamReady && marker !== null && !suppressed;
   return {
     visible,
     kind: visible ? marker.kind : null,
