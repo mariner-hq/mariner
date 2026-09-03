@@ -121,8 +121,15 @@ The skip rules are therefore deterministic:
 
 1. Target inside the appended bytes → native seek (exact).
 2. Target past the buffered edge → the session restarts AT the target
-   (media 0 == target, the mid-episode-resume mechanism — exact).
-3. Target inside the content's final ~30 s → no session can anchor there
-   (nothing left to encode; it stalls), so the stream native-seeks to the
-   buffered edge and plays out to `ended`; the click already hid the pill
-   (suppression), so the servable-tail landing never invites repeat clicks.
+   (media 0 == target, the mid-episode-resume mechanism — exact). This
+   includes targets inside the content's final seconds: clamping those to
+   the buffered edge landed at the transcode frontier instead of the end
+   (v1 retest), and a re-anchored tail session is servable — the hls muxer
+   emits the trailing segment(s) + ENDLIST even 0.5 s from EOF, so the
+   stream plays out and `ended` fires (the scrub bar keeps its conservative
+   play-out rule for the final slack).
+
+The pill only shows while the stream is ready — never while the player is
+loading, preparing or buffering, where a click has no servable bytes to act
+on (v1 retest). A click hides the pill for the current window (suppression),
+so a landing inside the window never invites repeat clicks.
