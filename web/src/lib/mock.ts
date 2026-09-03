@@ -355,22 +355,6 @@ export const mockActivity: ActivityEntry[] = [
   { id: "act-6", kind: "share", title: "Share link created: Movies", detail: "Expires in 7 days", time: now - 172_800 },
 ];
 
-/* ── Presence (area 09) ──────────────────────────────────────────────── */
-
-export interface PresenceEntry {
-  /** Stable identity — the name is display data and not guaranteed unique. */
-  id: string;
-  name: string;
-  seed: string;
-  activity: string;
-}
-
-export const mockPresence: PresenceEntry[] = [
-  { id: "p-alice", name: "Alice", seed: "alice", activity: "Watching The Silent Void" },
-  { id: "p-bob", name: "Bob", seed: "bob", activity: "Browsing TV Shows" },
-  { id: "p-charlie", name: "Charlie", seed: "charlie", activity: "In the Music library" },
-];
-
 /* ── Downloads (area 14) ──────────────────────────────────────────────── */
 
 /** The downloads page's display row — kept as the shared type (the hook maps

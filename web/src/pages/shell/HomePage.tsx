@@ -1,23 +1,29 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { FeaturedCard } from "@/components/media/FeaturedCard";
+import { CinemaHero, type CinemaHeroSlide } from "@/components/media/CinemaHero";
 import { MediaRow } from "@/components/media/MediaRow";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
-import { PresenceStrip } from "@/components/shell/PresenceStrip";
 import { WelcomeTour } from "@/components/shell/WelcomeTour";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Button } from "@/components/ui/Button";
-import { usePresence } from "@/hooks/use-activity";
-import { useContinueWatching, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
+import { useContinueWatching, useFavorites, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useLibraries } from "@/hooks/use-libraries";
-import { entryId, entryPosterCard, isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
+import { isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
+import { itemDisplayTitle } from "@/lib/item-title";
+import { POSTER_ASPECTS } from "@/lib/constants";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { strings } from "@/lib/strings";
 
 /** Persisted "tour already seen" flag — the tour is first-visit only. */
 const TOUR_DONE_KEY = "mariner.tour.done";
+
+/** Hero carousel depth — newest entries become the spotlight slides. */
+const HERO_SLIDES = 6;
+
+/** Home favorites rail cap — the top of the user's list, not the full grid. */
+const FAVORITES_ROW_LIMIT = 12;
 
 function readTourDone(): boolean {
   // Storage can be unavailable (private mode, disabled cookies, some test
@@ -27,6 +33,52 @@ function readTourDone(): boolean {
   } catch {
     return false;
   }
+}
+
+/** Hero meta line — year · rating; runtime only for playable items (TV
+ *  shows carry no runtime). */
+function heroMeta(entry: LibraryItemResponse): string {
+  if (isTvEntry(entry)) {
+    const show = entry.show;
+    return strings.detail.yearAndRating(show.year, show.content_rating);
+  }
+  const item = entry.item;
+  return [
+    strings.detail.yearAndRating(item.year, item.content_rating),
+    item.runtime ? strings.detail.runtime(item.runtime) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** Map the newest entries onto cinema-hero slides. Whole TV shows surface as
+ *  the show (not an episode) and are not directly playable; movie/music
+ *  entries unwrap to the playable item. Landscape backdrop first, poster as
+ *  the universal fallback (ADR-068). */
+function buildHeroSlides(entries: LibraryItemResponse[]): CinemaHeroSlide[] {
+  return entries.slice(0, HERO_SLIDES).map((entry) => {
+    if (isTvEntry(entry)) {
+      const show = entry.show;
+      return {
+        id: show.id,
+        title: show.title,
+        meta: heroMeta(entry),
+        overview: show.overview ?? null,
+        artUrl: show.backdrop_url ?? show.poster_url,
+        playable: false,
+      };
+    }
+    const item = entry.item;
+    return {
+      id: item.id,
+      title: itemDisplayTitle(item),
+      eyebrow: item.genres[0]?.name,
+      meta: heroMeta(entry),
+      overview: item.overview ?? null,
+      artUrl: item.backdrop_url ?? item.poster_url,
+      playable: true,
+    };
+  });
 }
 
 export function HomePage() {
@@ -40,8 +92,11 @@ export function HomePage() {
     isError: additionsError,
     refetch: refetchAdditions,
   } = useLatestAdditions();
-  const { data: presence = [] } = usePresence();
   const progress = useProgressMap();
+  // Shares the FavoritesPage cache — the home rail reads the same first page,
+  // so navigating to /favorites after a home visit never re-fetches page 1.
+  const favorites = useFavorites();
+  const favoriteItems = favorites.items.slice(0, FAVORITES_ROW_LIMIT);
   const {
     data: libraries = [],
     isLoading: librariesLoading,
@@ -50,7 +105,6 @@ export function HomePage() {
   } = useLibraries();
   const navigate = useNavigate();
   const [showTour, setShowTour] = useState(() => !readTourDone());
-  const name = user?.display_name ?? user?.username ?? strings.shell.fallbackName;
 
   // The recently-added feed is tagged entries (movie/music items and whole tv
   // shows). TV shows surface whole — episodes never appear individually in the
@@ -58,8 +112,11 @@ export function HomePage() {
   // playable item.
   const additions = latestAdditions;
 
-  // The ambient backdrop echoes the newest content with art.
-  usePosterDefault(latestAdditions.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
+  const heroSlides = useMemo(() => buildHeroSlides(additions), [additions]);
+  // The ambient backdrop echoes the hero's art by default (the newest content
+  // with art) — card hovers take over from there.
+  const defaultWash = heroSlides.find((slide) => slide.artUrl)?.artUrl ?? null;
+  usePosterDefault(defaultWash);
 
   function goToItem(id: string) {
     void navigate({ to: "/item/$id", params: { id } });
@@ -79,27 +136,6 @@ export function HomePage() {
       setPlaybackLaunch(id, row.position_seconds, row.duration_seconds ?? 0);
     }
     void navigate({ to: "/player/$id", params: { id } });
-  }
-
-  // Hero-card meta line — year · rating; runtime only for playable items (TV
-  // shows carry no runtime).
-  function homeMeta(entry: LibraryItemResponse) {
-    if (isTvEntry(entry)) {
-      const s = entry.show;
-      return [
-        strings.detail.yearAndRating(s.year, s.content_rating),
-        null,
-      ]
-        .filter(Boolean)
-        .join(" · ");
-    }
-    const m = entry.item;
-    return [
-      strings.detail.yearAndRating(m.year, m.content_rating),
-      m.runtime ? strings.detail.runtime(m.runtime) : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
   }
 
   function dismissTour() {
@@ -124,18 +160,11 @@ export function HomePage() {
 
   if (queriesLoading) {
     return (
-      <div className="space-y-10 py-4">
-        <div>
-          <div className="h-8 w-72 animate-pulse rounded bg-surface-container-high" />
-          <div className="mt-2 h-5 w-44 animate-pulse rounded bg-surface-container-high" />
-        </div>
-        <div className="grid gap-6 lg:grid-cols-2">
-          {Array.from({ length: 2 }).map((_, index) => (
-            <div key={index} className="aspect-video animate-pulse rounded-xl bg-surface-container-high" />
-          ))}
-        </div>
-        <div className="space-y-3">
-          <div className="h-7 w-56 animate-pulse rounded bg-surface-container-high" />
+      <div className="space-y-12 py-4">
+        {/* Hero slab skeleton, then one poster rail. */}
+        <div className="h-80 animate-pulse rounded-2xl bg-surface-container-high md:h-96 lg:h-105" />
+        <div className="space-y-4">
+          <div className="h-4 w-56 animate-pulse rounded bg-surface-container-high" />
           <div className="flex gap-4 overflow-hidden">
             {Array.from({ length: 6 }).map((_, index) => (
               <div key={index} className="aspect-2/3 w-36 shrink-0 animate-pulse rounded-xl bg-surface-container-high" />
@@ -179,7 +208,7 @@ export function HomePage() {
   }
 
   return (
-    <div className="space-y-10 py-4">
+    <div className="space-y-12 py-4">
       {showTour && <WelcomeTour onDismiss={dismissTour} />}
       {queriesFailed && (
         <ErrorState
@@ -192,34 +221,18 @@ export function HomePage() {
           }
         />
       )}
-      <div>
-        <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.home.welcomeBack(name)}</h1>
-        <p className="mt-1 text-body-md text-on-surface-variant">{strings.brand.tagline}</p>
-      </div>
-      <PresenceStrip entries={presence} />
 
-      {/* Hero cards come from the newest content so the section always renders
-          when the library is populated — favorites/continue-watching may be
-          empty on a fresh server. Both movies/music and whole TV shows feature
-          here; TV shows surface as the show (never an episode). */}
+      {/* Cinema hero — the spotlight comes from the newest content so the
+          section always renders when the library is populated (favorites and
+          continue-watching may be empty on a fresh server). */}
       {additions.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-headline-md font-headline-md text-on-surface">{strings.home.featured}</h2>
-          <div className="grid gap-6 lg:grid-cols-2">
-            {additions.slice(0, 2).map((entry) => {
-              const isShow = isTvEntry(entry);
-              return (
-                <FeaturedCard
-                  key={entryId(entry)}
-                  item={entryPosterCard(entry)}
-                  eyebrow={isShow ? undefined : entry.item.genres[0]?.name}
-                  meta={homeMeta(entry)}
-                  onClick={() => goToEntry(entryId(entry), isShow)}
-                  onPlay={isShow ? undefined : () => goToPlayer(entry.item.id)}
-                />
-              );
-            })}
-          </div>
+        <section className="space-y-4">
+          <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{strings.home.featured}</h2>
+          <CinemaHero
+            slides={heroSlides}
+            onOpen={(slide) => goToEntry(slide.id, !slide.playable)}
+            onPlay={(slide) => goToPlayer(slide.id)}
+          />
         </section>
       )}
 
@@ -234,6 +247,16 @@ export function HomePage() {
         />
       )}
       <MediaRow title={strings.home.latestAdditions} items={additions} onSelect={goToEntry} />
+      {favoriteItems.length > 0 && (
+        <MediaRow
+          title={strings.home.myFavorites}
+          items={favoriteItems}
+          // Favorites mixes movies and TV episodes — force the movie 2:3
+          // portrait so the rail reads uniform (same choice as FavoritesPage).
+          aspect={POSTER_ASPECTS.movie}
+          onSelect={goToItem}
+        />
+      )}
     </div>
   );
 }

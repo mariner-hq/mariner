@@ -75,7 +75,6 @@ export const smartPlaylistKeys = {
 
 export const activityKeys = {
   feed: ["activity", "feed"] as const,
-  presence: ["activity", "presence"] as const,
   /** The admin overview's real recent-activity list — its own root so it
    *  can never collide with the mock `feed` rows the bell/activity page
    *  render. Keyed by limit: different page sizes are separate cache entries

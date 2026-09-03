@@ -91,11 +91,17 @@ export const strings = {
     atUsername: (username: string) => `@${username}`,
   },
   home: {
-    welcomeBack: (name: string) => `Welcome back, ${name}`,
     continueWatching: "Continue watching",
     latestAdditions: "Latest additions",
     featured: "Featured",
     minutesLeft: (time: string) => `${time} left`,
+    // Cinema hero — slide navigation + CTAs.
+    moreInfo: "More Info",
+    heroPrevious: "Previous featured title",
+    heroNext: "Next featured title",
+    heroSlide: (index: number) => `Featured title ${index}`,
+    continueAction: "Continue",
+    myFavorites: "My favorites",
     // Role-aware empty state — admin sets up the first library, a
     // standard user asks the server owner.
     emptyTitle: "Your library is waiting",
@@ -461,12 +467,6 @@ export const strings = {
     emptyBody: "Playback, scans, and server events will appear here.",
     unread: "Unread",
     unreadCount: (n: number) => `Activity (${n} unread)`,
-  },
-  presence: {
-    watchingNow: "Watching now",
-    online: "Online",
-    offline: "Offline",
-    activityLine: (name: string, activity: string) => `${name} — ${activity}`,
   },
   itemActions: {
     play: "Play",

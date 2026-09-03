@@ -30,6 +30,7 @@ const mocks = createClientMocks(clientRef.current!);
 const listGetMock = mocks("libraries.list.get");
 const itemsGetMock = mocks("libraries.items.get");
 const continueWatchingMock = mocks("playback.continue_watching.get");
+const favoritesListGetMock = mocks("favorites.list.get");
 
 import { useCurrentUser } from "@/hooks/use-auth";
 
@@ -56,6 +57,10 @@ beforeEach(() => {
   listGetMock.mockReset();
   itemsGetMock.mockReset();
   continueWatchingMock.mockReset();
+  // Home reads the first favorites page (shared cache with FavoritesPage); the
+  // default empty list keeps every unrelated test quiet.
+  favoritesListGetMock.mockReset();
+  favoritesListGetMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 24 }));
   // Default admin session for every test; the standard-user test overrides it.
   // mockReturnValue (not Once): the page can re-render while its rows load, so
   // the override must survive more than one useCurrentUser call.
@@ -73,14 +78,6 @@ describe("HomePage", () => {
     continueWatchingMock.mockResolvedValue(apiOk([title]));
   }
 
-  it("greets the signed-in user by display name", async () => {
-    seedContent();
-
-    renderHomePage();
-
-    expect(await screen.findByRole("heading", { name: /Welcome back, Alice/ })).toBeInTheDocument();
-  });
-
   it("renders the featured hero and the continue-watching and latest-additions rows", async () => {
     seedContent();
 
@@ -92,6 +89,19 @@ describe("HomePage", () => {
     expect(screen.getByText("Continue watching")).toBeInTheDocument();
     expect(screen.getByText("Latest additions")).toBeInTheDocument();
     expect((await screen.findAllByText("The Silent Void")).length).toBeGreaterThan(0);
+  });
+
+  it("shows the favorites rail when the user has favorites", async () => {
+    seedContent();
+    favoritesListGetMock.mockResolvedValue(
+      apiOk({ items: [makeItem({ id: "fav-1", title: "Neon Rain" })], total: 1, offset: 0, limit: 24 }),
+    );
+
+    renderHomePage();
+
+    // The rail is additive — it only renders when there is something to show.
+    expect(await screen.findByText("My favorites")).toBeInTheDocument();
+    expect(screen.getAllByText("Neon Rain").length).toBeGreaterThan(0);
   });
 
   it("features a whole TV show (not its episodes) in the hero and latest rows", async () => {
@@ -168,7 +178,9 @@ describe("HomePage", () => {
 
     renderHomePage();
 
-    expect(await screen.findByRole("heading", { name: /Welcome back, Alice/ })).toBeInTheDocument();
+    // The failed rows render the inline error banner (with retry), never the
+    // "set up a library" empty state.
+    expect(await screen.findByText(strings.error.generic)).toBeInTheDocument();
     expect(screen.queryByText(strings.home.emptyTitle)).not.toBeInTheDocument();
     expect(screen.queryByText(strings.home.emptyAction)).not.toBeInTheDocument();
   });
