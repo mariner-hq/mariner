@@ -5,8 +5,7 @@
 > reframed tickets. No sub-steps — each line is a task to pick up, not a spec.
 
 ## Active (in flight)
-- MAR-128 — Verify HLS codec selection (HEVC/AV1) on Edge/Safari + VCN-2 fallback
-- MAR-145 — Streaming NAS re-verify pass: ac3 PCE fix on 5.1 sources (Dreamcatcher/1408), AV1 dav1d fallback chain, keyframe-less AV1 trickplay, Firefox remux engagement, remux seek-disable contract, MI Rogue Nation "Playback failed" recur check
+
 
 ## Lane 1 — Table Stakes
 - MAR-090 — Backup/restore
@@ -33,6 +32,8 @@
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
 - MAR-142 — Remux webm output target for av1/vp9
 - MAR-144 — HLS seek can lose audio until pause/resume (client-side repro needed, hls.js)
+- MAR-128 — Verify HLS codec selection (HEVC/AV1) on Edge/Safari + VCN-2 fallback
+- MAR-145 — Streaming NAS re-verify pass: ac3 PCE fix on 5.1 sources (Dreamcatcher/1408), AV1 dav1d fallback chain, keyframe-less AV1 trickplay, Firefox remux engagement, remux seek-disable contract, MI Rogue Nation "Playback failed" recur check
 
 ## Lane 2 — Trust & Transparency
 - MAR-050 — Transcode-reason transparency
@@ -55,14 +56,10 @@
 - MAR-096 — Client device management screen
 
 ## Lane 4 — AI Vision
-- MAR-135 — Decide-don't-recommend: household-rhythm-aware autoplay with
-  one-line reasoning shown (builds on MAR-085)
-- MAR-136 — Living archive of people: on-device face recognition over the
-  home-video library, browsable by person (merges MAR-055 + MAR-086)
-- MAR-137 — Digest with a voice: local-model weekly note, styled not
-  algorithmic (re-scoped MAR-080)
-- Suggested: start as an opt-in experimental track in parallel with Lane 1,
-  not gated behind it
+- MAR-135 — Decide-don't-recommend: household-rhythm-aware autoplay with one-line reasoning shown (builds on MAR-085)
+- MAR-136 — Living archive of people: on-device face recognition over the home-video library, browsable by person (merges MAR-055 + MAR-086)
+- MAR-137 — Digest with a voice: local-model weekly note, styled not algorithmic (re-scoped MAR-080)
+- Suggested: start as an opt-in experimental track in parallel with Lane 1, not gated behind it
 
 ## Lane 5 — Platform Maturity
 - MAR-108 — HDR tone mapping (zscale/tonemap chain)
