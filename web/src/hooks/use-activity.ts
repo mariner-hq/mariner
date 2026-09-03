@@ -4,13 +4,13 @@ import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { eventLabel, type EventName } from "@/lib/events";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
-import { mockPresence, type ActivityEntry, type ActivityKind } from "@/lib/mock";
+import { type ActivityEntry, type ActivityKind } from "@/lib/mock";
 import { activityKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
 
 type ActivityFeedEntryDto = components["schemas"]["ActivityFeedEntryDto"];
 
-export type { ActivityEntry, PresenceEntry } from "@/lib/mock";
+export type { ActivityEntry } from "@/lib/mock";
 
 /** Page size for the feed request — the endpoint's documented default (the
  *  bell renders the newest three; the activity page renders the rest). */
@@ -69,17 +69,6 @@ export function useActivityFeed() {
       );
       return feed.items.map(toActivityEntry);
     },
-  });
-}
-
-/** Who's watching now (home presence strip + shell). No presence endpoint
- *  exists yet — MAR-058 is the planned backend surface — so the typed
- *  fixture stays until then. */
-export function usePresence() {
-  return useQuery({
-    queryKey: activityKeys.presence,
-    queryFn: async () => mockPresence,
-    initialData: mockPresence,
   });
 }
 

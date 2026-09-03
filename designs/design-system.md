@@ -307,11 +307,11 @@ screen is built from. Anatomy notes here; exact visuals in the screens.
 
 | Component | Notes |
 |---|---|
-| Button | primary (M3 periwinkle), **accent (sea-glass)**, secondary (outline), ghost, destructive; full-width on mobile |
+| Button | primary (M3 periwinkle), **accent (sea-glass)**, secondary (outline), ghost, **inverse** (light pill for CTAs sitting on artwork), destructive; full-width on mobile |
 | Card / poster card | 5 variants (poster / episode / album / person / placeholder), shared hover overlay (play + favorite + menu) |
 | Seek bar / progress bar | one component — trickplay thumbstrip, buffered segment, time counters; tabular figures |
 | Chip / badge | genre chips, role badges, rating limits, status pills (active/expired/revoked) |
-| Avatar | circular, photo-first, initials fallback; presence dot variant |
+| Avatar | circular, photo-first, initials fallback |
 | Modal / dialog | centered, elevated + dim, one primary action; used for PIN, share, rematch, forms |
 | Menu / dropdown | dark, rounded; item overflow menu is the single per-item action home |
 | Toast / banner | top-right toasts (downloads), top bar banners (offline, warnings) |
@@ -343,11 +343,13 @@ active/selected → disabled** — plus the five content states:
 
 ## 11. Layouts
 
-1. **Shell** — top bar (logo, search, bell, avatar) + left rail; admin
+1. **Shell** — translucent glass top bar (logo, glass search pill,
+   activity bell, account capsule with name + chevron) + left rail; admin
    group lower in the rail; bottom nav on mobile.
-2. **Home** — featured hero grid (two wide cards from the newest
-   content) → wide 16:9 continue-watching row → portrait latest-additions
-   row.
+2. **Home** — cinema hero carousel (one spotlight slide from the newest
+   content, backdrop scrims, chevron + pill-dot navigation) → wide 16:9
+   continue-watching row → portrait latest-additions row → favorites rail
+   when the user has favorites.
 3. **Library/browse** — header + toolbar + responsive poster grid.
 4. **Detail** — hero backdrop + poster + meta + action bar + cast/rows.
 5. **Player** — full-bleed video, minimal chrome, overlays on demand.

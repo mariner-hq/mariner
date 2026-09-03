@@ -29,11 +29,23 @@ export interface MediaRowProps {
    *  meaningful for playable items; hidden for whole-show entries. */
   onPlay?: (id: string) => void;
   variant?: "poster" | "wide";
+  /** Force one poster aspect on every card (e.g. a mixed movie/episode rail
+   *  that wants a uniform 2:3 look — favorites). Passed straight to PosterCard. */
+  aspect?: string;
   className?: string;
 }
 
 /** Horizontal scroll strip with edge fade (design-system.md §5/§11). */
-export function MediaRow({ title, items, progress, onSelect, onPlay, variant = "poster", className }: MediaRowProps) {
+export function MediaRow({
+  title,
+  items,
+  progress,
+  onSelect,
+  onPlay,
+  variant = "poster",
+  aspect,
+  className,
+}: MediaRowProps) {
   // The wide (continue-watching) variant is file-level only — every item is a
   // playable media item, never a whole-show tag. Narrow through the guard so
   // a stray tagged entry is dropped instead of type-asserted into an
@@ -42,7 +54,7 @@ export function MediaRow({ title, items, progress, onSelect, onPlay, variant = "
     const playable = items.filter((item): item is ItemResponse => !isLibraryEntry(item));
     return (
       <section className={cn("space-y-3", className)}>
-        <h2 className="text-headline-md font-headline-md text-on-surface">{title}</h2>
+        <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{title}</h2>
         <div className="relative">
           <div className="scrollbar-hidden -mx-1 flex snap-x gap-4 overflow-x-auto px-1 pb-2">
             {playable.map((item) => (
@@ -65,7 +77,7 @@ export function MediaRow({ title, items, progress, onSelect, onPlay, variant = "
 
   return (
     <section className={cn("space-y-3", className)}>
-      <h2 className="text-headline-md font-headline-md text-on-surface">{title}</h2>
+      <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{title}</h2>
       <div className="relative">
         <div className="scrollbar-hidden -mx-1 flex snap-x gap-4 overflow-x-auto px-1 pb-2">
           {items.map((item) => {
@@ -81,6 +93,7 @@ export function MediaRow({ title, items, progress, onSelect, onPlay, variant = "
               <div key={id} className="w-36 shrink-0 snap-start sm:w-40">
                 <PosterCard
                   item={card}
+                  aspect={aspect}
                   progress={progress?.[id]}
                   onClick={onSelect ? () => onSelect(id, isShow) : undefined}
                   onPlay={onPlay && playId ? () => onPlay(playId) : undefined}

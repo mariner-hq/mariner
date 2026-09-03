@@ -41,6 +41,15 @@ describe("ContinueWatchingCard", () => {
     expect(onPlay).toHaveBeenCalledTimes(1);
   });
 
+  it("labels an in-progress card with a continue pill when play is available", () => {
+    renderWithProvider(<ContinueWatchingCard item={mockItems[0]} progress={0.5} onPlay={vi.fn()} />);
+
+    // The pill is a decorative cue over the hover play button (aria-hidden,
+    // hover/focus-revealed) — it exists for sighted users, never for AT.
+    const pill = screen.getByText(strings.home.continueAction);
+    expect(pill).toHaveAttribute("aria-hidden", "true");
+  });
+
   it("renders the localized 'Episode N' fallback for an unnamed episode", () => {
     // Continue-watching is file-level, so unnamed episodes surface here — the
     // empty-title marker renders the localized fallback instead of a blank.

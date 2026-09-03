@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
-import { useActivityEntries, useActivityFeed, usePresence, useRecentActivity } from "@/hooks/use-activity";
+import { useActivityEntries, useActivityFeed, useRecentActivity } from "@/hooks/use-activity";
 import { eventLabel } from "@/lib/events";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -42,13 +42,6 @@ describe("use-activity hooks", () => {
       // Names without a natural icon category fall back to `scan`.
       { id: "evt-3", kind: "scan", title: eventLabel("settings.updated"), time: 1_700_000_200 },
     ]);
-  });
-
-  it("usePresence returns who is watching now", () => {
-    const { result } = renderHookWithProvider(() => usePresence());
-    const presence = result.current.data ?? [];
-    expect(presence.length).toBeGreaterThan(0);
-    expect(presence.every((entry) => entry.name.length > 0)).toBe(true);
   });
 
   it("useActivityEntries exposes the real feed entries to the bell and activity page", async () => {

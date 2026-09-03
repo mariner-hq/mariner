@@ -1,9 +1,10 @@
-import { memo, useState } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Accessibility,
   Activity,
   Bell,
+  ChevronDown,
   LogOut,
   Maximize2,
   Search,
@@ -47,7 +48,21 @@ function ActivityLink() {
   );
 }
 
-/** Top bar — logo, search, activity bell, settings, profile menu (11). */
+/** Round glass icon trigger shared by the bell and the admin link — a fixed
+ *  40×40 flex box keeps each icon pixel-centered on the same axis as the
+ *  account capsule (a padded inline span would sit it on the text baseline).
+ *  The wrapper button owns the accessible name, so the visuals are inert. */
+function IconTrigger({ children }: { children: ReactNode }) {
+  return (
+    <span className="relative flex h-10 w-10 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors hover:border-white/10 hover:bg-white/10 hover:text-on-surface">
+      {children}
+    </span>
+  );
+}
+
+/** Top bar — glass chrome over the page: logo, search, activity bell, profile
+ *  capsule with the account dropdown (11). Translucent + blurred so content
+ *  scrolls beneath instead of against a hard chrome slab (cinema spec). */
 export const ShellTopBar = memo(function ShellTopBar({
   onSearch,
   activity,
@@ -66,7 +81,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   const unreadCount = activity.filter((entry) => entry.unread).length;
 
   return (
-    <header className="fixed left-0 top-0 z-50 flex h-16 w-full items-center justify-between border-b border-outline-variant bg-surface-container-high px-gutter-mobile transition-all duration-300 md:px-gutter-desktop lg:pl-64">
+    <header className="fixed left-0 top-0 z-50 flex h-16 w-full items-center justify-between border-b border-outline-variant/40 bg-surface-container-high/80 px-gutter-mobile backdrop-blur-xl transition-colors duration-300 md:px-gutter-desktop lg:pl-64">
       <Link to="/" className="flex items-center gap-2 lg:hidden">
         <MarinerLogo size={28} aria-hidden="true" />
         <span className="text-headline-md font-headline-md font-bold text-accent-sea-glass">
@@ -74,41 +89,37 @@ export const ShellTopBar = memo(function ShellTopBar({
         </span>
       </Link>
 
-      <div className="flex flex-1 items-center justify-end gap-6">
+      <div className="flex flex-1 items-center justify-end gap-1.5 md:gap-2.5">
         <form
           onSubmit={(event) => {
             event.preventDefault();
             onSearch(query);
           }}
-          className="relative hidden w-64 sm:block"
+          className="relative mr-1 hidden w-52 sm:block lg:w-72 xl:w-80"
           role="search"
         >
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant" />
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant/70" />
           <input
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={strings.shell.searchPlaceholder}
             aria-label={strings.shell.searchLabel}
-            className="w-full rounded-full border border-outline-variant bg-surface-container py-2 pl-10 pr-4 text-sm text-on-surface placeholder:text-on-surface-variant/60 transition-all focus:border-accent-sea-glass focus:outline-none focus:ring-1 focus:ring-accent-sea-glass"
+            className="h-10 w-full rounded-full border border-white/10 bg-white/5 pl-10 pr-4 text-sm text-on-surface backdrop-blur-md transition-all duration-200 placeholder:text-on-surface-variant/50 hover:border-white/20 focus:border-accent-sea-glass/70 focus:bg-white/10 focus:outline-none focus:ring-1 focus:ring-accent-sea-glass"
           />
         </form>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 md:gap-2.5">
           <Popover
             label={unreadCount > 0 ? strings.activity.unreadCount(unreadCount) : strings.activity.title}
             contentClassName="w-80"
             trigger={
-              // Fixed 9×9 flex box so the bell icon is pixel-centered on the
-              // same axis as the settings button and the profile avatar — a
-              // padded inline span would sit the icon on the text baseline
-              // and misalign it against the avatar.
-              <span className="relative flex h-9 w-9 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-variant hover:text-primary">
+              <IconTrigger>
                 <Bell className="h-5 w-5" />
                 {activity.some((entry) => entry.unread) && (
-                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent-sea-glass" aria-hidden="true" />
+                  <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-accent-sea-glass" aria-hidden="true" />
                 )}
-              </span>
+              </IconTrigger>
             }
           >
             <div className="flex items-center justify-between px-4 py-2.5">
@@ -127,15 +138,19 @@ export const ShellTopBar = memo(function ShellTopBar({
           <Link
             to="/admin"
             aria-label={strings.shell.nav.settings}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-variant hover:text-primary"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-white/10 hover:text-on-surface"
           >
             <Settings className="h-5 w-5" />
           </Link>
           <DropdownMenu
             label={strings.shell.profile.menuLabel}
             trigger={
-              <span className="block h-9 w-9 overflow-hidden rounded-full border border-outline-variant">
-                <Avatar name={displayName} size="sm" className="h-full w-full rounded-full border-0" />
+              // Account capsule: avatar + display name + chevron. The wrapper
+              // button owns the accessible name; the capsule is presentational.
+              <span className="flex h-10 items-center gap-2 rounded-full border border-white/10 bg-white/5 py-1 pl-1 pr-2.5 text-on-surface backdrop-blur-md transition-colors hover:border-white/20 hover:bg-white/10 md:pr-3.5">
+                <Avatar name={displayName} size="sm" className="h-7 w-7 rounded-full border-0 md:h-8 md:w-8" />
+                <span className="hidden max-w-36 truncate text-sm font-medium md:block">{displayName}</span>
+                <ChevronDown className="hidden h-4 w-4 text-on-surface-variant md:block" aria-hidden="true" />
               </span>
             }
           >
