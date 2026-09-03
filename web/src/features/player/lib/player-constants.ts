@@ -18,6 +18,15 @@ export const SUBTITLE_STYLE_KEY = "mariner.player.subtitle-style";
  *  segments, and a small forward seek tolerates a brief wait for the next
  *  segment; anything beyond restarts the session at the target. */
 export const SEEK_EDGE_SLACK_S = 30;
+/**
+ * The content's final stretch where an HLS session must never be anchored
+ * (s). A transcode re-anchored inside the last ~30 s has too little left to
+ * encode before EOF — it never emits a segment and the player stalls at
+ * loading (v1 retest 2026-09-02). Targets that land here are served by the
+ * existing stream instead: native-seek to the buffered edge and play out to
+ * `ended`.
+ */
+export const FINAL_SLACK_S = 30;
 
 /** A manual quality switch waits up to this long for the target tier's
  *  segment at the current position before switching anyway (best effort —

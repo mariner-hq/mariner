@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "@/types/api";
 import { usePlayer, usePlayerPosition } from "@/features/player/hooks/use-player";
 
@@ -71,16 +71,22 @@ export function resolveSkipMarker(
 export const skipActionRef: { current: (() => void) | null } = { current: null };
 
 /**
- * The skip-intro/credits pill visibility (MAR-045, v1 feedback 2026-09-02).
+ * The skip-intro/credits pill visibility (MAR-045, v1 retest 2026-09-03).
  *
- * The pill is a pure function of the playhead: it is visible while the
- * playhead is inside a marker's eligibility window ([start − margin, end] for
- * intros; the T-30 heads-up band through the credits for credits) and
- * disappears only when the playhead leaves that window — including passing
- * the marker's end. There is no auto-dismiss and no suppression: the button
- * stays available for the whole range, and re-entering the window after a
- * real seek shows it again. Clicking seeks to the marker's end, which exits
- * the window, so the pill hides naturally — a click never rewinds.
+ * The pill is a function of the playhead: visible while inside a marker's
+ * eligibility window ([start − margin, end] for intros; the T-30 heads-up
+ * band through the credits for credits) and gone once the playhead passes
+ * the marker's end. It never auto-dismisses.
+ *
+ * One exception: a CLICK hides it immediately for the current window (until
+ * the playhead exits the window — either by passing the marker's end after
+ * the skip seek, or by seeking back out). The skip seek is deterministic
+ * (actions.seekExact): in-buffered targets land exactly at the marker end,
+ * out-of-buffered ones restart the session there — and a skip into the
+ * content's final seconds can only land at the servable tail start, which is
+ * still inside the credits window. Without the click-suppression the pill
+ * would nag for the remaining seconds and invite the repeat-click batching
+ * the exact seek exists to kill.
  *
  * Subscribed to the 4 Hz `PlayerPositionContext`: the pill re-renders on
  * ticks while the rest of the chrome stays out of the tick path (ADR-033).
@@ -93,19 +99,28 @@ export function useSkipMarker() {
   // actions object every render, and the pill's / shortcut's callbacks must
   // stay stable (the shortcut registration effect keys on onSkip identity).
   const activeRef = useRef<ActiveSkipMarker | null>(null);
-  const seekRef = useRef(actions.seek);
+  const seekRef = useRef(actions.seekExact);
+  const [suppressed, setSuppressed] = useState(false);
   useEffect(() => {
-    seekRef.current = actions.seek;
-  }, [actions.seek]);
+    seekRef.current = actions.seekExact;
+  }, [actions.seekExact]);
 
   const marker = resolveSkipMarker(markers, position, duration);
   useEffect(() => {
     activeRef.current = marker;
   }, [marker]);
 
+  // Click-suppression lifts once the playhead exits the window (passing the
+  // marker's end after the skip, or a real seek back out of it).
+  useEffect(() => {
+    if (suppressed && !marker) setSuppressed(false);
+  }, [suppressed, marker]);
+
   const onSkip = useCallback(() => {
     const m = activeRef.current;
-    if (m) seekRef.current(m.target);
+    if (!m) return;
+    setSuppressed(true);
+    seekRef.current(m.target);
   }, []);
 
   useEffect(() => {
@@ -115,9 +130,10 @@ export function useSkipMarker() {
     };
   }, [onSkip]);
 
+  const visible = marker !== null && !suppressed;
   return {
-    visible: marker !== null,
-    kind: marker?.kind ?? null,
+    visible,
+    kind: visible ? marker.kind : null,
     onSkip,
   };
 }

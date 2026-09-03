@@ -161,6 +161,7 @@ function makePlayerValue(overrides: Partial<PlayerContextValue> = {}): PlayerCon
       poke: vi.fn(),
       togglePlay: vi.fn(),
       seek: vi.fn(),
+      seekExact: vi.fn(),
       seekBy: vi.fn(),
       replay: vi.fn(),
       forward: vi.fn(),
@@ -198,13 +199,13 @@ function makePositionValue(position: number, duration = 3000): PlayerPositionCon
   return { position, duration, buffered: position, sessionStart: 0, seekingDisabled: false };
 }
 
-function Wrapper({ children, markers, position, seek }: {
+function Wrapper({ children, markers, position, seekExact }: {
   children: ReactNode;
   markers: MarkersResponse | null;
   position: number;
-  seek: ReturnType<typeof vi.fn>;
+  seekExact: ReturnType<typeof vi.fn>;
 }) {
-  const player = makePlayerValue({ markers, actions: { ...makePlayerValue().actions, seek } });
+  const player = makePlayerValue({ markers, actions: { ...makePlayerValue().actions, seekExact } });
   return (
     <PlayerContext.Provider value={player}>
       <PlayerPositionContext.Provider value={makePositionValue(position)}>
@@ -220,11 +221,11 @@ describe("useSkipMarker", () => {
   });
 
   it("is visible for the whole intro range and hides only when the playhead passes its end", () => {
-    const seek = vi.fn();
+    const seekExact = vi.fn();
     let position = 55; // entry margin
     const { rerender, result } = renderHook(() => useSkipMarker(), {
       wrapper: ({ children }) => (
-        <Wrapper markers={markersOf(INTRO)} position={position} seek={seek}>{children}</Wrapper>
+        <Wrapper markers={markersOf(INTRO)} position={position} seekExact={seekExact}>{children}</Wrapper>
       ),
     });
 
@@ -241,39 +242,52 @@ describe("useSkipMarker", () => {
     rerender();
     expect(result.current.visible).toBe(false);
 
-    // Scrubbing back into the window shows it again (no suppression).
+    // Scrubbing back into the window shows it again.
     position = 60;
     rerender();
     expect(result.current.visible).toBe(true);
   });
 
-  it("clicking seeks to the marker end; the pill hides once the seek leaves the window", () => {
-    const seek = vi.fn();
+  it("a click seeks exactly to the marker end and hides the pill for the current window", () => {
+    const seekExact = vi.fn();
     let position = 60;
     const { rerender, result } = renderHook(() => useSkipMarker(), {
       wrapper: ({ children }) => (
-        <Wrapper markers={markersOf(INTRO)} position={position} seek={seek}>{children}</Wrapper>
+        <Wrapper markers={markersOf(INTRO)} position={position} seekExact={seekExact}>{children}</Wrapper>
       ),
     });
     expect(result.current.visible).toBe(true);
 
+    // The click routes through the deterministic skip seek (seekExact), never
+    // the scrub-bar seek — an out-of-buffer target must re-anchor the session
+    // instead of letting hls.js snap to whatever segment exists.
     act(() => result.current.onSkip());
-    expect(seek).toHaveBeenCalledWith(90);
+    expect(seekExact).toHaveBeenCalledWith(90);
 
-    // The seek moves the playhead past the end (90 → 90.5+): the pill is a
-    // pure function of the playhead, so it hides without suppression state.
+    // The pill hides IMMEDIATELY — even while the playhead still reports a
+    // position inside the window (the re-anchored session lands exactly at
+    // the marker end, and a skip near the file end may land inside it):
+    // no repeat-click batching.
+    rerender();
+    expect(result.current.visible).toBe(false);
+
+    // Once the playhead leaves the window the suppression lifts; seeking back
+    // into the window shows the pill again.
     position = 95;
     rerender();
     expect(result.current.visible).toBe(false);
+    position = 60;
+    rerender();
+    expect(result.current.visible).toBe(true);
   });
 
   it("credits pill is visible from the T-30 heads-up through the credits' end", () => {
-    const seek = vi.fn();
+    const seekExact = vi.fn();
     const toEnd = { ...CREDITS, end_seconds: 2999 };
     let position = 1970; // start − 30
     const { rerender, result } = renderHook(() => useSkipMarker(), {
       wrapper: ({ children }) => (
-        <Wrapper markers={markersOf(toEnd)} position={position} seek={seek}>{children}</Wrapper>
+        <Wrapper markers={markersOf(toEnd)} position={position} seekExact={seekExact}>{children}</Wrapper>
       ),
     });
 
@@ -292,6 +306,6 @@ describe("useSkipMarker", () => {
     position = 1980;
     rerender();
     act(() => result.current.onSkip());
-    expect(seek).toHaveBeenCalledWith(2999.5);
+    expect(seekExact).toHaveBeenCalledWith(2999.5);
   });
 });
