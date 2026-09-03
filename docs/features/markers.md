@@ -5,13 +5,15 @@ Status: **Shipped** (MAR-045 — phase 1a/1b + 2A/2B + structural credits addend
 ## What it does
 
 Shows a **Skip Intro** / **Skip Credits** pill in the player when a real
-marker exists for the current position — never a guess. Clicking (or pressing
-`s`) seeks to the end of the marker. The pill is a pure function of the
-playhead (v1 feedback 2026-09-02): it appears a beat before an intro starts
-and stays visible for the marker's **entire** range, disappearing only when
-the playhead passes the marker's end — no countdown, no auto-dismiss, never
-auto-skips. For credits it appears 30 s before the outro starts and persists
-through the credits (the "T-30 heads-up").
+marker exists for the current position — never a guess. The pill is a
+function of the playhead (v1 feedback 2026-09-02): it appears a beat before
+an intro starts and stays visible for the marker's **entire** range,
+disappearing only when the playhead passes the marker's end — no countdown,
+no auto-dismiss, never auto-skips. For credits it appears 30 s before the
+outro starts and persists through the credits (the "T-30 heads-up").
+Clicking (or pressing `s`) runs the deterministic skip seek (below) and
+hides the pill for the current window, so a click can never leave it nagging
+for repeat clicks (v1 retest 2026-09-03).
 
 ## Marker sources (three layers, D-2)
 
@@ -107,7 +109,20 @@ Eligibility resolved client-side (`web/src/features/player/hooks/use-skip-marker
 intro `[start−5, end]`; credits `[start−30, min(end, duration−0.5)]`. The
 pill is visible across the whole window and hides when the playhead leaves it
 (including passing the marker's end — a stale pill would seek backward);
-re-entry after a real seek re-shows it. Clicking seeks to the marker's end;
-under HLS a skip into not-yet-buffered territory restarts the session at the
-target (media 0 = target) so the seek is exact rather than hls.js snapping to
-whatever segment exists (v1 feedback 2026-09-02).
+re-entry after a real seek re-shows it.
+
+Clicking seeks to the marker's end through the transport's **exact seek**
+(`seekExact`, v1 retest 2026-09-03) — never the scrub-bar seek, which
+voluntarily tolerates a +30 s band past the buffered edge: hls.js runs in
+live-window mode (no ENDLIST until the transcode finishes), so a native
+`currentTime` beyond the actually appended bytes snaps to whatever fragment
+exists and the click lands short — the click-pushes-forward-in-batches bug.
+The skip rules are therefore deterministic:
+
+1. Target inside the appended bytes → native seek (exact).
+2. Target past the buffered edge → the session restarts AT the target
+   (media 0 == target, the mid-episode-resume mechanism — exact).
+3. Target inside the content's final ~30 s → no session can anchor there
+   (nothing left to encode; it stalls), so the stream native-seeks to the
+   buffered edge and plays out to `ended`; the click already hid the pill
+   (suppression), so the servable-tail landing never invites repeat clicks.

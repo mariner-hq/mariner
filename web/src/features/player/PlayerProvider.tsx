@@ -473,7 +473,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   /* ---- Actions (wrapping the <video> + hls.js APIs, split by concern —
      ADR-033). ---- */
-  const { togglePlay, seek, seekBy, replay, forward, toggleFullscreen } = usePlayerTransport({
+  const { togglePlay, seek, seekExact, seekBy, replay, forward, toggleFullscreen } = usePlayerTransport({
     videoRef,
     stageRef,
     liveRef,
@@ -608,6 +608,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         poke,
         togglePlay,
         seek,
+        seekExact,
         seekBy,
         replay,
         forward,
@@ -649,7 +650,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       buffering, preparingStream, offline, idle, videoError, settingsOpen,
       settingsTab, nextUpVisible, resumeOpen, autoplayNext, subtitle,
       subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, mode, showChrome, poke,
-      togglePlay, seek, seekBy, replay, forward, setVolume, changeVolume,
+      togglePlay, seek, seekExact, seekBy, replay, forward, setVolume, changeVolume,
       toggleMute, toggleFullscreen, enterMini, openSettings, openSubtitles,
       closeSettings, setSubtitle, setSubtitleOffset, setSubtitleStyle, setQuality, setSettingsOpen,
       setSettingsTab, setNextUpVisible, setAutoplayNext, setResumeOpen,

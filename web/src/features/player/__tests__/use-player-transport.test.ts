@@ -208,4 +208,106 @@ describe("usePlayerTransport", () => {
     act(() => view.result.current.forward());
     expect(videoRef.current.currentTime).toBe(100);
   });
+
+  /* ---- seekExact — the deterministic skip-intro/credits seek (MAR-045).
+     Unlike the scrub-bar seek it tolerates NO slack band past the buffered
+     edge: a skip target there would make hls.js snap to whatever fragment
+     exists (the click-pushes-forward-in-batches bug), so the session
+     re-anchors at the target instead (media 0 == target). ---- */
+
+  it("seekExact re-anchors a skip target just past the buffered edge (no slack band)", () => {
+    const { view, videoRef, setStartSeconds, endSessionRef, dispatch, autoPlayRef, playingRef } = setup();
+    // The scrub-bar seek would tolerate this 20 s gap (inside the +30 s
+    // slack) and wait for the segment — the skip seek must NOT: hls.js snaps
+    // to the available edge and the click lands short. Re-anchor exactly.
+    Object.defineProperty(videoRef.current, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 120,
+      },
+      configurable: true,
+    });
+    act(() => view.result.current.seekExact(140));
+    expect(endSessionRef.current).toHaveBeenCalled();
+    expect(setStartSeconds).toHaveBeenCalledWith(140);
+    expect(dispatch).toHaveBeenCalledWith({ type: "position", position: 140 });
+    expect(autoPlayRef.current).toBe(playingRef.current);
+  });
+
+  it("seekExact lands natively when the skip target is already buffered", () => {
+    const { view, videoRef, setStartSeconds } = setup();
+    Object.defineProperty(videoRef.current, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 600,
+      },
+      configurable: true,
+    });
+    act(() => view.result.current.seekExact(300));
+    expect(videoRef.current.currentTime).toBe(300);
+    expect(setStartSeconds).not.toHaveBeenCalled();
+  });
+
+  it("seekExact never re-anchors into the content's final slack", () => {
+    const { view, videoRef, setStartSeconds, endSessionRef } = setup();
+    // Credits running to the file end: the target sits in the last 30 s,
+    // where a fresh session encodes nothing and stalls. Serve it from the
+    // existing stream — native-seek to the buffered edge and play out.
+    Object.defineProperty(videoRef.current, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 2550,
+      },
+      configurable: true,
+    });
+    act(() => view.result.current.seekExact(2_589.5));
+    expect(setStartSeconds).not.toHaveBeenCalled();
+    expect(endSessionRef.current).not.toHaveBeenCalled();
+    expect(videoRef.current.currentTime).toBe(2550); // clamped to the buffered edge
+  });
+
+  it("seekExact seeks natively in direct mode", () => {
+    const { view, videoRef, setStartSeconds } = setup({ mode: "direct" });
+    act(() => view.result.current.seekExact(754));
+    expect(videoRef.current.currentTime).toBe(754);
+    expect(setStartSeconds).not.toHaveBeenCalled();
+  });
+
+  it("seekExact re-anchors a growing remux past its downloaded bytes", () => {
+    const { view, videoRef, setStartSeconds, pendingSeekRef, dispatch } = setup({
+      mode: "remux",
+      finalized: false,
+    });
+    Object.defineProperty(videoRef.current, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 120,
+      },
+      configurable: true,
+    });
+    act(() => view.result.current.seekExact(2_000));
+    expect(setStartSeconds).toHaveBeenCalledWith(2_000);
+    expect(pendingSeekRef.current).toBe(0); // the new anchored file starts at media 0 ≈ target
+    expect(dispatch).toHaveBeenCalledWith({ type: "position", position: 2_000 });
+    expect(videoRef.current.currentTime).toBe(0);
+  });
+
+  it("seekExact seeks a growing remux natively inside its downloaded bytes", () => {
+    const { view, videoRef, setStartSeconds } = setup({ mode: "remux", finalized: false });
+    Object.defineProperty(videoRef.current, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 120,
+      },
+      configurable: true,
+    });
+    act(() => view.result.current.seekExact(100));
+    expect(videoRef.current.currentTime).toBe(100);
+    expect(setStartSeconds).not.toHaveBeenCalled();
+  });
 });

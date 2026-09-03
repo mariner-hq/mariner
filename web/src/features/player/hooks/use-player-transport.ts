@@ -2,7 +2,10 @@ import { useCallback } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
-import { SEEK_EDGE_SLACK_S } from "@/features/player/lib/player-constants";
+import {
+  FINAL_SLACK_S,
+  SEEK_EDGE_SLACK_S,
+} from "@/features/player/lib/player-constants";
 import { attemptPlay } from "@/features/player/lib/player-utils";
 import type { LiveState } from "@/features/player/lib/player-utils";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
@@ -55,8 +58,18 @@ export function usePlayerTransport({
     }
   }, [videoRef]);
 
-  const seek = useCallback(
-    (contentSeconds: number) => {
+  /**
+   * Shared seek core. `exact = false` is the scrub/arrow-key path: native
+   * seeks tolerate the +`SEEK_EDGE_SLACK_S` band past the buffered edge (a
+   * small forward nudge may wait a beat for the next segment). `exact = true`
+   * is the skip-intro/credits path (MAR-045, v1 retest 2026-09-03): the seek
+   * must land AT the marker end in one click, so nothing beyond the actually
+   * appended bytes is left to hls.js's live-window snapping — any target past
+   * the buffered edge restarts the session anchored there (media 0 == target,
+   * the mid-episode-resume mechanism — deterministic and exact).
+   */
+  const seekTo = useCallback(
+    (contentSeconds: number, exact: boolean) => {
       const video = videoRef.current;
       const { startSeconds: start, totalDuration: total } = liveRef.current;
       const target = Math.max(0, Math.min(contentSeconds, total || contentSeconds));
@@ -85,20 +98,38 @@ export function usePlayerTransport({
           }
           return;
         }
-        // Growing: within the buffered region seeks natively (the remux
+        // Growing: within the downloaded bytes seeks natively (the remux
         // outpaces playback 50–200×, so the buffer is almost always ahead);
-        // beyond it — or before the window start — the session re-anchors:
+        // beyond them — or before the window start — the session re-anchors:
         // the attach effect re-runs on startSeconds change and the server
         // cancels the old job and starts one at the new anchor (WI-5 v2
         // contract: the seek bar is disabled during growth, so this is the
         // keyboard/API escape hatch).
         const bufferedEnd =
           video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
-        if (mediaTarget < 0 || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S) {
+        const reAnchor = (anchor: number) => {
           autoPlayRef.current = playingRef.current;
           pendingSeekRef.current = 0; // the new anchored file starts at media 0 ≈ target
           dispatch({ type: "position", position: target });
-          setStartSeconds(target);
+          setStartSeconds(anchor);
+        };
+        if (exact) {
+          // Skip semantics: only a target inside already-downloaded bytes
+          // seeks natively (exact there); everything else re-anchors — the
+          // remux never waits on its own growth for a skip.
+          if (mediaTarget >= 0 && mediaTarget <= bufferedEnd) {
+            try {
+              video.currentTime = mediaTarget;
+            } catch {
+              // Pre-metadata seek — nothing to do.
+            }
+            return;
+          }
+          reAnchor(target);
+          return;
+        }
+        if (mediaTarget < 0 || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S) {
+          reAnchor(target);
           return;
         }
         try {
@@ -110,42 +141,89 @@ export function usePlayerTransport({
       }
 
       // HLS: a segment only exists once the transcoder has produced it AND
-      // the client has buffered it. A native `currentTime` seek is exact
-      // inside buffered data, but into not-yet-available territory hls.js
-      // (live-window mode) snaps to whatever fragment exists — the skip-
-      // click-into-an-unloaded-segment bug (v1 feedback 2026-09-02) that
-      // landed AFTER the target. Restart the session anchored at the target
-      // instead: the server fast-forwards the transcode there, media 0 ==
-      // target, and the seek is exact — the same mechanism as a mid-episode
-      // resume. `target < start` (before the window) re-anchors for the same
-      // reason.
+      // the client has buffered it. Native `currentTime` is exact INSIDE
+      // buffered data only; beyond it, hls.js (live-window mode — no ENDLIST
+      // until the transcode finishes) snaps to whatever fragment exists, which
+      // is what made skip clicks land short in batches (v1 retest 2026-09-03):
+      // each click pushed forward by the one new segment the transcoder had
+      // emitted since the last click, until the window was finally passed.
       const bufferedEnd =
         video && video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
-      // …but NOT into the final slack of the content: a session re-anchored
-      // at the last seconds has nothing left to transcode, so it never emits
-      // a segment and the player stalls at loading (v1 retest 2026-09-02).
-      // Finish in place instead — native-seek (clamped to the buffered edge)
-      // and let the stream play out to `ended`.
-      const nearContentEnd = total > 0 && target >= total - SEEK_EDGE_SLACK_S;
-      if (!nearContentEnd && (target < start || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S)) {
+      // One guard on the re-anchor: never anchor inside the content's final
+      // slack — a session starting within ~1 GOP/segment of the end encodes
+      // nothing and stalls at loading. Such targets are served by the
+      // existing stream: native-seek to the buffered edge and play out to
+      // `ended`.
+      const inFinalSlack = total > 0 && target >= total - FINAL_SLACK_S;
+      const reAnchor = (anchor: number) => {
         autoPlayRef.current = playingRef.current;
         endSessionRef.current();
         dispatch({ type: "position", position: target });
-        setStartSeconds(target);
+        setStartSeconds(anchor);
+      };
+
+      if (exact) {
+        // Deterministic skip: inside the appended bytes → native (exact).
+        // Before the window start, or past the buffered edge → restart the
+        // session AT the target (media 0 == target — exact regardless of the
+        // transcode state) — except the final slack, where no session can
+        // anchor and the stream simply plays out from the buffered edge.
+        if (target < start) {
+          reAnchor(target);
+          return;
+        }
+        if (mediaTarget <= bufferedEnd) {
+          if (!video) return;
+          try {
+            video.currentTime = Math.max(0, mediaTarget);
+          } catch {
+            // Setting currentTime before metadata loads is a no-op in some engines.
+          }
+          return;
+        }
+        if (inFinalSlack) {
+          if (!video) return;
+          try {
+            video.currentTime = Math.max(0, bufferedEnd);
+          } catch {
+            // Setting currentTime before metadata loads is a no-op in some engines.
+          }
+          return;
+        }
+        reAnchor(target);
+        return;
+      }
+
+      // Scrub/arrow-key path (committed semantics): a native seek is exact
+      // inside buffered data, and a target within the slack band past the
+      // buffered edge may wait a beat for the next segment; only targets
+      // beyond that (or before the window start, or inside the final slack)
+      // re-anchor / play out.
+      if (!inFinalSlack && (target < start || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S)) {
+        reAnchor(target);
         return;
       }
 
       if (!video) return;
-      const seekTo =
-        nearContentEnd && bufferedEnd > 0 ? Math.min(mediaTarget, bufferedEnd) : mediaTarget;
+      const seekToTime =
+        inFinalSlack && bufferedEnd > 0 ? Math.min(mediaTarget, bufferedEnd) : mediaTarget;
       try {
-        video.currentTime = Math.max(0, seekTo);
+        video.currentTime = Math.max(0, seekToTime);
       } catch {
         // Setting currentTime before metadata loads is a no-op in some engines.
       }
     },
     [videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, dispatch, setStartSeconds],
   );
+
+  /** Scrubbing / replay / forward — a nudge within the slack band may wait a
+   *  beat for the next segment instead of restarting the session. */
+  const seek = useCallback((contentSeconds: number) => seekTo(contentSeconds, false), [seekTo]);
+  /** The skip-intro/credits seek (MAR-045): deterministic — lands AT the
+   *  marker end in one click (native inside buffered data, exact session
+   *  re-anchor beyond it, final-slack targets play out from the buffered
+   *  edge). Never exposed to the scrub bar. */
+  const seekExact = useCallback((contentSeconds: number) => seekTo(contentSeconds, true), [seekTo]);
 
   const toggleFullscreen = useCallback(() => {
     const element = stageRef.current;
@@ -173,5 +251,5 @@ export function usePlayerTransport({
   const replay = useCallback(() => seekBy(-10), [seekBy]);
   const forward = useCallback(() => seekBy(10), [seekBy]);
 
-  return { togglePlay, seek, seekBy, replay, forward, toggleFullscreen };
+  return { togglePlay, seek, seekExact, seekBy, replay, forward, toggleFullscreen };
 }

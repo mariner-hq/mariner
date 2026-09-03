@@ -120,6 +120,10 @@ export interface PlayerContextValue {
     poke: () => void;
     togglePlay: () => void;
     seek: (seconds: number) => void;
+    /** The skip-intro/credits seek (MAR-045): deterministic — always lands AT
+     *  the marker end in one click, never left to hls.js's live-window
+     *  snapping. See usePlayerTransport. */
+    seekExact: (seconds: number) => void;
     seekBy: (delta: number) => void;
     replay: () => void;
     forward: () => void;
