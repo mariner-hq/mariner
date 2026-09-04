@@ -26,6 +26,7 @@ function item(
     created_at: now,
     updated_at: now,
     has_overrides: false,
+    art_chain_resolved: false,
     genres: [],
     cast: [],
     crew: [],

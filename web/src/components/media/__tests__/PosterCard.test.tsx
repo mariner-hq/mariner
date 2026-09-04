@@ -93,6 +93,49 @@ describe("PosterCard", () => {
     expect(screen.getAllByText(strings.show.episodeTitle(7))).toHaveLength(2);
   });
 
+  it("renders a server-resolved poster without fetching the season or show", async () => {
+    const seasonGet = api("shows.seasons.getById.get");
+    const showGet = api("shows.getById.get");
+    // A home-feed payload (favorites rail): art is final, never re-walked.
+    const episode = {
+      ...mockItems[0],
+      season_id: "s-1",
+      poster_url: "/api/v1/shows/show-1/images/poster",
+      backdrop_url: null,
+      art_chain_resolved: true,
+    };
+    // The mocks are shared module state — clear earlier tests' calls.
+    seasonGet.mockClear();
+    showGet.mockClear();
+
+    renderWithProvider(<PosterCard item={episode} />);
+
+    const img = await screen.findByRole("img");
+    expect(img).toHaveAttribute("src", "/api/v1/shows/show-1/images/poster");
+    expect(seasonGet).not.toHaveBeenCalled();
+    expect(showGet).not.toHaveBeenCalled();
+  });
+
+  it("does not open season/show requests when the server resolved an art-less chain", () => {
+    const seasonGet = api("shows.seasons.getById.get");
+    const showGet = api("shows.getById.get");
+    const episode = {
+      ...mockItems[0],
+      season_id: "s-1",
+      poster_url: null,
+      art_chain_resolved: true,
+    };
+    // The mocks are shared module state — clear earlier tests' calls.
+    seasonGet.mockClear();
+    showGet.mockClear();
+
+    renderWithProvider(<PosterCard item={episode} />);
+
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(seasonGet).not.toHaveBeenCalled();
+    expect(showGet).not.toHaveBeenCalled();
+  });
+
   it("falls back to the season poster for an episode without art", async () => {
     const seasonGet = api("shows.seasons.getById.get");
     const showGet = api("shows.getById.get");

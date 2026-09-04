@@ -20,6 +20,37 @@ pub async fn find_by_id(
     .ok_or_else(|| ModelError::TvSeasonNotFound(id.to_string()))
 }
 
+/// Load TV seasons by their ids, preserving no particular order.
+///
+/// Returns an empty `Vec` when `ids` is empty — no query is executed. Used by
+/// the browse service to resolve the episode → season → show artwork fallback
+/// for a whole item list in one round-trip.
+pub async fn find_by_ids(
+    pool: &sqlx::SqlitePool,
+    ids: &[SeasonId],
+) -> Result<Vec<TvSeason>, ModelError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, show_id, season_number, provider_id, \
+             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
+             FROM tv_seasons WHERE id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in ids {
+        separated.push_bind(id.clone());
+    }
+    separated.push_unseparated(")");
+
+    builder
+        .build_query_as::<TvSeason>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Find all seasons belonging to a show, ordered by season_number.
 pub async fn find_by_show_id(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,

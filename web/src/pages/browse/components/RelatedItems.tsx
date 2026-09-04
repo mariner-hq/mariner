@@ -17,7 +17,8 @@ export function RelatedItems({
       <div className="scrollbar-hidden -mx-1 flex snap-x gap-4 overflow-x-auto px-1 pb-2">
         {items.map((item) => (
           <div key={item.id} className="w-36 shrink-0 snap-start sm:w-40">
-            <PosterCard item={item} onClick={() => onSelect(item.id)} />
+            {/* Same overflow-strip eager-art rationale as MediaRow. */}
+            <PosterCard item={item} onClick={() => onSelect(item.id)} eager />
           </div>
         ))}
       </div>

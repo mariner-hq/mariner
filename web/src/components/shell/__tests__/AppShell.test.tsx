@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -11,6 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/shell/AppShell";
 import { strings } from "@/lib/strings";
+import { FakeLocalStorage } from "@/test/mocks";
 
 vi.mock("@/hooks/use-auth", () => ({
   useCurrentUser: () => ({
@@ -40,6 +41,17 @@ function renderAppShell(initialEntry = "/") {
 }
 
 describe("AppShell", () => {
+  beforeEach(() => {
+    // The rail preference is persisted to localStorage — isolate each test so
+    // a collapse in one test can't leak into the next mount.
+    FakeLocalStorage.reset();
+    vi.stubGlobal("localStorage", FakeLocalStorage);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("renders the rail navigation and profile", async () => {
     renderAppShell();
 
@@ -60,5 +72,25 @@ describe("AppShell", () => {
     expect(screen.queryByText(strings.downloads.title)).not.toBeInTheDocument();
     // Explicit exit affordance back to the regular app.
     expect(screen.getByText(strings.admin.backToHome)).toBeInTheDocument();
+  });
+
+  it("collapses the rail to an icon dock and expands it again", async () => {
+    renderAppShell();
+
+    const toggle = await screen.findByRole("button", { name: strings.shell.collapseSidebar });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(strings.downloads.title)).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+
+    // Dock: labels leave the DOM, the toggle flips its state, and the choice
+    // is persisted for the next visit.
+    expect(screen.queryByText(strings.downloads.title)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.shell.expandSidebar })).toHaveAttribute("aria-expanded", "false");
+    expect(FakeLocalStorage.getItem("mariner.shell.rail")).toBe("collapsed");
+
+    fireEvent.click(screen.getByRole("button", { name: strings.shell.expandSidebar }));
+    expect(screen.getByRole("button", { name: strings.shell.collapseSidebar })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(strings.downloads.title)).toBeInTheDocument();
   });
 });

@@ -9,9 +9,8 @@
 
 ## Lane 1 — Table Stakes
 - MAR-090 — Backup/restore
-- MAR-053 — Per-profile subtitle & language memory
-- MAR-071 — Configurable default subtitle/audio track rules
-- MAR-067 — Scheduled jobs (trickplay, scans, image actions)
+- MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory
+- MAR-067 — Scheduled jobs (trickplay, scans, image actions, markers)
 - MAR-088 — Multi-language UI + auto locale detection
 - MAR-077 — One-click setup wizard, auto-detected folders
 - MAR-069 — Watch-time stats (per-user + admin)

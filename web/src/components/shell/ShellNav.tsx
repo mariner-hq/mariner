@@ -29,17 +29,21 @@ export function isActive(pathname: string, to: string): boolean {
 }
 
 /** Rail link — highlights when its route is active (`exact` matches only the
- *  exact path, e.g. the admin Overview entry). */
+ *  exact path, e.g. the admin Overview entry). In the collapsed icon dock the
+ *  label leaves the DOM: the link keeps its name via `aria-label` and native
+ *  `title`, so mouse and screen-reader users both reach every destination. */
 export function RailLink({
   to,
   label,
   icon: Icon,
   exact,
+  collapsed = false,
 }: {
   to: string;
   label: string;
   icon: typeof Home;
   exact?: boolean;
+  collapsed?: boolean;
 }) {
   const { pathname } = useLocation();
   const active = exact ? pathname === to : isActive(pathname, to);
@@ -50,15 +54,18 @@ export function RailLink({
       // aria-current) in sync with the manual match below: exact for "/" and
       // the admin Overview entry, prefix for everything else.
       activeOptions={{ exact: exact ?? to === "/" }}
+      aria-label={collapsed ? label : undefined}
+      title={collapsed ? label : undefined}
       className={cn(
-        "flex items-center gap-3 rounded-lg border px-4 py-3 transition-all active:scale-95",
+        "flex w-full items-center rounded-lg border transition-all active:scale-95",
+        collapsed ? "h-11 justify-center px-0" : "gap-3 px-4 py-3",
         active
           ? "border-accent-sea-glass/30 bg-accent-sea-glass/15 text-accent-sea-glass"
           : "border-transparent text-on-surface-variant hover:bg-surface-variant",
       )}
     >
-      <Icon className="h-5 w-5" />
-      <span>{label}</span>
+      <Icon className="h-5 w-5" aria-hidden="true" />
+      {!collapsed && <span>{label}</span>}
     </Link>
   );
 }

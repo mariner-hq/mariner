@@ -19,6 +19,7 @@ pub mod favorites;
 pub mod genres;
 pub mod health;
 pub mod hls;
+pub mod home;
 pub mod images;
 pub mod items;
 pub mod libraries;
@@ -63,6 +64,7 @@ pub fn router() -> Router<crate::AppState> {
     Router::new()
         .merge(health::router())
         .merge(openapi::router())
+        .merge(home::router())
         .merge(libraries::router())
         .merge(scan::router())
         .merge(items::router())

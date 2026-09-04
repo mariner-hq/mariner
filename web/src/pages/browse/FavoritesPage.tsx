@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { PosterCard } from "@/components/media/PosterCard";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
+import { useEpisodePoster } from "@/hooks/use-episode-poster";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Button } from "@/components/ui/Button";
@@ -15,8 +16,15 @@ export function FavoritesPage() {
   const navigate = useNavigate();
   const { items, total, hasMore, loadMore, isPending, isFetching, isError, refetch } = useFavorites();
 
-  // The ambient backdrop echoes the first favorited item with art.
-  usePosterDefault(items.find((item) => item.poster_url)?.poster_url ?? null);
+  // The ambient backdrop echoes a favorited item's art. Episodes rarely carry
+  // their own poster, so when the whole list lacks one the wash resolves the
+  // FIRST item through the same own → season → show chain the cards use (its
+  // queries are shared with the cards' own resolution — zero extra fetches)
+  // instead of vanishing on an episode-heavy favorites list.
+  const ownPosterItem = items.find((item) => item.poster_url);
+  const chainSource = ownPosterItem ? null : (items[0] ?? null);
+  const chainPoster = useEpisodePoster(chainSource ?? { poster_url: null, season_id: null });
+  usePosterDefault(ownPosterItem?.poster_url ?? chainPoster ?? null);
 
   if (isPending) {
     return (

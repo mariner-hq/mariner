@@ -41,12 +41,12 @@ use mariner_core::hardware::Mechanism;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
-    DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, ImageService,
-    ItemService, LibraryService, MarkerService, MusicService, OidcService, OverrideService,
-    PersonService, PlaybackService, ProbeService, ProbeWorkerPool, RemuxService, ScheduleService,
-    SearchService, SettingsService, ShareService, ShowService, SmartPlaylistService, StorageDirs,
-    StreamService, SubtitleService, SystemService, TranscodeService, TrickplayService,
-    TrickplayWorkerPool, UserService, WebhookService,
+    DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, HomeService,
+    ImageService, ItemService, LibraryService, MarkerService, MusicService, OidcService,
+    OverrideService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool, RemuxService,
+    ScheduleService, SearchService, SettingsService, ShareService, ShowService,
+    SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
+    TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
 };
 use sqlx::SqlitePool;
 use std::net::IpAddr;
@@ -121,6 +121,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::people::list_people,
         routes::people::get_person,
         routes::people::get_person_credits,
+        routes::home::get_home,
         routes::items::get_item,
         routes::images::get_item_image,
         routes::images::get_show_image,
@@ -251,6 +252,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::HealthResponse,
             routes::dto::LibraryResponse,
             routes::dto::DetectedFolderResponse,
+            routes::dto::HomeResponse,
+            routes::dto::HomeLibraryRowResponse,
             routes::dto::ScanAcceptedResponse,
             routes::libraries::CreateLibraryRequest,
             routes::libraries::UpdateLibraryRequest,
@@ -354,6 +357,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "users", description = "User management — admin-invite flow, profile, library grants, parental controls"),
         (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
         (name = "items", description = "Media item detail — single item with merged metadata"),
+        (name = "home", description = "Home feed — one request with featured, continue-watching, favorites, and per-library recent additions"),
         (name = "search", description = "Local library search — title substring matching against scanned metadata"),
         (name = "genres", description = "Genre browsing — list, detail, and paginated items by genre"),
         (name = "people", description = "People browsing — list, detail, and paginated credits by person"),
@@ -403,6 +407,9 @@ pub struct AppState {
     pub collection_service: CollectionService,
     /// Watchlist: the default owner's marked items.
     pub favorite_service: FavoriteService,
+    /// Home-feed composition: aggregates library/browse/playback/favorites
+    /// into the single snapshot `GET /api/v1/home` serves.
+    pub home_service: HomeService,
     /// Manual metadata overrides.
     pub override_service: OverrideService,
     /// TV show/season browsing.
@@ -531,6 +538,21 @@ impl AppState {
         let expiry = session_expiry_seconds
             .unwrap_or(mariner_core::services::auth::DEFAULT_SESSION_EXPIRY_SECONDS);
 
+        // Home-feed composition aggregates these four capability services —
+        // built as locals so the same instances back both the individual
+        // routes and /home.
+        let browse_service = BrowseService::new(pool.clone());
+        let library_service = LibraryService::new(pool.clone())
+            .with_cache_cleaner(mariner_core::services::CacheCleaner::default_dirs());
+        let playback_service = PlaybackService::new(pool.clone());
+        let favorite_service = FavoriteService::new(pool.clone());
+        let home_service = HomeService::new(
+            library_service.clone(),
+            browse_service.clone(),
+            playback_service.clone(),
+            favorite_service.clone(),
+        );
+
         // Default schedule service — the binary replaces it with the
         // fully-wired orchestrator clone.
         let schedule_service = ScheduleService::new(
@@ -545,19 +567,19 @@ impl AppState {
 
         Self {
             pool: pool.clone(),
-            browse_service: BrowseService::new(pool.clone()),
+            browse_service,
             genre_service: GenreService::new(pool.clone()),
-            library_service: LibraryService::new(pool.clone())
-                .with_cache_cleaner(mariner_core::services::CacheCleaner::default_dirs()),
+            library_service,
             person_service: PersonService::new(pool.clone()),
             search_service: SearchService::new(pool.clone()),
             smart_playlist_service: SmartPlaylistService::new(pool.clone()),
             collection_service: CollectionService::new(pool.clone()),
-            favorite_service: FavoriteService::new(pool.clone()),
+            favorite_service,
+            home_service,
             override_service: OverrideService::new(pool.clone()),
             show_service: ShowService::new(pool.clone()),
             music_service: MusicService::new(pool.clone()),
-            playback_service: PlaybackService::new(pool.clone()),
+            playback_service,
             auth_service: AuthService::with_expiry(pool.clone(), expiry),
             user_service: UserService::new(pool.clone()),
             share_service: ShareService::new(pool.clone()),
@@ -1128,7 +1150,11 @@ impl axum::extract::FromRef<AppState> for tokio::sync::broadcast::Sender<(String
 /// Used by the binary's `--dump-openapi` flag — keeps utoipa knowledge
 /// inside the api crate.
 pub fn openapi_json() -> Result<String, serde_json::Error> {
-    ApiDoc::openapi().to_json()
+    // Pretty-printed: `bin/gen-openapi.sh` writes this straight into the
+    // committed openapi/spec.json, which is a reviewed, diffed artifact
+    // (ADR-028). Minified output would turn every schema change into an
+    // unreviewable single line — pretty is the formatter, once and for all.
+    serde_json::to_string_pretty(&ApiDoc::openapi())
 }
 
 /// Directory (relative to the process working directory) containing the built
@@ -1381,6 +1407,7 @@ mod tests {
         let endpoints: &[(&str, &str)] = &[
             ("GET", "/api/v1/libraries"),
             ("GET", "/api/v1/items/1"),
+            ("GET", "/api/v1/home"),
             ("GET", "/api/v1/genres"),
             ("GET", "/api/v1/search?q=test"),
             ("GET", "/api/v1/continue-watching"),

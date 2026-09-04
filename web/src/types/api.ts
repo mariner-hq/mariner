@@ -939,6 +939,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve the whole home feed in one request. */
+        get: operations["get_home"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}": {
         parameters: {
             query?: never;
@@ -2809,6 +2826,48 @@ export interface components {
              */
             start_seconds: number;
         };
+        /** @description One library's "recently added" home row. */
+        HomeLibraryRowResponse: {
+            /** @description The library this row belongs to (its name titles the row in the UI). */
+            library: components["schemas"]["LibraryResponse"];
+            /**
+             * @description The library's newest presentable entries (metadata + art), newest
+             *     first. Empty rows are omitted from the response.
+             */
+            recently_added: components["schemas"]["LibraryItemResponse"][];
+        };
+        /** @description The home feed — every section the home page renders, in one response. */
+        HomeResponse: {
+            /**
+             * @description Continue-watching — in-progress items, most recent first, each with
+             *     its saved resume position. Never artwork-filtered (user action); the
+             *     episode → season → show poster fallback is resolved server-side
+             *     (`art_chain_resolved`).
+             */
+            continue_watching: components["schemas"]["ItemResponse"][];
+            /**
+             * @description The viewer's favorites, newest first, capped for the home rail. Never
+             *     artwork-filtered (user action); the episode → season → show poster
+             *     fallback is resolved server-side (`art_chain_resolved`).
+             */
+            favorites: components["schemas"]["ItemResponse"][];
+            /**
+             * @description Featured (hero) entries — newest first, metadata + poster + backdrop
+             *     only (a full-bleed hero needs landscape art).
+             */
+            featured: components["schemas"]["LibraryItemResponse"][];
+            /**
+             * @description Every library the viewer can access. Drives the role-aware empty
+             *     states and tells the UI whether a library exists but has nothing
+             *     presentable yet.
+             */
+            libraries: components["schemas"]["LibraryResponse"][];
+            /**
+             * @description One "recently added" row per library — every library, each on its own
+             *     row; row items require metadata + a poster.
+             */
+            recently_added: components["schemas"]["HomeLibraryRowResponse"][];
+        };
         /** @description One artwork variant of an item — the art picker's grid (ADR-068 Phase 5). */
         ImageVariantResponse: {
             /** @description Whether a cached copy is on disk right now. */
@@ -2847,6 +2906,15 @@ export interface components {
         ItemResponse: {
             /** @description Album this track belongs to; NULL for movies/TV. */
             album_id?: string | null;
+            /**
+             * @description True when the payload's artwork is final — the server already walked
+             *     the episode → season → show poster chain for this item (the home feed's
+             *     continue-watching and favorites lists). The client renders `poster_url`
+             *     as-is and skips its own fallback lookups; a null `poster_url` here
+             *     means no artwork exists anywhere up the chain. `false` (the default)
+             *     on every other surface, where the client-side walk still applies.
+             */
+            art_chain_resolved: boolean;
             /** @description Landscape artwork — the poster stays the universal fallback. */
             backdrop_url?: string | null;
             /**
@@ -6563,6 +6631,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_home: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The home feed: featured, continue-watching, favorites, and per-library recent additions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };

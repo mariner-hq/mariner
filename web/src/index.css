@@ -183,6 +183,17 @@
   transition-property: right;
 }
 
+/* Rail-dock chrome animation: the header offset (`left`) and the content
+   column (`padding`) follow the rail width, so collapsing the dock keeps the
+   three surfaces in sync (ADR-050 — same rationale as transition-right). */
+@utility transition-left {
+  transition-property: left;
+}
+
+@utility transition-padding {
+  transition-property: padding;
+}
+
 /* Mini-player card sizing (PiP floats over the app). */
 @utility w-mini-player {
   width: 22rem;
@@ -308,11 +319,13 @@
   border-color: transparent;
 }
 
-/* Page content column: 1440px max, centered (design-system.md §5) */
+/* Page content column: fills the shell's content area up to a comfortable
+   cap that ramps to 75% on ultra-wide screens (design-system.md §5) — the
+   old fixed 1440px read ~66% of the column on 2560-wide displays. */
 .content-main {
   margin-inline: auto;
   width: 100%;
-  max-width: 1440px;
+  max-width: max(1440px, 75%);
 }
 
 /* Hide scrollbars on horizontal strips while keeping them scrollable */

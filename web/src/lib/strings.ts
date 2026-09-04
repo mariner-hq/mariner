@@ -26,6 +26,8 @@ export const strings = {
     skipToContent: "Skip to content",
     moreInfo: "More info",
     unknownError: "Something went wrong",
+    scrollLeft: "Scroll left",
+    scrollRight: "Scroll right",
   },
   /** Library-type chip labels — shared by the setup wizard and admin. */
   libraryTypes: {
@@ -70,6 +72,8 @@ export const strings = {
   shell: {
     searchPlaceholder: "Search…",
     searchLabel: "Search",
+    collapseSidebar: "Collapse sidebar",
+    expandSidebar: "Expand sidebar",
     nav: {
       home: "Home",
       libraries: "Libraries",
@@ -92,7 +96,6 @@ export const strings = {
   },
   home: {
     continueWatching: "Continue watching",
-    latestAdditions: "Latest additions",
     featured: "Featured",
     minutesLeft: (time: string) => `${time} left`,
     // Cinema hero — slide navigation + CTAs.
@@ -100,7 +103,6 @@ export const strings = {
     heroPrevious: "Previous featured title",
     heroNext: "Next featured title",
     heroSlide: (index: number) => `Featured title ${index}`,
-    continueAction: "Continue",
     myFavorites: "My favorites",
     // Role-aware empty state — admin sets up the first library, a
     // standard user asks the server owner.

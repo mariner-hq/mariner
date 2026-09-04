@@ -15,6 +15,7 @@ pub mod error;
 pub mod favorite;
 pub mod genre;
 pub mod hls;
+pub mod home;
 pub mod image;
 pub mod library;
 pub mod maintenance;
@@ -57,8 +58,8 @@ pub use activity_feed::{ActivityFeedError, ActivityFeedService};
 pub use auth::AuthService;
 pub use backup::{apply_pending_restore, BackupError, BackupService, RestoreAccepted};
 pub use browse::{
-    BrowseService, EnrichedItem, LibraryItem, PaginatedItemsResult, PaginatedLibraryResult,
-    TechnicalInfoDetail, TvSeasonEntry, TvShowEntry,
+    BrowseService, EnrichedItem, EpisodeArtSource, LibraryItem, PaginatedItemsResult,
+    PaginatedLibraryResult, TechnicalInfoDetail, TvSeasonEntry, TvShowEntry,
 };
 pub use cache_cleaner::CacheCleaner;
 pub use collection::{CollectionService, CollectionWithCount};
@@ -74,6 +75,7 @@ pub use hls::{
     HlsService, HlsServiceError, HlsSessionInfo, HlsSessionOptions, HlsSessionOwner,
     PlaybackRequest, StartedHlsSession,
 };
+pub use home::{HomeFeed, HomeRow, HomeService};
 pub use image::{CachedImage, ImageResolution, ImageService, ImageServiceError};
 pub use item::ItemService;
 pub use library::guess_library_type;

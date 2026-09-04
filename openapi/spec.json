@@ -2739,6 +2739,37 @@
         }
       }
     },
+    "/api/v1/home": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Serve the whole home feed in one request.",
+        "operationId": "get_home",
+        "responses": {
+          "200": {
+            "description": "The home feed: featured, continue-watching, favorites, and per-library recent additions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}": {
       "get": {
         "tags": [
@@ -9186,6 +9217,75 @@
           }
         }
       },
+      "HomeLibraryRowResponse": {
+        "type": "object",
+        "description": "One library's \"recently added\" home row.",
+        "required": [
+          "library",
+          "recently_added"
+        ],
+        "properties": {
+          "library": {
+            "$ref": "#/components/schemas/LibraryResponse",
+            "description": "The library this row belongs to (its name titles the row in the UI)."
+          },
+          "recently_added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryItemResponse"
+            },
+            "description": "The library's newest presentable entries (metadata + art), newest\nfirst. Empty rows are omitted from the response."
+          }
+        }
+      },
+      "HomeResponse": {
+        "type": "object",
+        "description": "The home feed — every section the home page renders, in one response.",
+        "required": [
+          "libraries",
+          "featured",
+          "continue_watching",
+          "favorites",
+          "recently_added"
+        ],
+        "properties": {
+          "continue_watching": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemResponse"
+            },
+            "description": "Continue-watching — in-progress items, most recent first, each with\nits saved resume position. Never artwork-filtered (user action); the\nepisode → season → show poster fallback is resolved server-side\n(`art_chain_resolved`)."
+          },
+          "favorites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemResponse"
+            },
+            "description": "The viewer's favorites, newest first, capped for the home rail. Never\nartwork-filtered (user action); the episode → season → show poster\nfallback is resolved server-side (`art_chain_resolved`)."
+          },
+          "featured": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryItemResponse"
+            },
+            "description": "Featured (hero) entries — newest first, metadata + poster + backdrop\nonly (a full-bleed hero needs landscape art)."
+          },
+          "libraries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryResponse"
+            },
+            "description": "Every library the viewer can access. Drives the role-aware empty\nstates and tells the UI whether a library exists but has nothing\npresentable yet."
+          },
+          "recently_added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeLibraryRowResponse"
+            },
+            "description": "One \"recently added\" row per library — every library, each on its own\nrow; row items require metadata + a poster."
+          }
+        }
+      },
       "ImageVariantResponse": {
         "type": "object",
         "description": "One artwork variant of an item — the art picker's grid (ADR-068 Phase 5).",
@@ -9266,6 +9366,7 @@
           "created_at",
           "updated_at",
           "title",
+          "art_chain_resolved",
           "trailers",
           "companies",
           "has_overrides",
@@ -9281,6 +9382,10 @@
               "null"
             ],
             "description": "Album this track belongs to; NULL for movies/TV."
+          },
+          "art_chain_resolved": {
+            "type": "boolean",
+            "description": "True when the payload's artwork is final — the server already walked\nthe episode → season → show poster chain for this item (the home feed's\ncontinue-watching and favorites lists). The client renders `poster_url`\nas-is and skips its own fallback lookups; a null `poster_url` here\nmeans no artwork exists anywhere up the chain. `false` (the default)\non every other surface, where the client-side walk still applies."
           },
           "backdrop_url": {
             "type": [
@@ -12309,6 +12414,10 @@
     {
       "name": "items",
       "description": "Media item detail — single item with merged metadata"
+    },
+    {
+      "name": "home",
+      "description": "Home feed — one request with featured, continue-watching, favorites, and per-library recent additions"
     },
     {
       "name": "search",

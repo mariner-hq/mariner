@@ -58,7 +58,9 @@ export const genreKeys = {
 /** Home-screen row queries — kept off `itemKeys.detail` so the fixture rows
  *  can never collide with a real item id. */
 export const homeKeys = {
-  latestAdditions: ["home", "latest-additions"] as const,
+  /** The home feed — one request carrying every home section (featured,
+   *  continue-watching, favorites, per-library recent additions). */
+  feed: ["home", "feed"] as const,
 };
 
 export const collectionKeys = {

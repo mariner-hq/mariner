@@ -39,11 +39,17 @@ export function usePosterPin(): (src: string | null) => void {
 /** Register the page's default poster — the ambient layer falls back to it
  *  when nothing is pinned or hovered (grids stay alive until every item
  *  lacks art). No-op outside the provider: with no ambient layer there is
- *  nothing to project onto. */
+ *  nothing to project onto.
+ *
+ *  A `null` src (the page has nothing to show — still loading, empty list)
+ *  is deliberately a NO-OP: the wash keeps echoing the last registered art
+ *  instead of being yanked away. Empty-state pages that never call this
+ *  hook (genres, collections) already behave that way; list pages must not
+ *  clear the wash just because their list happens to be empty. */
 export function usePosterDefault(src: string | null): void {
   const setDefault = useContext(PosterDefaultSetterContext);
   useEffect(() => {
-    if (!setDefault) return;
+    if (!setDefault || !src) return;
     setDefault(src);
   }, [src, setDefault]);
 }

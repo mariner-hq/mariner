@@ -27,9 +27,9 @@ use mariner_core::models::SmartPlaylist;
 use mariner_core::models::{Company, Genre};
 use mariner_core::services::collection::CollectionWithCount;
 use mariner_core::services::{
-    DetectedFolder, EnrichedItem, HlsSessionInfo, LibraryItem, PaginatedItemsResult,
-    PaginatedLibraryResult, SearchResult, TechnicalInfoDetail, TrickplayGenerateReport,
-    TvSeasonEntry, TvShowEntry,
+    DetectedFolder, EnrichedItem, EpisodeArtSource, HlsSessionInfo, LibraryItem,
+    PaginatedItemsResult, PaginatedLibraryResult, SearchResult, TechnicalInfoDetail,
+    TrickplayGenerateReport, TvSeasonEntry, TvShowEntry,
 };
 use mariner_core::ItemId;
 use serde::Deserialize;
@@ -271,6 +271,75 @@ pub struct LibraryResponse {
     pub updated_at: i64,
 }
 
+/// One library's "recently added" home row.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HomeLibraryRowResponse {
+    /// The library this row belongs to (its name titles the row in the UI).
+    pub library: LibraryResponse,
+    /// The library's newest presentable entries (metadata + art), newest
+    /// first. Empty rows are omitted from the response.
+    #[schema(required)]
+    pub recently_added: Vec<LibraryItemResponse>,
+}
+
+impl HomeLibraryRowResponse {
+    /// Build a home row from the composed library DTO and its mapped entries.
+    pub fn from_parts(library: LibraryResponse, recently_added: Vec<LibraryItemResponse>) -> Self {
+        HomeLibraryRowResponse {
+            library,
+            recently_added,
+        }
+    }
+}
+
+/// The home feed — every section the home page renders, in one response.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HomeResponse {
+    /// Every library the viewer can access. Drives the role-aware empty
+    /// states and tells the UI whether a library exists but has nothing
+    /// presentable yet.
+    #[schema(required)]
+    pub libraries: Vec<LibraryResponse>,
+    /// Featured (hero) entries — newest first, metadata + poster + backdrop
+    /// only (a full-bleed hero needs landscape art).
+    #[schema(required)]
+    pub featured: Vec<LibraryItemResponse>,
+    /// Continue-watching — in-progress items, most recent first, each with
+    /// its saved resume position. Never artwork-filtered (user action); the
+    /// episode → season → show poster fallback is resolved server-side
+    /// (`art_chain_resolved`).
+    #[schema(required)]
+    pub continue_watching: Vec<ItemResponse>,
+    /// The viewer's favorites, newest first, capped for the home rail. Never
+    /// artwork-filtered (user action); the episode → season → show poster
+    /// fallback is resolved server-side (`art_chain_resolved`).
+    #[schema(required)]
+    pub favorites: Vec<ItemResponse>,
+    /// One "recently added" row per library — every library, each on its own
+    /// row; row items require metadata + a poster.
+    #[schema(required)]
+    pub recently_added: Vec<HomeLibraryRowResponse>,
+}
+
+impl HomeResponse {
+    /// Assemble the feed from its already-mapped sections.
+    pub fn assemble(
+        libraries: Vec<LibraryResponse>,
+        featured: Vec<LibraryItemResponse>,
+        continue_watching: Vec<ItemResponse>,
+        favorites: Vec<ItemResponse>,
+        recently_added: Vec<HomeLibraryRowResponse>,
+    ) -> Self {
+        HomeResponse {
+            libraries,
+            featured,
+            continue_watching,
+            favorites,
+            recently_added,
+        }
+    }
+}
+
 /// A media item with its effective metadata merged in.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ItemResponse {
@@ -291,6 +360,14 @@ pub struct ItemResponse {
     pub poster_url: Option<String>,
     /// Landscape artwork — the poster stays the universal fallback.
     pub backdrop_url: Option<String>,
+    /// True when the payload's artwork is final — the server already walked
+    /// the episode → season → show poster chain for this item (the home feed's
+    /// continue-watching and favorites lists). The client renders `poster_url`
+    /// as-is and skips its own fallback lookups; a null `poster_url` here
+    /// means no artwork exists anywhere up the chain. `false` (the default)
+    /// on every other surface, where the client-side walk still applies.
+    #[schema(required)]
+    pub art_chain_resolved: bool,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
     pub release_date: Option<String>,
@@ -730,6 +807,7 @@ impl ItemResponse {
             backdrop_url: meta
                 .and_then(|m| m.backdrop_url.clone())
                 .map(|_| format!("/api/v1/items/{}/images/backdrop", item.id)),
+            art_chain_resolved: false,
             provider_id: meta.and_then(|m| m.provider_id.clone()),
             provider: meta.and_then(|m| m.provider.clone()),
             release_date: meta.and_then(|m| m.release_date.clone()),
@@ -786,6 +864,32 @@ impl ItemResponse {
     pub fn with_playback_position(mut self, position_seconds: f64, duration_seconds: f64) -> Self {
         self.position_seconds = Some(position_seconds);
         self.duration_seconds = Some(duration_seconds);
+        self
+    }
+
+    /// Mark the payload's artwork as final and apply the home-feed episode
+    /// poster fallback: an art-less episode whose season/show carries a poster
+    /// gets that row's artwork-cache route, and the client is told the chain
+    /// is resolved so it never walks it again (single-request home contract).
+    /// The backdrop mirrors the resolved poster when nothing better exists
+    /// (ADR-068 — the poster is the universal fallback).
+    pub fn with_resolved_episode_art(mut self, source: Option<&EpisodeArtSource>) -> Self {
+        self.art_chain_resolved = true;
+        let route = match source {
+            Some(EpisodeArtSource::Season(id)) => {
+                Some(format!("/api/v1/seasons/{id}/images/poster"))
+            }
+            Some(EpisodeArtSource::Show(id)) => Some(format!("/api/v1/shows/{id}/images/poster")),
+            // Nothing up the chain carries art — poster_url stays null and the
+            // client renders the missing-art placeholder without any lookup.
+            None => None,
+        };
+        if let Some(route) = route {
+            self.poster_url = Some(route);
+        }
+        if self.backdrop_url.is_none() {
+            self.backdrop_url = self.poster_url.clone();
+        }
         self
     }
 

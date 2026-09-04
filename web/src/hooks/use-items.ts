@@ -1,11 +1,11 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { homeKeys, itemKeys, libraryKeys, showKeys, genreKeys } from "@/lib/query-keys";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
-import { entryId, isMediaEntry, isTvEntry, type LibraryItemResponse, type MediaItemEntry } from "@/lib/library-item";
+import { entryId, isMediaEntry, type LibraryItemResponse, type MediaItemEntry } from "@/lib/library-item";
 import type { components } from "@/types/api";
 import type { SortMode } from "@/lib/constants";
 
@@ -150,9 +150,11 @@ export function useToggleFavorite(itemId: string) {
       }
     },
     onSettled: () => {
-      // Refetch ground truth; also refreshes the favorites list if it is open.
+      // Refetch ground truth; also refreshes the favorites list if it is open
+      // and the home feed (whose slides/cards carry `favorited`) if it is.
       void queryClient.invalidateQueries({ queryKey: itemKeys.detail(itemId) });
       void queryClient.invalidateQueries({ queryKey: itemKeys.favorites });
+      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
     },
   });
 }
@@ -222,44 +224,29 @@ export function useFavorites() {
   });
 }
 
-export function useContinueWatching() {
-  return useQuery({
-    queryKey: itemKeys.continueWatching,
-    queryFn: async () => assertOk(await client.playback.continue_watching.get()),
-  });
-}
-
 /**
- * Home "Recently added" row: there is no global "recently added" endpoint —
- * per-library pages are the honest v1 source. Returns the tagged entries
- * (kind-aware by library type) so the home rows can render either playable
- * items or shows.
+ * The home feed — ONE request carrying every section the home page renders:
+ * featured (hero), continue-watching, favorites, and one "recently added" row
+ * per library. The server enforces the artwork rules (recently added = items
+ * with metadata + poster; featured = additionally a backdrop; continue-
+ * watching/favorites are user-action lists and are never filtered).
+ *
+ * The feed's continue-watching rows are mirrored into their shared cache key
+ * so progress bars elsewhere (library grid) and the item page's Resume hint
+ * keep working without a second request — the feed is now their only source.
  */
-export function useLatestAdditions() {
-  return useQuery({
-    queryKey: homeKeys.latestAdditions,
-    queryFn: async () => {
-      const libraries = assertOk(await client.libraries.list.get());
-      const perLibrary = await Promise.all(
-        libraries.slice(0, 3).map(async (library) => {
-          const page = assertOk(
-            await client.libraries.items.get(library.id, { sort: "added", limit: 8 }),
-          );
-          return page.items;
-        }),
-      );
-      return perLibrary
-        .flat()
-        .sort((a, b) => (updatedAt(b) ?? 0) - (updatedAt(a) ?? 0))
-        .slice(0, 20);
-    },
+export function useHomeFeed() {
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: homeKeys.feed,
+    queryFn: async () => assertOk(await client.home.list.get()),
   });
-}
-
-/** The entry's last-updated timestamp for sorting "Recently added" — read
- *  from the unwrapped playable item (movie/music) or the show (TV). */
-function updatedAt(entry: LibraryItemResponse): number | null {
-  return isTvEntry(entry) ? entry.show.updated_at : entry.item.updated_at;
+  useEffect(() => {
+    if (query.data) {
+      queryClient.setQueryData(itemKeys.continueWatching, query.data.continue_watching);
+    }
+  }, [query.data, queryClient]);
+  return query;
 }
 
 /** Watched-progress fraction per item id, derived from the cached

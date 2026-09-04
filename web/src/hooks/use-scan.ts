@@ -154,7 +154,7 @@ export function useScansProgress(
       // `libraryKeys.all` covers `libraryKeys.detail` (prefix) — one
       // invalidation, not two (N12).
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: homeKeys.latestAdditions });
+      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
     }
     // A terminal enrichment tick (run_complete) means the run's final
     // counters just landed — heal any stale library status the same way the

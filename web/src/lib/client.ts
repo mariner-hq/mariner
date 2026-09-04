@@ -218,6 +218,12 @@ export const client = {
         api.GET("/api/v1/genres", { ...init }),
     },
   },
+  home: {
+    list: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/home", { ...init }),
+    },
+  },
   items: {
     deleteById: {
       delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
