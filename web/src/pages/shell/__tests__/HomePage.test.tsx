@@ -27,10 +27,7 @@ import { apiOk } from "@/test/api";
 
 const mocks = createClientMocks(clientRef.current!);
 
-const listGetMock = mocks("libraries.list.get");
-const itemsGetMock = mocks("libraries.items.get");
-const continueWatchingMock = mocks("playback.continue_watching.get");
-const favoritesListGetMock = mocks("favorites.list.get");
+const homeGetMock = mocks("home.list.get");
 
 import { useCurrentUser } from "@/hooks/use-auth";
 
@@ -51,19 +48,27 @@ function renderHomePage() {
   );
 }
 
-const LIBRARY = makeLibrary({ item_count: 1 });
+const LIBRARY = makeLibrary({ name: "Movies", item_count: 1 });
+
+/** The home page renders from ONE `/home` feed response — the server decides
+ *  presentability per section. Fixtures carry art like enriched content. */
+function seedFeed(payload: Record<string, unknown>) {
+  homeGetMock.mockResolvedValue(apiOk(payload));
+}
+
+function movieEntry(title: string, overrides: Record<string, unknown> = {}) {
+  return makeMovieEntry({
+    title,
+    updated_at: 20,
+    poster_url: "https://art.example/poster.jpg",
+    backdrop_url: "https://art.example/backdrop.jpg",
+    ...overrides,
+  });
+}
 
 beforeEach(() => {
-  listGetMock.mockReset();
-  itemsGetMock.mockReset();
-  continueWatchingMock.mockReset();
-  // Home reads the first favorites page (shared cache with FavoritesPage); the
-  // default empty list keeps every unrelated test quiet.
-  favoritesListGetMock.mockReset();
-  favoritesListGetMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 24 }));
+  homeGetMock.mockReset();
   // Default admin session for every test; the standard-user test overrides it.
-  // mockReturnValue (not Once): the page can re-render while its rows load, so
-  // the override must survive more than one useCurrentUser call.
   vi.mocked(useCurrentUser).mockReturnValue(
     authSession({ username: "alice", display_name: "Alice" }) as never,
   );
@@ -71,30 +76,42 @@ beforeEach(() => {
 
 describe("HomePage", () => {
   function seedContent() {
-    const title = makeItem({ id: "i1", title: "The Silent Void", updated_at: 20 });
-    listGetMock.mockResolvedValue(apiOk([LIBRARY]));
-    // The recently-added feed is tagged entries; continue-watching stays flat.
-    itemsGetMock.mockResolvedValue(apiOk({ items: [makeMovieEntry({ id: "i1", title: "The Silent Void", updated_at: 20 })], total: 1, offset: 0, limit: 8 }));
-    continueWatchingMock.mockResolvedValue(apiOk([title]));
+    seedFeed({
+      libraries: [LIBRARY],
+      featured: [movieEntry("The Silent Void")],
+      continue_watching: [makeItem({ id: "i1", title: "The Silent Void", updated_at: 20 })],
+      favorites: [],
+      recently_added: [
+        { library: LIBRARY, recently_added: [movieEntry("The Silent Void")] },
+      ],
+    });
   }
 
-  it("renders the featured hero and the continue-watching and latest-additions rows", async () => {
+  it("renders the featured hero, continue-watching, and a per-library recently-added row", async () => {
     seedContent();
 
     renderHomePage();
 
-    // The hero comes from the newest content, so it renders whenever the
-    // library is populated — no dependence on favorites/watch history.
+    // The hero comes from the feed's featured entries.
     expect(await screen.findByText("Featured")).toBeInTheDocument();
     expect(screen.getByText("Continue watching")).toBeInTheDocument();
-    expect(screen.getByText("Latest additions")).toBeInTheDocument();
+    // One "recently added" row per library, titled by the library's name.
+    expect(screen.getByText("Movies")).toBeInTheDocument();
     expect((await screen.findAllByText("The Silent Void")).length).toBeGreaterThan(0);
+    // A single request fed every section.
+    expect(homeGetMock).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the favorites rail when the user has favorites", async () => {
+  it("shows the favorites rail when the feed has favorites", async () => {
     seedContent();
-    favoritesListGetMock.mockResolvedValue(
-      apiOk({ items: [makeItem({ id: "fav-1", title: "Neon Rain" })], total: 1, offset: 0, limit: 24 }),
+    homeGetMock.mockResolvedValue(
+      apiOk({
+        libraries: [LIBRARY],
+        featured: [],
+        continue_watching: [],
+        favorites: [makeItem({ id: "fav-1", title: "Neon Rain" })],
+        recently_added: [],
+      }),
     );
 
     renderHomePage();
@@ -104,37 +121,65 @@ describe("HomePage", () => {
     expect(screen.getAllByText("Neon Rain").length).toBeGreaterThan(0);
   });
 
-  it("features a whole TV show (not its episodes) in the hero and latest rows", async () => {
-    listGetMock.mockResolvedValue(apiOk([LIBRARY]));
-    // A TV library returns a `kind:"tv"` entry — a whole show with seasons.
-    // Its episodes must never appear as separate hero/latest cards.
-    itemsGetMock.mockResolvedValue(
+  it("renders every library's recently-added row — one row per library", async () => {
+    const movies = makeLibrary({ id: "lib-movies", name: "Movies", item_count: 1 });
+    const tv = makeLibrary({ id: "lib-series", name: "Series", item_count: 1 });
+    homeGetMock.mockResolvedValue(
       apiOk({
-        items: [
-          makeMovieEntry({ id: "movie-1", title: "A Movie", updated_at: 30 }),
-          makeTvEntry({
-            show: makeShow({ id: "show-1", title: "Ahmed's Series", updated_at: 40 }),
-            seasons: [{ episodes: [makeItem({ id: "ep-1", title: "S01E01" })] }],
-          }),
+        libraries: [movies, tv],
+        featured: [],
+        continue_watching: [],
+        favorites: [],
+        recently_added: [
+          { library: movies, recently_added: [movieEntry("A Movie")] },
+          { library: tv, recently_added: [movieEntry("A Show")] },
         ],
-        total: 2,
-        offset: 0,
-        limit: 8,
       }),
     );
-    continueWatchingMock.mockResolvedValue(apiOk([]));
 
     renderHomePage();
 
-    // The whole show surfaces (in the hero and/or the latest row)…
-    expect(await screen.findAllByText("Ahmed's Series")).not.toHaveLength(0);
+    expect(await screen.findByText("Movies")).toBeInTheDocument();
+    expect(screen.getByText("Series")).toBeInTheDocument();
+    // Each card renders its title twice (hover overlay + meta line below).
+    expect(screen.getAllByText("A Movie").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("A Show").length).toBeGreaterThan(0);
+  });
+
+  it("features a whole TV show (not its episodes) in the hero", async () => {
+    homeGetMock.mockResolvedValue(
+      apiOk({
+        libraries: [LIBRARY],
+        // A TV library entry is a whole show with seasons — the hero shows
+        // the show itself, never one of its episodes.
+        featured: [
+          makeTvEntry({
+            show: makeShow({
+              id: "show-1",
+              title: "Ahmed's Series",
+              updated_at: 40,
+              poster_url: "https://art.example/show-1-poster.jpg",
+              backdrop_url: "https://art.example/show-1-backdrop.jpg",
+            }),
+            seasons: [{ episodes: [makeItem({ id: "ep-1", title: "S01E01" })] }],
+          }),
+        ],
+        continue_watching: [],
+        favorites: [],
+        recently_added: [],
+      }),
+    );
+
+    renderHomePage();
+
+    // The whole show is the hero slide…
+    expect(await screen.findByRole("heading", { name: "Ahmed's Series" })).toBeInTheDocument();
     // …but its episode is never featured as a separate card.
     expect(screen.queryByText("S01E01")).not.toBeInTheDocument();
   });
 
   it("shows the admin empty state when there are no libraries", async () => {
-    listGetMock.mockResolvedValue(apiOk([]));
-    continueWatchingMock.mockResolvedValue(apiOk([]));
+    seedFeed({ libraries: [], featured: [], continue_watching: [], favorites: [], recently_added: [] });
 
     renderHomePage();
 
@@ -151,8 +196,7 @@ describe("HomePage", () => {
         is_admin: false,
       }) as never,
     );
-    listGetMock.mockResolvedValue(apiOk([]));
-    continueWatchingMock.mockResolvedValue(apiOk([]));
+    seedFeed({ libraries: [], featured: [], continue_watching: [], favorites: [], recently_added: [] });
 
     renderHomePage();
 
@@ -160,11 +204,10 @@ describe("HomePage", () => {
     expect(screen.queryByText(/Add your first library/i)).not.toBeInTheDocument();
   });
 
-  it("does not show the empty-state CTA while the rows are still loading", () => {
-    // A never-resolving list keeps the query pending — the empty state must
+  it("does not show the empty-state CTA while the feed is still loading", () => {
+    // A never-resolving feed keeps the query pending — the empty state must
     // not flash the setup CTA on a server that may already have content.
-    listGetMock.mockReturnValue(new Promise(() => {}));
-    continueWatchingMock.mockResolvedValue(apiOk([]));
+    homeGetMock.mockReturnValue(new Promise(() => {}));
 
     renderHomePage();
 
@@ -172,13 +215,12 @@ describe("HomePage", () => {
     expect(screen.queryByText(strings.home.emptyAction)).not.toBeInTheDocument();
   });
 
-  it("does not show the empty-state CTA when the rows fail to load", async () => {
-    listGetMock.mockRejectedValue({ code: "network", message: "offline" });
-    continueWatchingMock.mockResolvedValue(apiOk([]));
+  it("does not show the empty-state CTA when the feed fails to load", async () => {
+    homeGetMock.mockRejectedValue({ code: "network", message: "offline" });
 
     renderHomePage();
 
-    // The failed rows render the inline error banner (with retry), never the
+    // The failed feed renders the inline error banner (with retry), never the
     // "set up a library" empty state.
     expect(await screen.findByText(strings.error.generic)).toBeInTheDocument();
     expect(screen.queryByText(strings.home.emptyTitle)).not.toBeInTheDocument();

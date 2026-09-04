@@ -18,12 +18,16 @@ export interface ContinueWatchingCardProps {
   onClick?: () => void;
   onPlay?: () => void;
   className?: string;
+  /** Eagerly load + synchronously decode the art (horizontal strips — same
+   *  Chromium black-frame rationale as PosterCard's `eager`). */
+  eager?: boolean;
 }
 
 /** Wide 16:9 continue-watching card — title sits on the art over a bottom
- *  scrim with a slim progress bar anchored to the thumbnail's bottom edge and
- *  a translucent "Continue" pill revealed on hover/focus (cinema home spec). */
-export function ContinueWatchingCard({ item, progress, onClick, onPlay, className }: ContinueWatchingCardProps) {
+ *  scrim with a slim progress bar anchored to the thumbnail's bottom edge.
+ *  Hover/focus reveals one affordance: the center play button (the bottom-
+ *  right "Continue" pill was removed — one action, not two). */
+export function ContinueWatchingCard({ item, progress, onClick, onPlay, className, eager = false }: ContinueWatchingCardProps) {
   const setHoveredSrc = useSetPosterHover();
   // Continue-watching is file-level, so episodes appear here too — fall back
   // to the season, then the show, when an episode has no art (UI-only).
@@ -44,6 +48,8 @@ export function ContinueWatchingCard({ item, progress, onClick, onPlay, classNam
       src={posterUrl}
       alt={displayTitle ?? item.id}
       fallback={<MissingArtwork className="h-full w-full" />}
+      loading={eager ? "eager" : "lazy"}
+      decoding={eager ? "sync" : "async"}
       className="h-full w-full object-cover"
     />
   );
@@ -89,23 +95,12 @@ export function ContinueWatchingCard({ item, progress, onClick, onPlay, classNam
 
         {/* Title + time-remaining cluster, anchored to the card's bottom edge
             (above the progress bar). */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 p-3">
-          <div className="min-w-0">
-            {displayTitle && (
-              <p className="truncate text-sm font-semibold text-on-surface drop-shadow">{displayTitle}</p>
-            )}
-            {metaText && (
-              <p className="mt-0.5 text-label-md text-on-surface-variant drop-shadow">{metaText}</p>
-            )}
-          </div>
-          {onPlay && hasProgress && (
-            <span
-              aria-hidden="true"
-              className="invisible flex shrink-0 items-center gap-1 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 text-label-md font-medium text-on-surface opacity-0 backdrop-blur-sm transition-fade-hide duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
-            >
-              <Play className="h-3 w-3 fill-current" />
-              {strings.home.continueAction}
-            </span>
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 p-3">
+          {displayTitle && (
+            <p className="truncate text-sm font-semibold text-on-surface drop-shadow">{displayTitle}</p>
+          )}
+          {metaText && (
+            <p className="mt-0.5 text-label-md text-on-surface-variant drop-shadow">{metaText}</p>
           )}
         </div>
 

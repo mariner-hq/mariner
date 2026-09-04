@@ -44,6 +44,19 @@ pub struct EnrichedItem {
     pub favorited: bool,
 }
 
+/// Where an art-less episode's poster actually lives after the episode →
+/// season → show walk. The home feed resolves this server-side so its item
+/// lists are fully self-contained: a continue-watching/favorites card must
+/// never open a follow-up season/show request to learn its own artwork. The
+/// owner also names the artwork-cache scope (the season/show image route).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EpisodeArtSource {
+    /// The episode's season row carries the poster.
+    Season(SeasonId),
+    /// The season is art-less too; the show row carries it.
+    Show(ShowId),
+}
+
 /// A paginated page of enriched items plus pagination metadata.
 #[derive(Debug, Clone)]
 pub struct PaginatedItemsResult {
@@ -310,6 +323,100 @@ impl BrowseService {
             items.into_iter().map(|i| (i.id.clone(), i)).collect();
         let ordered: Vec<MediaItem> = item_ids.iter().filter_map(|id| by_id.remove(id)).collect();
         enrich_items(&self.pool, ordered, viewer).await
+    }
+
+    /// Resolve the poster for episodes that have no poster of their own by
+    /// walking the season → show chain, so flat item lists (the home feed's
+    /// continue-watching and favorites) can ship fully self-contained
+    /// responses — a card must never trigger a follow-up season/show fetch
+    /// just to learn what to display.
+    ///
+    /// Only episodes lacking their own poster appear in the result (keyed by
+    /// item id); movies/music and episodes with their own poster are absent.
+    /// Each value names the season/show row whose poster the client should
+    /// display — the owner doubles as the artwork-cache scope for the image
+    /// route. Episodes whose whole chain is art-less are absent too: nothing
+    /// exists to resolve, and the caller still marks the payload as resolved
+    /// so the client does not re-walk an exhausted chain.
+    ///
+    /// The chain is walked in two batched round-trips (all needed seasons,
+    /// then shows only for the art-less seasons) — never a query per episode.
+    pub async fn resolve_episode_poster_fallback(
+        &self,
+        items: &[EnrichedItem],
+    ) -> Result<HashMap<ItemId, EpisodeArtSource>, ServiceError> {
+        // Candidate seasons: episodes whose effective metadata carries no
+        // poster. Deduplicated so each season is walked once.
+        let mut season_ids: Vec<SeasonId> = Vec::new();
+        let mut seen: HashSet<SeasonId> = HashSet::new();
+        for item in items {
+            let Some(season_id) = &item.item.season_id else {
+                continue;
+            };
+            let has_own_poster = item
+                .metadata
+                .as_ref()
+                .and_then(|m| m.poster_url.as_ref())
+                .is_some();
+            if !has_own_poster && seen.insert(season_id.clone()) {
+                season_ids.push(season_id.clone());
+            }
+        }
+        if season_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let seasons = tv_season::find_by_ids(&self.pool, &season_ids).await?;
+        let season_by_id: HashMap<SeasonId, TvSeason> = seasons
+            .into_iter()
+            .map(|season| (season.id.clone(), season))
+            .collect();
+
+        // Shows are only needed for the seasons that carry no poster either.
+        let mut show_ids: Vec<ShowId> = Vec::new();
+        let mut seen_shows: HashSet<ShowId> = HashSet::new();
+        for season in season_by_id.values() {
+            if season.poster_url.is_none() && seen_shows.insert(season.show_id.clone()) {
+                show_ids.push(season.show_id.clone());
+            }
+        }
+        let show_by_id: HashMap<ShowId, TvShow> = tv_show::find_by_ids(&self.pool, &show_ids)
+            .await?
+            .into_iter()
+            .map(|show| (show.id.clone(), show))
+            .collect();
+
+        // Fold each art-less episode onto its resolved poster source.
+        let mut resolved: HashMap<ItemId, EpisodeArtSource> = HashMap::new();
+        for item in items {
+            let Some(season_id) = &item.item.season_id else {
+                continue;
+            };
+            let has_own_poster = item
+                .metadata
+                .as_ref()
+                .and_then(|m| m.poster_url.as_ref())
+                .is_some();
+            if has_own_poster {
+                continue;
+            }
+            let Some(season) = season_by_id.get(season_id) else {
+                continue; // season row gone — nothing to resolve to
+            };
+            let source = if season.poster_url.is_some() {
+                EpisodeArtSource::Season(season.id.clone())
+            } else if show_by_id
+                .get(&season.show_id)
+                .and_then(|show| show.poster_url.as_ref())
+                .is_some()
+            {
+                EpisodeArtSource::Show(season.show_id.clone())
+            } else {
+                continue; // the whole chain is art-less
+            };
+            resolved.insert(item.item.id.clone(), source);
+        }
+        Ok(resolved)
     }
 
     /// Get an item's probed technical data: the summary row plus audio and

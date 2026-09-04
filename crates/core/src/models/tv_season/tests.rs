@@ -198,6 +198,53 @@ async fn find_by_show_id_returns_seasons_ordered() {
 }
 
 #[tokio::test]
+async fn find_by_ids_loads_the_requested_seasons_in_any_order() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let t = now();
+    let show_id = seed_show(&db.handle, &pool).await;
+
+    let season_a = test_support::insert_tv_season(
+        &db.handle,
+        &NewTvSeason {
+            show_id: show_id.clone(),
+            season_number: 1,
+            provider_id: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("season 1");
+    let season_b = test_support::insert_tv_season(
+        &db.handle,
+        &NewTvSeason {
+            show_id: show_id.clone(),
+            season_number: 2,
+            provider_id: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("season 2");
+
+    let seasons = find_by_ids(&pool, &[season_a.id.clone(), season_b.id.clone()])
+        .await
+        .expect("find_by_ids");
+    let found: Vec<SeasonId> = seasons.into_iter().map(|s| s.id).collect();
+    assert!(found.contains(&season_a.id));
+    assert!(found.contains(&season_b.id));
+}
+
+#[tokio::test]
+async fn find_by_ids_returns_empty_for_no_ids() {
+    let pool = test_support::test_pool().await;
+    let seasons = find_by_ids(&pool, &[]).await.expect("find_by_ids");
+    assert!(seasons.is_empty());
+}
+
+#[tokio::test]
 async fn find_by_show_id_returns_empty_when_none() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();

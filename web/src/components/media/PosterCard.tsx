@@ -20,6 +20,10 @@ export interface PosterCardData {
   /** Short synopsis — shown in the hover overlay when present. */
   overview?: string | null;
   poster_url?: string | null;
+  /** Server-side art-resolution marker (home-feed payloads): the episode →
+   *  season → show poster chain was already walked, so card artwork is final
+   *  and the client never opens a follow-up season/show request. */
+  art_chain_resolved?: boolean;
   /** Release year — the default meta line when `meta` is not given. */
   year?: number | null;
   /** Corner favorite state (movies only). */
@@ -49,6 +53,12 @@ export interface PosterCardProps {
   /** Overflow-menu content (e.g. <ItemActionMenu/>); renders the "⋯" trigger. */
   menuContent?: ReactNode;
   className?: string;
+  /** Eagerly load + synchronously decode the poster. Horizontal strips set
+   *  this: Chromium can leave lazy, async-decoded images inside `overflow-x`
+   *  strips unpainted (a black frame) until the next repaint — fetching
+   *  eagerly and decoding synchronously removes that race for strip artwork
+   *  (grids keep lazy/async; see MediaRow). */
+  eager?: boolean;
 }
 
 const placeholder = <MissingArtwork className="h-full w-full" />;
@@ -63,6 +73,7 @@ export function PosterCard({
   onFavorite,
   menuContent,
   className,
+  eager = false,
 }: PosterCardProps) {
   const setHoveredSrc = useSetPosterHover();
   // Episodes without art fall back to the season, then the show (UI-only);
@@ -77,7 +88,14 @@ export function PosterCard({
   const playLabel = strings.itemActions.playTitle(displayTitle ?? item.id);
 
   const art = (
-    <ArtImage src={posterUrl} alt={displayTitle ?? item.id} fallback={placeholder} className="h-full w-full object-cover" />
+    <ArtImage
+      src={posterUrl}
+      alt={displayTitle ?? item.id}
+      fallback={placeholder}
+      loading={eager ? "eager" : "lazy"}
+      decoding={eager ? "sync" : "async"}
+      className="h-full w-full object-cover"
+    />
   );
 
   return (

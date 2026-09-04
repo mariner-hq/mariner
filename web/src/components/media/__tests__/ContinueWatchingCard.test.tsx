@@ -41,13 +41,16 @@ describe("ContinueWatchingCard", () => {
     expect(onPlay).toHaveBeenCalledTimes(1);
   });
 
-  it("labels an in-progress card with a continue pill when play is available", () => {
+  it("keeps a single play affordance — no continue pill on hover", () => {
     renderWithProvider(<ContinueWatchingCard item={mockItems[0]} progress={0.5} onPlay={vi.fn()} />);
 
-    // The pill is a decorative cue over the hover play button (aria-hidden,
-    // hover/focus-revealed) — it exists for sighted users, never for AT.
-    const pill = screen.getByText(strings.home.continueAction);
-    expect(pill).toHaveAttribute("aria-hidden", "true");
+    // The old bottom-right "Continue" pill is gone; the progress bar and the
+    // hover play button are the only resume affordances. Asserted against the
+    // literal copy (the string was removed with the pill) — this is the
+    // regression token that the second affordance never came back.
+    expect(screen.queryByText("Continue")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Play/ })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
   });
 
   it("renders the localized 'Episode N' fallback for an unnamed episode", () => {
@@ -57,6 +60,54 @@ describe("ContinueWatchingCard", () => {
     renderWithProvider(<ContinueWatchingCard item={episode} />);
 
     expect(screen.getByText(strings.show.episodeTitle(12))).toBeInTheDocument();
+  });
+
+  it("renders the server-resolved poster without fetching the season or show", async () => {
+    const seasonGet = api("shows.seasons.getById.get");
+    const showGet = api("shows.getById.get");
+    // A home-feed payload: the server already walked the episode → season →
+    // show chain and stamped `art_chain_resolved` — the card renders the
+    // resolved art and must not open either follow-up request.
+    const episode = {
+      ...mockItems[0],
+      season_id: "s-1",
+      poster_url: "/api/v1/shows/show-1/images/poster",
+      backdrop_url: null,
+      art_chain_resolved: true,
+    };
+    // The mocks are shared module state — clear earlier tests' calls.
+    seasonGet.mockClear();
+    showGet.mockClear();
+
+    renderWithProvider(<ContinueWatchingCard item={episode} />);
+
+    const img = await screen.findByRole("img");
+    expect(img).toHaveAttribute("src", "/api/v1/shows/show-1/images/poster");
+    expect(seasonGet).not.toHaveBeenCalled();
+    expect(showGet).not.toHaveBeenCalled();
+  });
+
+  it("does not open season/show requests when the server resolved an art-less chain", () => {
+    const seasonGet = api("shows.seasons.getById.get");
+    const showGet = api("shows.getById.get");
+    // Nothing up the chain has art — the payload says so, so the card shows
+    // the missing-art placeholder instead of walking a chain already walked.
+    const episode = {
+      ...mockItems[0],
+      season_id: "s-1",
+      poster_url: null,
+      backdrop_url: null,
+      art_chain_resolved: true,
+    };
+    // The mocks are shared module state — clear earlier tests' calls.
+    seasonGet.mockClear();
+    showGet.mockClear();
+
+    renderWithProvider(<ContinueWatchingCard item={episode} />);
+
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(seasonGet).not.toHaveBeenCalled();
+    expect(showGet).not.toHaveBeenCalled();
   });
 
   it("falls back to the show poster when an episode and its season lack art", async () => {

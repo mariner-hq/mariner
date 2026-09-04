@@ -114,6 +114,38 @@ describe("useEpisodeArt", () => {
     expect(seasonGet).not.toHaveBeenCalled();
     expect(showGet).not.toHaveBeenCalled();
   });
+
+  it("never fetches for server-resolved home payloads — missing art is final", () => {
+    // /home resolves the episode → season → show chain server-side and marks
+    // the item; an art-less episode here means nothing exists up the chain.
+    const { result } = renderHookWithProvider(() =>
+      useEpisodeArt({ poster_url: null, backdrop_url: null, season_id: "s1", art_chain_resolved: true }),
+    );
+
+    expect(result.current.poster).toBeNull();
+    expect(result.current.backdrop).toBeNull();
+    expect(seasonGet).not.toHaveBeenCalled();
+    expect(showGet).not.toHaveBeenCalled();
+  });
+
+  it("renders the server-resolved poster without walking the chain again", () => {
+    // The home payload carries the show's poster (as its artwork-cache route)
+    // — the client must not re-fetch the season to discover it.
+    const { result } = renderHookWithProvider(() =>
+      useEpisodeArt({
+        poster_url: "/api/v1/shows/show-1/images/poster",
+        backdrop_url: null,
+        season_id: "s1",
+        art_chain_resolved: true,
+      }),
+    );
+
+    expect(result.current.poster).toBe("/api/v1/shows/show-1/images/poster");
+    // ADR-068: the backdrop mirrors the resolved poster as its last resort.
+    expect(result.current.backdrop).toBe("/api/v1/shows/show-1/images/poster");
+    expect(seasonGet).not.toHaveBeenCalled();
+    expect(showGet).not.toHaveBeenCalled();
+  });
 });
 
 describe("useEpisodePoster", () => {

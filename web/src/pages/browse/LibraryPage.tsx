@@ -126,8 +126,13 @@ export function LibraryPage() {
     );
   }
 
-  // The selected library's content is still loading.
-  if (isLoading && entries.length === 0) {
+  // The selected library's content is still loading — a fresh fetch, a
+  // refetch from a warm cache, or a just-arrived page that has not merged
+  // into the accumulator yet (that merge runs in an effect after the query
+  // resolves, so there is a render where the query is settled but the list is
+  // still empty). Only a settled, genuinely-empty series may show the empty
+  // state — never a flash of it while items may still land.
+  if (entries.length === 0 && (isLoading || isFetching || total > 0)) {
     return skeleton;
   }
 

@@ -85,6 +85,9 @@ export function createClientMockShape() {
       update: { put: vi.fn() },
       deleteById: { delete: vi.fn() },
     },
+    home: {
+      list: { get: vi.fn() },
+    },
     collections: {
       list: { get: vi.fn(), post: vi.fn() },
       getById: { get: vi.fn() },

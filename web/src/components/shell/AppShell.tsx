@@ -6,9 +6,14 @@ import { ShellTopBar } from "@/components/shell/ShellTopBar";
 import { PosterHoverProvider } from "@/components/media/PosterHoverProvider";
 import { useActivityEntries } from "@/hooks/use-activity";
 import { useCurrentUser, useLogout } from "@/hooks/use-auth";
+import { useRailCollapsed } from "@/hooks/use-rail-collapsed";
 import { strings } from "@/lib/strings";
+import { cn } from "@/lib/utils";
 
-/** App shell — top bar + left rail + mobile bottom nav (§11). */
+/** App shell — glass top bar + full-height collapsible left rail + mobile
+ *  bottom nav. The rail-dock collapse state lives here: the rail width, the
+ *  top bar offset, and the content column's left padding all derive from it
+ *  and must animate in sync (§11). */
 export function AppShell() {
   const navigate = useNavigate();
   const { data: user } = useCurrentUser();
@@ -17,6 +22,7 @@ export function AppShell() {
   // the activity page share one "mark all read" source.
   const { entries: feed, markAllRead } = useActivityEntries();
   const [easyReading, setEasyReading] = useState(false);
+  const [railCollapsed, toggleRail] = useRailCollapsed();
 
   // Grandparent / easy-reading mode: scales all rem text globally (16).
   useEffect(() => {
@@ -70,11 +76,19 @@ export function AppShell() {
           username={user?.username ?? ""}
           easyReading={easyReading}
           onToggleEasyReading={onToggleEasyReading}
+          railCollapsed={railCollapsed}
+          onToggleRail={toggleRail}
         />
-        <ShellRail isAdmin={isAdmin} />
-        <main id="main-content" className="pb-24 pt-24 lg:pl-72">
+        <ShellRail isAdmin={isAdmin} collapsed={railCollapsed} />
+        <main
+          id="main-content"
+          className={cn(
+            "pb-24 pt-24 transition-padding duration-300 ease-out",
+            railCollapsed ? "lg:pl-28" : "lg:pl-72",
+          )}
+        >
           <div className="content-main px-gutter-mobile md:px-gutter-desktop">
-              <Outlet />
+            <Outlet />
           </div>
         </main>
         <ShellBottomNav isAdmin={isAdmin} />

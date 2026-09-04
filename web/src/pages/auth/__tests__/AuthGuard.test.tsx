@@ -39,10 +39,8 @@ import { apiOk } from "@/test/api";
 
 const mocks = createClientMocks(clientRef.current!);
 
-const listGetMock = mocks("libraries.list.get");
-const itemsGetMock = mocks("libraries.items.get");
-const continueWatchingMock = mocks("playback.continue_watching.get");
-const favoritesMock = mocks("favorites.list.get");
+// The home page renders from one /home feed response.
+const homeGetMock = mocks("home.list.get");
 
 import { useCurrentUser } from "@/hooks/use-auth";
 
@@ -88,27 +86,30 @@ describe("AuthGuard", () => {
       authSession({ username: "alice", display_name: "Alice" }) as never,
     );
 
-    listGetMock.mockResolvedValue(
-      apiOk([
-        makeLibrary({ item_count: 1 }),
-      ]),
-    );
-    itemsGetMock.mockResolvedValue(
+    const library = makeLibrary({ name: "Movies", item_count: 1 });
+    homeGetMock.mockResolvedValue(
       apiOk({
-        items: [
-          makeMovieEntry({ id: "i1", title: "The Silent Void", updated_at: 10 }),
+        libraries: [library],
+        // Home's curated surfaces only show presentable content (metadata +
+        // art), so the fixture entry carries a poster + backdrop.
+        featured: [
+          makeMovieEntry({
+            id: "i1",
+            title: "The Silent Void",
+            updated_at: 10,
+            poster_url: "https://art.example/i1-poster.jpg",
+            backdrop_url: "https://art.example/i1-backdrop.jpg",
+          }),
         ],
-        total: 1,
-        offset: 0,
-        limit: 8,
+        continue_watching: [],
+        favorites: [],
+        recently_added: [],
       }),
     );
-    continueWatchingMock.mockResolvedValue(apiOk([]));
-    favoritesMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20 }));
 
     renderApp();
 
-    // Protected content rendered: the home hero (newest content) is up.
+    // Protected content rendered: the home hero (featured content) is up.
     expect(await screen.findByText(strings.home.featured)).toBeInTheDocument();
     expect((await screen.findAllByText("The Silent Void")).length).toBeGreaterThan(0);
   });

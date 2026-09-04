@@ -195,6 +195,38 @@ describe("PosterHoverProvider", () => {
     );
   });
 
+  it("keeps the last registered default when a page has no art (null is a no-op)", () => {
+    // Two "pages": the first registers real art, the second is an empty list
+    // (favorites with nothing in it) that has no art to register.
+    function WithArt() {
+      usePosterDefault("https://first.jpg");
+      return <p>first page</p>;
+    }
+    function EmptyPage() {
+      usePosterDefault(null);
+      return <p>empty page</p>;
+    }
+
+    const { container, rerender } = render(
+      <PosterHoverProvider>
+        <WithArt />
+      </PosterHoverProvider>,
+    );
+    expect(container.querySelector("[aria-hidden='true'] img")?.getAttribute("src")).toBe(
+      "https://first.jpg",
+    );
+
+    // Navigating to the empty page must not yank the wash away.
+    rerender(
+      <PosterHoverProvider>
+        <EmptyPage />
+      </PosterHoverProvider>,
+    );
+    expect(container.querySelector("[aria-hidden='true'] img")?.getAttribute("src")).toBe(
+      "https://first.jpg",
+    );
+  });
+
   it("is a no-op outside the provider (no ambient layer to project onto)", () => {
     function Standalone() {
       usePosterDefault("https://default.jpg");

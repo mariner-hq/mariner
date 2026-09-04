@@ -3,15 +3,14 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeLibrary, makeItem, makeMovieEntry, makePerson, makeShow, makeTvEntry } from "@/test/factories";
+import { makeItem, makeMovieEntry, makePerson, makeShow, makeTvEntry } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
-import { entryId, entryTitle } from "@/lib/library-item";
+import { entryId } from "@/lib/library-item";
 import {
-  useContinueWatching,
   useFavorites,
+  useHomeFeed,
   useItem,
   useItemsForLibrary,
-  useLatestAdditions,
   useProgressMap,
   useRelatedItems,
   useRelatedShows,
@@ -41,7 +40,7 @@ const mocks = createClientMocks(clientRef.current!);
 const listGetMock = mocks("libraries.list.get");
 const itemsGetMock = mocks("libraries.items.get");
 const favoritesMock = mocks("favorites.list.get");
-const continueWatchingMock = mocks("playback.continue_watching.get");
+const homeMock = mocks("home.list.get");
 const itemGetMock = mocks("items.getById.get");
 const favoritePutMock = mocks("favorites.update.put");
 const favoriteDeleteMock = mocks("favorites.deleteById.delete");
@@ -65,14 +64,13 @@ function sharedClient() {
   return { queryClient, wrapper };
 }
 
-const LIBRARY = makeLibrary({ item_count: 2 });
 const ITEMS_PER_PAGE = 20;
 
 beforeEach(() => {
   listGetMock.mockReset();
   itemsGetMock.mockReset();
   favoritesMock.mockReset();
-  continueWatchingMock.mockReset();
+  homeMock.mockReset();
   itemGetMock.mockReset();
   favoritePutMock.mockReset();
   favoriteDeleteMock.mockReset();
@@ -652,33 +650,28 @@ describe("use-item hooks (API-backed home rows)", () => {
     expect(favoritesMock).toHaveBeenLastCalledWith({ limit: ITEMS_PER_PAGE, offset: ITEMS_PER_PAGE });
   });
 
-  it("useContinueWatching returns the API's in-progress items", async () => {
-    const watching = [makeItem({ id: "i1", title: "Halfway", updated_at: 3 })];
-    continueWatchingMock.mockResolvedValue(apiOk(watching));
+  it("useHomeFeed fetches the whole feed in one request and mirrors continue-watching", async () => {
+    const watching = [
+      makeItem({ id: "i1", title: "Halfway", position_seconds: 45, duration_seconds: 100, updated_at: 3 }),
+    ];
+    const feed = { libraries: [], featured: [], continue_watching: watching, favorites: [], recently_added: [] };
+    homeMock.mockResolvedValue(apiOk(feed));
 
-    const { result } = renderHookWithProvider(() => useContinueWatching());
-    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toEqual(watching);
-  });
-
-  it("useLatestAdditions merges per-library recently-added entries newest first", async () => {
-    listGetMock.mockResolvedValue(apiOk([LIBRARY]));
-    const older = makeMovieEntry({ id: "i-old", title: "Older", updated_at: 10 });
-    const newer = makeMovieEntry({ id: "i-new", title: "Newer", updated_at: 20 });
-    itemsGetMock.mockResolvedValue(apiOk({ items: [newer, older], total: 2, offset: 0, limit: 8 }));
-
-    const { result } = renderHookWithProvider(() => useLatestAdditions());
+    const { queryClient, wrapper } = sharedClient();
+    const { result } = renderHook(() => useHomeFeed(), { wrapper });
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(itemsGetMock).toHaveBeenCalledWith("lib-1", { sort: "added", limit: 8 });
-    const titles = (result.current.data ?? []).map(entryTitle);
-    expect(titles).toEqual(["Newer", "Older"]);
+    expect(result.current.data).toEqual(feed);
+    expect(homeMock).toHaveBeenCalledTimes(1);
+    // The feed is now the only source of continue-watching — its rows are
+    // mirrored into the shared cache so progress maps / Resume hints work.
+    expect(queryClient.getQueryData(itemKeys.continueWatching)).toEqual(watching);
   });
 
-  it("useLatestAdditions surfaces an error when the libraries fetch fails", async () => {
-    listGetMock.mockRejectedValue({ code: "internal", message: "database unavailable" });
+  it("useHomeFeed surfaces an error when the feed fails", async () => {
+    homeMock.mockRejectedValue({ code: "internal", message: "database unavailable" });
 
-    const { result } = renderHookWithProvider(() => useLatestAdditions());
+    const { result } = renderHookWithProvider(() => useHomeFeed());
     await vi.waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.data).toBeUndefined();
   });

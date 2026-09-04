@@ -218,10 +218,16 @@ Rules:
 - **8pt grid** everywhere; 4pt only for icon/label micro-spacing.
 - **Card grid:** portrait poster 2:3, episode 16:9, album 1:1 — with
   consistent gutters (16px mobile / 24px desktop).
-- **Rows on home:** horizontal scroll strips with edge fade; row
-  headers 20px, 2–3 rows visible above the fold.
-- **Page max-width** ~1440px, centered; content never hugs ultra-wide
-  bezels (TV-sized screens get a larger row height, not more columns).
+- **Rows on home:** horizontal scroll strips with edge fades **in the
+  gutters** (the track's inline padding equals the fade width, so no full
+  card ever rests under a fade) and **paging arrows** that appear only
+  while the strip can actually scroll in that direction; row headers
+  20px, 2–3 rows visible above the fold.
+- **Page width** fills the shell column up to a comfortable cap that
+  ramps to **75% of the column on ultra-wide screens** (`max(1440px,
+  75%)`, still centered) — the fixed 1440px cap read ~66% of the column
+  on 2560-wide displays; content never hugs the bezels (TV-sized screens
+  get a larger row height, not more columns).
 - **Hit targets ≥ 44px** on touch; rail collapses to icons ≤ 1024px.
 
 ---
@@ -271,6 +277,11 @@ Rules:
 - Progress updates (downloads, scans, party sync) animate gently; live
   feed entries slide in with a quiet "N new" pill.
 - **`prefers-reduced-motion`** disables all of the above.
+- **Cinema hero auto-advance:** the home carousel moves every 10s and
+  wraps endlessly. It pauses while the pointer hovers the carousel or
+  keyboard focus is inside it, and never auto-moves for
+  `prefers-reduced-motion` users (JS-driven, so not covered by the CSS
+  media query).
 
 ### Sanctioned CSS utilities (`web/src/index.css`)
 
@@ -283,7 +294,7 @@ properties in components. Adding or changing one updates this file **and**
 | Utility | Purpose |
 |---|---|
 | `transition-fade-hide` | Overlay fade-then-hide: visibility flips discretely after the opacity fade so hidden controls never trap focus (poster-card hover actions) |
-| `transition-height` / `transition-width` / `transition-right` | One-off property transitions (seek-track hover grow, progress fill, player stage right-edge "push" when the settings drawer opens) |
+| `transition-height` / `transition-width` / `transition-right` / `transition-left` / `transition-padding` | One-off property transitions — seek-track hover grow, progress fill, the player stage right-edge "push" when the settings drawer opens, and the desktop rail dock (header `left` + content `padding` follow the rail width so the collapse stays in sync) |
 | `.w-fill` / `.l-fill` | Runtime-percentage widths/lefts driven by a `--fill` custom property — components set only the CSS var (via `cssVars` in `lib/utils.ts`), never `width:`/`left:` inline (progress, seek-bar fills/thumb/tooltip) |
 | `.l-fill-left` / `.w-fill-width` | Windowed fills with an explicit left edge AND width (seek bar's buffered region: `[session start, buffered edge]` in content time) |
 | `.trickplay-preview` | Seek-bar thumbnail preview — sprite geometry (dimensions, offsets) is dynamic per manifest, so the component sets `--preview-width/height`, `--sprite-url/size/position` custom properties and this rule maps them onto the background properties |
@@ -343,13 +354,18 @@ active/selected → disabled** — plus the five content states:
 
 ## 11. Layouts
 
-1. **Shell** — translucent glass top bar (logo, glass search pill,
-   activity bell, account capsule with name + chevron) + left rail; admin
-   group lower in the rail; bottom nav on mobile.
+1. **Shell** — translucent glass top bar with a centered, wide glass search pill, activity bell, and account capsule (name + chevron) at the right; beside it a **full-height left rail** (starts at the viewport top, never below the top bar) that collapses to an icon dock on desktop via the top bar's panel toggle; admin sits at the rail's foot; bottom nav on mobile.
 2. **Home** — cinema hero carousel (one spotlight slide from the newest
-   content, backdrop scrims, chevron + pill-dot navigation) → wide 16:9
-   continue-watching row → portrait latest-additions row → favorites rail
-   when the user has favorites.
+   content, backdrop scrims, chevron + pill-dot navigation, 10s
+   auto-advance that pauses on hover/focus, and a quick-favorite heart on
+   each slide). Slide art **stretches to fill the panel at any aspect
+   ratio** (`object-fill` — the same treatment the detail-page hero gives
+   its backdrop wash): the whole image shows edge-to-edge whether it is a
+   proper 16:9 backdrop, a wider 2.39:1 still, or a poster, and it is
+   never cover-cropped into a random zoom → wide 16:9 continue-watching
+   row (single play affordance) → portrait recent-additions row per
+   library → favorites rail when the user has favorites. Curated rails
+   only surface entries with real metadata + art.
 3. **Library/browse** — header + toolbar + responsive poster grid.
 4. **Detail** — hero backdrop + poster + meta + action bar + cast/rows.
 5. **Player** — full-bleed video, minimal chrome, overlays on demand.
