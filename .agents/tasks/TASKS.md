@@ -81,3 +81,5 @@
 
 ## Release Prep
 - MAR-131 — Consolidate SQL migrations before 0.1.0
+- MAR-146 — Clean up the comments and docs
+- MAR-147 — Final cleanup pass
