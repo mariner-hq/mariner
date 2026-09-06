@@ -308,6 +308,8 @@ properties in components. Adding or changing one updates this file **and**
 | `min-h-viewport-remaining` | Full-surface loading state — viewport height minus page chrome (`calc(100vh - 12rem)`) so the centered spinner sits inside the content area |
 | `min-h-party` | Party page's content-centered column — keeps the hero above the fold (70vh) |
 | `.progress-indeterminate` | Indeterminate progress sweep (scan file-walk — no denominator yet); the global `prefers-reduced-motion` rule collapses the animation |
+| `.party-breathe` | Party nav-indicator pulse while any party is active — color-only breathing between `--color-on-surface-variant` and `--color-accent-sea-glass` (2.4s, via the tokens — not literals); the global `prefers-reduced-motion` rule collapses the animation |
+| `.party-reaction-float` | Party reaction burst over the picture — an emoji floats up and fades (2.8s, via the tokens where used); the fly garnish of a reaction whose chat line is the record. The layer opts out under `prefers-reduced-motion` in JS; the global CSS rule collapses it as a backstop |
 
 ---
 

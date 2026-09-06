@@ -1,8 +1,8 @@
-import { memo, useEffect, useRef, useState } from "react";
-import { Check, X } from "lucide-react";
+import { memo, useEffect, useState } from "react";
+import { Check } from "lucide-react";
 import { Tabs } from "@/components/ui/Tabs";
-import { useModalFocus } from "@/hooks/use-modal-focus";
 import type { QualityOption, SettingsTab, SubtitleStyle } from "@/features/player/hooks/use-player";
+import { PlayerDrawer } from "@/features/player/components/PlayerDrawer";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { SettingsQualitySection } from "@/features/player/components/SettingsQualitySection";
@@ -67,31 +67,9 @@ export const SettingsPanel = memo(function SettingsPanel({
   // (e.g. the CC button's subtitles tab) would never apply. Sync it.
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   useEffect(() => setTab(initialTab), [initialTab]);
-  const panelRef = useRef<HTMLDivElement>(null);
-  useModalFocus(open, panelRef, onClose);
-
-  if (!open) return null;
 
   return (
-    <div
-      ref={panelRef}
-      role="dialog"
-      aria-label={strings.player.settings}
-      tabIndex={-1}
-      className="pointer-events-auto fixed inset-y-0 right-0 z-40 flex w-80 max-w-full flex-col border-l border-outline-variant bg-surface-container-high shadow-2xl focus:outline-none"
-    >
-      <div className="flex items-center justify-between border-b border-outline-variant/40 px-4 py-3">
-        <h2 className="text-headline-md font-headline-md text-on-surface">{strings.player.settings}</h2>
-        <button
-          type="button"
-          aria-label={strings.player.close}
-          onClick={onClose}
-          className="rounded-full p-1.5 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
-        >
-          <X className="h-5 w-5" />
-        </button>
-      </div>
-
+    <PlayerDrawer open={open} onClose={onClose} title={strings.player.settings}>
       <Tabs
         className="px-4"
         value={tab}
@@ -160,6 +138,6 @@ export const SettingsPanel = memo(function SettingsPanel({
           />
         )}
       </div>
-    </div>
+    </PlayerDrawer>
   );
 });

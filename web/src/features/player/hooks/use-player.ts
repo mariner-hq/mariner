@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import type { RefObject } from "react";
 import type { components } from "@/types/api";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
+import type { PartyMember, PartySeat } from "@/features/party/lib/party-types";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
@@ -79,6 +80,9 @@ export interface PlayerContextValue {
   videoRef: RefObject<HTMLVideoElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
 
+  /* ---- Party mode (MAR-049) ---- */
+  party: PlayerPartyState | null;
+
   /* ---- State ---- */
   state: {
     playing: boolean;
@@ -92,6 +96,8 @@ export interface PlayerContextValue {
     videoError: string | null;
     settingsOpen: boolean;
     settingsTab: SettingsTab;
+    /** The party chat drawer is open (mutually exclusive with settings). */
+    chatOpen: boolean;
     nextUpVisible: boolean;
     resumeOpen: boolean;
     autoplayNext: boolean;
@@ -135,6 +141,8 @@ export interface PlayerContextValue {
     openSettings: () => void;
     openSubtitles: () => void;
     closeSettings: () => void;
+    openChat: () => void;
+    closeChat: () => void;
     setSubtitle: (id: string | null) => void;
     setSubtitleOffset: (seconds: number) => void;
     setSubtitleStyle: (style: SubtitleStyle) => void;
@@ -159,7 +167,45 @@ export interface PlayerContextValue {
     enterMini: () => void;
     /** Restore the mini-player back to the full player page. */
     exitMini: () => void;
+    /** Enter watch-together mode (called by the player page when `?party=` is
+     *  present). `itemId` anchors the party's lifecycle: a different item
+     *  clears party mode. */
+    openParty: (itemId: string, partyId: string) => void;
+    /** Explicit leave: POST the leave, then the caller navigates away. No-op
+     *  outside party mode. */
+    leaveParty: () => Promise<void>;
+    /** Confirm-before-leave (MAR-049): show the leave dialog, then run
+     *  `afterLeave` once the leave POST completes. Every exit from a party
+     *  surface (chrome Back/Close, mini-player close, browser back) goes
+     *  through this so leaving is always a willing action. */
+    requestPartyLeave: (afterLeave: () => void) => void;
   };
+}
+
+/** Party-mode state the chrome consumes (overlay + failure views). */
+export interface PlayerPartyState {
+  active: boolean;
+  /** The room id — chat hooks key off it (empty only while inactive). */
+  id: string;
+  /** The room is Live — the overlay chrome only renders while live. */
+  live: boolean;
+  /** Seat stack (avatar list). Empty while the room data is loading. */
+  seats: PartySeat[];
+  /** Who paused the room, or null (playing / not paused by anyone). */
+  pausedBy: PartyMember | null;
+  /** Server-authoritative play state (drives the synced badge). */
+  playing: boolean;
+  /** Terminal-room copy (evicted / stream_failed): the failure overlay
+   *  replaces the generic retry with a back-to-title action. Null = healthy. */
+  failureMessage: string | null;
+  /** The party's server-composed display label (`party.item_title` —
+   *  `party_item_label` in the service), the single title source the lobby
+   *  and nav use. The top bar adopts it while the room is active so the
+   *  player can never read differently from the lobby beside it. */
+  itemTitle: string | null;
+  /** A transport-control POST (play/pause/seek intent) is in flight — the
+   *  pause card's resume CTA disables while it is (no double intents). */
+  controlPending: boolean;
 }
 
 /**

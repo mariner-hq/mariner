@@ -7,6 +7,7 @@
 //! Reuses the shared encoder mappings for video/audio codec selection and
 //! NVENC hardware-acceleration fallback.
 
+use crate::domain::PartyId;
 use crate::domain::{ItemId, LibraryId, UserId};
 use crate::events::{EventBus, StreamStarted};
 use crate::hardware::LadderEncoder;
@@ -14,8 +15,10 @@ use crate::hls::{self, HlsError, RenditionTier};
 use crate::models::error::ModelError;
 use crate::models::{media_item, technical_info};
 use crate::parental::ContentRestriction;
+use crate::probe;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
+use crate::services::party::PartyRegistry;
 use crate::services::transcode::{audio_encoder_for, video_encoder_for};
 use crate::services::{
     PlaybackService, PlaybackSessionOptions, ServiceError, StreamError, StreamMetadata,
@@ -106,6 +109,13 @@ pub enum HlsServiceError {
     #[error("source resolution too low for any rendition tier")]
     NoActiveTiers,
 
+    /// Every anchor retry produced no playable video (the requested position
+    /// is past the video's last frame and cannot be backed into). Surfaced as
+    /// a start error rather than a dead session that would serve zero
+    /// segments and stall the client at loading.
+    #[error("no playable video from the requested position")]
+    NoPlayableContent,
+
     /// Another HLS session holds the single transcode slot.
     #[error("another HLS stream is currently being transcoded")]
     Busy,
@@ -156,6 +166,172 @@ const HW_STARTUP_GRACE: std::time::Duration = std::time::Duration::from_secs(4);
 /// Replaced by the configurable `teardown_grace_seconds` (Fix D); kept as
 /// the default for non-config callers.
 const DEFAULT_TEARDOWN_GRACE_SECONDS: u64 = 180;
+
+/// Sessions asked to start within this many seconds of the probed (container)
+/// duration get their anchor additionally bounded by the file's real video end
+/// (see the clamp in `start_playback_session`): the container duration can
+/// overstate the encodable video end (a longer audio tail, muxer padding), and
+/// an anchor past the video end makes ffmpeg exit with zero segments.
+const NEAR_END_ANCHOR_GUARD_S: f64 = 600.0;
+
+/// Minimum content a session anchored near the end must leave after its start
+/// point (s) — the server counterpart of the web player's far-seek cap
+/// (`HLS_END_RUNWAY_S`). A tail session with no runway has nothing to encode.
+const END_RUNWAY_S: f64 = 1.0;
+
+/// Pure: the effective anchor for a session start. The probed duration is the
+/// CONTAINER duration, which can overstate the encodable video end (a longer
+/// audio tail, muxer padding): an anchor inside the gap makes ffmpeg exit
+/// immediately with ZERO segments — the session "completes" instantly and
+/// every client stalls at loading (solo far-seeks and party re-mints both
+/// land here; observed as skip-credits / near-end forward seeks). A start
+/// within the final [`NEAR_END_ANCHOR_GUARD_S`] of the container duration is
+/// therefore additionally bounded by the file's real video end minus
+/// [`END_RUNWAY_S`], so the tail always has runway and plays out to `ended`.
+/// A missing/absent video end falls back to the container clamp.
+fn clamp_session_start(start: f64, probed_duration: f64, video_end: Option<f64>) -> f64 {
+    let mut capped = start.min(probed_duration);
+    if start >= probed_duration - NEAR_END_ANCHOR_GUARD_S {
+        if let Some(video_end) = video_end {
+            capped = capped.min((video_end - END_RUNWAY_S).max(0.0));
+        }
+    }
+    capped
+}
+
+/// Anchor back-off step for the zero-content retry (see `start_session`): a
+/// dead anchor (past the video's last frame) is pulled back by this much and
+/// the session respawned until real content is produced.
+const ANCHOR_BACKOFF_S: f64 = 10.0;
+
+/// How many zero-content anchor back-offs run before the session is kept as-is
+/// (an anchor at 0 producing nothing is a genuinely broken source).
+const MAX_ANCHOR_BACKOFFS: u32 = 6;
+
+/// The name of the first segment a tier playlist references through a REAL
+/// (positive-duration) `#EXTINF` entry — the filename is the first non-
+/// comment, non-empty line after the entry. `None` when the playlist holds
+/// no real segments (a dead anchor writes at most an `#EXTINF:0` junk entry,
+/// or nothing at all).
+fn first_positive_segment(playlist: &str) -> Option<String> {
+    let lines: Vec<&str> = playlist.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with("#EXTINF:") {
+            continue;
+        }
+        let positive = trimmed
+            .strip_prefix("#EXTINF:")
+            .and_then(|rest| rest.split(',').next())
+            .and_then(|n| n.trim().parse::<f64>().ok())
+            .is_some_and(|value| value > 0.01);
+        if !positive {
+            continue;
+        }
+        for next in &lines[i + 1..] {
+            let next = next.trim();
+            if next.is_empty() || next.starts_with('#') {
+                continue;
+            }
+            return Some(next.to_string());
+        }
+    }
+    None
+}
+
+/// Whether a produced media segment actually carries video packets — ffprobe
+/// `-count_packets` over its video stream. A dead-zone tail session (anchor
+/// past the video's last frame) can write positive-`#EXTINF` segments that
+/// are AUDIO ONLY — an audio track running past the video end (observed: a
+/// ~19 s audio tail on 13RW S01E01, whose container duration outlives the
+/// video): the playlist says "content", but a client that never receives a
+/// video frame stalls at loading forever. `Some(true)` = real video packets;
+/// `Some(false)` = a video stream with zero packets, or no video stream at
+/// all; `None` = ffprobe itself failed to run — the caller decides the
+/// fallback.
+async fn segment_has_video(ffprobe: &Path, segment: &Path) -> Option<bool> {
+    // Bounded like the trickplay runner's `resolve_video_stream` probe — this
+    // runs inside the slot-holding anchor retry, so an unbounded subprocess
+    // would pin the single transcode slot on a stalled probe.
+    let output = match tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        tokio::process::Command::new(ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-count_packets",
+                "-show_entries",
+                "stream=codec_type,nb_read_packets",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(segment)
+            .output(),
+    )
+    .await
+    {
+        Ok(Ok(out)) if out.status.success() => out,
+        _ => return None,
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        let Some(rest) = line.trim().strip_prefix("video,") else {
+            continue;
+        };
+        // `nb_read_packets` prints "N/A" when the mapped video stream holds
+        // zero packets (a dead anchor's empty video track) — both shapes mean
+        // no playable video.
+        let packets = rest.trim().parse::<u64>().unwrap_or(0);
+        return Some(packets > 0);
+    }
+    Some(false)
+}
+
+/// Whether any rendition of the session has produced a REAL, playable
+/// segment — a media playlist under a tier dir with a positive-`#EXTINF`
+/// entry whose segment actually carries video packets. The anchor retry keys
+/// on this: a dead anchor makes ffmpeg exit in ~0.2 s having written at most
+/// an `#EXTINF:0` junk segment (or nothing at all) — or, when an audio track
+/// outlives the video, positive-`#EXTINF` audio-only segments — and neither
+/// may look like a healthy completed tail.
+///
+/// ffprobe is injectable for tests. All tiers encode the same source, so the
+/// first segment that answers definitively decides; when every probe fails
+/// (ffprobe hiccup, a segment raced the flush) the playlist-only verdict
+/// stands, so a healthy session is never churned by a probe failure.
+async fn session_has_playable_content_with_ffprobe(session_dir: &Path, ffprobe: &Path) -> bool {
+    let Ok(mut tiers) = tokio::fs::read_dir(session_dir).await else {
+        return false;
+    };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    while let Ok(Some(entry)) = tiers.next_entry().await {
+        if !entry.file_type().await.map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let Ok(text) = tokio::fs::read_to_string(entry.path().join("playlist.m3u8")).await else {
+            continue;
+        };
+        if let Some(file) = first_positive_segment(&text) {
+            candidates.push(entry.path().join(file));
+        }
+    }
+    if candidates.is_empty() {
+        return false; // no real segments anywhere — the dead-anchor junk shape
+    }
+    for segment in &candidates {
+        if let Some(has_video) = segment_has_video(ffprobe, segment).await {
+            return has_video;
+        }
+    }
+    // Candidates existed but every probe failed — trust the playlist, as
+    // before the video check existed.
+    true
+}
+
+/// [`session_has_playable_content_with_ffprobe`] with ffprobe from `PATH`.
+async fn session_has_playable_content(session_dir: &Path) -> bool {
+    session_has_playable_content_with_ffprobe(session_dir, Path::new(probe::FFPROBE)).await
+}
 
 /// How long a paused player may go without a segment request before the
 /// transcode is suspended (SIGSTOP, Fix A). Default matches the config
@@ -243,6 +419,12 @@ struct SessionEntry {
     /// from other tabs/devices are left alone. `None` for clients that don't
     /// send one (legacy/third-party) — those never cancel anything.
     client_id: Option<String>,
+    /// The party this session serves, when party-owned (MAR-049). Party
+    /// presence supersedes the idle watchdog for the session's WHOLE life
+    /// (live and completed — the room stays alive through the completed tail
+    /// and teardown ends the session explicitly) and the serving gate accepts
+    /// any current participant instead of a single owner.
+    party_id: Option<PartyId>,
     /// Set to `true` to ask the session task to kill the transcode.
     cancel: watch::Sender<bool>,
     /// The transcode's OS pid — the pause watchdog SIGSTOPs it, the serving
@@ -259,11 +441,15 @@ struct SessionEntry {
     /// clock. Playlist polls never touch it, so a paused hls.js client
     /// (which keeps polling playlists) still gets suspended.
     last_segment_request: std::time::Instant,
-    /// When the MAR-033 library grant was last re-checked (sonic M6 — the
-    /// serving route throttles the per-request DB roundtrip to this window).
-    /// Initialized stale so the FIRST request always performs a real check
-    /// (a session must not serve on a cached grant it never verified).
-    last_grant_check: std::time::Instant,
+    /// When the MAR-033 library grant was last re-checked per REQUESTING USER
+    /// (sonic M6 — the serving route throttles the per-request DB roundtrip to
+    /// this window). Keyed by user id because the re-check is per-user: a solo
+    /// session has one key (its owner); a party-owned session has one key per
+    /// participant, so one member's fresh check can never mask another's
+    /// revoked grant for the rest of the window. Empty = stale — the FIRST
+    /// request always performs a real check (a session must not serve on a
+    /// cached grant it never verified).
+    last_grant_check: HashMap<String, std::time::Instant>,
 }
 
 /// Per-session start options (ADR-020: a cohesive parameter object instead
@@ -278,6 +464,16 @@ pub struct HlsSessionOptions {
     /// that client's previous session (quick back/forward navigation replaces
     /// the same tab's stream) but never touches other tabs/devices.
     pub client_id: Option<String>,
+    /// Marks the session party-owned (MAR-049): `PartyService` mints with
+    /// this set. The HTTP route never sets it. Effect: the idle watchdog is
+    /// superseded by party presence while the party is live, and the serving
+    /// gate accepts any current party participant.
+    pub party_id: Option<PartyId>,
+    /// Key for the per-user transcode permit. `None` = the owner's user id
+    /// (solo semantics). Parties pass a party-scoped key so a party session
+    /// never consumes the starter's per-user cap — a room's stream is the
+    /// room's, not the starter's (plan §6.5).
+    pub per_user_permit_key: Option<String>,
 }
 
 /// HLS adaptive-bitrate streaming capability.
@@ -317,6 +513,11 @@ pub struct HlsService {
     /// `active_sessions()`/`is_item_active()` count only live (non-completed)
     /// entries.
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
+    /// Party rooms (MAR-049). `None` (default, tests/embedded) keeps today's
+    /// single-owner semantics byte-for-byte; the binary wires the shared
+    /// registry so party-owned sessions can resolve participant membership at
+    /// serve time without a core-service cycle.
+    party_registry: Option<PartyRegistry>,
     /// Source audio codecs whose bitstream the ladder copies instead of
     /// re-encoding to AAC (`-c:a copy`, WI-6 / MAR-127). Config
     /// `hls.audio_passthrough_codecs`; EMPTY by default since Issue 12 —
@@ -384,6 +585,7 @@ impl HlsService {
             pause_grace: Duration::from_secs(DEFAULT_PAUSE_GRACE_SECONDS),
             teardown_grace: Duration::from_secs(DEFAULT_TEARDOWN_GRACE_SECONDS),
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            party_registry: None,
             audio_passthrough_codecs: default_hls_audio_passthrough_codecs(),
             av1_gpu_ladder: true,
         }
@@ -418,6 +620,14 @@ impl HlsService {
     ) -> Self {
         self.pause_grace = Duration::from_secs(pause_grace_seconds);
         self.teardown_grace = Duration::from_secs(teardown_grace_seconds);
+        self
+    }
+
+    /// Attach the shared party registry (MAR-049): party-owned sessions
+    /// resolve participant membership through it at serve time. `None`
+    /// (default) keeps the single-owner serving gate unchanged.
+    pub fn with_party_registry(mut self, registry: PartyRegistry) -> Self {
+        self.party_registry = Some(registry);
         self
     }
 
@@ -504,24 +714,39 @@ impl HlsService {
     /// permit frees within the window (the quick-reopen path).
     async fn acquire_per_user(
         &self,
-        user_id: &str,
+        permit_key: &str,
     ) -> Result<OwnedSemaphorePermit, HlsServiceError> {
-        let semaphore = self.per_user_semaphore(user_id).await;
+        let semaphore = self.per_user_semaphore(permit_key).await;
         tokio::time::timeout(SESSION_SLOT_WAIT, semaphore.acquire_owned())
             .await
             .map_err(|_| HlsServiceError::Busy)?
             .map_err(|_| HlsError::SpawnError("HLS per-user semaphore closed".into()).into())
     }
 
-    /// The per-user semaphore for `user_id` (created on first use; one entry
-    /// per user who ever streamed, bounded by the user table). Exposed for
-    /// the session task, which re-acquires it when a suspended session
-    /// resumes (M5).
-    async fn per_user_semaphore(&self, user_id: &str) -> Arc<Semaphore> {
+    /// The per-user semaphore for `permit_key` (created on first use; one
+    /// entry per key, bounded by the user table plus one entry per active
+    /// party). Exposed for the session task, which re-acquires it when a
+    /// suspended session resumes (M5). Solo sessions key on the user id;
+    /// party sessions on a party-scoped key (plan §6.5).
+    async fn per_user_semaphore(&self, permit_key: &str) -> Arc<Semaphore> {
         let mut map = self.per_user.lock().await;
-        map.entry(user_id.to_string())
+        map.entry(permit_key.to_string())
             .or_insert_with(|| Arc::new(Semaphore::new(self.max_per_user)))
             .clone()
+    }
+
+    /// Drop the per-user transcode-permit entry a party's sessions held.
+    /// Party rooms churn but the permit map otherwise never prunes (see
+    /// `cleanup_expired`), so a party entry would outlive its room forever —
+    /// solo entries are bounded by the user table, party entries by nothing.
+    /// `PartyService::teardown` calls this under the room's session-op lock
+    /// with no re-mint to follow, so no acquire for the key can be in flight
+    /// (the prune-race `cleanup_expired` documents); a suspended session's
+    /// task may still be releasing its permit on the orphaned semaphore,
+    /// which is harmless — the permit holds its own `Arc`.
+    pub async fn prune_party_permit(&self, party_id: &PartyId) {
+        let mut map = self.per_user.lock().await;
+        map.remove(&party_permit_key(party_id));
     }
 
     /// Start an HLS transcoding session for a media item.
@@ -531,12 +756,15 @@ impl HlsService {
     /// 3. Resolves the video encoder (NVENC if available and compatible, else software).
     /// 4. Creates the session directory and spawns ffmpeg.
     ///
-    /// Returns [`HlsSessionInfo`] immediately — ffmpeg runs in the background.
-    /// The caller should NOT await the handle; it is stored in-memory for
-    /// cleanup/lifecycle management. A `restriction` rejects restricted items
-    /// (defense in depth — the streaming handler already checks via
-    /// `resolve_metadata`). `options` carries the start position and the
-    /// client identity (see [`HlsSessionOptions`]).
+    /// Returns the [`HlsSessionInfo`] and the EFFECTIVE start offset (the
+    /// requested start, possibly backed off when the anchor was past the
+    /// video's last frame — see the anchor-retry comment in the body) —
+    /// ffmpeg runs in the background. The caller should NOT await the handle;
+    /// it is stored in-memory for cleanup/lifecycle management. A
+    /// `restriction` rejects restricted items (defense in depth — the
+    /// streaming handler already checks via `resolve_metadata`). `options`
+    /// carries the start position and the client identity (see
+    /// [`HlsSessionOptions`]).
     pub async fn start_session(
         &self,
         pool: &sqlx::SqlitePool,
@@ -545,7 +773,7 @@ impl HlsService {
         restriction: Option<&ContentRestriction>,
         owner: HlsSessionOwner,
         options: HlsSessionOptions,
-    ) -> Result<HlsSessionInfo, HlsServiceError> {
+    ) -> Result<(HlsSessionInfo, f64), HlsServiceError> {
         assert_item_viewable(pool, restriction, item_id.clone())
             .await
             .map_err(|e| match e {
@@ -615,13 +843,23 @@ impl HlsService {
         // while this request waits — the wait succeeds in milliseconds
         // instead of timing out with Busy. Other tabs/devices (different
         // client ids) are left alone: they hold their own slots.
-        self.cancel_sessions_for_client(owner.user_id.as_str(), options.client_id.as_deref())
-            .await;
+        self.cancel_sessions_for_client(
+            owner.user_id.as_str(),
+            options.client_id.as_deref(),
+            options.party_id.as_ref(),
+        )
+        .await;
 
         // Per-user cap first (the stricter limit): the same-client session
         // was just cancelled, so its permit frees within the wait window — the
         // quick-reopen path behaves exactly like the global slot wait.
-        let user_permit = self.acquire_per_user(owner.user_id.as_str()).await?;
+        // Party sessions key the permit on the party (not the starter), so a
+        // room's stream never consumes a member's personal cap (plan §6.5).
+        let permit_key = options
+            .per_user_permit_key
+            .clone()
+            .unwrap_or_else(|| owner.user_id.as_str().to_string());
+        let user_permit = self.acquire_per_user(&permit_key).await?;
 
         let permit =
             match tokio::time::timeout(SESSION_SLOT_WAIT, self.semaphore.clone().acquire_owned())
@@ -645,17 +883,6 @@ impl HlsService {
             .unwrap_or("unknown")
             .to_string();
 
-        let mut handle = hls::start_hls_transcode(
-            file_path,
-            &session_dir,
-            &tiers,
-            &encoder,
-            audio_mode,
-            options.start_seconds,
-            audio_channels,
-        )
-        .await?;
-
         // A hardware ladder can fail at process start even when startup
         // detection listed it (GPU/driver mismatch inside a container, or a
         // GPU-ladder graph the driver refuses). Give each stage a short grace
@@ -673,90 +900,198 @@ impl HlsService {
         // wild as exit_code 0 "failed at startup" twice in a row). Only a
         // genuine startup failure falls back: a non-zero exit, or a clean
         // exit that never wrote the master playlist (nothing was encoded).
-        let fallbacks = hls::session_fallbacks(&encoder, codec, sw_video_enc);
-        let mut active_encoder = encoder;
+        //
+        // Above the encoder chain sits an ANCHOR retry: the probed duration is
+        // the CONTAINER duration, which can overstate the playable length — an
+        // audio track running seconds past the video (observed: a ~19 s audio
+        // tail on an episode whose video ended 19 s earlier, the video track
+        // carrying NO duration metadata at all). A session anchored inside
+        // that dead zone makes ffmpeg seek past the last video frame and exit
+        // in ~0.2 s having produced no real content (at most an `#EXTINF:0`
+        // junk segment — or, on some ffmpeg builds, positive-`#EXTINF`
+        // AUDIO-ONLY segments from the surviving audio tail), "completing"
+        // instantly and stalling every client at loading — the skip-credits /
+        // near-end seek reports. Such an anchor is backed off and the session
+        // respawned until a segment with real video is produced (or the
+        // anchor reaches 0 / the retries are exhausted).
+        let mut effective_start = options.start_seconds;
+        let mut anchor_backoffs_left = MAX_ANCHOR_BACKOFFS;
+        let mut active_encoder = encoder.clone();
         let mut fell_back_to_software = false;
-        for next in fallbacks {
-            let early = hls::exited_early(&mut handle, HW_STARTUP_GRACE)
-                .await
-                .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
-            if !early {
-                break; // the current stage is healthy — done
-            }
-            let exit_code = handle.try_wait().ok().flatten();
-            let master_written = tokio::fs::try_exists(session_dir.join("master.m3u8"))
-                .await
-                .unwrap_or(false);
-            let exit_success = exit_code.is_some_and(|s| s.success());
-            if !hls::should_fallback_on_fast_exit(exit_success, master_written) {
-                tracing::info!(
-                    session_id = %session_id,
-                    exit_code = ?exit_code,
-                    "HLS transcode completed within the startup grace (tail-anchored session); keeping it"
-                );
-                break;
-            }
-            let stderr = handle
-                .stderr_tail_settled(std::time::Duration::from_secs(2))
-                .await;
-            tracing::warn!(
-                session_id = %session_id,
-                exit_code = ?exit_code,
-                stderr = %stderr,
-                fallback = next.name,
-                "HLS ladder stage failed at startup; retrying with fallback"
-            );
-            drop(handle); // kills the child and releases the session dir
-            if let Err(e) = tokio::fs::remove_dir_all(&session_dir).await {
-                tracing::warn!(
-                    session_id = %session_id,
-                    error = %e,
-                    "failed to clean up failed HLS session dir"
-                );
-            }
-            session_dir = hls::create_session_dir(&self.cache_dir).await?;
-            session_id = session_dir
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("unknown")
-                .to_string();
-            handle = hls::start_hls_transcode(
+        let mut handle = loop {
+            // Fresh binding per iteration (the outer `handle` is declared by
+            // this very loop, so the body must shadow it rather than assign).
+            let mut handle = hls::start_hls_transcode(
                 file_path,
                 &session_dir,
                 &tiers,
-                &next,
+                &active_encoder,
                 audio_mode,
-                options.start_seconds,
+                effective_start,
                 audio_channels,
             )
             .await?;
-            active_encoder = next;
-            if active_encoder.name == sw_video_enc {
-                fell_back_to_software = true;
-            }
-        }
 
-        // Issue 14: don't hand the client a session whose master playlist
-        // isn't written yet — the first 1-3 `master.m3u8` polls 404'd (the
-        // playlist appears only after the first segment lands). Wait a bounded
-        // grace for it; the client's manifest retry covers a pathological slow
-        // first segment.
-        let master_path = session_dir.join("master.m3u8");
-        let master_deadline = std::time::Instant::now() + MASTER_PLAYLIST_WAIT;
-        while std::time::Instant::now() < master_deadline {
-            if tokio::fs::try_exists(&master_path).await.unwrap_or(false) {
-                break;
+            let fallbacks = hls::session_fallbacks(&active_encoder, codec, sw_video_enc);
+            for next in fallbacks {
+                let early = hls::exited_early(&mut handle, HW_STARTUP_GRACE)
+                    .await
+                    .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
+                if !early {
+                    break; // the current stage is healthy — done
+                }
+                let exit_code = handle.try_wait().ok().flatten();
+                let exit_success = exit_code.is_some_and(|s| s.success());
+                // Only a NON-ZERO fast exit cascades the ladder (a real
+                // startup failure — see [`hls::should_fallback_on_fast_exit`]).
+                // A CLEAN fast exit never does: a success WITH a master is a
+                // completed tail (keep), and a success WITHOUT one is the
+                // dead-anchor shape — the transcode had nothing to encode and
+                // exited in ~0.2 s — which is an anchor/source property, owned
+                // by the anchor check below. Cascading those respawns every
+                // fallback stage at the same dead anchor and strands the
+                // session on the LAST fallback (software) once the anchor
+                // backs off into real content.
+                if !hls::should_fallback_on_fast_exit(exit_success) {
+                    if tokio::fs::try_exists(session_dir.join("master.m3u8"))
+                        .await
+                        .unwrap_or(false)
+                    {
+                        tracing::info!(
+                            session_id = %session_id,
+                            exit_code = ?exit_code,
+                            "HLS transcode completed within the startup grace (tail-anchored session); keeping it"
+                        );
+                    }
+                    break;
+                }
+                let stderr = handle
+                    .stderr_tail_settled(std::time::Duration::from_secs(2))
+                    .await;
+                tracing::warn!(
+                    session_id = %session_id,
+                    exit_code = ?exit_code,
+                    stderr = %stderr,
+                    fallback = next.name,
+                    "HLS ladder stage failed at startup; retrying with fallback"
+                );
+                drop(handle); // kills the child and releases the session dir
+                if let Err(e) = tokio::fs::remove_dir_all(&session_dir).await {
+                    tracing::warn!(
+                        session_id = %session_id,
+                        error = %e,
+                        "failed to clean up failed HLS session dir"
+                    );
+                }
+                session_dir = hls::create_session_dir(&self.cache_dir).await?;
+                session_id = session_dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown")
+                    .to_string();
+                handle = hls::start_hls_transcode(
+                    file_path,
+                    &session_dir,
+                    &tiers,
+                    &next,
+                    audio_mode,
+                    effective_start,
+                    audio_channels,
+                )
+                .await?;
+                active_encoder = next;
+                if active_encoder.name == sw_video_enc {
+                    fell_back_to_software = true;
+                }
             }
-            tokio::time::sleep(MASTER_PLAYLIST_POLL).await;
-        }
-        if !tokio::fs::try_exists(&master_path).await.unwrap_or(false) {
-            // Pathological first segment — the client's manifest retry covers
-            // it, but make it diagnosable in the logs.
-            tracing::debug!(
-                session_id = %session_id,
-                "master.m3u8 not written within the startup grace — the client's manifest retry covers it"
-            );
-        }
+
+            // Issue 14: don't hand the client a session whose master playlist
+            // isn't written yet — the first 1-3 `master.m3u8` polls 404'd (the
+            // playlist appears only after the first segment lands). Wait a
+            // bounded grace for it; the client's manifest retry covers a
+            // pathological slow first segment. Only a STILL-RUNNING process
+            // can still write it — an exited one (dead anchor, completed
+            // tail, exhausted ladder) never will, so the wait is skipped for
+            // it instead of burning the slot for a master that cannot come.
+            if handle.try_wait().ok().flatten().is_none() {
+                let master_path = session_dir.join("master.m3u8");
+                let master_deadline = std::time::Instant::now() + MASTER_PLAYLIST_WAIT;
+                while std::time::Instant::now() < master_deadline {
+                    if tokio::fs::try_exists(&master_path).await.unwrap_or(false) {
+                        break;
+                    }
+                    tokio::time::sleep(MASTER_PLAYLIST_POLL).await;
+                }
+                if !tokio::fs::try_exists(&master_path).await.unwrap_or(false) {
+                    // Pathological first segment — the client's manifest retry
+                    // covers it, but make it diagnosable in the logs.
+                    tracing::debug!(
+                        session_id = %session_id,
+                        "master.m3u8 not written within the startup grace — the client's manifest retry covers it"
+                    );
+                }
+            }
+
+            // Anchor sanity: the transcode died within the startup window and
+            // produced no real content — the anchor was past the video's last
+            // frame (see the anchor-retry comment above). Back the anchor off
+            // and respawn; a still-running or content-producing session is
+            // healthy and returned as-is.
+            let exited = handle.try_wait().ok().flatten();
+            if exited.is_some() && !session_has_playable_content(&session_dir).await {
+                if effective_start > 0.0 && anchor_backoffs_left > 0 {
+                    tracing::warn!(
+                        session_id = %session_id,
+                        start_seconds = effective_start,
+                        "HLS session produced no content (anchored past the end of the video); backing off and retrying"
+                    );
+                    drop(handle); // kills the child and releases the session dir
+                    if let Err(e) = tokio::fs::remove_dir_all(&session_dir).await {
+                        tracing::warn!(
+                            session_id = %session_id,
+                            error = %e,
+                            "failed to clean up empty HLS session dir"
+                        );
+                    }
+                    session_dir = hls::create_session_dir(&self.cache_dir).await?;
+                    session_id = session_dir
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown")
+                        .to_string();
+                    effective_start = (effective_start - ANCHOR_BACKOFF_S).max(0.0);
+                    anchor_backoffs_left -= 1;
+                    // A dead anchor is a POSITION problem, not an encoder
+                    // problem: the retry starts from the configured mechanism
+                    // again (a fallback cascade above must not permanently
+                    // strand the session on software just because the first
+                    // attempt anchored past the video's last frame).
+                    active_encoder = encoder.clone();
+                    fell_back_to_software = false;
+                    continue;
+                }
+                // Exhausted (anchor at 0, or every backoff spent) — a dead
+                // session must never reach the client: it would serve zero
+                // segments and stall every player at loading, the original
+                // near-end bug. Surface a start error instead (the client's
+                // far-seek cap / retry handles it).
+                tracing::warn!(
+                    session_id = %session_id,
+                    start_seconds = effective_start,
+                    "HLS session produced no content at anchor 0 / after retries — the source is unplayable from this position"
+                );
+                drop(handle); // kills the child
+                if let Err(e) = tokio::fs::remove_dir_all(&session_dir).await {
+                    tracing::warn!(
+                        session_id = %session_id,
+                        error = %e,
+                        "failed to clean up empty HLS session dir"
+                    );
+                }
+                return Err(HlsServiceError::NoPlayableContent);
+            }
+            break handle;
+        };
 
         // Effective decode mode for this session — the per-session confirmation
         // that hardware decode is in play (or that a startup failure dropped
@@ -804,11 +1139,12 @@ impl HlsService {
                     user_id: owner.user_id.as_str().to_string(),
                     library_id: owner.library_id,
                     client_id: options.client_id,
+                    party_id: options.party_id,
                     cancel: cancel_tx,
                     transcode_pid,
                     paused: false,
                     last_segment_request: std::time::Instant::now(),
-                    last_grant_check: std::time::Instant::now() - GRANT_RECHECK_INTERVAL,
+                    last_grant_check: HashMap::new(),
                 },
             );
         }
@@ -822,7 +1158,10 @@ impl HlsService {
         // — capture the semaphores here (the per-user one is the same Arc
         // `acquire_per_user` resolved, so the cap is shared).
         let global_sem = self.semaphore.clone();
-        let per_user_sem = self.per_user_semaphore(owner.user_id.as_str()).await;
+        let per_user_sem = self.per_user_semaphore(&permit_key).await;
+        // MAR-049: the resume arm consults the party registry so a party-
+        // owned session only wakes its transcode while the room is playing.
+        let party_registry = self.party_registry.clone();
 
         tokio::spawn(async move {
             // The transcode slot lives HERE, not in `start_session`, so
@@ -893,10 +1232,40 @@ impl HlsService {
                             entry.completed = true;
                             entry.transcode_pid = None;
                         }
+                        // The transcode is done — nothing will ever encode for
+                        // this session again (a seek beyond its window starts a
+                        // NEW session), so release the slot now instead of
+                        // pinning it until the idle reap. Solo clients DELETE
+                        // the session at end-of-play anyway; party sessions
+                        // never DELETE, so this drop is what frees the slot the
+                        // moment a party's item completes — its dir keeps
+                        // serving the buffered tail from disk (MAR-049).
+                        drop(user_permit.take());
+                        drop(permit.take());
                         continue;
                     }
                     _ = idle_check.tick() => {
-                        if session_dir_idle(&bg_session_dir, teardown_grace).await {
+                        // Party-owned sessions are kept alive by party
+                        // presence, not raw request activity, for their WHOLE
+                        // life (live AND completed): a long pause with
+                        // buffered players generates no requests, and must not
+                        // kill a room whose seats are still connected
+                        // (MAR-049). Under 1S the room stays alive through the
+                        // completed tail (members keep control + serving from
+                        // disk), so only a room that no longer exists may be
+                        // reaped — teardown normally ends the session in the
+                        // same step as the room, so this arm is the backstop
+                        // for rooms gone without an explicit end.
+                        let party_id = {
+                            let sessions = sessions_registry.lock().await;
+                            sessions.get(&bg_session_id).and_then(|e| e.party_id.clone())
+                        };
+                        let room_alive = match (&party_registry, &party_id) {
+                            (Some(registry), Some(pid)) => registry.room_exists(pid).await,
+                            _ => false,
+                        };
+                        if !room_alive && session_dir_idle(&bg_session_dir, teardown_grace).await
+                        {
                             break Abort::Idle;
                         }
                         continue;
@@ -921,6 +1290,8 @@ impl HlsService {
                         // BEFORE SIGCONT, so a running transcode always holds
                         // a permit. Bounded per tick (the next tick retries
                         // while the client's fragment loader does the same).
+                        // For a party-owned session the room's timeline also
+                        // has to be playing — see `party_resume_allowed`.
                         if permit.is_none()
                             && session_wants_resume(
                                 &sessions_registry,
@@ -928,6 +1299,14 @@ impl HlsService {
                                 pause_grace,
                             )
                             .await
+                            && party_resume_allowed(
+                                party_room_playing(
+                                    &party_registry,
+                                    &sessions_registry,
+                                    &bg_session_id,
+                                )
+                                .await,
+                            )
                         {
                             if let Some((up, gp)) = resume_suspended_transcode(
                                 &sessions_registry,
@@ -1011,12 +1390,15 @@ impl HlsService {
 
         let master_playlist_path = session_dir.join("master.m3u8");
 
-        Ok(HlsSessionInfo {
-            session_id,
-            session_dir,
-            master_playlist_path,
-            tiers,
-        })
+        Ok((
+            HlsSessionInfo {
+                session_id,
+                session_dir,
+                master_playlist_path,
+                tiers,
+            },
+            effective_start,
+        ))
     }
 
     /// Orchestrate a full playback-session start (ADR-022: the use case lives
@@ -1070,11 +1452,18 @@ impl HlsService {
         // Clamp the start to the probed duration when known, and to a sane
         // absolute bound otherwise: seeking past the end would only make
         // ffmpeg fail fast, and a pathological value (e.g. 1e308) would build
-        // a multi-hundred-character `-ss` argument.
+        // a multi-hundred-character `-ss` argument. Near-end anchors are
+        // additionally bounded by the file's real video end (see
+        // [`clamp_session_start`]).
         const MAX_HLS_START_SECONDS: f64 = 10.0 * 365.25 * 24.0 * 3600.0;
         let start_seconds = options.start_seconds.min(MAX_HLS_START_SECONDS);
         let start_seconds = if meta.duration_seconds > 0.0 {
-            start_seconds.min(meta.duration_seconds)
+            let video_end = if start_seconds >= meta.duration_seconds - NEAR_END_ANCHOR_GUARD_S {
+                probe::video_stream_duration(file_path).await
+            } else {
+                None
+            };
+            clamp_session_start(start_seconds, meta.duration_seconds, video_end)
         } else {
             start_seconds
         };
@@ -1082,7 +1471,7 @@ impl HlsService {
         // Start the transcode first: only a session that actually holds the
         // transcode slot publishes a stream-started event / creates a playback
         // session row — a Busy failure must not leave either behind.
-        let info = self
+        let (info, actual_start_seconds) = self
             .start_session(
                 &stream.pool(),
                 item_id.clone(),
@@ -1095,6 +1484,8 @@ impl HlsService {
                 HlsSessionOptions {
                     start_seconds,
                     client_id: options.client_id,
+                    party_id: options.party_id,
+                    per_user_permit_key: options.per_user_permit_key,
                 },
             )
             .await?;
@@ -1107,7 +1498,11 @@ impl HlsService {
                 user_id.clone(),
                 item_id.clone(),
                 PlaybackSessionOptions {
-                    position_seconds: start_seconds,
+                    // The EFFECTIVE anchor (the requested start, backed off when
+                    // the request landed past the video's end) — playback rows
+                    // and the response must agree with where the transcode
+                    // actually began.
+                    position_seconds: actual_start_seconds,
                     duration_seconds: meta.duration_seconds,
                 },
                 is_admin,
@@ -1123,13 +1518,13 @@ impl HlsService {
             .publish(&StreamStarted {
                 user_id: user_id.clone(),
                 item_id,
-                position_seconds: start_seconds,
+                position_seconds: actual_start_seconds,
             })
             .await;
 
         Ok(StartedHlsSession {
             info,
-            start_seconds,
+            start_seconds: actual_start_seconds,
             duration_seconds: meta.duration_seconds,
         })
     }
@@ -1149,14 +1544,57 @@ impl HlsService {
     /// starts. A stale session from the same tab (closed and re-opened
     /// quickly) must not hold the transcode slot while the new one waits;
     /// sessions from other tabs/devices are untouched.
-    async fn cancel_sessions_for_client(&self, user_id: &str, client_id: Option<&str>) {
+    async fn cancel_sessions_for_client(
+        &self,
+        user_id: &str,
+        client_id: Option<&str>,
+        party_id: Option<&PartyId>,
+    ) {
         let Some(client_id) = client_id else { return };
         let sessions = self.sessions.lock().await;
         for entry in sessions.values() {
-            if entry.user_id == user_id && entry.client_id.as_deref() == Some(client_id) {
+            // Same-client replacement is scoped to the same session KIND: a
+            // party re-mint replaces only the same party's session, and a
+            // solo start NEVER cancels a party-owned session (gauntlet M2 —
+            // without the kind filter, a departed starter could forge
+            // `party:{id}` as a solo client id and kill the shared session).
+            if entry.user_id == user_id
+                && entry.client_id.as_deref() == Some(client_id)
+                && entry.party_id.as_ref() == party_id
+            {
                 let _ = entry.cancel.send(true);
             }
         }
+    }
+
+    /// Whether `user_id` may END `session_id` through the external endpoint
+    /// (gauntlet M2): an admin always may; a party-owned session belongs to
+    /// the room's CURRENT members, so a member who left (or lost their
+    /// grant) keeps no kill switch — the same membership rule the serving
+    /// gate applies. Solo sessions return `true` here and keep the stricter
+    /// owner-only rule inside [`Self::end_session`]. The room's own flows
+    /// (teardown, re-mints) end party sessions internally and never call
+    /// this gate.
+    pub async fn can_end_session(
+        &self,
+        session_id: &str,
+        user_id: &UserId,
+        is_admin: bool,
+    ) -> bool {
+        if is_admin {
+            return true;
+        }
+        let party_id = {
+            let sessions = self.sessions.lock().await;
+            sessions.get(session_id).and_then(|e| e.party_id.clone())
+        };
+        let Some(party_id) = party_id else {
+            return true; // solo — end_session's owner check applies
+        };
+        let Some(registry) = &self.party_registry else {
+            return false; // party-owned session without a registry: deny
+        };
+        registry.contains_participant(&party_id, user_id).await
     }
 
     /// End a live HLS session: stop its transcode, remove its session dir,
@@ -1188,7 +1626,7 @@ impl HlsService {
             // remove, so the entry cannot vanish in between.)
             let _ = entry.cancel.send(true);
             sessions.remove(session_id);
-        } // Mutex released before fs IO (ADR-016).
+        } // Mutex released before fs IO — never held across the directory work.
 
         // Fix E: remove the session dir here — teardown must not be delegated
         // to the session task (which may have already exited, or be about to
@@ -1210,14 +1648,15 @@ impl HlsService {
     }
 
     /// Whether `user_id` may serve files from the session: the session's
-    /// owner or an admin, AND — for non-admins — the library grant is still
-    /// in force. The serving route binds segment/playlist requests to the
-    /// session's owner so a leaked session UUID alone is not a bearer
-    /// credential for content the requester couldn't watch (defense in depth
-    /// — content restriction is enforced at session start, and the MAR-033
-    /// library grant is re-checked here on every request so a revoked grant
-    /// cuts an ongoing session off immediately). Also gates the dir touch, so
-    /// a foreign request can't keep a session's idle watchdog from firing.
+    /// owner or an admin — or, for party-owned sessions, any current party
+    /// participant — AND the MAR-033 library grant is still in force for the
+    /// requesting user. The serving route binds segment/playlist requests to
+    /// the session so a leaked session UUID alone is not a bearer credential
+    /// for content the requester couldn't watch (defense in depth — content
+    /// restriction is enforced at session start/join, and the library grant
+    /// is re-checked here on every request so a revoked grant cuts an ongoing
+    /// session off immediately). Also gates the dir touch, so a foreign
+    /// request can't keep a session's idle watchdog from firing.
     pub async fn session_owner(
         &self,
         pool: &sqlx::SqlitePool,
@@ -1228,24 +1667,56 @@ impl HlsService {
         if is_admin {
             return true;
         }
-        let mut sessions = self.sessions.lock().await;
-        let Some(entry) = sessions.get_mut(session_id) else {
-            return false;
+        // Snapshot the entry facts under the lock; the membership and DB
+        // re-checks below must not hold the registry lock across their awaits.
+        // Ownership/membership is decided BEFORE the freshness
+        // window — a foreign user must never ride a cached grant check.
+        let (party_id, library_id) = {
+            let mut sessions = self.sessions.lock().await;
+            let Some(entry) = sessions.get_mut(session_id) else {
+                return false;
+            };
+            if entry.party_id.is_none() && entry.user_id != user_id.as_str() {
+                return false;
+            }
+            (entry.party_id.clone(), entry.library_id.clone())
         };
-        if entry.user_id != user_id.as_str() {
-            return false;
+        // Party-owned sessions: the requester must be a current participant.
+        // The registry lookup is a plain in-memory read — no DB. Membership is
+        // resolvable for the whole life of a party-owned session: the room is
+        // removed only by teardown, which ends the session in the same step
+        // (MAR-049 — the party ends by presence, never by encoder exit).
+        if let Some(party_id) = party_id {
+            let Some(registry) = &self.party_registry else {
+                // Party-owned session without a registry (broken wiring): deny.
+                return false;
+            };
+            if !registry.contains_participant(&party_id, user_id).await {
+                return false;
+            }
         }
         // MAR-033: the grant can be revoked mid-session (admin UI) — a
         // revoked user must not keep pulling segments. The re-check is
-        // throttled to [`GRANT_RECHECK_INTERVAL`] per session (sonic M6): the
-        // property holds within the window, and the indexed roundtrip — the
-        // only DB touch on the hottest serving path — stops running once per
-        // segment/playlist request.
-        if entry.last_grant_check.elapsed() < GRANT_RECHECK_INTERVAL {
-            return true;
+        // throttled to [`GRANT_RECHECK_INTERVAL`] PER REQUESTING USER (sonic
+        // M6): the property holds within the window, and the indexed
+        // roundtrip — the only DB touch on the hottest serving path — stops
+        // running once per window per user instead of once per
+        // segment/playlist request. Party-owned sessions share one session
+        // among several participants, so the freshness is keyed by user — one
+        // member's check must never stand in for another's (a revoked member
+        // is cut off within THEIR window, not the room's).
+        {
+            let sessions = self.sessions.lock().await;
+            if let Some(entry) = sessions.get(session_id) {
+                if entry
+                    .last_grant_check
+                    .get(user_id.as_str())
+                    .is_some_and(|t| t.elapsed() < GRANT_RECHECK_INTERVAL)
+                {
+                    return true;
+                }
+            }
         }
-        let library_id = entry.library_id.clone();
-        drop(sessions); // release the registry lock before the DB await (ADR-016)
         let allowed = access::can_access_library(pool, false, user_id, &library_id)
             .await
             .unwrap_or(false);
@@ -1255,10 +1726,20 @@ impl HlsService {
         // session is cut off instead of being served once per window.
         if allowed {
             if let Some(entry) = self.sessions.lock().await.get_mut(session_id) {
-                entry.last_grant_check = std::time::Instant::now();
+                entry
+                    .last_grant_check
+                    .insert(user_id.to_string(), std::time::Instant::now());
             }
         }
         allowed
+    }
+
+    /// The session's completion state, for the party sweep (MAR-049):
+    /// `Some(true)` = the transcode finished (end of item), `Some(false)` =
+    /// still running, `None` = no such session (crashed/ended/never existed).
+    pub async fn session_completed(&self, session_id: &str) -> Option<bool> {
+        let sessions = self.sessions.lock().await;
+        sessions.get(session_id).map(|e| e.completed)
     }
 
     /// Record a `.ts` segment request — the pause watchdog's clock tick.
@@ -1291,9 +1772,15 @@ impl HlsService {
         // removes the dir (the serving route checks ownership against the
         // entry while the dir is still servable), so purge the entries whose
         // dir is already gone in the same pass — otherwise they'd accumulate.
-        let mut sessions = self.sessions.lock().await;
-        let ids: Vec<String> = sessions.keys().cloned().collect();
-        let mut dead = Vec::new();
+        // The fs checks run WITHOUT the registry lock: snapshot the
+        // ids, drop the lock, probe the dirs, then re-lock to purge only what
+        // is still registered. A session id is minted once, so no new session
+        // can appear for a probed-dead id between the probe and the purge.
+        let ids: Vec<String> = {
+            let sessions = self.sessions.lock().await;
+            sessions.keys().cloned().collect()
+        };
+        let mut dead: Vec<String> = Vec::new();
         for id in &ids {
             if !tokio::fs::try_exists(self.cache_dir.join(id))
                 .await
@@ -1302,19 +1789,37 @@ impl HlsService {
                 dead.push(id.clone());
             }
         }
-        let purged = dead.len() as u64;
-        for id in &dead {
-            sessions.remove(id);
-        }
+        let purged = {
+            let mut sessions = self.sessions.lock().await;
+            let mut purged = 0_u64;
+            for id in &dead {
+                if sessions.remove(id.as_str()).is_some() {
+                    purged += 1;
+                }
+            }
+            purged
+        };
 
         // The per-user semaphore map is deliberately NOT pruned here: entries
-        // are one per user who ever streamed (bounded by the user table,
-        // ~64 B each), and pruning on "all permits available" races an
-        // in-flight acquire — the pending permit would land on an orphaned
-        // semaphore and the user's cap could be exceeded by one.
+        // are one per user who ever streamed (bounded by the user table) plus
+        // one per party that ever minted — and the party entries are pruned
+        // by `PartyService` on every room-end path (teardown, retry ceiling),
+        // never here: pruning on "all permits available" races an in-flight
+        // acquire — the pending permit would land on an orphaned semaphore
+        // and the user's cap could be exceeded by one. The party-layer prune
+        // is safe only because party mints serialize under the room's
+        // session-op lock.
 
         Ok(removed + purged)
     }
+}
+
+/// The per-user transcode-permit key a party's sessions hold (MAR-049): the
+/// room's own key, so a shared session never consumes the starter's per-user
+/// cap. `MintSpec::client_key` (the same-client replacement id) uses the same
+/// value — a party session has one HLS identity, used for both.
+pub(crate) fn party_permit_key(party_id: &PartyId) -> String {
+    format!("party:{party_id}")
 }
 
 /// Whether a session directory's mtime is older than `idle` — the serving
@@ -1330,6 +1835,37 @@ async fn session_dir_idle(session_dir: &Path, idle: Duration) -> bool {
         },
         Err(_) => true,
     }
+}
+
+/// Whether a suspended party-owned transcode may resume (MAR-049): only
+/// while the room's timeline is playing. Segment requests alone are not the
+/// resume signal for a party — a member joining a PAUSED room fetches
+/// already-transcoded segments to render the frozen frame, and waking the
+/// encoder for that is pure waste (and a CPU roar on the server). Solo
+/// sessions (no room) and rooms already torn down (requests can't pass the
+/// membership gate in the interim anyway) keep today's request-driven resume.
+fn party_resume_allowed(room_playing: Option<bool>) -> bool {
+    room_playing.unwrap_or(true)
+}
+
+/// The room's timeline state for the session being resumed: `Some(playing)`
+/// when the session is party-owned and its room still exists, `None` for
+/// solo sessions (no registry wired, or no party id on the entry) and for
+/// rooms already removed from the registry.
+async fn party_room_playing(
+    party_registry: &Option<PartyRegistry>,
+    sessions: &Arc<Mutex<HashMap<String, SessionEntry>>>,
+    session_id: &str,
+) -> Option<bool> {
+    let Some(registry) = party_registry else {
+        return None;
+    };
+    let party_id = {
+        let sessions = sessions.lock().await;
+        sessions.get(session_id).and_then(|e| e.party_id.clone())
+    };
+    let party_id = party_id?;
+    registry.transport_playing(&party_id).await
 }
 
 /// Whether a suspended session's client is requesting segments again — the
@@ -1438,6 +1974,165 @@ async fn maybe_pause_transcode(
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn clamp_session_start_bounds_near_end_anchors_by_the_real_video_end() {
+        // The container duration (3177.63 s) can overstate the encodable
+        // video end (3161.93 s — the skip-credits dead-zone report): an
+        // anchor in the gap makes ffmpeg exit with zero segments.
+        let container = 3_177.63;
+        let video_end = 3_161.93;
+
+        // An anchor inside the gap (the skip-credits target) clamps to
+        // video end − 1 s so the tail has runway.
+        assert!(
+            (clamp_session_start(3_176.63, container, Some(video_end)) - 3_160.93).abs() < 0.001
+        );
+        // A near-end anchor BEFORE the video end is untouched.
+        assert!((clamp_session_start(3_100.0, container, Some(video_end)) - 3_100.0).abs() < 0.001);
+        // Mid-file starts never consult the video end (no probe needed).
+        assert!((clamp_session_start(754.0, container, Some(video_end)) - 754.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn clamp_session_start_falls_back_to_the_container_duration_without_a_video_end() {
+        // Probe failure / stream without a duration → the container clamp
+        // (today's behavior) — never a negative or absurd anchor.
+        let container = 3_177.63;
+        assert!((clamp_session_start(3_200.0, container, None) - container).abs() < 0.001);
+        assert!((clamp_session_start(500.0, container, None) - 500.0).abs() < 0.001);
+        // A degenerate video end (shorter than the runway) floors at 0.
+        assert_eq!(clamp_session_start(3_176.0, container, Some(0.4)), 0.0);
+    }
+
+    #[test]
+    fn first_positive_segment_parses_the_referenced_file_only_for_real_extinf() {
+        // Junk (`#EXTINF:0`) and discontinuity/comment lines between the
+        // entry and its filename must not confuse the parser.
+        assert_eq!(
+            first_positive_segment("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:0.000000,\nseg_000.ts\n"),
+            None,
+            "EXTINF:0 is junk, not a segment"
+        );
+        assert_eq!(
+            first_positive_segment(
+                "#EXTM3U\n#EXTINF:6.000000,\n#EXT-X-DISCONTINUITY\nseg_001.ts\n"
+            )
+            .as_deref(),
+            Some("seg_001.ts"),
+            "the filename is the first non-comment line after a real EXTINF"
+        );
+        assert_eq!(first_positive_segment("#EXTM3U\n#EXT-X-ENDLIST\n"), None);
+    }
+
+    #[tokio::test]
+    async fn session_has_playable_content_distinguishes_real_segments_from_dead_anchor_junk() {
+        // A dead anchor (past the video's last frame) yields at most an
+        // `#EXTINF:0` junk segment (or nothing); a real session's playlist
+        // carries positive `#EXTINF` durations. The anchor-retry loop keys on
+        // this distinction.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let tier = tmp.path().join("1080p");
+        std::fs::create_dir_all(&tier).unwrap();
+
+        // Nothing written yet → no content.
+        assert!(!session_has_playable_content(tmp.path()).await);
+
+        // Junk: `#EXTINF:0.000000` (zero-frame anchor).
+        std::fs::write(
+            tier.join("playlist.m3u8"),
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:0.000000,\nseg_000.ts\n",
+        )
+        .unwrap();
+        assert!(
+            !session_has_playable_content(tmp.path()).await,
+            "EXTINF:0 is not content"
+        );
+
+        // A real positive-EXTINF playlist with no probing failure (the segment
+        // file is absent, so the probe fails and the playlist verdict stands)
+        // → content.
+        std::fs::write(
+            tier.join("playlist.m3u8"),
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6.000000,\nseg_001.ts\n",
+        )
+        .unwrap();
+        assert!(session_has_playable_content(tmp.path()).await);
+
+        // The master playlist at the session root is never mistaken for a tier
+        // playlist (it holds no EXTINF lines).
+        std::fs::write(
+            tmp.path().join("master.m3u8"),
+            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100,RESOLUTION=1920x1080\n1080p/playlist.m3u8\n",
+        )
+        .unwrap();
+        assert!(session_has_playable_content(tmp.path()).await);
+    }
+
+    /// Writes a session dir whose 1080p tier playlist references a real
+    /// (positive-EXTINF) `seg_000.ts` — the audio-only/video probes below
+    /// decide whether that segment counts as playable.
+    fn write_positive_session(session: &Path) {
+        let tier = session.join("1080p");
+        std::fs::create_dir_all(&tier).unwrap();
+        std::fs::write(
+            tier.join("playlist.m3u8"),
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6.000000,\nseg_000.ts\n",
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn session_has_playable_content_rejects_a_positive_extinf_audio_only_tail() {
+        // The 13RW-style dead zone: the anchor sits past the video's last
+        // frame but the audio track survives, so ffmpeg writes positive-
+        // EXTINF segments that are AUDIO ONLY. The playlist says "content" —
+        // a client handed such a session never receives a video frame and
+        // stalls at loading. The video probe must reject it so the anchor
+        // backs off into real video.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_positive_session(tmp.path());
+        let fake = crate::test_support::write_fake_ffprobe(tmp.path(), "echo 'audio,48'");
+        assert!(
+            !session_has_playable_content_with_ffprobe(tmp.path(), &fake).await,
+            "an audio-only tail is not playable content"
+        );
+    }
+
+    #[tokio::test]
+    async fn session_has_playable_content_accepts_a_segment_with_real_video() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_positive_session(tmp.path());
+        let fake = crate::test_support::write_fake_ffprobe(
+            tmp.path(),
+            "echo 'video,41'; echo 'audio,142'",
+        );
+        assert!(session_has_playable_content_with_ffprobe(tmp.path(), &fake).await);
+    }
+
+    #[tokio::test]
+    async fn session_has_playable_content_accepts_a_mapped_but_empty_video_stream() {
+        // Some ffmpeg builds write the mapped video stream's headers even
+        // when the dead anchor produced zero video packets (`nb_read_packets`
+        // prints N/A) — the empty stream must not count as playable.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_positive_session(tmp.path());
+        let fake = crate::test_support::write_fake_ffprobe(
+            tmp.path(),
+            "echo 'video,N/A'; echo 'audio,48'",
+        );
+        assert!(!session_has_playable_content_with_ffprobe(tmp.path(), &fake).await);
+    }
+
+    #[tokio::test]
+    async fn session_has_playable_content_falls_back_to_the_playlist_when_probing_fails() {
+        // ffprobe unavailable/hiccup: a healthy session must not be churned by
+        // the retry — the pre-probe (positive-EXTINF) verdict stands.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_positive_session(tmp.path());
+        let fake = crate::test_support::write_fake_ffprobe(tmp.path(), "exit 1");
+        assert!(session_has_playable_content_with_ffprobe(tmp.path(), &fake).await);
+    }
 
     fn test_cache_dir() -> (TempDir, PathBuf) {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -1626,6 +2321,20 @@ mod tests {
         library_id: &LibraryId,
         client_id: Option<&str>,
     ) -> watch::Receiver<bool> {
+        register_test_session_with_party(service, session_id, owner, library_id, client_id, None)
+            .await
+    }
+
+    /// Same as [`register_test_session`] with an explicit party id — for the
+    /// MAR-049 serving-gate tests.
+    async fn register_test_session_with_party(
+        service: &HlsService,
+        session_id: &str,
+        owner: &str,
+        library_id: &LibraryId,
+        client_id: Option<&str>,
+        party_id: Option<PartyId>,
+    ) -> watch::Receiver<bool> {
         let (tx, rx) = watch::channel(false);
         service.sessions.lock().await.insert(
             session_id.to_string(),
@@ -1635,14 +2344,78 @@ mod tests {
                 user_id: owner.to_string(),
                 library_id: library_id.clone(),
                 client_id: client_id.map(str::to_string),
+                party_id,
                 cancel: tx,
                 transcode_pid: None,
                 paused: false,
                 last_segment_request: std::time::Instant::now(),
-                last_grant_check: std::time::Instant::now() - GRANT_RECHECK_INTERVAL,
+                last_grant_check: HashMap::new(),
             },
         );
         rx
+    }
+
+    /// Party ops that mint canned sessions (no ffmpeg) but forward completion
+    /// to a REAL `HlsService` — lets the party sweep answer session health
+    /// against the very session the serving gate checks, end to end, without a
+    /// transcode.
+    #[derive(Clone)]
+    struct ForwardingPartyOps {
+        service: HlsService,
+    }
+
+    impl crate::services::party::PartySessionOps for ForwardingPartyOps {
+        fn start_playback_session<'a>(
+            &'a self,
+            _stream: &'a StreamService,
+            _playback: &'a PlaybackService,
+            _events: &'a EventBus,
+            _request: PlaybackRequest,
+            options: HlsSessionOptions,
+        ) -> futures_util::future::BoxFuture<'a, Result<StartedHlsSession, HlsServiceError>>
+        {
+            let session_id = options
+                .party_id
+                .as_ref()
+                .map(|pid| format!("sess:{pid}"))
+                .unwrap_or_else(|| "sess".to_string());
+            Box::pin(async move {
+                Ok(StartedHlsSession {
+                    info: HlsSessionInfo {
+                        session_id,
+                        session_dir: PathBuf::from("/tmp/party-tail-test"),
+                        master_playlist_path: PathBuf::from("/tmp/party-tail-test/master.m3u8"),
+                        tiers: vec![],
+                    },
+                    start_seconds: options.start_seconds,
+                    duration_seconds: 7_200.0,
+                })
+            })
+        }
+
+        fn end_session<'a>(
+            &'a self,
+            _session_id: &'a str,
+            _user_id: &'a UserId,
+            _is_admin: bool,
+        ) -> futures_util::future::BoxFuture<'a, Result<(), HlsServiceError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn session_completed<'a>(
+            &'a self,
+            session_id: &'a str,
+        ) -> futures_util::future::BoxFuture<'a, Option<bool>> {
+            let service = self.service.clone();
+            Box::pin(async move { service.session_completed(session_id).await })
+        }
+
+        fn prune_party_permit<'a>(
+            &'a self,
+            _party_id: &'a PartyId,
+        ) -> futures_util::future::BoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
     }
 
     #[tokio::test]
@@ -2058,7 +2831,7 @@ mod tests {
         // slot — but other tabs and other users are untouched: they may hold
         // their own slots under a higher concurrency cap.
         service
-            .cancel_sessions_for_client(alice, Some("tab-1"))
+            .cancel_sessions_for_client(alice, Some("tab-1"), None)
             .await;
         assert!(
             alice_tab1_rx.changed().await.is_ok(),
@@ -2074,7 +2847,7 @@ mod tests {
         // Clients without an identity never cancel anything.
         let anonymous_rx =
             register_test_session(&service, "anonymous", alice, &test_library_id(), None).await;
-        service.cancel_sessions_for_client(alice, None).await;
+        service.cancel_sessions_for_client(alice, None, None).await;
         assert!(!*anonymous_rx.borrow(), "anonymous sessions are left alone");
     }
 
@@ -2101,7 +2874,7 @@ mod tests {
             register_test_session(&service, &session_id, user.id.as_str(), &lib.id, None).await;
 
         // No grant yet → denied (the FIRST request always performs a real
-        // check — `last_grant_check` starts stale).
+        // check — `last_grant_check` starts empty/stale).
         assert!(
             !service
                 .session_owner(&db.pool, &session_id, &user.id, false)
@@ -2138,7 +2911,11 @@ mod tests {
             sessions
                 .get_mut(&session_id)
                 .expect("entry")
-                .last_grant_check = std::time::Instant::now() - GRANT_RECHECK_INTERVAL;
+                .last_grant_check
+                .insert(
+                    user.id.to_string(),
+                    std::time::Instant::now() - GRANT_RECHECK_INTERVAL,
+                );
         }
         assert!(
             !service
@@ -2162,6 +2939,336 @@ mod tests {
                 .session_owner(&db.pool, &session_id, &user.id, true)
                 .await,
             "admins bypass the grant check"
+        );
+    }
+
+    #[test]
+    fn party_resume_allowed_requires_a_playing_room() {
+        // A party-owned session's suspended transcode resumes only while the
+        // room's timeline is playing: a member joining a PAUSED room fetches
+        // already-transcoded segments to render the frozen frame, and waking
+        // the encoder for that is pure waste (MAR-049).
+        assert!(
+            !party_resume_allowed(Some(false)),
+            "paused room: transcode stays suspended"
+        );
+        assert!(
+            party_resume_allowed(Some(true)),
+            "playing room: request-driven resume"
+        );
+        // Solo sessions (and rooms already gone) keep the request-driven
+        // resume — no room means no party gate.
+        assert!(party_resume_allowed(None), "no room: allow");
+    }
+
+    #[tokio::test]
+    async fn party_session_serves_participants_and_rechecks_each_grants() {
+        // MAR-049 serving gate: a party-owned session serves any current
+        // participant (not just the owner), denies non-participants, and the
+        // throttled MAR-033 re-check runs per REQUESTING participant — a
+        // revoked member is cut off while a still-granted one keeps serving,
+        // and one member's fresh check never masks another's revoked grant
+        // (the freshness cache is keyed by user, not by session).
+        use crate::services::party::{PartyActor, PartyService};
+        let db = crate::test_support::test_db().await;
+        let registry = PartyRegistry::default();
+
+        let alice = crate::test_support::seed_user(&db.handle, "alice", false).await;
+        let mom = crate::test_support::seed_user(&db.handle, "mom", false).await;
+        let outsider = crate::test_support::seed_user(&db.handle, "outsider", false).await;
+        let lib = crate::test_support::seed_library(
+            &db.handle,
+            "PartyLib",
+            crate::models::library::LibraryType::Movie,
+            "",
+        )
+        .await;
+        let item = crate::test_support::seed_media_item(&db.handle, &lib.id, "/movies/p.mkv").await;
+        crate::models::user_library::grant(&db.handle, alice.id.clone(), lib.id.clone())
+            .await
+            .expect("grant alice");
+        crate::models::user_library::grant(&db.handle, mom.id.clone(), lib.id.clone())
+            .await
+            .expect("grant mom");
+        crate::models::user_library::grant(&db.handle, outsider.id.clone(), lib.id.clone())
+            .await
+            .expect("grant outsider");
+
+        // A real party with alice + mom seated (create/join need no ops).
+        let parties = PartyService::new(db.pool.clone(), registry.clone());
+        let actor = |uid: &crate::domain::UserId| PartyActor {
+            user_id: uid.clone(),
+            is_admin: false,
+            display_name: "member".to_string(),
+            restriction: None,
+        };
+        let party = parties
+            .create(&actor(&alice.id), item.id.clone())
+            .await
+            .expect("create");
+        parties
+            .join(&actor(&mom.id), &party.id)
+            .await
+            .expect("join mom");
+
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1).with_party_registry(registry);
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let _rx = register_test_session_with_party(
+            &service,
+            &session_id,
+            alice.id.as_str(),
+            &lib.id,
+            None,
+            Some(party.id.clone()),
+        )
+        .await;
+
+        // Current participants serve (membership, not single-owner).
+        assert!(
+            service
+                .session_owner(&db.pool, &session_id, &alice.id, false)
+                .await,
+            "creator serves"
+        );
+        assert!(
+            service
+                .session_owner(&db.pool, &session_id, &mom.id, false)
+                .await,
+            "joined participant serves — not just the owner"
+        );
+        // A GRANTED user with no seat is still denied — membership gates first.
+        assert!(
+            !service
+                .session_owner(&db.pool, &session_id, &outsider.id, false)
+                .await,
+            "granted-but-not-seated user is denied"
+        );
+
+        // Revoke ALICE only: after the re-check window she is cut off, while
+        // MOM — whose own grant still holds — keeps serving (the re-check is
+        // per requesting participant, never a shared cached verdict).
+        crate::models::user_library::revoke(&db.handle, alice.id.clone(), lib.id.clone())
+            .await
+            .expect("revoke alice");
+        // Force alice's OWN re-check window stale (her earlier checks cached
+        // her grant under her own key).
+        {
+            let mut sessions = service.sessions.lock().await;
+            sessions
+                .get_mut(&session_id)
+                .expect("entry")
+                .last_grant_check
+                .insert(
+                    alice.id.to_string(),
+                    std::time::Instant::now() - GRANT_RECHECK_INTERVAL,
+                );
+        }
+        assert!(
+            !service
+                .session_owner(&db.pool, &session_id, &alice.id, false)
+                .await,
+            "revoked participant is cut off"
+        );
+        {
+            let mut sessions = service.sessions.lock().await;
+            sessions
+                .get_mut(&session_id)
+                .expect("entry")
+                .last_grant_check
+                .insert(
+                    mom.id.to_string(),
+                    std::time::Instant::now() - GRANT_RECHECK_INTERVAL,
+                );
+        }
+        assert!(
+            service
+                .session_owner(&db.pool, &session_id, &mom.id, false)
+                .await,
+            "a still-granted participant keeps serving"
+        );
+        // MOM's just-refreshed check must NOT stand in for ALICE: her own key
+        // is still stale (a denied re-check is never cached), so her next
+        // request performs a real re-check and stays cut off — the per-user
+        // freshness cache is the point of this test.
+        assert!(
+            !service
+                .session_owner(&db.pool, &session_id, &alice.id, false)
+                .await,
+            "one member's fresh check must not mask another's revoked grant"
+        );
+
+        // Admins serve regardless of membership.
+        assert!(
+            service
+                .session_owner(&db.pool, &session_id, &outsider.id, true)
+                .await,
+            "admins bypass the membership check"
+        );
+    }
+
+    #[tokio::test]
+    async fn completed_party_session_keeps_serving_while_the_room_is_alive() {
+        // MAR-049 1S: the party ends by presence, never by encoder exit — the
+        // room stays alive after the transcode completes, so membership stays
+        // resolvable through the registry and the completed dir keeps serving
+        // its tail to the members (a far seek into the final minutes leaves
+        // more tail than any client has buffered). No seal exists: once the
+        // LAST member leaves, teardown ends the session in the same step as
+        // the room removal, so no state ever needs frozen membership.
+        use crate::services::party::{PartyActor, PartyService};
+        let db = crate::test_support::test_db().await;
+        let registry = PartyRegistry::default();
+
+        let alice = crate::test_support::seed_user(&db.handle, "alice", false).await;
+        let mom = crate::test_support::seed_user(&db.handle, "mom", false).await;
+        let outsider = crate::test_support::seed_user(&db.handle, "outsider", false).await;
+        let lib = crate::test_support::seed_library(
+            &db.handle,
+            "PartyLib",
+            crate::models::library::LibraryType::Movie,
+            "",
+        )
+        .await;
+        let item =
+            crate::test_support::seed_media_item(&db.handle, &lib.id, "/movies/tail.mkv").await;
+        for user in [&alice, &mom, &outsider] {
+            crate::models::user_library::grant(&db.handle, user.id.clone(), lib.id.clone())
+                .await
+                .expect("grant");
+        }
+
+        let actor = |uid: &crate::domain::UserId| PartyActor {
+            user_id: uid.clone(),
+            is_admin: false,
+            display_name: "member".to_string(),
+            restriction: None,
+        };
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1).with_party_registry(registry.clone());
+        let stream = crate::services::StreamService::new(db.pool.clone());
+        let playback = crate::services::PlaybackService::new(db.pool.clone());
+        let events = crate::events::EventBus::new();
+        let parties = PartyService::new(db.pool.clone(), registry.clone()).with_session_ops(
+            ForwardingPartyOps {
+                service: service.clone(),
+            },
+        );
+
+        let party = parties
+            .create(&actor(&alice.id), item.id.clone())
+            .await
+            .expect("create");
+        parties
+            .join(&actor(&mom.id), &party.id)
+            .await
+            .expect("join mom");
+        parties
+            .start(&actor(&alice.id), &party.id, &stream, &playback, &events)
+            .await
+            .expect("start");
+        // The forwarding ops minted `sess:{party_id}` — register the same id in
+        // the serving service so completion acts on the real entry.
+        let session_id = format!("sess:{}", party.id);
+        let _rx = register_test_session_with_party(
+            &service,
+            &session_id,
+            alice.id.as_str(),
+            &lib.id,
+            None,
+            Some(party.id.clone()),
+        )
+        .await;
+
+        // The transcode of the (final-minutes) window finishes.
+        {
+            let mut sessions = service.sessions.lock().await;
+            sessions.get_mut(&session_id).expect("entry").completed = true;
+        }
+
+        // The next sweep must leave the party alone (no ended, no removal).
+        parties
+            .sweep_tick(std::time::Instant::now(), &stream, &playback, &events)
+            .await;
+        assert!(
+            registry.contains_participant(&party.id, &alice.id).await,
+            "the room survives item completion"
+        );
+
+        // The members still serve the completed tail through the registry...
+        assert!(
+            service
+                .session_owner(&db.pool, &session_id, &alice.id, false)
+                .await,
+            "member serves the completed tail while the room is alive"
+        );
+        assert!(
+            service
+                .session_owner(&db.pool, &session_id, &mom.id, false)
+                .await,
+            "member serves the completed tail while the room is alive"
+        );
+        // ...and a granted-but-never-seated user never does.
+        assert!(
+            !service
+                .session_owner(&db.pool, &session_id, &outsider.id, false)
+                .await,
+            "an outsider never serves the tail"
+        );
+
+        // The LAST member leaving tears the room down (teardown ends the
+        // session too — departure is the lifecycle end). Once the room is
+        // gone, membership can no longer be resolved, so serving stops.
+        parties
+            .leave(&actor(&mom.id), &party.id)
+            .await
+            .expect("mom leaves");
+        parties
+            .leave(&actor(&alice.id), &party.id)
+            .await
+            .expect("alice leaves");
+        assert!(
+            !registry.contains_participant(&party.id, &alice.id).await,
+            "the room was removed with the last leave"
+        );
+        assert!(
+            !service
+                .session_owner(&db.pool, &session_id, &alice.id, false)
+                .await,
+            "no serving once the room is gone"
+        );
+    }
+
+    #[tokio::test]
+    async fn party_session_without_a_registry_denies_serving() {
+        // Defensive wiring check: a party-owned session on an HlsService that
+        // was never given the shared registry must not serve anyone
+        // non-admin (broken wiring must fail closed, not open).
+        let db = crate::test_support::test_db().await;
+        let alice = crate::test_support::seed_user(&db.handle, "alice", false).await;
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let _rx = register_test_session_with_party(
+            &service,
+            &session_id,
+            alice.id.as_str(),
+            &crate::domain::LibraryId::new(),
+            None,
+            Some(PartyId::new()),
+        )
+        .await;
+        assert!(
+            !service
+                .session_owner(&db.pool, &session_id, &alice.id, false)
+                .await,
+            "party-owned session without a registry denies serving"
+        );
+        assert!(
+            service
+                .session_owner(&db.pool, &session_id, &alice.id, true)
+                .await,
+            "admins still serve"
         );
     }
 }

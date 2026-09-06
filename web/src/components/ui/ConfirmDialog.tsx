@@ -11,9 +11,10 @@ export interface ConfirmDialogProps {
   confirmLabel: string;
   busyLabel: string;
   busy: boolean;
-  /** Set to show the inline mutation-failure note. */
-  error: boolean;
-  errorMessage: string;
+  /** Set to show the inline mutation-failure note. Optional — a confirm whose
+   *  action cannot fail (e.g. a client-side best-effort departure) omits it. */
+  error?: boolean;
+  errorMessage?: string;
   onConfirm: () => void;
 }
 
@@ -29,7 +30,7 @@ export function ConfirmDialog({
   confirmLabel,
   busyLabel,
   busy,
-  error,
+  error = false,
   errorMessage,
   onConfirm,
 }: ConfirmDialogProps) {

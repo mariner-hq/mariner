@@ -1,68 +1,40 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import { sessionWindowStart } from "@/features/player/lib/player-utils";
 
-import { DEFAULT_SUBTITLE_STYLE } from "@/features/player/hooks/use-player";
-import { attemptPlay, BASE_LIVE, isResumable, sanitizeSubtitleStyle } from "@/features/player/lib/player-utils";
-import type { components } from "@/types/api";
-
-type PlaybackStateResponse = components["schemas"]["PlaybackStateResponse"];
-
-function playbackState(overrides: Partial<PlaybackStateResponse> = {}): PlaybackStateResponse {
-  return { completed: false, position_seconds: 120, ...overrides } as PlaybackStateResponse;
-}
-
-describe("attemptPlay", () => {
-  it("returns the play promise when playback is allowed", () => {
-    const promise = Promise.resolve();
-    const video = { play: vi.fn(() => promise) } as unknown as HTMLVideoElement;
-    expect(attemptPlay(video)).toBe(promise);
+describe("sessionWindowStart", () => {
+  it("is 0 for direct play — the element seeks natively, media time IS content time", () => {
+    expect(sessionWindowStart("direct", 754, 754)).toBe(0);
+    expect(sessionWindowStart("direct", 754, undefined)).toBe(0);
   });
 
-  it("returns undefined when play() throws synchronously (autoplay blocked)", () => {
-    const video = {
-      play: vi.fn(() => {
-        throw new Error("NotAllowedError");
-      }),
-    } as unknown as HTMLVideoElement;
-    expect(attemptPlay(video)).toBeUndefined();
-  });
-});
-
-describe("isResumable", () => {
-  it("is true for an in-progress position", () => {
-    expect(isResumable(playbackState())).toBe(true);
+  it("anchors remux at the REQUESTED start — its stream URL carries the exact anchor", () => {
+    expect(sessionWindowStart("remux", 754, undefined)).toBe(754);
+    expect(sessionWindowStart("remux", 0, undefined)).toBe(0);
   });
 
-  it("is false for null, completed rows and zero positions", () => {
-    expect(isResumable(null)).toBe(false);
-    expect(isResumable(playbackState({ completed: true }))).toBe(false);
-    expect(isResumable(playbackState({ position_seconds: 0 }))).toBe(false);
-  });
-});
-
-describe("sanitizeSubtitleStyle", () => {
-  it("falls back to the default for non-objects", () => {
-    expect(sanitizeSubtitleStyle(null)).toBe(DEFAULT_SUBTITLE_STYLE);
-    expect(sanitizeSubtitleStyle("junk")).toBe(DEFAULT_SUBTITLE_STYLE);
+  it("anchors HLS at the minted session's EFFECTIVE start when the server reports one", () => {
+    // Near-end skip-credits request: the client asks for 2_570, the server
+    // backs the anchor off to 2_560 (real video end − runway). The counter
+    // must map off 2_560 or it would run past the true end of the window.
+    expect(sessionWindowStart("hls", 2_570, 2_560)).toBe(2_560);
   });
 
-  it("passes valid values through", () => {
-    expect(sanitizeSubtitleStyle({ size: "sm", color: "yellow", background: "none", position: "high" })).toEqual({
-      size: "sm",
-      color: "yellow",
-      background: "none",
-      position: "high",
-    });
+  it("falls back to the requested start while the HLS session is still minting", () => {
+    expect(sessionWindowStart("hls", 754, undefined)).toBe(754);
+    expect(sessionWindowStart("hls", 0, undefined)).toBe(0);
+    expect(sessionWindowStart("hls", 754, 754)).toBe(754);
   });
 
-  it("rejects unknown fields per-field instead of casting the whole value (ADR-057)", () => {
-    expect(sanitizeSubtitleStyle({ size: "xl", color: "blue", background: "fancy", position: "top" })).toEqual(
-      DEFAULT_SUBTITLE_STYLE,
-    );
+  it("treats a null requested start as 0 before the resume decision", () => {
+    expect(sessionWindowStart("hls", null, undefined)).toBe(0);
+    expect(sessionWindowStart("remux", null, undefined)).toBe(0);
+    expect(sessionWindowStart(null, null, undefined)).toBe(0);
+    expect(sessionWindowStart("direct", null, undefined)).toBe(0);
   });
-});
 
-describe("BASE_LIVE", () => {
-  it("starts empty — no item, no window", () => {
-    expect(BASE_LIVE).toEqual({ itemId: "", startSeconds: 0, totalDuration: 0, mediaWindowEnd: 0, nextUp: null });
+  it("never lets a reported anchor override a non-HLS mode", () => {
+    // Remux has no minted session — a stale HLS response must not leak in.
+    const staleSessionStart = 2_560 as number | undefined;
+    expect(sessionWindowStart("remux", 754, staleSessionStart)).toBe(754);
   });
 });

@@ -17,6 +17,7 @@ import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { GenreChips } from "./components/GenreChips";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
 import { TrailersSection } from "./components/TrailersSection";
+import { WatchTogetherButton } from "@/features/party/components/WatchTogetherButton";
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
 import { extractYear } from "@/lib/format";
@@ -120,6 +121,9 @@ export function ItemDetailPage() {
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
               {typeof progress === "number" && progress > 0 ? strings.detail.resume : strings.detail.play}
             </Button>
+            {/* Watch together (MAR-049) — video items only (music tracks can't
+                be watched in a shared session server-side). */}
+            {item.album_id == null && <WatchTogetherButton itemId={item.id} />}
             <FavoriteButton item={item} />
             {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
             {/* Trailer sits in the actions row, next to Play. */}

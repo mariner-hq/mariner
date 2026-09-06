@@ -26,8 +26,9 @@ pub use domain::{
     ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, DownloadId,
     GenreId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCrewId,
     MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId,
-    MetadataOverrideId, PersonId, PlaybackStateId, ProviderIdRowId, ScanScheduleId, SeasonId,
-    ShowId, SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
+    MetadataOverrideId, PartyId, PersonId, PlaybackStateId, ProviderIdRowId, ScanScheduleId,
+    SeasonId, ShowId, SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId, UserId,
+    WebhookConfigId,
 };
 pub use parental::ContentRestriction;
 pub use services::{
@@ -36,11 +37,12 @@ pub use services::{
     GenreService, GenreWithCount, HlsService, HlsServiceError, HlsSessionInfo, LibraryItem,
     LibraryService, LibraryWithCount, MarkerAnalysisService, MarkerPoolStatus, MarkerService,
     MarkerServiceError, MarkerTask, MarkerTimes, MarkerWorkerPool, PaginatedItemsResult,
-    PaginatedLibraryResult, ParseRangeResult, PersonService, PersonWithCount, PlaybackService,
-    PositionUpdate, SearchService, ServiceError, StreamError, StreamMetadata, StreamService,
-    SubtitleService, SubtitleServiceError, TranscodeProfile, TranscodeService, TrickplayPoolStatus,
-    TrickplayService, TrickplayServiceError, TrickplayTask, TrickplayWorkerPool, TvSeasonEntry,
-    TvShowEntry, WebhookError, WebhookService,
+    PaginatedLibraryResult, ParseRangeResult, PartyActor, PartyControl, PartyError, PartyRegistry,
+    PartyService, PartyState, PartySummary, PartyTransportView, PartyView, PersonService,
+    PersonWithCount, PlaybackService, PositionUpdate, SearchService, ServiceError, StreamError,
+    StreamMetadata, StreamService, SubtitleService, SubtitleServiceError, TranscodeProfile,
+    TranscodeService, TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TrickplayTask,
+    TrickplayWorkerPool, TvSeasonEntry, TvShowEntry, WebhookError, WebhookService,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.

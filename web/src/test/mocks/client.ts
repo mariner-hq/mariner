@@ -117,6 +117,20 @@ export function createClientMockShape() {
         },
       },
     },
+    party: {
+      parties: {
+        get: vi.fn(),
+        post: vi.fn(),
+        chat: { post: vi.fn() },
+        control: { post: vi.fn() },
+        events: { get: vi.fn() },
+        getById: { get: vi.fn() },
+        join: { post: vi.fn() },
+        leave: { post: vi.fn() },
+        ready: { post: vi.fn() },
+        start: { post: vi.fn() },
+      },
+    },
     streaming: {
       items: {
         hls: { get: vi.fn() },

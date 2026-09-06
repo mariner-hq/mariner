@@ -9,8 +9,11 @@ import { AppShell } from "@/components/shell/AppShell";
 // root → auth-guard → shell. Kept in their own module so flow files can
 // import the parents without a circular import through router.ts.
 export const rootRoute = createRootRoute({
-  // Suspense boundary for lazy route chunks (ADR-033 §8 — player + admin
-  // are code-split; every other route resolves synchronously).
+  // Root Suspense boundary for lazy FULL-BLEED routes (player, remote, meta/
+  // guest pages — nothing chrome-bearing lives here). Shell pages (party
+  // lobby, 404) are covered by AppShell's inner boundary, which keeps the
+  // top bar/rail mounted while a chunk loads (MAR-049) — a root-only
+  // boundary flashed the whole app dark on every lazy navigation.
   component: () => (
     <Suspense fallback={<RouteFallback />}>
       <Outlet />

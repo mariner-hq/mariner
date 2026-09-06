@@ -90,8 +90,14 @@ export const downloadKeys = {
 };
 
 export const partyKeys = {
-  context: ["party", "context"] as const,
   remote: ["party", "remote"] as const,
+  /** Visible parties (nav dropdown + item-page join affordance). */
+  lists: ["party", "list"] as const,
+  detail: (id: string) => ["party", "detail", id] as const,
+  /** The room's chat ring — written by SSE appends + reconnect backfill,
+   *  never fetched (the detail carries `recent_chat`). Kept OUT of the detail
+   *  key so message volume never churns the seat/transport row. */
+  chat: (id: string) => ["party", "chat", id] as const,
 };
 
 export const playerKeys = {

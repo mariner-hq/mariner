@@ -808,7 +808,7 @@ sequenceDiagram
 
 **Services:** Application services in `crates/core/src/services/` each own one business capability per ADR-027, including `OidcService` which manages the OIDC Authorization Code flow (provider discovery, auth URL construction, callback verification, and user auto-provisioning).
 
-**Domain-event fan-out (MAR-048):** every publisher (scanner, enrichment, stream routes) emits events onto the shared `EventBus`. Four subscribers run in registration order: `LoggingSubscriber` (structured logs), `SseSubscriber` (serializes the event and pushes it onto a `tokio::sync::broadcast` channel, capacity 1024), `WebhookSubscriber` (queries enabled webhook configs for the event name and spawns one fire-and-forget delivery task per URL -- bounded retry: 3 retries, 1s → 4s → 16s backoff, then dropped), and `ActivityFeedSubscriber` (persists the serialized event into `activity_feed`; failures are logged, never propagated to the publisher). Subscribers are registered in `main.rs` **before** the enrichment service is constructed, because enrichment clones the bus and an earlier clone would miss later registrations. The SSE endpoint (`GET /api/v1/events`) subscribes one receiver per connected client to the broadcast channel; a client that lags beyond the buffer receives an `error` event and the stream closes (reconnect to resume). The broadcast channel is the shared real-time bridge that MAR-049 (party mode), MAR-058 (presence), and MAR-075 (Chromecast) build on.
+**Domain-event fan-out (MAR-048):** every publisher (scanner, enrichment, stream routes) emits events onto the shared `EventBus`. Four subscribers run in registration order: `LoggingSubscriber` (structured logs), `SseSubscriber` (serializes the event and pushes it onto a `tokio::sync::broadcast` channel, capacity 1024), `WebhookSubscriber` (queries enabled webhook configs for the event name and spawns one fire-and-forget delivery task per URL -- bounded retry: 3 retries, 1s → 4s → 16s backoff, then dropped), and `ActivityFeedSubscriber` (persists the serialized event into `activity_feed`; failures are logged, never propagated to the publisher). Subscribers are registered in `main.rs` **before** the enrichment service is constructed, because enrichment clones the bus and an earlier clone would miss later registrations. The SSE endpoint (`GET /api/v1/events`) subscribes one receiver per connected client to the broadcast channel; a client that lags beyond the buffer receives an `error` event and the stream closes (reconnect to resume). The broadcast channel is the shared real-time bridge that MAR-049 (party mode), MAR-058 (presence), and MAR-075 (Chromecast) build on. Watch-together rooms (MAR-049) use a **per-party channel instead** (`GET /api/v1/parties/{id}/events`, one `broadcast::Sender` per room) — membership-scoped at the server, so a room's control/sync events never reach non-members the way the global fan-out would; see [`docs/features/party-mode.md`](features/party-mode.md).
 
 **SPA static serving (MAR-074 / ADR-031):** the router serves the built web
 UI (`web/dist/`) at `/` with an index.html fallback so client-side routes
@@ -1279,12 +1279,20 @@ graph TD
 | `SubtitleServiceError::UnsupportedFormat` (non-WebVTT-convertible format) | 422 | `unprocessable_entity` |
 | `HlsServiceError::ItemNotFound` | 404 | `not_found` |
 | `HlsServiceError::NoActiveTiers` (source resolution too low for any HLS rendition) | 422 | `unprocessable_entity` |
+| `HlsServiceError::NoPlayableContent` (every anchor retry produced no playable video from the requested position) | 422 | `unprocessable_entity` |
 | `HlsServiceError::UnsupportedEncoder` | 422 | `unprocessable_entity` |
 | `HlsServiceError::Busy` (another HLS session holds the single transcode slot) | 503 | `service_unavailable` |
 | `HlsServiceError::SessionNotFound` (unknown session, or one owned by another user) | 404 | `not_found` |
 | `HlsServiceError::Stream` (item/file resolution — same mapping as the direct-stream route: not found/grant/restriction → 404, DB → 500) | 404/500 | `not_found` / `internal` |
 | `HlsServiceError::Playback` (playback-row write after the transcode started; the session is ended before this surfaces) | 404/500 | `not_found` / `internal` |
 | `ScanOrchestratorError::Busy` (background enrichment/probe/trickplay still active) | 409 | `conflict` |
+| `PartyError::PartyNotFound` / `ItemUnavailable` (MAR-049 — no existence leak; uniform body "party not found" — a hidden item never reads differently from a missing room) | 404 | `not_found` |
+| `PartyError::SeatTaken` (one seat per user) / `PartyFull` / `PartyEnded` / `AlreadyStarted` / `TooManyActiveParties` (per-user room quota) / `ParticipantLostAccess` (MAR-049) | 409 | `conflict` |
+| `PartyError::NotAParticipant` (control/ready/leave by a non-seat) | 403 | `forbidden` |
+| `PartyError::InvalidItemKind` (music tracks can't be watched together) | 422 | `unprocessable_entity` |
+| `PartyError::ChatEmpty` / `ChatTooLong` / `InvalidReaction` (room-chat validation — player surface) | 422 | `unprocessable_entity` |
+| `PartyError::ChatThrottled` (faster than the per-member chat cooldown) | 429 | `too_many_requests` |
+| `PartyError::RegistryFull` / `Busy` (shared-HLS slot held — 503 with client retry, like a busy solo start) | 503 | `service_unavailable` |
 
 **Startup dependency check (MAR-040):** before the server starts, the
 binary verifies `ffmpeg` and `ffprobe` resolve on `PATH`
@@ -1467,7 +1475,7 @@ build order.
 | Subtitle extraction | MAR-030 (shipped) / MAR-031 | Discovery + on-demand extraction + WebVTT conversion shipped (MAR-030); HLS track-selection UI shipped with the player (M10, 2026-08-17) |
 | Idle RAM measurement | MAR-043 (descoped) | Scanner throughput measured; RSS deferred. Benchmark-suite task descoped -- revisit when a production workload exists |
 | Remote access | MAR-035 (shipped) | TLS, trusted proxies, forwarded headers, reverse proxy docs shipped |
-| Web UI feature pages | MAR-074 follow-ups | Pipeline, shell, auth flow, and serving shipped (MAR-074 / ADR-031). Library grid (M1), item detail (M2), search (M3), favorites/collections/smart playlists (M4/M4.5), the video player (M10 — HLS playback, subtitles, trickplay seek previews, resume, next-up, quality selector), and the admin panel are real-API-backed; party mode and the activity-feed page remain mock-backed pending their API swaps |
+| Web UI feature pages | MAR-074 follow-ups | Pipeline, shell, auth flow, and serving shipped (MAR-074 / ADR-031). Library grid (M1), item detail (M2), search (M3), favorites/collections/smart playlists (M4/M4.5), the video player (M10 — HLS playback, subtitles, trickplay seek previews, resume, next-up, quality selector), the admin panel, and watch-together party mode (MAR-049 — lobby, synced player mode, nav discovery; guests deferred) are real-API-backed; the activity-feed page remains mock-backed pending its API swap |
 | E2E browser tests | MAR-074 follow-ups | Playwright deferred until the first real feature pages exist (login → browse → play flow) |
 
 Shipped 2026-08-02 (see `docs/plans/api-endpoint-roadmap.md`): collections CRUD
@@ -1491,6 +1499,7 @@ in their own docs:
 | Guest sharing (MAR-036) | [`docs/features/guest-sharing.md`](features/guest-sharing.md) -- token model, scope resolution, lifecycle |
 | Trickplay thumbnails (MAR-044) | [`docs/features/trickplay.md`](features/trickplay.md) -- worker pool, hwaccel, domain events, status endpoint |
 | Skip intro/credits markers (MAR-045) | [`docs/features/markers.md`](features/markers.md) -- three marker sources, audio consensus fused with per-episode structural credits, player pill, config; full design in `docs/plans/mar-045-skip-intro-credits.md` |
+| Watch-together party mode (MAR-049) | [`docs/features/party-mode.md`](features/party-mode.md) -- the in-memory room model, the server-authoritative sync protocol, the HLS ownership change, join/leave/grace semantics |
 | Deployment (Docker / single binary) | [`docs/deployment.md`](deployment.md) -- the two distribution paths and the ffmpeg decision |
 
 See [`docs/README.md`](README.md) for the full map.

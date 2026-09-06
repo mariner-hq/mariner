@@ -3,14 +3,15 @@ import { useCallback, useEffect, useState } from "react";
 import type { SettingsTab } from "@/features/player/hooks/use-player";
 
 /**
- * Player chrome state: the settings drawer, the next-up card, autoplay-next
- * and the idle auto-hide timer. Split out of the provider (ADR-033) so the
- * provider owns the playback lifecycle, not the overlay UI.
+ * Player chrome state: the settings/chat drawers, the next-up card,
+ * autoplay-next and the idle auto-hide timer. Split out of the provider
+ * (ADR-033) so the provider owns the playback lifecycle, not the overlay UI.
  */
 export function useChromeState() {
   const [idle, setIdle] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("quality");
+  const [chatOpen, setChatOpen] = useState(false);
   const [nextUpVisible, setNextUpVisible] = useState(false);
   const [autoplayNext, setAutoplayNext] = useState(true);
 
@@ -23,21 +24,31 @@ export function useChromeState() {
   }, [idle]);
 
   /* Chrome toggles — stable no-arg wrappers so memoized children can pass
-     them without recreating closures on every render. */
+     them without recreating closures on every render. The drawers are
+     mutually exclusive: one right-side drawer at a time (both push the stage
+     with the same `right-80` rule). */
   const openSettings = useCallback(() => {
+    setChatOpen(false);
     setSettingsTab("quality");
     setSettingsOpen(true);
   }, []);
   const openSubtitles = useCallback(() => {
+    setChatOpen(false);
     setSettingsTab("subtitles");
     setSettingsOpen(true);
   }, []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const openChat = useCallback(() => {
+    setSettingsOpen(false);
+    setChatOpen(true);
+  }, []);
+  const closeChat = useCallback(() => setChatOpen(false), []);
 
   return {
     idle,
     settingsOpen,
     settingsTab,
+    chatOpen,
     nextUpVisible,
     autoplayNext,
     setSettingsOpen,
@@ -47,6 +58,8 @@ export function useChromeState() {
     openSettings,
     openSubtitles,
     closeSettings,
+    openChat,
+    closeChat,
     poke,
   };
 }

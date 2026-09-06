@@ -231,9 +231,13 @@ resume-from-where-you-left-off, a "next up" card that rolls straight
 into the next episode, and a Skip Intro/Skip Credits pill over real
 markers (embedded chapters, cross-episode audio analysis, or manual
 admin overrides — never a guess) with a 5 s auto-dismiss countdown and
-a credits heads-up 30 s before the outro. Surfaces that aren't wired
-yet (cast to devices, chapters, party mode) stay hidden rather than
-showing fake controls.
+a credits heads-up 30 s before the outro. Watch together (party mode)
+is live too: start a session from an item page or the player, gather in
+the lobby, and everyone rides one server-authoritative timeline — play,
+pause, and seek sync the room (drift-corrected), with the shared HLS
+session doing the transcoding once per household. Surfaces that aren't
+wired yet (cast to devices, chapters) stay hidden rather than showing
+fake controls.
 
 ## Benchmarking
 

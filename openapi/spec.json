@@ -5412,6 +5412,620 @@
         }
       }
     },
+    "/api/v1/parties": {
+      "get": {
+        "tags": [
+          "party"
+        ],
+        "summary": "Parties the caller can join (their item is visible to them), any state.",
+        "operationId": "list_parties",
+        "responses": {
+          "200": {
+            "description": "Visible parties",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PartySummaryResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "party"
+        ],
+        "summary": "Start a watch-together session for an item. The party starts in a Lobby —\nno HLS session is minted until Start.",
+        "operationId": "create_party",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePartyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Party created (lobby state)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartyDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Item cannot be watched together",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/parties/{id}": {
+      "get": {
+        "tags": [
+          "party"
+        ],
+        "summary": "Party detail — visible to anyone who can see the item (the lobby is a\nview; non-members may inspect and join).",
+        "operationId": "get_party",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Party id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Party detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartyDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Party or item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/parties/{id}/chat": {
+      "post": {
+        "tags": [
+          "party"
+        ],
+        "summary": "Room chat (player surface, Live rooms only): a text message or a reaction\nfrom any participant. Throw-away — messages ride the room channel as\n`party.chat` events and die with the party.",
+        "operationId": "chat_party",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Party id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Message broadcast to the room"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a participant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Party not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — party not live",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Empty/too-long message, or a reaction not in the whitelist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Sending too quickly",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/parties/{id}/control": {
+      "post": {
+        "tags": [
+          "party"
+        ],
+        "summary": "Transport control (play/pause/seek) — applied to the server timeline and\nbroadcast to the room. Any participant; last writer wins.",
+        "operationId": "control_party",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Party id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControlAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Control applied and broadcast"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a participant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Party not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — party ended, or the caller lost access to the item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/parties/{id}/events": {
+      "get": {
+        "tags": [
+          "party"
+        ],
+        "summary": "Per-party SSE stream: this room's events, delivered only to current\nparticipants. The connection is the seat's liveness signal — establish\nreconnects an away seat, close starts the disconnect grace (§7.6).",
+        "operationId": "party_events",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Party id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent event stream",
+            "content": {
+              "text/event-stream": {}
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Party not found or not a participant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/parties/{id}/join": {
+      "post": {
+        "tags": [
+          "party"
+        ],
+        "summary": "Join a party (Lobby or Live — a Live join lands at the current position).",
+        "operationId": "join_party",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Party id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Joined — updated party detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartyDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Party or item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already in this party on another device / party full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/parties/{id}/leave": {
+      "post": {
+        "tags": [
+          "party"
+        ],
+        "summary": "Leave the party. Removing the last seat tears the room down (and, if Live,\nends the shared session) immediately.",
+        "operationId": "leave_party",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Party id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Left the party"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a participant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Party not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/parties/{id}/ready": {
+      "post": {
+        "tags": [
+          "party"
+        ],
+        "summary": "Flip the caller's ready state (lobby ready gate).",
+        "operationId": "set_ready",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Party id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ready state updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartyDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a participant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Party not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/parties/{id}/start": {
+      "post": {
+        "tags": [
+          "party"
+        ],
+        "summary": "Start playback: bulk re-check every seat's access, mint the shared HLS\nsession, flip Lobby → Live. Any participant may start.",
+        "operationId": "start_party",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Party id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Started — party is live",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartyDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already started / participant lost access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Transcode slot busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/people": {
       "get": {
         "tags": [
@@ -8517,6 +9131,30 @@
           }
         }
       },
+      "ChatKindDto": {
+        "type": "string",
+        "description": "Chat kind — a text message or a reaction emoji.",
+        "enum": [
+          "text",
+          "reaction"
+        ]
+      },
+      "ChatRequest": {
+        "type": "object",
+        "description": "Request body for `POST /parties/{id}/chat` — a text message, or a reaction\nwhose body must be one of the whitelisted emoji (server-enforced).",
+        "required": [
+          "kind",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChatKindDto"
+          }
+        }
+      },
       "ClearOverrideRequest": {
         "type": "object",
         "description": "Request body for clearing a manual override (DELETE).",
@@ -8603,6 +9241,58 @@
           }
         }
       },
+      "ControlAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "play"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "pause"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "position",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "seek"
+                ]
+              },
+              "position": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          }
+        ],
+        "description": "Transport-control action (any participant, last writer wins)."
+      },
       "CreateLibraryRequest": {
         "type": "object",
         "description": "Create a library (admin only).",
@@ -8623,6 +9313,18 @@
           "type": {
             "type": "string",
             "description": "`movie`, `tv`, `music` or `other`."
+          }
+        }
+      },
+      "CreatePartyRequest": {
+        "type": "object",
+        "description": "Request body for `POST /parties`.",
+        "required": [
+          "item_id"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string"
           }
         }
       },
@@ -10486,6 +11188,241 @@
           }
         }
       },
+      "PartyChatMessageDto": {
+        "type": "object",
+        "description": "One room-chat entry — a text message or a reaction emoji. Shared by the\nSSE `party.chat` payload (client-authored typing in `party-types.ts`) and\nthe detail's `recent_chat` backfill. Throw-away: dies with the room.",
+        "required": [
+          "id",
+          "kind",
+          "user_id",
+          "display_name",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The room's monotonic message counter — the single order source.",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "\"text\" or \"reaction\"."
+          },
+          "user_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PartyDetailResponse": {
+        "type": "object",
+        "description": "Full party detail — lobby state, seats, and (when Live) the transport.",
+        "required": [
+          "id",
+          "item_id",
+          "item_title",
+          "poster_url",
+          "state",
+          "created_by",
+          "seats",
+          "duration_seconds",
+          "recent_chat"
+        ],
+        "properties": {
+          "created_by": {
+            "$ref": "#/components/schemas/PartyMemberDto"
+          },
+          "duration_seconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "id": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "item_title": {
+            "type": "string"
+          },
+          "poster_url": {
+            "type": "string",
+            "description": "Artwork proxy URL (placeholder-safe — the proxy 302s when absent)."
+          },
+          "recent_chat": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartyChatMessageDto"
+            },
+            "description": "The room's recent chat (bounded ring) — (re)join backfill; the player\nrenders it, the lobby ignores it."
+          },
+          "seats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartySeatDto"
+            }
+          },
+          "state": {
+            "type": "string"
+          },
+          "transport": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PartyTransportDto"
+              }
+            ]
+          }
+        }
+      },
+      "PartyMemberDto": {
+        "type": "object",
+        "description": "A party participant as shown in seat lists and transport events.",
+        "required": [
+          "user_id",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PartySeatDto": {
+        "type": "object",
+        "description": "One seat (one user) in the party's seat stack.",
+        "required": [
+          "user_id",
+          "display_name",
+          "ready",
+          "connected"
+        ],
+        "properties": {
+          "connected": {
+            "type": "boolean",
+            "description": "Whether at least one of the user's party-SSE connections is live."
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PartySessionDto": {
+        "type": "object",
+        "description": "The shared HLS session a Live party streams from (players attach to it).",
+        "required": [
+          "session_id",
+          "session_start_seconds",
+          "tier_names"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "session_start_seconds": {
+            "type": "number",
+            "format": "double",
+            "description": "Media-time window anchor: media time 0 == this content position."
+          },
+          "tier_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PartySummaryResponse": {
+        "type": "object",
+        "description": "One row of the party list (nav dropdown / item-page \"join\" affordance).",
+        "required": [
+          "id",
+          "item_id",
+          "item_title",
+          "poster_url",
+          "state",
+          "seat_count",
+          "created_by_name"
+        ],
+        "properties": {
+          "created_by_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "item_title": {
+            "type": "string"
+          },
+          "poster_url": {
+            "type": "string"
+          },
+          "seat_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "PartyTransportDto": {
+        "type": "object",
+        "description": "The authoritative transport snapshot — the server clock clients sync to.",
+        "required": [
+          "playing",
+          "position_seconds"
+        ],
+        "properties": {
+          "paused_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PartyMemberDto"
+              }
+            ]
+          },
+          "playing": {
+            "type": "boolean"
+          },
+          "position_seconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "session": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PartySessionDto"
+              }
+            ]
+          }
+        }
+      },
       "PersonResponse": {
         "type": "object",
         "description": "A person as exposed over the API — includes credit count for UI badges.",
@@ -10738,6 +11675,18 @@
             "type": "string"
           },
           "value": {}
+        }
+      },
+      "ReadyRequest": {
+        "type": "object",
+        "description": "Request body for `POST /parties/{id}/ready`.",
+        "required": [
+          "ready"
+        ],
+        "properties": {
+          "ready": {
+            "type": "boolean"
+          }
         }
       },
       "RegisterRequest": {
@@ -12450,6 +13399,10 @@
     {
       "name": "playback",
       "description": "Playback resume state — positions, continue-watching, next-up"
+    },
+    {
+      "name": "party",
+      "description": "Watch-together party mode — server-authoritative rooms, lobby, and synced transport"
     },
     {
       "name": "favorites",

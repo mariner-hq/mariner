@@ -271,7 +271,16 @@ function setupApi() {
     },
     error: undefined,
   });
-  api("streaming.items.hls.get").mockResolvedValue({ data: mockHlsSession(), error: undefined });
+  // The session response reports the EFFECTIVE anchor. A mid-file resume /
+  // far seek is echoed back as-is (no clamp/backoff applies); tests that
+  // exercise a backed-off near-end anchor override `start_seconds` on the
+  // response explicitly.
+  api("streaming.items.hls.get").mockImplementation(
+    async (_itemId: string, params: { start_seconds?: number }) => ({
+      data: mockHlsSession({ start_seconds: params?.start_seconds ?? 0 }),
+      error: undefined,
+    }),
+  );
   api("streaming.hls.deleteById.delete").mockResolvedValue({ data: undefined, error: undefined });
   // The smooth-quality-switch wait polls the target tier's playlist and the
   // keepalive requests the master — a ready playlist by default so the wait

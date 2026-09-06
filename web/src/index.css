@@ -258,6 +258,55 @@
   animation: progress-sweep 1.2s ease-in-out infinite;
 }
 
+/* Watch-together nav indicator "breathing": the trigger icon pulses between
+   its resting tone and sea-glass while any party is active — a color-only
+   cue, no size/position/visibility change. Values are the design-system
+   tokens (§3) via var(); the global prefers-reduced-motion rule collapses
+   the animation. */
+@keyframes party-breathe {
+  0%,
+  100% {
+    color: var(--color-on-surface-variant);
+  }
+  50% {
+    color: var(--color-accent-sea-glass);
+  }
+}
+
+.party-breathe {
+  animation: party-breathe 2.4s ease-in-out infinite;
+}
+
+/* Watch-together reaction burst (design-system.md §8): an emoji floats up
+   over the picture and fades — the fly garnish of a party reaction. The
+   reaction ALSO lands as a chat line (the record); the global
+   prefers-reduced-motion rule collapses the animation, and the layer opts
+   out in JS too. */
+@keyframes party-reaction-float {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.6);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0) scale(1.1);
+  }
+  25% {
+    transform: translateY(0) scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-56px) scale(1);
+  }
+}
+
+.party-reaction-float {
+  animation: party-reaction-float 2.8s ease-out both;
+}
+
 :root {
   /* Dark-only (v1). Values from design-system.md §3. */
   color-scheme: dark;

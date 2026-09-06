@@ -26,6 +26,9 @@ export function useHlsSession(
   itemId: string,
   startSeconds: number | null,
   mode: PlaybackMode,
+  /** Party mode (MAR-049) mints nothing: the shared session comes from the
+   *  room transport, not a per-client `/items/{id}/hls` call. */
+  partyMode = false,
 ) {
   return useQuery({
     queryKey: playerKeys.hls(itemId, startSeconds),
@@ -39,7 +42,7 @@ export function useHlsSession(
     // Sessions expire server-side — reopening the player must re-mint one.
     // Direct play mints nothing: only run the query in HLS mode once the
     // playback mode has been decided.
-    enabled: itemId.length > 0 && startSeconds !== null && mode === "hls",
+    enabled: itemId.length > 0 && startSeconds !== null && mode === "hls" && !partyMode,
     staleTime: 0,
     // A session is a LIVE server resource: refocusing the tab must NOT
     // re-mint it. The default refetchOnWindowFocus would fetch a new session
@@ -137,7 +140,7 @@ export function useMarkers(itemId: string) {
   });
 }
 
-export function useNextUp(itemId: string) {
+export function useNextUp(itemId: string, enabled = true) {
   return useQuery({
     queryKey: playerKeys.nextUp(itemId),
     queryFn: async () => {
@@ -148,13 +151,15 @@ export function useNextUp(itemId: string) {
         return null;
       }
     },
-    enabled: itemId.length > 0,
+    // Party mode never queries up-next (MAR-049): a party is single-item with
+    // no queue — see the PlayerShell render gate for the stale-cache case.
+    enabled: itemId.length > 0 && enabled,
     staleTime: 60_000,
     ...SESSION_SCOPED,
   });
 }
 
-export function usePlaybackState(itemId: string) {
+export function usePlaybackState(itemId: string, enabled = true) {
   return useQuery({
     queryKey: playerKeys.playbackState(itemId),
     queryFn: async () => {
@@ -165,7 +170,7 @@ export function usePlaybackState(itemId: string) {
         return null;
       }
     },
-    enabled: itemId.length > 0,
+    enabled: itemId.length > 0 && enabled,
     staleTime: 0,
     // The player writes its own position while open — a focus refetch would
     // race the local saves and is pure waste. The resume decision reads this
@@ -185,6 +190,12 @@ export function usePlayerData(
   activeItemId: string,
   startSeconds: number | null,
   mode: PlaybackMode,
+  /** Party mode: the minted HLS session is shadowed (the party's shared
+   *  session drives attach); `hlsError`/`hlsLoading` stay false so the
+   *  party's own loading/error states own the chrome. The up-next fetch is
+   *  disabled too — a party has no queue, so no member is ever offered a
+   *  solo advance to the next episode (MAR-049). */
+  partyMode = false,
 ) {
   const { data: item, isLoading: itemLoading } = useQuery({
     queryKey: itemKeys.detail(activeItemId),
@@ -197,15 +208,19 @@ export function usePlayerData(
     isError: technicalInfoError,
   } = useTechnicalInfo(activeItemId);
   const {
-    data: hlsSession,
+    data: hlsSessionData,
     isLoading: hlsLoading,
     isError: hlsError,
     refetch: refetchHls,
-  } = useHlsSession(activeItemId, startSeconds, mode);
+  } = useHlsSession(activeItemId, startSeconds, mode, partyMode);
+  // Party mode mints nothing and the stale solo row must not shadow the
+  // party session — shadow it here (the old session's cleanup effect still
+  // ends any real solo session when the mint is dropped).
+  const hlsSession = partyMode ? undefined : hlsSessionData;
   const { data: subtitleTracks } = useSubtitleTracks(activeItemId);
   const { data: trickplay } = useTrickplayManifest(activeItemId);
   const { data: markers } = useMarkers(activeItemId);
-  const { data: nextUp } = useNextUp(activeItemId);
+  const { data: nextUp } = useNextUp(activeItemId, !partyMode);
   // The up-next card's runtime comes from the probe, not the metadata value
   // (the app-wide rule) — fetched here (ADR-034: chrome receives data via
   // the context, it doesn't fetch it itself).
@@ -214,7 +229,13 @@ export function usePlayerData(
     nextUpTechnical?.summary?.duration_seconds != null
       ? Math.round(nextUpTechnical.summary.duration_seconds / 60)
       : undefined;
-  const { data: playbackState, isLoading: playbackStateLoading } = usePlaybackState(activeItemId);
+  // Party mode never offers the resume dialog (the shared session decides
+  // the window) — skip the fetch entirely, like the HLS/next-up gates
+  // (gauntlet L10): one wasted GET + row write-read per party entry.
+  const { data: playbackState, isLoading: playbackStateLoading } = usePlaybackState(
+    activeItemId,
+    !partyMode,
+  );
 
   // Season number for the current item's episode label (TV only). The item
   // response carries season_id, never the number — one cached fetch.

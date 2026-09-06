@@ -272,43 +272,7 @@ export function itemsForLibrary(libraryId: string): ItemResponse[] {
   return mockItems.filter((entry) => entry.library_id === libraryId);
 }
 
-/* ── Party mode (area 17): session + gesture-remote context ────────────── */
-
-export interface PartyAttendee {
-  name: string;
-  seed: string;
-  ready: boolean;
-}
-
-export interface MockPartyContext {
-  attendees: PartyAttendee[];
-  /** Ready-check card: the title guests are about to watch. */
-  readyTitle: string;
-  posterMeta: string;
-  sessionTitle: string;
-  sessionEpisode: string;
-  pausedBy: string;
-  duration: number;
-  position: number;
-  backdropSeed: string;
-}
-
-/** Watch-together session: ready-check title + synced-session episode. */
-export const mockParty: MockPartyContext = {
-  attendees: [
-    { name: "Admin", seed: "alice", ready: true },
-    { name: "Alex", seed: "alex", ready: true },
-    { name: "Sam", seed: "sam", ready: false },
-  ],
-  readyTitle: "Blade Runner 2049",
-  sessionTitle: "The Silent Sea",
-  sessionEpisode: "S1:E3 • Cause of Death",
-  pausedBy: "Mom",
-  duration: 2_712,
-  position: 863, // 14:23
-  backdropSeed: "blade-runner-party",
-  posterMeta: "2017 · 2h 44m",
-};
+/* ── Party mode (area 17): gesture-remote context ───────────────────────── */
 
 /** Now-playing mini-card on the gesture remote (area 17). */
 export const mockRemoteNowPlaying = {

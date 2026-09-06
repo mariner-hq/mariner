@@ -15,8 +15,8 @@ use mariner_core::scanner::{ScanError, ScanOrchestratorError};
 use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
     ActivityFeedError, BackupError, DownloadServiceError, EnrichmentError, HlsServiceError,
-    MarkerServiceError, RemuxError, ScheduleError, ServiceError, SettingsError, StreamError,
-    SubtitleServiceError, TrickplayServiceError, WebhookError,
+    MarkerServiceError, PartyError, RemuxError, ScheduleError, ServiceError, SettingsError,
+    StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
 };
 use mariner_core::transcode::TranscodeError;
 use serde::Serialize;
@@ -251,6 +251,13 @@ impl From<HlsServiceError> for ApiError {
             HlsServiceError::NoActiveTiers => ApiError::UnprocessableEntity(
                 "source resolution too low for any HLS rendition tier".into(),
             ),
+            // Every anchor retry produced no playable video — a start error
+            // beats a dead session (which would serve zero segments and stall
+            // the client at loading). The client's far-seek cap / retry
+            // handles it.
+            HlsServiceError::NoPlayableContent => ApiError::UnprocessableEntity(
+                "no playable video from the requested position".into(),
+            ),
             // The single transcode slot is held by another active session —
             // 503 so the client can retry shortly instead of hanging on a
             // request that would otherwise block until that session ends.
@@ -335,6 +342,42 @@ impl From<ActivityFeedError> for ApiError {
     fn from(e: ActivityFeedError) -> Self {
         match e {
             ActivityFeedError::Repository(inner) => ApiError::Model(inner),
+        }
+    }
+}
+
+impl From<PartyError> for ApiError {
+    fn from(e: PartyError) -> Self {
+        match e {
+            // A missing party and an inaccessible one are indistinguishable —
+            // the SAME 404 body either way (gauntlet M4): the message never
+            // echoes the id and never betrays that a room exists on an item
+            // the caller cannot see.
+            PartyError::PartyNotFound(_) | PartyError::ItemUnavailable(_) => {
+                ApiError::NotFound("party not found".to_string())
+            }
+            PartyError::NotAParticipant => ApiError::Model(ModelError::InsufficientPermissions),
+            PartyError::SeatTaken
+            | PartyError::PartyFull
+            | PartyError::PartyEnded
+            | PartyError::AlreadyStarted
+            | PartyError::TooManyActiveParties
+            | PartyError::ParticipantLostAccess(_) => ApiError::Conflict(e.to_string()),
+            PartyError::InvalidItemKind => ApiError::UnprocessableEntity(e.to_string()),
+            // Chat validation is a client mistake — 422. Sending faster than
+            // the per-member cooldown allows is a rate condition — 429.
+            PartyError::ChatEmpty | PartyError::ChatTooLong | PartyError::InvalidReaction => {
+                ApiError::UnprocessableEntity(e.to_string())
+            }
+            PartyError::ChatThrottled => ApiError::TooManyRequests(e.to_string()),
+            PartyError::RegistryFull => ApiError::ServiceUnavailable(e.to_string()),
+            // The shared-HLS slot is held — same 503-with-retry as a solo
+            // HLS start that finds the slot busy.
+            PartyError::Busy => ApiError::ServiceUnavailable(
+                "another stream is currently being transcoded; try again shortly".into(),
+            ),
+            PartyError::Hls(inner) => ApiError::from(inner),
+            PartyError::Database(_) | PartyError::Internal(_) => ApiError::Internal(e.to_string()),
         }
     }
 }
@@ -694,6 +737,24 @@ mod tests {
             body["message"].as_str().unwrap().contains("no results"),
             "4xx should expose client-actionable detail"
         );
+    }
+
+    #[tokio::test]
+    async fn party_chat_validation_errors_map_to_422() {
+        let (status, _) = response_for(ApiError::from(PartyError::ChatEmpty)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let (status, _) = response_for(ApiError::from(PartyError::ChatTooLong)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let (status, _) = response_for(ApiError::from(PartyError::InvalidReaction)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn party_chat_throttle_maps_to_429() {
+        // Faster than the per-member cooldown is a rate condition, not a
+        // client validation mistake.
+        let (status, _) = response_for(ApiError::from(PartyError::ChatThrottled)).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[tokio::test]

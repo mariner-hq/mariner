@@ -816,14 +816,17 @@ pub async fn exited_early(
 
 /// Decide whether a fast transcode exit (inside the startup grace) is a
 /// genuine startup failure — the only case the session's encoder-fallback
-/// chain should retry. A SUCCESSFUL exit that already wrote the master
-/// playlist is a legitimately completed tail-anchored session (skip-credits-
-/// to-EOF, scrub into the final seconds): ffmpeg encoded the remaining
-/// content and finalized, so falling back would kill a good session and churn
-/// the whole chain — the endless-loading reports (v1 retest 2026-09-02/03,
-/// observed in the wild as `exit_code 0 "failed at startup"` twice in a row).
-pub fn should_fallback_on_fast_exit(exit_success: bool, master_written: bool) -> bool {
-    !(exit_success && master_written)
+/// chain should retry. A SUCCESSFUL exit — master written (a legitimately
+/// completed tail-anchored session: skip-credits-to-EOF, scrub into the
+/// final seconds) or NOT (the dead-anchor shape: nothing to encode) — is an
+/// anchor/source property owned by the anchor check, never the ladder:
+/// cascading it respawns every fallback stage at the same dead anchor and
+/// strands the session on software once the anchor backs off into content
+/// (the endless-loading reports, v1 retest 2026-09-02/03, observed in the
+/// wild as `exit_code 0 "failed at startup"` twice in a row). Only a
+/// NON-ZERO exit retries the next ladder stage.
+pub fn should_fallback_on_fast_exit(exit_success: bool) -> bool {
+    !exit_success
 }
 
 // ---------------------------------------------------------------------------
@@ -2313,18 +2316,15 @@ mod tests {
     }
 
     #[test]
-    fn should_fallback_on_fast_exit_only_for_genuine_startup_failures() {
-        // A successful exit that already wrote the master playlist is a
-        // legitimately completed tail-anchored session (skip-to-the-end) —
-        // the encoder-fallback chain must KEEP it, or every tail re-anchor
-        // churns through the whole ladder (the endless-loading reports,
-        // v1 retest 2026-09-02/03).
-        assert!(!should_fallback_on_fast_exit(true, true));
-        // A clean exit that encoded NOTHING (no master) is still a failure.
-        assert!(should_fallback_on_fast_exit(true, false));
-        // A non-zero exit is a failure regardless of what was written.
-        assert!(should_fallback_on_fast_exit(false, true));
-        assert!(should_fallback_on_fast_exit(false, false));
+    fn should_fallback_on_fast_exit_only_for_non_zero_exits() {
+        // The ladder cascade runs ONLY on a non-zero fast exit (a genuine
+        // startup failure). A CLEAN exit — master written (a completed
+        // tail-anchored session) or not (the dead-anchor shape: nothing to
+        // encode) — stays on its stage: cascading it would respawn every
+        // fallback at the same dead anchor and strand the session on software
+        // once the anchor backs off into real content.
+        assert!(!should_fallback_on_fast_exit(true));
+        assert!(should_fallback_on_fast_exit(false));
     }
 
     #[tokio::test]

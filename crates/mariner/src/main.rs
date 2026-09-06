@@ -815,6 +815,13 @@ async fn main() {
 
     state.events = events;
     state.event_broadcast = event_tx;
+    // Party presence events (`party.created`/`party.ended`) ride the global
+    // SSE fan-out: re-point the party service at the LIVE broadcast channel
+    // (with_hls ran before this replacement and captured the AppState
+    // default sender, which no client ever reads — MAR-049).
+    state.party_service = state
+        .party_service
+        .with_presence_events(state.event_broadcast.clone());
 
     // A restore applied at boot happened before the bus existed — announce it
     // now that every subscriber is registered.
@@ -898,6 +905,39 @@ async fn main() {
             }
         });
         state = state.with_schedule_service(schedule_service);
+    }
+
+    // Party background tasks (MAR-049): the 1 Hz transport heartbeat keeps a
+    // Live party's followers in drift-corrected sync; the 15 s sweep evicts
+    // seats past the disconnect grace, tears down empty rooms, and recovers a
+    // Live room's crashed shared session (1S: a completed session leaves the
+    // party alive — it ends by presence, never by encoder exit). The sweep
+    // needs the stream/playback/events trio to re-mint.
+    {
+        use mariner_core::services::party::{PARTY_HEARTBEAT_INTERVAL, PARTY_SWEEP_INTERVAL};
+        let heartbeat = state.party_service.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(PARTY_HEARTBEAT_INTERVAL);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticker.tick().await;
+                heartbeat.heartbeat_tick(std::time::Instant::now()).await;
+            }
+        });
+        let sweeper = state.party_service.clone();
+        let stream = state.stream_service.clone();
+        let playback = state.playback_service.clone();
+        let events = state.events.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(PARTY_SWEEP_INTERVAL);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticker.tick().await;
+                sweeper
+                    .sweep_tick(std::time::Instant::now(), &stream, &playback, &events)
+                    .await;
+            }
+        });
     }
 
     // Wire the backup service against the config-backed paths.

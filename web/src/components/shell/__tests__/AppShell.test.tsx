@@ -11,6 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/shell/AppShell";
 import { strings } from "@/lib/strings";
+import { FakeEventSource } from "@/test/mocks/event-source";
 import { FakeLocalStorage } from "@/test/mocks";
 
 vi.mock("@/hooks/use-auth", () => ({
@@ -46,6 +47,10 @@ describe("AppShell", () => {
     // a collapse in one test can't leak into the next mount.
     FakeLocalStorage.reset();
     vi.stubGlobal("localStorage", FakeLocalStorage);
+    // The shell subscribes to the global event feed for party presence
+    // (MAR-049) — jsdom has no EventSource.
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
   });
 
   afterEach(() => {

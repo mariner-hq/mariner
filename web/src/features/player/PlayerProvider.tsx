@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { useBlocker } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type HlsType from "hls.js";
 import { client } from "@/lib/client";
@@ -8,8 +10,17 @@ import {
   type PlaybackMode,
 } from "@/features/player/lib/direct-play";
 import { INITIAL_MEDIA, mediaReducer } from "@/features/player/lib/media-reducer";
-import { SESSION_KEEPALIVE_MS } from "@/features/player/lib/player-constants";
-import { BASE_LIVE, isResumable, isServableSubtitleFormat, type LiveState } from "@/features/player/lib/player-utils";
+import { SESSION_KEEPALIVE_MS, HLS_END_RUNWAY_S } from "@/features/player/lib/player-constants";
+import { PARTY_SEEK_HOLD_MS } from "@/features/party/lib/party-constants";
+
+import {
+  attemptPlay,
+  BASE_LIVE,
+  isResumable,
+  isServableSubtitleFormat,
+  sessionWindowStart,
+  type LiveState,
+} from "@/features/player/lib/player-utils";
 import { takePlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { qualityOptionsFromTiers } from "@/features/player/lib/quality-options";
 import { cn } from "@/lib/utils";
@@ -31,11 +42,18 @@ import { usePlayerVolume } from "@/features/player/hooks/use-player-volume";
 import { usePlaybackAttach } from "@/features/player/hooks/use-playback-attach";
 import { usePositionPersistence } from "@/features/player/hooks/use-position-persistence";
 import { useRemuxFinalizePoll } from "@/features/player/hooks/use-remux-finalize";
+import { usePartyMode } from "@/features/player/hooks/use-party-mode";
 import { useSubtitleState } from "@/features/player/hooks/use-subtitle-state";
 import { useVideoEvents } from "@/features/player/hooks/use-video-events";
 import { MiniPlayer } from "@/features/player/components/MiniPlayer";
 import { PlayerShell } from "@/features/player/components/PlayerShell";
 import { SubtitleLayer } from "@/features/player/components/SubtitleLayer";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { strings } from "@/lib/strings";
+import {
+  shouldBlockPartyTraversal,
+  type PartyTraversalAction,
+} from "@/features/party/lib/party-leave-guard";
 
 /* ------------------------------------------------------------------ */
 /*  Provider                                                           */
@@ -56,14 +74,29 @@ import { SubtitleLayer } from "@/features/player/components/SubtitleLayer";
  * sessions start at `startSeconds` (resume position / far-seek target) so
  * the server fast-forwards the transcode there. In HLS mode the media
  * element's time is relative to the session window, so every position the
- * UI shows or persists is content time = media time + `startSeconds`; in
- * direct mode the window offset is always 0.
+ * UI shows or persists is content time = media time + the window's anchor —
+ * the minted session's EFFECTIVE start (the server clamps/backs off a
+ * near-end request to where real video exists, so the requested anchor can
+ * overshoot the true end); in direct mode the window offset is always 0.
  */
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [activeItemId, setActiveItemId] = useState("");
-  /** The session's start offset in content seconds; `null` = not decided yet
-   *  (the resume dialog is still up, no playback has been started). */
+  /** Watch-together mode (MAR-049): the id of the party whose shared session
+   *  this player attaches to; "" = solo playback. Set by the player page
+   *  (`?party=`), cleared when the active item changes. */
+  const [partyId, setPartyId] = useState("");
+  /** The item a party mode belongs to — an item change must clear party mode
+   *  (parties are single-item), but a same-commit item+party entry must not
+   *  be wiped by the per-item reset effect. */
+  const partyItemRef = useRef("");
+  /** The requested session start offset in content seconds; `null` = not
+   *  decided yet (the resume dialog is still up, no playback has been
+   *  started). This is what the server is ASKED to anchor at — the media↔
+   *  content mapping keys on the minted session's effective start instead
+   *  (see `windowStartSeconds` below), which agrees with the request except
+   *  when a near-end anchor was clamped/backed off. */
   const [startSeconds, setStartSeconds] = useState<number | null>(null);
   const [isMini, setIsMini] = useState(false);
   /** How this item plays: decided from the browser's codec support. */
@@ -89,7 +122,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     season,
     nextUpSeason,
     savePosition,
-  } = usePlayerData(activeItemId, startSeconds, mode);
+  } = usePlayerData(activeItemId, startSeconds, mode, partyId.length > 0);
+
+  /** The playing window's content-time anchor (media 0 == this content
+   *  position) — every media↔content mapping keys on it. Direct play seeks
+   *  natively (0); remux anchors at the requested start (its URL carries
+   *  it); solo HLS adopts the minted session's EFFECTIVE start once it
+   *  exists — the server clamps/backs off a near-end request (skip credits,
+   *  scrub into the final seconds) to where real video still exists, and
+   *  mapping against the requested anchor would run the counter past the
+   *  true end. Party mode feeds the room's shared anchor through
+   *  `startSeconds` already (its solo session is shadowed above). */
+  const windowStartSeconds = sessionWindowStart(mode, startSeconds, hlsSession?.start_seconds);
 
   /* ---- Refs ---- */
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -124,21 +168,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
    *  file. Synced every render for the transport/attach effects. */
   const remuxFinalizedRef = useRef(false);
 
-  // Keep the latest-value snapshot in sync every render.
+  // Keep the latest-value snapshot in sync every render. (The live HLS
+  // session snapshot — hlsSessionRef — is synced below, after the party
+  // controller exists: party mode must feed the PARTY session into it.)
   useEffect(() => {
     playingRef.current = playing;
     modeRef.current = mode;
-    hlsSessionRef.current = hlsSession
-      ? { sessionId: hlsSession.session_id, tiers: hlsSession.active_tiers }
-      : null;
     // The content-time offset only applies to session windows (media time is
     // relative to the window start). Direct play seeks natively — media time
     // IS content time — so the offset is always 0 there; otherwise a direct
     // resume at 754s would double-count every position and inflate the
-    // duration by the resume offset. Remux (Direct Stream, WI-5 v2) is an
-    // ANCHORED window like HLS — media 0 = content `startSeconds` — so it
-    // carries the same offset (0 for a full play, i.e. identical to v1).
-    const offset = modeRef.current === "direct" ? 0 : (startSeconds ?? 0);
+    // duration by the resume offset. Remux (Direct Stream, WI-5 v2) and HLS
+    // are ANCHORED windows — media 0 = content `windowStartSeconds` — so
+    // they carry the window anchor (0 for a full play, i.e. identical to
+    // v1). For solo HLS the anchor is the session's EFFECTIVE start: the
+    // server clamps/backs off near-end requests, and the requested start
+    // would overshoot the window the element actually plays.
+    const offset = windowStartSeconds;
     liveRef.current = {
       itemId: activeItemId,
       startSeconds: offset,
@@ -204,6 +250,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     idle,
     settingsOpen,
     settingsTab,
+    chatOpen,
     nextUpVisible,
     autoplayNext,
     setSettingsOpen,
@@ -213,6 +260,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     openSettings,
     openSubtitles,
     closeSettings,
+    openChat,
+    closeChat,
     poke,
   } = useChromeState();
   const { subtitle, subtitleOffset, subtitleStyle, setSubtitle, setSubtitleOffset, setSubtitleStyle } =
@@ -285,13 +334,83 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setNextUpVisible(false);
     setResumeOpen(false);
     setResumePosition(null);
-  }, [activeItemId, setNextUpVisible]);
+    // A drawer open for the PREVIOUS item must not pop over the next one
+    // (settings and chat are per-session chrome).
+    closeSettings();
+    closeChat();
+  }, [activeItemId, setNextUpVisible, closeSettings, closeChat]);
+
+  /* ---- Party mode is single-item: drop it the moment the active item moves
+     on. This is a render-phase state adjustment, NOT a reset-effect block —
+     the reset effect runs with the render's OWN activeItemId closure, and on
+     the commit where open(item) + openParty(item, party) land together the
+     child page effect has already pinned partyItemRef to the NEW item while
+     the parent effect would still compare against the OLD one (clearing the
+     party we just entered). The render-phase check sees the latest item. */
+  if (partyItemRef.current !== "" && partyItemRef.current !== activeItemId) {
+    partyItemRef.current = "";
+    setPartyId("");
+  }
+
+  /* ---- Party-mode controller (MAR-049): the server-authoritative room.
+     Declared after the per-item reset so a same-commit item+party entry
+     applies after the reset (the controller re-anchors startSeconds etc.). */
+  const party = usePartyMode({
+    partyId,
+    itemId: activeItemId,
+    videoRef,
+    autoPlayRef,
+    pendingSeekRef,
+    dispatch,
+    setStartSeconds,
+  });
+  const partyActive = party.active;
+
+  /* ---- Coherence guard (gauntlet L13): the party detail proved the party
+     belongs to a DIFFERENT item than the one playing (stale share / forged
+     ?party=). The controller already went inactive — clear the party state
+     so playback proceeds solo. Render-phase adjustment, same as the
+     per-item reset above: both are conditional and settle (the party id
+     empties, the mismatch clears). Mode is reset too — it was forced to HLS
+     while the party detail was loading, and a direct-play-capable item must
+     get its real (direct) decision instead of transcoding the whole film. */
+  if (party.itemMismatch) {
+    partyItemRef.current = "";
+    setPartyId("");
+    setMode(null);
+  }
+  // The party session's window is the attach anchor. The tier list is
+  // memoized per session id: the 1 Hz transport heartbeats carry a fresh
+  // `tier_names` array identity every event, and feeding that to the attach
+  // effect would tear down hls.js every second.
+  const partyTiers = useMemo(
+    () => (partyActive && party.session ? party.session.tier_names : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- stable per session
+    [partyActive, party.session?.session_id],
+  );
+
+  // The live session snapshot (keepalive + manual-quality reapply): the
+  // party's shared session in party mode, the minted solo session otherwise.
+  useEffect(() => {
+    hlsSessionRef.current =
+      partyActive && party.session
+        ? { sessionId: party.session.session_id, tiers: partyTiers }
+        : hlsSession
+          ? { sessionId: hlsSession.session_id, tiers: hlsSession.active_tiers }
+          : null;
+  });
 
   /* ---- Playback-mode decision: direct play when the browser supports the
      source's container+codecs, HLS (transcode) otherwise. Under the hood —
-     users never see it. Fall back to HLS when probing fails. ---- */
+     users never see it. Fall back to HLS when probing fails. Party mode is
+     ALWAYS the shared HLS session: no codec decision, no direct play (the
+     room streams one server-owned session). ---- */
   useEffect(() => {
     if (!activeItemId || mode !== null) return;
+    if (partyActive) {
+      setMode("hls");
+      return;
+    }
     if (technicalInfoError) {
       setMode("hls");
       return;
@@ -299,7 +418,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const summary = technicalInfo?.summary ?? null;
     if (summary === null) return; // probe still running
     setMode(decidePlaybackMode(videoRef.current, summary));
-  }, [activeItemId, mode, technicalInfo, technicalInfoError]);
+  }, [activeItemId, mode, technicalInfo, technicalInfoError, partyActive]);
 
   /* ---- Resume decision: show the dialog before any playback starts, so the
      server transcodes the right part from the start (or the direct-play
@@ -311,6 +430,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!activeItemId || startSeconds !== null) return;
     if (mode === null) return;
+    // Party mode never shows the resume dialog: the room's shared session
+    // decides the window (the controller sets startSeconds from the party
+    // session) and every member lands at the party position together.
+    if (partyActive) return;
     if (itemLoading || playbackStateLoading) return;
     const launch = takePlaybackLaunch(activeItemId);
     if (launch && launch.positionSeconds > 0) {
@@ -326,20 +449,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setResumePosition(null);
     autoPlayRef.current = true;
     setStartSeconds(0);
-  }, [activeItemId, startSeconds, mode, itemLoading, playbackStateLoading, playbackState]);
+  }, [activeItemId, startSeconds, mode, itemLoading, playbackStateLoading, playbackState, partyActive]);
 
-  const hlsUrl = hlsSession?.master_playlist_url ?? null;
+  // The attach/keepalive source: the party's shared session in party mode
+  // (master URL + session id), the minted solo session otherwise. Party
+  // sessions change only on a server-side re-mint (new id → new URL).
+  const hlsUrl = partyActive ? party.hlsUrl : (hlsSession?.master_playlist_url ?? null);
+  const hlsSessionId = partyActive ? (party.session?.session_id ?? undefined) : hlsSession?.session_id;
   const isHlsReady = Boolean(hlsUrl);
   const shouldOfferResume = resumePosition != null;
 
   /* ---- Quality list: seed it from the session's active tiers the moment
      the session exists — hls.js only reports parsed levels once the master
      playlist loads (a second or two later). The ladder order matches the
-     master variant order, so option ids line up with hls.js level indices. */
+     master variant order, so option ids line up with hls.js level indices.
+     Party mode seeds from the party session's tier names (same ladder). */
+  const sessionTiers = partyActive ? partyTiers : hlsSession?.active_tiers;
   useEffect(() => {
-    if (!hlsSession) return;
-    setQualityLevels(qualityOptionsFromTiers(hlsSession.active_tiers));
-  }, [hlsSession]);
+    if (!sessionTiers || sessionTiers.length === 0) return;
+    setQualityLevels(qualityOptionsFromTiers(sessionTiers));
+  }, [sessionTiers]);
 
   /* ---- The seek-bar/timer total is the probed duration from the session
      response (never the growing transcode window). Without this the total
@@ -350,8 +479,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
      already fetched — without a total, every position save is skipped and
      the item never reaches continue watching. ---- */
   useEffect(() => {
-    const total = hlsSession?.duration_seconds;
-    if (total != null && total > 0) {
+    // Party mode: the probed duration rides on the party detail (the mint
+    // response carries it server-side); solo sessions report it directly.
+    const total = partyActive ? party.durationSeconds : (hlsSession?.duration_seconds ?? 0);
+    if (total > 0) {
       totalDurationRef.current = total;
       dispatch({ type: "duration", duration: total });
       return;
@@ -361,7 +492,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       totalDurationRef.current = probed;
       dispatch({ type: "duration", duration: probed });
     }
-  }, [hlsSession, technicalInfo]);
+  }, [partyActive, party.durationSeconds, hlsSession, technicalInfo]);
 
   /* ---- Remux finalize (WI-5 v2): a growing remux plays immediately; once
      the background job finishes, the server flips the same URL to Range
@@ -396,9 +527,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     mode,
     startSeconds,
     hlsUrl,
-    sessionId: hlsSession?.session_id,
+    // Party mode: the session id the manifest-ready poll keys on is the
+    // party's shared session — a re-mint (new id) re-runs this effect and
+    // re-attaches to the new master exactly like a solo re-anchor.
+    sessionId: hlsSessionId,
     summary: technicalInfo?.summary ?? null,
-    tiers: hlsSession?.active_tiers,
+    tiers: partyActive ? partyTiers : hlsSession?.active_tiers,
     manualLevelRef,
     recoveriesRef,
     autoPlayRef,
@@ -436,6 +570,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* ---- <video> event wiring: media events drive the playback state. The
      element only exists while an item is active, so the wiring re-runs per
      item; handlers read values from refs so they stay fresh. ---- */
+  /* ---- Optimistic party-seek hold (MAR-049): the server timeline is
+     authoritative and the element is only moved by its transports, but a FAR
+     seek re-mints server-side — the transport arrives only once the new
+     window's first segment exists, which used to leave the scrubber on the
+     old position until then (solo re-anchors instantly). These refs pin the
+     position state at the click target until the element lands;
+     useVideoEvents consults them on every timeupdate. Live until
+     `partySeekHoldUntilRef` (set by sendPartySeek in the party block below).
+     Declared here because useVideoEvents consumes them. ---- */
+  const partySeekHoldRef = useRef<number | null>(null);
+  const partySeekHoldUntilRef = useRef(0);
   useVideoEvents({
     videoRef,
     activeItemId,
@@ -450,9 +595,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     pendingSeekRef,
     autoPlayRef,
     setNextUpVisible,
+    seekHoldRef: partySeekHoldRef,
+    seekHoldUntilRef: partySeekHoldUntilRef,
   });
 
-  /* ---- Real offline detection. ---- */
+  /* ---- Offline overlay: browser `online`/`offline` events flip the
+     connection-lost state (network failures without a browser offline event
+     surface through the error paths instead). ---- */
   useEffect(() => {
     const onOffline = () => setOffline(true);
     const onOnline = () => setOffline(false);
@@ -515,13 +664,196 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     refetchHls,
   });
 
+  /* ---- Party-mode transport routing (MAR-049): while party mode is active,
+     local transport actions are CONTROL INTENTS — the server timeline is
+     authoritative and its broadcast drives the element (use-party-mode). The
+     wrapper at this action layer covers the controls, the skip pills
+     (seekExact), and the keyboard shortcuts at once; it is deliberately NOT
+     applied to the element directly (no local seeks). Send/play state are
+     read through refs (mid-render assignment, same pattern as endSessionRef
+     above) so these callbacks stay referentially stable across room events
+     and the context value keeps its identity across the ~4 Hz position
+     ticks. ---- */
+  const partySendRef = useRef(party.send);
+  const partyPlayingRef = useRef(party.transport?.playing ?? false);
+  const partyLeaveRef = useRef(party.leave);
+  partySendRef.current = party.send;
+  partyPlayingRef.current = party.transport?.playing ?? false;
+  partyLeaveRef.current = party.leave;
+  // Optimistic party-seek feedback — the position hold refs live above
+  // (useVideoEvents consumes them); this block only arms them per seek.
+  const partyTogglePlay = useCallback(() => {
+    const roomPlaying = partyPlayingRef.current;
+    // The intent follows ROOM state, but the visible control reflects the
+    // LOCAL element: when the room plays while this element is genuinely
+    // paused (an autoplay-blocked live join, or an attach that has not
+    // started), the click means "start MY playback" — sending a pause would
+    // stop the whole room for everyone. Only a playing element sends the
+    // room-wide pause.
+    if (roomPlaying && !playingRef.current) {
+      const video = videoRef.current;
+      if (video)
+        void attemptPlay(video)?.catch(() => {
+          // Autoplay still blocked — the play overlay retries on the next
+          // click through the same path.
+        });
+      return;
+    }
+    partySendRef.current({ action: roomPlaying ? "pause" : "play" });
+  }, []);
+  const sendPartySeek = useCallback(
+    (contentSeconds: number) => {
+      const { totalDuration: total } = liveRef.current;
+      // Party parity with solo far-seeks (HLS_END_RUNWAY_S): a re-mint
+      // anchored in the very last second of content produces no segments
+      // and stalls the whole room at loading — cap the target so the tail
+      // always has runway and plays out to `ended`.
+      const ceiling = total > 0 ? Math.max(0, total - HLS_END_RUNWAY_S) : total;
+      const target = Math.max(0, Math.min(contentSeconds, ceiling || contentSeconds));
+      partySendRef.current({ action: "seek", position: target });
+      dispatch({ type: "position", position: target });
+      partySeekHoldRef.current = target;
+      partySeekHoldUntilRef.current = performance.now() + PARTY_SEEK_HOLD_MS;
+    },
+    [liveRef, dispatch],
+  );
+  const partySeek = useCallback((contentSeconds: number) => sendPartySeek(contentSeconds), [sendPartySeek]);
+  const partySeekBy = useCallback(
+    (delta: number) => {
+      const video = videoRef.current;
+      const { startSeconds: start, totalDuration: total } = liveRef.current;
+      const current = (video?.currentTime ?? 0) + start;
+      const target = total > 0 ? Math.max(0, Math.min(total, current + delta)) : Math.max(0, current + delta);
+      sendPartySeek(target);
+    },
+    [videoRef, liveRef, sendPartySeek],
+  );
+  const partyReplay = useCallback(() => partySeekBy(-10), [partySeekBy]);
+  const partyForward = useCallback(() => partySeekBy(10), [partySeekBy]);
+  const togglePlayAction = partyActive ? partyTogglePlay : togglePlay;
+  const seekAction = partyActive ? partySeek : seek;
+  const seekExactAction = partyActive ? partySeek : seekExact;
+  const seekByAction = partyActive ? partySeekBy : seekBy;
+  const replayAction = partyActive ? partyReplay : replay;
+  const forwardAction = partyActive ? partyForward : forward;
+
+  /* ---- Confirm-before-leave (MAR-049): leaving a party is a deliberately
+     confirmed action — chrome Back/Close, the mini-player's close, and a
+     browser back/forward traversal that would leave the player all open
+     the same dialog, and the departure POST fires only on its Leave button.
+     The blocker reads the party flags through refs (it is registered once
+     and must not re-register on the ~4 Hz position ticks);
+     `partyLeaveHandledRef` keeps a confirmed leave's own navigation from
+     re-triggering it. ---- */
+  const partyActiveRef = useRef(false);
+  const partyLiveRef = useRef(false);
+  const isMiniRef = useRef(false);
+  const partyLeaveHandledRef = useRef(false);
+  const partyLeaveAfterRef = useRef<() => void>(() => {});
+  partyActiveRef.current = party.active;
+  partyLiveRef.current = party.state === "live";
+  isMiniRef.current = isMini;
+
+  // A back/forward traversal from the live full player would silently leave
+  // the party — hold it behind the same confirm. Refresh is deliberately NOT
+  // intercepted: a reload re-enters the same `?party=` room (the disconnect
+  // grace covers the blip), and closing the tab is the server-side presence
+  // departure by design.
+  const partyBlockerShouldBlockRef = useRef<(args: { action: PartyTraversalAction }) => boolean>(() => false);
+  partyBlockerShouldBlockRef.current = (args) =>
+    shouldBlockPartyTraversal({
+      action: args.action,
+      partyActive: partyActiveRef.current,
+      partyLive: partyLiveRef.current,
+      isMini: isMiniRef.current,
+      leaveHandled: partyLeaveHandledRef.current,
+    });
+  const partyBlockerShouldBlock = useCallback(
+    (args: { action: PartyTraversalAction }) => partyBlockerShouldBlockRef.current(args),
+    [],
+  );
+  // Only registered while a LIVE room is active in the full player — solo
+  // playback and the mini player keep their plain, fully synchronous
+  // navigations (no history block is ever registered for them). A room
+  // already terminal for the caller (failure overlay) has nothing to guard.
+  const blockerActive =
+    partyActive && party.state === "live" && party.failureMessage == null;
+  const blocker = useBlocker({
+    shouldBlockFn: partyBlockerShouldBlock,
+    enableBeforeUnload: false,
+    disabled: !blockerActive,
+    withResolver: true,
+  });
+
+  const [partyLeaveOpen, setPartyLeaveOpen] = useState(false);
+  const [partyLeaveBusy, setPartyLeaveBusy] = useState(false);
+
+  const openPartyLeaveConfirm = useCallback((afterLeave: () => void) => {
+    partyLeaveAfterRef.current = afterLeave;
+    setPartyLeaveOpen(true);
+  }, []);
+  const cancelPartyLeave = useCallback(() => {
+    if (partyLeaveBusy) return; // the departure POST is in flight — no half-cancel
+    if (blocker.status === "blocked") blocker.reset();
+    partyLeaveAfterRef.current = () => {};
+    setPartyLeaveOpen(false);
+  }, [blocker, partyLeaveBusy]);
+  const confirmPartyLeave = useCallback(async () => {
+    if (partyLeaveBusy) return;
+    partyLeaveHandledRef.current = true;
+    setPartyLeaveBusy(true);
+    try {
+      // Best-effort departure — party.leave swallows a room that is already
+      // gone; the continuation runs either way.
+      if (partyActive) await partyLeaveRef.current();
+    } finally {
+      setPartyLeaveBusy(false);
+    }
+    const afterLeave = partyLeaveAfterRef.current;
+    partyLeaveAfterRef.current = () => {};
+    setPartyLeaveOpen(false);
+    afterLeave();
+  }, [partyLeaveBusy, partyActive, partyLeaveRef]);
+
+  // A blocked traversal parks the navigation in the resolver: opening the
+  // dialog with `proceed` as the continuation, so Leave completes the
+  // back/forward.
+  useEffect(() => {
+    if (blocker.status !== "blocked") return;
+    partyLeaveAfterRef.current = () => blocker.proceed();
+    setPartyLeaveOpen(true);
+  }, [blocker]);
+
+  // The mini-player's close stops watching — in party mode that IS a leave,
+  // so it routes through the same confirm; solo playback closes straight
+  // away. (A terminal room has nothing to leave: close directly.)
+  const requestCloseMini = useCallback(() => {
+    if (partyActiveRef.current && !party.failureMessage) {
+      openPartyLeaveConfirm(close);
+      return;
+    }
+    close();
+  }, [openPartyLeaveConfirm, close, party.failureMessage]);
+
+  /* ---- Party URL guard: a direct load/refresh onto a room that is still in
+     its Lobby (Start not pressed yet) has nothing to attach to — close this
+     player session and land in the lobby (member or not; the lobby shows the
+     ready room or Join). The pre-party player that hosted the party already
+     unmounted on its way to the lobby, so this only fires on the raced direct
+     load. ---- */
+  useEffect(() => {
+    if (!partyActive || party.state !== "lobby") return;
+    close();
+    void navigate({ to: "/party/$id", params: { id: partyId } });
+  }, [partyActive, party.state, partyId, close, navigate]);
+
   /* ---- Keyboard shortcuts (design 07 P7.1) + Escape fallback. Active only
      while an item is open — with nothing playing, Space/arrows must scroll
      the page natively (the provider is mounted app-wide, ADR-049). ---- */
   usePlayerShortcuts(
     {
-      togglePlay,
-      seekBy,
+      togglePlay: togglePlayAction,
+      seekBy: seekByAction,
       changeVolume,
       toggleMute,
       toggleFullscreen,
@@ -537,13 +869,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const loading =
     itemLoading ||
     hlsLoading ||
-    (activeItemId.length > 0 && startSeconds === null && playbackStateLoading);
+    (partyActive
+      ? // Party mode: nothing to render until the room's session arrives.
+        activeItemId.length > 0 && party.session == null
+      : activeItemId.length > 0 && startSeconds === null && playbackStateLoading);
   const showChrome = !idle || !playing;
 
-  // Direct play seeks natively — its "window" is the whole file, so the
-  // buffered region always starts at 0; HLS and anchored remux (WI-5 v2)
-  // windows start at the resume/far-seek target.
-  const sessionStart = mode === "direct" ? 0 : (startSeconds ?? 0);
+  // The content-time anchor of the playing window (direct play seeks
+  // natively — its "window" is the whole file, so the buffered region
+  // always starts at 0; HLS and anchored remux (WI-5 v2) windows start at
+  // the window anchor — the effective start for HLS, the requested start
+  // for remux).
+  const sessionStart = windowStartSeconds;
 
   /* ---- High-frequency playback telemetry in its own context (ADR-033):
      the ~4 Hz position ticks re-render only the seek bar and the subtitle
@@ -560,6 +897,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }),
     [position, buffered, duration, sessionStart, mode, remuxFinalized],
   );
+
+  /* ---- The party slice the chrome consumes, read into discrete locals so
+     the memo below depends on stable per-field values (a room event changes
+     them; a position tick never does — the controller object itself is a
+     per-render identity and must not be a dependency). ---- */
+  const partyState = party.state;
+  const partySeats = party.seats;
+  const partyPausedBy = party.pausedBy;
+  const partyPlaying = party.transport?.playing ?? false;
+  const partyFailureMessage = party.failureMessage;
+  const partyItemTitle = party.itemTitle;
+  const partyControlPending = party.controlPending;
 
   const value = useMemo<PlayerContextValue>(
     () => ({
@@ -592,6 +941,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         videoError,
         settingsOpen,
         settingsTab,
+        chatOpen,
         nextUpVisible,
         resumeOpen,
         autoplayNext,
@@ -604,14 +954,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         mode,
       },
       derived: { showChrome },
+      party: partyActive
+        ? {
+            active: true,
+            id: partyId,
+            live: partyState === "live",
+            seats: partySeats,
+            pausedBy: partyPausedBy,
+            playing: partyPlaying,
+            failureMessage: partyFailureMessage,
+            itemTitle: partyItemTitle,
+            controlPending: partyControlPending,
+          }
+        : null,
       actions: {
         poke,
-        togglePlay,
-        seek,
-        seekExact,
-        seekBy,
-        replay,
-        forward,
+        togglePlay: togglePlayAction,
+        seek: seekAction,
+        seekExact: seekExactAction,
+        seekBy: seekByAction,
+        replay: replayAction,
+        forward: forwardAction,
         setVolume,
         changeVolume,
         toggleMute,
@@ -620,6 +983,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         openSettings,
         openSubtitles,
         closeSettings,
+        openChat,
+        closeChat,
         setSubtitle,
         setSubtitleOffset,
         setSubtitleStyle,
@@ -636,9 +1001,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         dismissError,
         open,
         leave,
-        closeMini: close,
+        closeMini: requestCloseMini,
         enterMini,
         exitMini,
+        openParty: (itemId: string, id: string) => {
+          // The party belongs to `itemId` — the render-phase reset clears
+          // party mode when the active item moves on, but not in the same
+          // commit (item + party are set together by the player page).
+          partyItemRef.current = itemId;
+          // A fresh entry must re-arm the traversal blocker: a previous
+          // confirmed leave left `partyLeaveHandledRef` set.
+          partyLeaveHandledRef.current = false;
+          setPartyId(id);
+        },
+        leaveParty: async () => {
+          if (partyActive) await partyLeaveRef.current();
+        },
+        requestPartyLeave: openPartyLeaveConfirm,
       },
     }),
     [
@@ -648,13 +1027,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       qualityControllable,
       playing, volume, muted, isFullscreen,
       buffering, preparingStream, offline, idle, videoError, settingsOpen,
-      settingsTab, nextUpVisible, resumeOpen, autoplayNext, subtitle,
+      settingsTab, chatOpen, nextUpVisible, resumeOpen, autoplayNext, subtitle,
       subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, mode, showChrome, poke,
-      togglePlay, seek, seekExact, seekBy, replay, forward, setVolume, changeVolume,
+      togglePlayAction, seekAction, seekExactAction, seekByAction, replayAction, forwardAction,
+      setVolume, changeVolume,
       toggleMute, toggleFullscreen, enterMini, openSettings, openSubtitles,
-      closeSettings, setSubtitle, setSubtitleOffset, setSubtitleStyle, setQuality, setSettingsOpen,
+      closeSettings, openChat, closeChat, setSubtitle, setSubtitleOffset, setSubtitleStyle, setQuality, setSettingsOpen,
       setSettingsTab, setNextUpVisible, setAutoplayNext, setResumeOpen,
-      resumeFromPosition, refetchHls, dismissError, open, leave, close, exitMini,
+      resumeFromPosition, refetchHls, dismissError, open, leave, requestCloseMini, exitMini,
+      openPartyLeaveConfirm,
+      // Party slice fields (stable across position ticks): discrete values,
+      // NOT the controller object — its identity is per-render and would
+      // recompute the context value at every room event.
+      partyId,
+      partyActive, partyState, partySeats, partyPausedBy, partyPlaying,
+      partyFailureMessage, partyItemTitle, partyControlPending,
     ],
   );
 
@@ -683,7 +1070,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               "fixed bg-black transition-right duration-300",
               isMini
                 ? "bottom-4 right-4 z-50 aspect-video w-mini-player max-w-mini-player overflow-hidden rounded-xl border border-outline-variant shadow-2xl"
-                : settingsOpen
+                : settingsOpen || chatOpen
                   ? "inset-y-0 left-0 right-80 z-40"
                   : "inset-0 z-40",
             )}
@@ -696,13 +1083,29 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               data-testid="player-video"
               className="h-full w-full object-contain"
               playsInline
-              onClick={togglePlay}
+              onClick={togglePlayAction}
               onDoubleClick={toggleFullscreen}
             />
             <SubtitleLayer itemId={activeItemId} trackId={effectiveSubtitleId} offset={subtitleOffset} />
             {isMini ? <MiniPlayer /> : <PlayerShell />}
           </div>
         )}
+        {/* Confirm-before-leave (MAR-049) — shared by the chrome exits, the
+            mini-player close, and a blocked browser back/forward. Rendered at
+            the provider level so it floats over both the full player and the
+            mini card. */}
+        <ConfirmDialog
+          open={partyLeaveOpen}
+          onOpenChange={(open) => {
+            if (!open) cancelPartyLeave();
+          }}
+          title={strings.party.leaveConfirmTitle}
+          description={strings.party.leaveConfirmBody}
+          confirmLabel={strings.party.leave}
+          busyLabel={strings.party.leaving}
+          busy={partyLeaveBusy}
+          onConfirm={() => void confirmPartyLeave()}
+        />
       </PlayerContext.Provider>
     </PlayerPositionContext.Provider>
   );

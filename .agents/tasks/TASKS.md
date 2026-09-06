@@ -41,7 +41,6 @@
 - MAR-117 — 2FA/TOTP
 
 ## Lane 3 — Together
-- MAR-049 — Server-authoritative party mode (pull forward)
 - MAR-082 — Zero-setup guest share landing page
 - MAR-093 — One-button "share my server" invite flow
 - MAR-058 — Household activity presence
@@ -61,6 +60,9 @@
 - Suggested: start as an opt-in experimental track in parallel with Lane 1, not gated behind it
 
 ## Lane 5 — Platform Maturity
+- MAR-148 — Advanced smart playlists
+- MAR-149 — Theming and layouts
+- MAR-150 — Turtle mode
 - MAR-108 — HDR tone mapping (zscale/tonemap chain)
 - MAR-130 — Plugin SDK / developer tooling
 - MAR-109 — Managed profiles + access schedules

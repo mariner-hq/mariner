@@ -1,4 +1,5 @@
 import { DEFAULT_SUBTITLE_STYLE, type SubtitleStyle } from "@/features/player/hooks/use-player";
+import type { PlaybackMode } from "@/features/player/lib/direct-play";
 import type { components } from "@/types/api";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
@@ -13,6 +14,29 @@ export function attemptPlay(video: HTMLVideoElement): Promise<void> | undefined 
   } catch {
     return undefined;
   }
+}
+
+/** The content-time anchor of the playing window — media time 0 maps to this
+ *  content position, and every media↔content mapping (position, buffered
+ *  edge, persisted position) is `media time + anchor`. Direct play seeks
+ *  natively, so the anchor is 0. Remux (Direct Stream, WI-5 v2) anchors at
+ *  the REQUESTED start — its stream URL carries it, so the anchor is exact
+ *  there. HLS windows anchor at the minted session's EFFECTIVE start when
+ *  the session exists: the server clamps/backs off a near-end request (skip
+ *  credits, a scrub into the last seconds) to where real video still exists,
+ *  and mapping media time against the REQUESTED anchor would overshoot the
+ *  true end — the counter keeps running past the seek-bar total (MAR-049
+ *  round-7 follow-up). While the session mints (nothing plays yet) the
+ *  requested start stands in; party mode feeds the room's shared anchor
+ *  through `requestedStartSeconds` already (its solo session is shadowed). */
+export function sessionWindowStart(
+  mode: PlaybackMode,
+  requestedStartSeconds: number | null,
+  sessionReportedStartSeconds: number | undefined,
+): number {
+  if (mode === "direct") return 0;
+  if (mode === "hls") return sessionReportedStartSeconds ?? (requestedStartSeconds ?? 0);
+  return requestedStartSeconds ?? 0;
 }
 
 /** Whether a saved position is worth offering to resume from. The server

@@ -5,6 +5,7 @@ import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import { attemptPlay } from "@/features/player/lib/player-utils";
 import type { LiveState } from "@/features/player/lib/player-utils";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
+import { PARTY_SEEK_LAND_BAND_SECONDS } from "@/features/party/lib/party-constants";
 import { strings } from "@/lib/strings";
 
 interface VideoEventsParams {
@@ -23,6 +24,11 @@ interface VideoEventsParams {
   pendingSeekRef: RefObject<number | null>;
   autoPlayRef: RefObject<boolean>;
   setNextUpVisible: (value: boolean) => void;
+  /** Party-mode optimistic seek hold (MAR-049): while set, the published
+   *  position stays at the held target until the element lands there (or the
+   *  hold expires) — see `PlayerProvider`'s `sendPartySeek`. */
+  seekHoldRef: RefObject<number | null>;
+  seekHoldUntilRef: RefObject<number>;
 }
 
 /**
@@ -47,6 +53,8 @@ export function useVideoEvents({
   pendingSeekRef,
   autoPlayRef,
   setNextUpVisible,
+  seekHoldRef,
+  seekHoldUntilRef,
 }: VideoEventsParams) {
   useEffect(() => {
     const video = videoRef.current;
@@ -59,7 +67,26 @@ export function useVideoEvents({
     const onPause = () => dispatch({ type: "pause" });
     const onTimeUpdate = () => {
       positionRef.current = video.currentTime;
-      dispatch({ type: "position", position: video.currentTime + liveRef.current.startSeconds });
+      const contentPosition = video.currentTime + liveRef.current.startSeconds;
+      const hold = seekHoldRef.current;
+      if (hold != null && Math.abs(contentPosition - hold) > PARTY_SEEK_LAND_BAND_SECONDS) {
+        // A party far-seek is in flight: the server is re-minting/transcoding
+        // the new window and the element hasn't moved yet — keep the scrubber
+        // at the click target instead of letting the old playhead's timeupdate
+        // drag it back (the transport snaps the element when the window is
+        // ready; the hold ends when it lands or expires).
+        if (performance.now() < seekHoldUntilRef.current) {
+          dispatch({ type: "position", position: hold });
+          return;
+        }
+        // The hold expired without landing (the seek was declined, failed, or
+        // superseded by another member's seek) — resume live tracking.
+        seekHoldRef.current = null;
+      } else if (hold != null) {
+        // The element landed at (or within the band of) the target.
+        seekHoldRef.current = null;
+      }
+      dispatch({ type: "position", position: contentPosition });
     };
     const onDurationChange = () => {
       const d = video.duration;
@@ -159,5 +186,7 @@ export function useVideoEvents({
     pendingSeekRef,
     autoPlayRef,
     setNextUpVisible,
+    seekHoldRef,
+    seekHoldUntilRef,
   ]);
 }

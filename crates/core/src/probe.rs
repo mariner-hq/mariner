@@ -269,6 +269,67 @@ pub async fn probe_file(path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> 
     probe_file_with_ffprobe(Path::new(FFPROBE), path).await
 }
 
+/// Measure the duration of the file's FIRST video stream (seconds) — the
+/// amount of video an HLS transcode can actually encode. The stored probe's
+/// `duration_seconds` is the CONTAINER duration (`format.duration`), which
+/// can overstate the video end (a longer audio tail, muxer padding): an HLS
+/// session anchored between the true video end and the container end makes
+/// ffmpeg exit immediately with zero segments, "completing" instantly and
+/// stalling every client at loading. Near-end session anchors are bounded by
+/// this instead (see `services::hls`). `None` when the probe fails or the
+/// stream reports no duration — callers fall back to the container duration.
+pub async fn video_stream_duration(path: &Path) -> Option<f64> {
+    video_stream_duration_with_ffprobe(Path::new(FFPROBE), path).await
+}
+
+/// [`video_stream_duration`] with an injectable ffprobe executable (tests
+/// substitute a stub binary; a real ffprobe may not exist in CI).
+pub async fn video_stream_duration_with_ffprobe(ffprobe_path: &Path, path: &Path) -> Option<f64> {
+    // Bounded like the trickplay runner's `resolve_video_stream` probe — an
+    // unbounded subprocess here would hang the session-start request (and, on
+    // the near-end path, the retry holds the transcode slot while it waits).
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        tokio::process::Command::new(ffprobe_path)
+            .args([
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_entries",
+                "stream=duration",
+                "-select_streams",
+                "v:0",
+            ])
+            .arg(path)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    #[derive(Deserialize)]
+    struct StreamEntry {
+        /// ffprobe serializes stream durations as strings ("3161.930000").
+        #[serde(default)]
+        duration: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct FfprobeOut {
+        #[serde(default)]
+        streams: Vec<StreamEntry>,
+    }
+    let out: FfprobeOut = serde_json::from_slice(&output.stdout).ok()?;
+    out.streams
+        .into_iter()
+        .next()?
+        .duration
+        .and_then(|d| d.parse::<f64>().ok())
+        .filter(|d| *d > 0.0)
+}
+
 /// Probe a media file using a specific ffprobe executable.
 ///
 /// `ffprobe_path` is injectable so tests can substitute a stub binary (a real
@@ -648,6 +709,35 @@ mod tests {
             .await
             .expect_err("probe must fail");
         assert!(matches!(err, ProbeError::FfprobeNotFound(_)));
+    }
+
+    #[tokio::test]
+    async fn video_stream_duration_reads_the_first_video_stream() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        // The near-end anchor helper queries `stream=duration` of `v:0` only;
+        // the fake prints the shape that invocation expects.
+        let fake = write_fake_ffprobe(
+            tmp.path(),
+            "echo '{\"streams\":[{\"duration\":\"3161.930000\"}]}'",
+        );
+
+        let duration = video_stream_duration_with_ffprobe(&fake, Path::new("/media/movie.mkv"))
+            .await
+            .expect("probe should succeed");
+        assert!((duration - 3_161.93).abs() < 0.001);
+    }
+
+    #[tokio::test]
+    async fn video_stream_duration_returns_none_when_the_probe_fails() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let fake = write_fake_ffprobe(tmp.path(), "echo boom >&2\nexit 1");
+
+        let duration =
+            video_stream_duration_with_ffprobe(&fake, Path::new("/media/movie.mkv")).await;
+        assert!(
+            duration.is_none(),
+            "a failed probe yields no video duration"
+        );
     }
 
     #[test]

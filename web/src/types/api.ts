@@ -1598,6 +1598,183 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/parties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Parties the caller can join (their item is visible to them), any state. */
+        get: operations["list_parties"];
+        put?: never;
+        /**
+         * Start a watch-together session for an item. The party starts in a Lobby —
+         *     no HLS session is minted until Start.
+         */
+        post: operations["create_party"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/parties/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Party detail — visible to anyone who can see the item (the lobby is a
+         *     view; non-members may inspect and join).
+         */
+        get: operations["get_party"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/parties/{id}/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Room chat (player surface, Live rooms only): a text message or a reaction
+         *     from any participant. Throw-away — messages ride the room channel as
+         *     `party.chat` events and die with the party.
+         */
+        post: operations["chat_party"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/parties/{id}/control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transport control (play/pause/seek) — applied to the server timeline and
+         *     broadcast to the room. Any participant; last writer wins.
+         */
+        post: operations["control_party"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/parties/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-party SSE stream: this room's events, delivered only to current
+         *     participants. The connection is the seat's liveness signal — establish
+         *     reconnects an away seat, close starts the disconnect grace (§7.6).
+         */
+        get: operations["party_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/parties/{id}/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join a party (Lobby or Live — a Live join lands at the current position). */
+        post: operations["join_party"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/parties/{id}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leave the party. Removing the last seat tears the room down (and, if Live,
+         *     ends the shared session) immediately.
+         */
+        post: operations["leave_party"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/parties/{id}/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Flip the caller's ready state (lobby ready gate). */
+        post: operations["set_ready"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/parties/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start playback: bulk re-check every seat's access, mint the shared HLS
+         *     session, flip Lobby → Live. Any participant may start.
+         */
+        post: operations["start_party"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/people": {
         parameters: {
             query?: never;
@@ -2545,6 +2722,19 @@ export interface components {
             name: string;
             person_id: string;
         };
+        /**
+         * @description Chat kind — a text message or a reaction emoji.
+         * @enum {string}
+         */
+        ChatKindDto: "text" | "reaction";
+        /**
+         * @description Request body for `POST /parties/{id}/chat` — a text message, or a reaction
+         *     whose body must be one of the whitelisted emoji (server-enforced).
+         */
+        ChatRequest: {
+            body: string;
+            kind: components["schemas"]["ChatKindDto"];
+        };
         /** @description Request body for clearing a manual override (DELETE). */
         ClearOverrideRequest: {
             /** @description One of the supported override fields (title, year, overview, runtime, poster_url). */
@@ -2580,6 +2770,19 @@ export interface components {
             name: string;
             slug?: string | null;
         };
+        /** @description Transport-control action (any participant, last writer wins). */
+        ControlAction: {
+            /** @enum {string} */
+            action: "play";
+        } | {
+            /** @enum {string} */
+            action: "pause";
+        } | {
+            /** @enum {string} */
+            action: "seek";
+            /** Format: double */
+            position: number;
+        };
         /** @description Create a library (admin only). */
         CreateLibraryRequest: {
             /** @description Human-facing name (unique). */
@@ -2588,6 +2791,10 @@ export interface components {
             path: string;
             /** @description `movie`, `tv`, `music` or `other`. */
             type: string;
+        };
+        /** @description Request body for `POST /parties`. */
+        CreatePartyRequest: {
+            item_id: string;
         };
         /** @description Body for `POST /api/v1/share-tokens`. */
         CreateShareTokenRequest: {
@@ -3424,6 +3631,83 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        /**
+         * @description One room-chat entry — a text message or a reaction emoji. Shared by the
+         *     SSE `party.chat` payload (client-authored typing in `party-types.ts`) and
+         *     the detail's `recent_chat` backfill. Throw-away: dies with the room.
+         */
+        PartyChatMessageDto: {
+            body: string;
+            display_name: string;
+            /**
+             * Format: int64
+             * @description The room's monotonic message counter — the single order source.
+             */
+            id: number;
+            /** @description "text" or "reaction". */
+            kind: string;
+            user_id: string;
+        };
+        /** @description Full party detail — lobby state, seats, and (when Live) the transport. */
+        PartyDetailResponse: {
+            created_by: components["schemas"]["PartyMemberDto"];
+            /** Format: double */
+            duration_seconds: number;
+            id: string;
+            item_id: string;
+            item_title: string;
+            /** @description Artwork proxy URL (placeholder-safe — the proxy 302s when absent). */
+            poster_url: string;
+            /**
+             * @description The room's recent chat (bounded ring) — (re)join backfill; the player
+             *     renders it, the lobby ignores it.
+             */
+            recent_chat: components["schemas"]["PartyChatMessageDto"][];
+            seats: components["schemas"]["PartySeatDto"][];
+            state: string;
+            transport?: null | components["schemas"]["PartyTransportDto"];
+        };
+        /** @description A party participant as shown in seat lists and transport events. */
+        PartyMemberDto: {
+            display_name: string;
+            user_id: string;
+        };
+        /** @description One seat (one user) in the party's seat stack. */
+        PartySeatDto: {
+            /** @description Whether at least one of the user's party-SSE connections is live. */
+            connected: boolean;
+            display_name: string;
+            ready: boolean;
+            user_id: string;
+        };
+        /** @description The shared HLS session a Live party streams from (players attach to it). */
+        PartySessionDto: {
+            session_id: string;
+            /**
+             * Format: double
+             * @description Media-time window anchor: media time 0 == this content position.
+             */
+            session_start_seconds: number;
+            tier_names: string[];
+        };
+        /** @description One row of the party list (nav dropdown / item-page "join" affordance). */
+        PartySummaryResponse: {
+            created_by_name: string;
+            id: string;
+            item_id: string;
+            item_title: string;
+            poster_url: string;
+            seat_count: number;
+            state: string;
+        };
+        /** @description The authoritative transport snapshot — the server clock clients sync to. */
+        PartyTransportDto: {
+            paused_by?: null | components["schemas"]["PartyMemberDto"];
+            playing: boolean;
+            /** Format: double */
+            position_seconds: number;
+            session?: null | components["schemas"]["PartySessionDto"];
+        };
         /** @description A person as exposed over the API — includes credit count for UI badges. */
         PersonResponse: {
             /** Format: int64 */
@@ -3515,6 +3799,10 @@ export interface components {
         ReadOnlySettingResponse: {
             key: string;
             value: unknown;
+        };
+        /** @description Request body for `POST /parties/{id}/ready`. */
+        ReadyRequest: {
+            ready: boolean;
         };
         RegisterRequest: {
             display_name?: string | null;
@@ -8791,6 +9079,510 @@ export interface operations {
                 };
             };
             /** @description Trickplay not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_parties: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Visible parties */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartySummaryResponse"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_party: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePartyRequest"];
+            };
+        };
+        responses: {
+            /** @description Party created (lobby state) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartyDetailResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Item not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Item cannot be watched together */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_party: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Party id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Party detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartyDetailResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Party or item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    chat_party: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Party id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Message broadcast to the room */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not a participant */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Party not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Conflict — party not live */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Empty/too-long message, or a reaction not in the whitelist */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sending too quickly */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    control_party: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Party id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControlAction"];
+            };
+        };
+        responses: {
+            /** @description Control applied and broadcast */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not a participant */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Party not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Conflict — party ended, or the caller lost access to the item */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    party_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Party id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sent event stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Party not found or not a participant */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    join_party: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Party id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Joined — updated party detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartyDetailResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Party or item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Already in this party on another device / party full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    leave_party: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Party id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Left the party */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not a participant */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Party not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_ready: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Party id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadyRequest"];
+            };
+        };
+        responses: {
+            /** @description Ready state updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartyDetailResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not a participant */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Party not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    start_party: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Party id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Started — party is live */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartyDetailResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Already started / participant lost access */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Transcode slot busy */
             503: {
                 headers: {
                     [name: string]: unknown;

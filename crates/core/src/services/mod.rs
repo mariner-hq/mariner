@@ -23,6 +23,7 @@ pub mod markers;
 pub mod music;
 pub mod overrides;
 pub mod parental;
+pub mod party;
 pub mod person;
 pub mod playback;
 pub mod probe;
@@ -89,6 +90,10 @@ pub use markers::{
 pub use music::MusicService;
 pub use oidc::{OidcCallbackResult, OidcService};
 pub use overrides::{OverrideDetail, OverrideService};
+pub use party::{
+    PartyActor, PartyChatKind, PartyChatMessage, PartyControl, PartyError, PartyRegistry,
+    PartyService, PartySessionOps, PartyState, PartySummary, PartyTransportView, PartyView,
+};
 pub use person::{PersonService, PersonWithCount};
 pub use playback::{PlaybackService, PlaybackSessionOptions, PositionUpdate};
 pub use probe::{
