@@ -17,6 +17,10 @@ export class FakeEventSource {
   static instances: FakeEventSource[] = [];
   listeners = new Map<string, Set<(event: MessageEvent<string>) => void>>();
   closed = false;
+  /** Connection-level handlers, mirroring EventSource's own — the module
+   *  under test assigns these; tests fire them to simulate connect/error. */
+  onopen: ((event: Event) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
 
   constructor(public url: string) {
     FakeEventSource.instances.push(this);

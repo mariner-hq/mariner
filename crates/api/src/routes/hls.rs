@@ -138,6 +138,8 @@ async fn start_hls_session(
             HlsSessionOptions {
                 start_seconds,
                 client_id: query.client_session_id,
+                party_id: None,
+                per_user_permit_key: None,
             },
         )
         .await?;
@@ -191,6 +193,16 @@ pub async fn end_hls_session(
     auth: AuthUser,
     Path(session_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    // Party-owned sessions are the room's, not the starter's: ending one
+    // requires CURRENT membership (gauntlet M2) — a member who left must
+    // not be able to kill the shared session out from under the watchers.
+    // Solo sessions fall through to `end_session`'s owner-only rule.
+    if !hls
+        .can_end_session(&session_id, &auth.id(), auth.is_admin())
+        .await
+    {
+        return Err(ApiError::NotFound("session not found".into()));
+    }
     hls.end_session(&session_id, &auth.id(), auth.is_admin())
         .await?;
     Ok(StatusCode::NO_CONTENT)

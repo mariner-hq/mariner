@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense } from "react";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { ShellBottomNav } from "@/components/shell/ShellBottomNav";
 import { ShellRail } from "@/components/shell/ShellRail";
 import { ShellTopBar } from "@/components/shell/ShellTopBar";
+import { RouteFallback } from "@/components/ui/RouteFallback";
 import { PosterHoverProvider } from "@/components/media/PosterHoverProvider";
 import { useActivityEntries } from "@/hooks/use-activity";
 import { useCurrentUser, useLogout } from "@/hooks/use-auth";
 import { useRailCollapsed } from "@/hooks/use-rail-collapsed";
+import { usePartyPresenceSync } from "@/features/party/hooks/use-party-presence";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -18,6 +21,10 @@ export function AppShell() {
   const navigate = useNavigate();
   const { data: user } = useCurrentUser();
   const logout = useLogout();
+  // Party presence events (MAR-049): near-instant discovery/removal of rooms
+  // on the nav indicator and item-page join affordance for non-members — the
+  // global SSE feed is mounted with the shell so every shell page observes it.
+  usePartyPresenceSync();
   // Read state lives in the query cache (useActivityEntries), so the bell and
   // the activity page share one "mark all read" source.
   const { entries: feed, markAllRead } = useActivityEntries();
@@ -88,7 +95,14 @@ export function AppShell() {
           )}
         >
           <div className="content-main px-gutter-mobile md:px-gutter-desktop">
-            <Outlet />
+            {/* Inner Suspense for lazy SHELL pages (party lobby, …): the root
+                boundary would replace the WHOLE app (chrome included) with the
+                fallback while a chunk loads — a full-screen flash on every
+                navigation into a lazy page. Here the top bar/rail stay put and
+                only the content column shows the skeleton (MAR-049). */}
+            <Suspense fallback={<RouteFallback />}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
         <ShellBottomNav isAdmin={isAdmin} />

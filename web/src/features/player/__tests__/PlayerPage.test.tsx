@@ -249,11 +249,13 @@ describe("PlayerPage", () => {
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalledWith("/api/v1/hls/sess-2/master.m3u8"), { timeout: 4_000 });
   });
 
-  it("shows the top bar title with the episode label from the season fetch", async () => {
+  it("shows the top bar title with the show and the episode label from the season fetch", async () => {
     setupMocks();
     renderPlayerPage();
 
-    expect(await screen.findByRole("heading", { name: "Reload • S3E4" })).toBeInTheDocument();
+    // TV episodes lead with the SHOW: `Example Title (S1E1): Tape 1, Side A`
+    // style — never a bare episode title with no show/season context.
+    expect(await screen.findByRole("heading", { name: "Example Title (S3E4): Reload" })).toBeInTheDocument();
   });
 
   it("offers to resume from a saved position and resumes on choice", async () => {
@@ -296,6 +298,51 @@ describe("PlayerPage", () => {
       expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
         "item-1",
         expect.objectContaining({ start_seconds: 0 }),
+      ),
+    );
+  });
+
+  it("maps media time against the session's effective start when the server backs a near-end request off", async () => {
+    const api = setupMocks();
+    api("playback.items.playback_state.get").mockResolvedValue({
+      data: { media_item_id: "item-1", position_seconds: 2_570, duration_seconds: 2_590, completed: false, updated_at: 0 },
+      error: undefined,
+    });
+    // The near-end request (2_570 of a 2_590 s item) lands past the file's
+    // real video end — the server clamps the session to 2_560 and reports
+    // that in the response. The UI must adopt the REPORTED anchor: the
+    // window the element actually plays starts there (MAR-049 round-7).
+    api("streaming.items.hls.get").mockResolvedValue({
+      data: mockHlsSession({ start_seconds: 2_560 }),
+      error: undefined,
+    });
+
+    renderPlayerPage();
+    await screen.findByText(strings.player.resumeTitle);
+    fireEvent.click(screen.getByRole("button", { name: strings.player.resumeFrom("42:50") }));
+
+    // The request still carries the resume target — the server decides where
+    // the transcode can actually start.
+    await waitFor(() =>
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+        "item-1",
+        expect.objectContaining({ start_seconds: 2_570 }),
+      ),
+    );
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+
+    // …but the counter maps off the session's reported start: media 4 s in
+    // reads 2_564 (2_560 + 4), never 2_574 — a seek to the end stops at the
+    // real content end instead of running past the seek-bar total.
+    const video = videoEl();
+    Object.defineProperty(video, "duration", { value: 2_590, configurable: true });
+    video.currentTime = 4;
+    fireEvent(video, new Event("timeupdate"));
+
+    await waitFor(() =>
+      expect(screen.getByRole("slider", { name: strings.player.seek })).toHaveAttribute(
+        "aria-valuenow",
+        "2564",
       ),
     );
   });

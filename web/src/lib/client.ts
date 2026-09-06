@@ -374,6 +374,46 @@ export const client = {
       },
     },
   },
+  party: {
+    parties: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/parties", { ...init }),
+      post: (body: components["schemas"]["CreatePartyRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.POST("/api/v1/parties", { body, ...init }),
+      chat: {
+        post: (id: string, body: components["schemas"]["ChatRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/parties/{id}/chat", { params: { path: { id } }, body, ...init }),
+      },
+      control: {
+        post: (id: string, body: components["schemas"]["ControlAction"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/parties/{id}/control", { params: { path: { id } }, body, ...init }),
+      },
+      events: {
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/parties/{id}/events", { params: { path: { id } }, ...init }),
+      },
+      getById: {
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/parties/{id}", { params: { path: { id } }, ...init }),
+      },
+      join: {
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/parties/{id}/join", { params: { path: { id } }, ...init }),
+      },
+      leave: {
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/parties/{id}/leave", { params: { path: { id } }, ...init }),
+      },
+      ready: {
+        post: (id: string, body: components["schemas"]["ReadyRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/parties/{id}/ready", { params: { path: { id } }, body, ...init }),
+      },
+      start: {
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/parties/{id}/start", { params: { path: { id } }, ...init }),
+      },
+    },
+  },
   people: {
     credits: {
       get: (id: string, query: paths["/api/v1/people/{id}/credits"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

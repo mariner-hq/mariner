@@ -8,7 +8,7 @@ import { WavePattern } from "@/components/WavePattern";
 import { ArtImage } from "@/components/ui/ArtImage";
 import { ART_BASE_URL } from "@/lib/constants";
 import { strings } from "@/lib/strings";
-import { useRemoteNowPlaying } from "@/hooks/use-party";
+import { useRemoteNowPlaying } from "@/pages/party/use-remote-now-playing";
 
 /** Mobile gesture remote for a cast device (17). */
 export function RemotePage() {

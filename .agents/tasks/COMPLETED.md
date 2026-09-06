@@ -48,6 +48,7 @@
 - MAR-034 — Parental controls
 - MAR-035 — Remote access (TLS, forwarded headers, trusted proxies)
 - MAR-036 — Guest sharing (time-limited tokens)
+- MAR-049 — Server-authoritative party mode (in-memory rooms, server-owned timeline, shared HLS session, web lobby + player mode + nav discovery; guests deferred)
 
 ## Lane 4 — AI Vision
 - Nothing shipped yet — this lane is next, not behind

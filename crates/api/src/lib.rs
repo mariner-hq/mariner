@@ -43,9 +43,9 @@ use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
     DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, HomeService,
     ImageService, ItemService, LibraryService, MarkerService, MusicService, OidcService,
-    OverrideService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool, RemuxService,
-    ScheduleService, SearchService, SettingsService, ShareService, ShowService,
-    SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
+    OverrideService, PartyRegistry, PartyService, PersonService, PlaybackService, ProbeService,
+    ProbeWorkerPool, RemuxService, ScheduleService, SearchService, SettingsService, ShareService,
+    ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
     TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
 };
 use sqlx::SqlitePool;
@@ -243,6 +243,16 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::settings::reset_setting,
         routes::events::events,
         routes::activity_feed::list_activity,
+        routes::party::create_party,
+        routes::party::list_parties,
+        routes::party::get_party,
+        routes::party::join_party,
+        routes::party::set_ready,
+        routes::party::start_party,
+        routes::party::control_party,
+        routes::party::chat_party,
+        routes::party::leave_party,
+        routes::party::party_events,
         routes::webhooks::create_webhook,
         routes::webhooks::list_webhooks,
         routes::webhooks::delete_webhook,
@@ -344,6 +354,14 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::MonthlyStatResponse,
             routes::dto::WebhookTestResponse,
             routes::dto::ScanScheduleResponse,
+            routes::dto::PartyDetailResponse,
+            routes::dto::PartySummaryResponse,
+            routes::party::CreatePartyRequest,
+            routes::party::ReadyRequest,
+            routes::party::ControlAction,
+            routes::party::ChatRequest,
+            routes::party::ChatKindDto,
+            routes::dto::PartyChatMessageDto,
             routes::libraries::ScheduleRequest,
             routes::webhooks::CreateWebhookRequest,
             ErrorBody
@@ -366,6 +384,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "streaming", description = "Media streaming — direct play with Range support, transcode, and HLS adaptive-bitrate"),
         (name = "subtitles", description = "Subtitle tracks — discovery, extraction, and WebVTT serving"),
         (name = "playback", description = "Playback resume state — positions, continue-watching, next-up"),
+        (name = "party", description = "Watch-together party mode — server-authoritative rooms, lobby, and synced transport"),
         (name = "favorites", description = "Favorites/watchlist — the default owner's marked items"),
         (name = "collections", description = "Collections — curated, ordered item groups"),
         (name = "smart-playlists", description = "Smart playlists — rule-based saved queries evaluated at read time"),
@@ -435,6 +454,11 @@ pub struct AppState {
     pub subtitle_service: SubtitleService,
     /// HLS adaptive-bitrate streaming: session orchestration, segment serving.
     pub hls_service: HlsService,
+    /// Watch-together parties (MAR-049): in-memory rooms with a server-owned
+    /// playback timeline. Shares its room registry with `hls_service` (the
+    /// serving gate resolves party membership) and mints sessions on the SAME
+    /// `hls_service` instance the routes serve from.
+    pub party_service: PartyService,
     /// mkv→fMP4 remux (Direct Stream): the `-c copy` cache between direct play
     /// and transcode.
     pub remux_service: RemuxService,
@@ -565,6 +589,21 @@ impl AppState {
             ),
         );
 
+        // Party rooms (MAR-049): one registry shared between the party service
+        // and the HLS serving gate (no core-service cycle), and the party
+        // service mints on the SAME default HlsService the routes serve from.
+        // The binary replaces both with config-backed instances (same pattern
+        // as the schedule/orchestrator services).
+        let hls_service = HlsService::new(std::path::PathBuf::from("./data/hls"), 3600, 1, 1);
+        let party_registry = PartyRegistry::default();
+        let party_service = PartyService::new(pool.clone(), party_registry.clone())
+            .with_session_ops(hls_service.clone())
+            // Presence lifecycle events (`party.created` / `party.ended`)
+            // ride the global SSE fan-out — the binary re-wires this to the
+            // live channel after its bus is populated (MAR-049).
+            .with_presence_events(event_broadcast.clone());
+        let hls_service = hls_service.with_party_registry(party_registry);
+
         Self {
             pool: pool.clone(),
             browse_service,
@@ -586,7 +625,8 @@ impl AppState {
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
             subtitle_service: SubtitleService::new(pool.clone()),
-            hls_service: HlsService::new(std::path::PathBuf::from("./data/hls"), 3600, 1, 1),
+            hls_service,
+            party_service,
             remux_service: RemuxService::new(std::path::PathBuf::from("./data/remux"), 2, 604_800),
             download_service: DownloadService::new(
                 pool.clone(),
@@ -824,7 +864,21 @@ impl AppState {
     /// Replace the HLS service — called from `main.rs` so the cache
     /// directory comes from `config.hls.cache_dir` and NVENC availability
     /// can be threaded through.
+    ///
+    /// Party wiring (MAR-049) is rebuilt alongside: a fresh shared registry
+    /// goes to the new HLS instance (serving-gate membership) AND the party
+    /// service, whose session ops wrap this same instance. Called once at
+    /// startup, before any party can exist, so replacing the registry is safe.
     pub fn with_hls(mut self, service: HlsService) -> Self {
+        let registry = PartyRegistry::default();
+        let service = service.with_party_registry(registry.clone());
+        self.party_service = PartyService::new(self.pool.clone(), registry)
+            .with_session_ops(service.clone())
+            // Presence events go out on the SAME broadcast channel the
+            // `/api/v1/events` route fans out (the binary replaces
+            // `event_broadcast` with the live channel right after calling
+            // this — the service is re-pointed there too, see main.rs).
+            .with_presence_events(self.event_broadcast.clone());
         self.hls_service = service;
         self
     }
@@ -1070,6 +1124,12 @@ impl axum::extract::FromRef<AppState> for SubtitleService {
 impl axum::extract::FromRef<AppState> for HlsService {
     fn from_ref(state: &AppState) -> Self {
         state.hls_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for PartyService {
+    fn from_ref(state: &AppState) -> Self {
+        state.party_service.clone()
     }
 }
 

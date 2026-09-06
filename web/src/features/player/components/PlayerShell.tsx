@@ -1,6 +1,10 @@
 import { memo, useCallback, useMemo } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { NextUpCard } from "@/features/player/components/NextUpCard";
+import { PartyChatPanel } from "@/features/player/components/party/PartyChatPanel";
+import { PartyChatToast } from "@/features/player/components/party/PartyChatToast";
+import { PartyPauseCard } from "@/features/player/components/party/PartyPauseCard";
+import { PartyReactionsLayer } from "@/features/player/components/party/PartyReactionsLayer";
 import { PlayerErrorOverlay } from "@/features/player/components/PlayerErrorOverlay";
 import { PlayerControls } from "@/features/player/components/PlayerControls";
 import { PlayerPlayButton } from "@/features/player/components/PlayerPlayButton";
@@ -14,6 +18,7 @@ import { isServableSubtitleFormat } from "@/features/player/lib/player-utils";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { AudioTrackOption } from "@/features/player/lib/settings-options";
+import { useCurrentUser } from "@/hooks/use-auth";
 
 /** The HLS ladder muxes one shared audio stream — no alternate tracks today.
  *  Module-level so the memoized SettingsPanel doesn't see a fresh array
@@ -36,6 +41,7 @@ const NO_AUDIO_TRACKS: AudioTrackOption[] = [];
  */
 export const PlayerShell = memo(function PlayerShell() {
   const navigate = useNavigate();
+  const { data: me } = useCurrentUser();
   const {
     item,
     season,
@@ -53,6 +59,7 @@ export const PlayerShell = memo(function PlayerShell() {
     state,
     derived,
     actions,
+    party,
   } = usePlayer();
 
   const {
@@ -67,6 +74,8 @@ export const PlayerShell = memo(function PlayerShell() {
     openSettings,
     openSubtitles,
     closeSettings,
+    openChat,
+    closeChat,
     setSubtitle,
     setSubtitleOffset,
     setSubtitleStyle,
@@ -75,20 +84,38 @@ export const PlayerShell = memo(function PlayerShell() {
     setAutoplayNext,
     resumeFromPosition,
     dismissError,
+    requestPartyLeave,
   } = actions;
 
   // Episode labels need the season number, which the item response never
   // carries — the season query is already cached from the detail page. The
-  // season endpoint returns `{ season, show }`, so the number sits one level
-  // down.
+  // season endpoint returns `{ season, show }`, so the number AND the show
+  // title sit one level down. The top bar leads with the SHOW for episodes
+  // (`Example Title (S1E1): Tape 1, Side A`) — never a bare episode title,
+  // which left the player without any show or season context.
   const episodeLabel =
     item?.season_id != null && item.episode_number != null && season
       ? strings.detail.episodeNumber(season.season.season_number, item.episode_number)
       : "";
+  const itemDisplayName = item ? (itemDisplayTitle(item) ?? "") : "";
+  // Party mode: the server-composed label (`party.item_title` — the service's
+  // `party_item_label`) is the single title source — it carries show + season
+  // context even when this season query misses, and it never fabricates an
+  // "Episode N" for unnamed episodes (itemDisplayTitle's fallback), so the
+  // top bar cannot read differently from the lobby/nav it sits beside.
+  const partyTitle = party?.itemTitle ?? null;
+  const topBarTitle =
+    partyTitle ??
+    (item?.season_id != null && item.episode_number != null && season
+      ? season.show.title
+      : itemDisplayName);
+  const topBarEpisodeLabel = partyTitle ? "" : episodeLabel;
+  const topBarEpisodeName = partyTitle ? "" : episodeLabel ? itemDisplayName : "";
   const nextUpEpisodeLabel =
     nextUp?.season_id != null && nextUp.episode_number != null && nextUpSeason
       ? strings.detail.episodeNumber(nextUpSeason.season.season_number, nextUp.episode_number)
       : "";
+  const nextUpDisplayName = nextUp ? (itemDisplayTitle(nextUp) ?? "") : "";
 
   const onBack = useCallback(() => {
     // Episodes belong to a season page, not an item page — the browse flow's
@@ -100,6 +127,27 @@ export const PlayerShell = memo(function PlayerShell() {
     }
   }, [navigate, item]);
   const onClose = useCallback(() => void navigate({ to: "/" }), [navigate]);
+
+  // Party mode (MAR-049): the exit controls ARE the leave — the separate
+  // Leave button is gone, and Back/Close open the confirm dialog and POST the
+  // departure only on its Leave button, then navigate to their usual
+  // destinations (details / home). A room already terminal for the caller
+  // (evicted / stream-failed overlay) has nothing to leave — plain
+  // navigation. Solo playback keeps its plain navigate-only exits.
+  const handleBack = useCallback(() => {
+    if (party?.active && !party.failureMessage) {
+      requestPartyLeave(onBack);
+      return;
+    }
+    onBack();
+  }, [party?.active, party?.failureMessage, requestPartyLeave, onBack]);
+  const handleClose = useCallback(() => {
+    if (party?.active && !party.failureMessage) {
+      requestPartyLeave(onClose);
+      return;
+    }
+    onClose();
+  }, [party?.active, party?.failureMessage, requestPartyLeave, onClose]);
 
   const handlePlayNext = useCallback(() => {
     if (nextUp?.id) void navigate({ to: "/player/$id", params: { id: nextUp.id } });
@@ -126,7 +174,29 @@ export const PlayerShell = memo(function PlayerShell() {
     togglePip();
   }, [togglePip]);
 
+  const pausedBy = party?.pausedBy;
+  const chatOpen = state.chatOpen;
+  const myUserId = me?.id ?? "";
+  // A paused room is ROOM state, not this member's media state: while a
+  // participant paused, the pause card must show even when THIS member is
+  // still attaching to the shared window (a far-seek re-mint / live join
+  // buffers before its first frame). Gating it behind the local player's
+  // ready state made one member see "X paused" while the other — mid
+  // re-anchor after a near-end seek — stared at a loading spinner instead
+  // (MAR-049 round-8).
+  const partyPaused = party?.active === true && party.live && pausedBy != null;
+
   const overlay = (() => {
+    // Party terminal states own the overlay: a dead room must not offer the
+    // solo retry (which would silently remint a solo session), and an evicted
+    // viewer gets rejoin copy instead of an infinite spinner.
+    if (party?.failureMessage) {
+      return (
+        <PlayerErrorOverlay variant="failure" message={party.failureMessage}>
+          <RetryButton label={strings.party.backToItem} onRetry={onBack} />
+        </PlayerErrorOverlay>
+      );
+    }
     if (state.offline) return <PlayerErrorOverlay variant="offline" />;
     if (hlsError) {
       return (
@@ -143,6 +213,10 @@ export const PlayerShell = memo(function PlayerShell() {
       );
     }
     if (state.loading || (state.buffering && !state.resumeOpen)) {
+      // A paused room replaces the spinner with the pause card below — the
+      // room cannot progress until someone resumes, so the card (with its
+      // Resume CTA) is the honest foreground for a member still loading.
+      if (partyPaused) return null;
       // The resume dialog is the foreground state — no playback has started
       // (buffering is still the initial value), so a spinner behind the prompt
       // would just be noise.
@@ -171,6 +245,18 @@ export const PlayerShell = memo(function PlayerShell() {
     [subtitleTracks],
   );
 
+  // Center-slot visibility — shared by the plain play button and the party
+  // pause card (same exclusions; exactly one of them may render).
+  const centerIdle =
+    !state.playing &&
+    !state.nextUpVisible &&
+    !state.videoError &&
+    !state.loading &&
+    !state.buffering &&
+    !state.resumeOpen;
+  const pausedByMe =
+    party?.pausedBy != null && me != null && party.pausedBy.user_id === me.id;
+
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
       {/* Scrim for chrome readability */}
@@ -180,19 +266,49 @@ export const PlayerShell = memo(function PlayerShell() {
 
       {/* Top bar */}
       <PlayerTopBar
-        title={item ? (itemDisplayTitle(item) ?? "") : ""}
-        episodeLabel={episodeLabel}
+        title={topBarTitle}
+        episodeLabel={topBarEpisodeLabel}
+        episodeName={topBarEpisodeName}
         chromeVisible={derived.showChrome}
-        onBack={onBack}
-        onClose={onClose}
+        onBack={handleBack}
+        onClose={handleClose}
+        party={
+          party?.active && party.live ? { seats: party.seats, playing: party.playing } : undefined
+        }
+        chat={
+          party?.active && party.live
+            ? { partyId: party.id, open: chatOpen, onOpen: openChat }
+            : undefined
+        }
       />
 
-      {/* Central play/pause */}
-      <PlayerPlayButton
-        visible={!state.playing && !state.nextUpVisible && !state.videoError && !state.loading && !state.buffering && !state.resumeOpen}
-        chromeVisible={derived.showChrome}
-        onPlay={togglePlay}
-      />
+      {/* Central play/pause — while a participant paused the room the party
+          pause card REPLACES the plain play button (one control, not a button
+          plus a separate bottom pill); solo playback keeps the plain button.
+          The card also shows while this member is still loading/buffering the
+          window (see `partyPaused` above) — solo's centerIdle gate would hide
+          it behind the spinner otherwise. */}
+      {partyPaused &&
+      !state.nextUpVisible &&
+      !state.videoError &&
+      !state.resumeOpen &&
+      !state.offline &&
+      !hlsError ? (
+        <PartyPauseCard
+          actorName={pausedBy.display_name}
+          pausedByMe={pausedByMe}
+          isEpisode={item?.season_id != null && item.episode_number != null}
+          chromeVisible={derived.showChrome}
+          controlPending={party.controlPending}
+          onResume={togglePlay}
+        />
+      ) : centerIdle ? (
+        <PlayerPlayButton
+          visible={!state.playing}
+          chromeVisible={derived.showChrome}
+          onPlay={togglePlay}
+        />
+      ) : null}
 
       {/* Bottom controls — inert when hidden, mirroring the top bar, so the
           invisible seek bar and transport buttons leave the tab order. */}
@@ -238,10 +354,15 @@ export const PlayerShell = memo(function PlayerShell() {
           onRestart={handleRestart}
         />
       )}
-      {state.nextUpVisible && nextUp && (
+      {/* Up next — never in party mode (MAR-049): a party is single-item, and
+          a member must not be offered a solo advance to the next episode (the
+          shared room has no queue). The fetch is disabled in party mode too;
+          this gate also covers a stale solo cache for the same item. */}
+      {!party?.active && state.nextUpVisible && nextUp && (
         <NextUpCard
-          title={itemDisplayTitle(nextUp) ?? ""}
+          title={nextUpSeason ? nextUpSeason.show.title : nextUpDisplayName}
           episodeLabel={nextUpEpisodeLabel}
+          episodeName={nextUpSeason ? nextUpDisplayName : undefined}
           durationMinutes={nextUpDurationMinutes}
           backdropUrl={nextUp.poster_url ?? null}
           autoplay={state.autoplayNext}
@@ -273,19 +394,34 @@ export const PlayerShell = memo(function PlayerShell() {
         subtitleStyle={state.subtitleStyle}
         onSubtitleStyleChange={setSubtitleStyle}
       />
+      {/* Party chat (drawer) + fly reactions — player surface, live rooms
+          only. Throw-away: chat dies with the room; it lives on its own chat
+          cache (written by usePartyRoom) and never touches the detail row. */}
+      {party?.active && party.live && party.id && (
+        <PartyChatPanel
+          partyId={party.id}
+          myUserId={myUserId}
+          open={chatOpen}
+          onClose={closeChat}
+        />
+      )}
+      {party?.active && party.live && party.id && <PartyReactionsLayer partyId={party.id} />}
+      {party?.active && party.live && party.id && (
+        <PartyChatToast partyId={party.id} open={chatOpen} onOpen={openChat} />
+      )}
     </div>
   );
 });
 
-/** Small shared retry affordance for the failure overlays. */
-function RetryButton({ onRetry }: { onRetry: () => void }) {
+/** Small shared action affordance for the failure overlays. */
+function RetryButton({ onRetry, label = strings.player.retry }: { onRetry: () => void; label?: string }) {
   return (
     <button
       type="button"
       onClick={onRetry}
       className="pointer-events-auto mt-4 rounded-lg bg-accent-sea-glass px-4 py-2 text-sm font-medium text-on-primary transition-colors hover:opacity-90"
     >
-      {strings.player.retry}
+      {label}
     </button>
   );
 }

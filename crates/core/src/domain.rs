@@ -227,6 +227,10 @@ id_type!(
     WebhookConfigId,
     "A webhook configuration row's unique identifier."
 );
+id_type!(
+    PartyId,
+    "A watch-together party's unique identifier (MAR-049)."
+);
 
 #[cfg(test)]
 mod tests {

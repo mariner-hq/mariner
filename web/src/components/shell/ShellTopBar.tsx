@@ -17,6 +17,7 @@ import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
 import { Avatar } from "@/components/ui/Avatar";
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui/DropdownMenu";
 import { Popover, usePopoverClose } from "@/components/ui/Popover";
+import { PartyNavIndicator } from "@/features/party/components/PartyNavIndicator";
 import type { ActivityEntry } from "@/hooks/use-activity";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
@@ -172,6 +173,8 @@ export const ShellTopBar = memo(function ShellTopBar({
           <ActivityList entries={activity} showHeader={false} />
           <ActivityLink />
         </Popover>
+        {/* Watch-together indicator (MAR-049) — hidden when no party is active. */}
+        <PartyNavIndicator />
         <Link
           to="/admin"
           aria-label={strings.shell.nav.settings}

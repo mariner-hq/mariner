@@ -1148,9 +1148,15 @@ async fn generate_sprite_with_ffmpeg(
     // pick "best" by resolution — a still-image cover track (an embedded
     // MJPEG sprite sheet at 0.0001 fps, first in the file) would win by
     // resolution and decode to zero frames, an empty sprite, and a phantom
-    // DB row. `None` keeps the status-quo default selection.
+    // DB row. The index is the stream's ABSOLUTE file index (ffprobe
+    // `stream=index`), so the map is `0:{idx}` — NOT the per-type `0:v:{idx}`
+    // ("the N-th video stream"), which matches nothing when the video is not
+    // among the first N streams and fails the whole run (`Stream map ''
+    // matches no streams` — the same absolute-vs-ordinal rule the subtitle
+    // extractor and the markers service document). `None` keeps the
+    // status-quo default selection.
     if let Some(idx) = stream_map {
-        cmd.arg("-map").arg(format!("0:v:{idx}"));
+        cmd.arg("-map").arg(format!("0:{idx}"));
     }
 
     cmd.arg("-vf")
@@ -1591,11 +1597,14 @@ esac
     }
 
     #[tokio::test]
-    async fn generate_sprite_with_codec_maps_the_probed_video_stream() {
-        // Cover-track file (a still MJPEG first, the real av1 second):
-        // ffmpeg's default "best video" selection (highest resolution) picks
-        // the cover and the sprite comes out EMPTY. The codec-aware runner
-        // must map the stream the probe identified (`0:v:1` here).
+    async fn generate_sprite_with_codec_maps_the_probed_video_stream_by_absolute_index() {
+        // Cover-track file (a still MJPEG first, the real av1 later): ffmpeg's
+        // default "best video" selection (highest resolution) picks the cover
+        // and the sprite comes out EMPTY. The codec-aware runner must map the
+        // stream the probe identified — by its ABSOLUTE file index (`0:5`), not
+        // the per-type ordinal `0:v:5` ("the 6th video stream"), which matches
+        // nothing here and fails the run with `Stream map '' matches no
+        // streams` (the recurring `0:v:5` generation failure).
         let dir = test_tmp("cover_track");
         let log = dir.join("log");
         let script = format!(
@@ -1603,7 +1612,7 @@ esac
 case "$0" in
   *ffprobe*)
     echo "0,mjpeg"
-    echo "1,av1"
+    echo "5,av1"
     exit 0;;
 esac
 out=""
@@ -1655,8 +1664,8 @@ esac
             .find(|c| c.contains("-vf"))
             .expect("sprite generation ran");
         assert!(
-            sprite_call.contains("-map 0:v:1"),
-            "sprite generation must map the probed video stream: {sprite_call}"
+            sprite_call.contains("-map 0:5") && !sprite_call.contains("-map 0:v:"),
+            "sprite generation must map the probed stream by absolute index: {sprite_call}"
         );
     }
 
