@@ -418,6 +418,33 @@ pub async fn seed_media_metadata(
     }
 }
 
+/// Seed a media item whose artwork exists ONLY in the metadata `poster_url`
+/// column — no `media_item_images` row. The image service materializes an
+/// artwork row for this shape on first serve.
+pub async fn seed_item_with_stored_poster(
+    handle: &crate::write_actor::WriteActorHandle,
+    title: &str,
+    poster_url: &str,
+) -> ItemId {
+    let lib = seed_library(handle, "Movies", LibraryType::Movie, "").await;
+    let item = seed_media_item(handle, &lib.id, "/movies/stored-poster.mkv").await;
+    let now = now_secs();
+    insert_media_metadata(
+        handle,
+        &NewMediaMetadata::builder()
+            .media_item_id(item.id.clone())
+            .title(title.to_owned())
+            .poster_url(Some(poster_url.to_owned()))
+            .created_at(now)
+            .updated_at(now)
+            .build()
+            .expect("valid metadata"),
+    )
+    .await
+    .expect("seed stored-poster metadata");
+    item.id
+}
+
 /// Seed a metadata override for an item.
 pub async fn seed_metadata_override(
     handle: &crate::write_actor::WriteActorHandle,
@@ -479,7 +506,7 @@ pub async fn seed_person(handle: &crate::write_actor::WriteActorHandle, name: &s
     }
 }
 
-/// Seed a person with a stored headshot URL — the legacy shape (the people
+/// Seed a person with a stored headshot URL — the stored-column shape (the
 /// fast-path column exists; no `people_images` row yet).
 pub async fn seed_person_with_headshot(
     handle: &crate::write_actor::WriteActorHandle,
