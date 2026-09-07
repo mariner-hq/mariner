@@ -5,6 +5,7 @@
 //! happens here. This module is not part of the scanner's public API —
 //! `ScannerService` is the only entry point.
 
+use crate::filename_parser::parse_season_from_dir;
 use crate::models::LibraryType;
 use crate::scanner::service::{ScanIssue, ScanReport};
 use std::collections::HashSet;
@@ -88,6 +89,10 @@ pub(crate) struct WalkDirectoryParams<'a> {
     pub(crate) scanned_files: &'a mut Vec<ScannedFile>,
     pub(crate) seen: &'a mut HashSet<String>,
     pub(crate) report: &'a mut ScanReport,
+    /// TV libraries enforce the show/season shape: the only structure below
+    /// the root is `Show/Season N/…`, so directories at depth ≥ 2 that are not
+    /// season dirs are not descended (see [`handle_entry`]).
+    pub(crate) tv_layout: bool,
     /// Invoked after every file with a matching extension is found.
     /// The scanner uses it to publish walk progress; throttling is the
     /// caller's job. `None` when no progress reporting is wanted.
@@ -103,9 +108,11 @@ pub(crate) struct WalkDirectoryParams<'a> {
 /// individual stat syscalls, which is painful over network filesystems.
 pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
     let mut visited: HashSet<PathBuf> = HashSet::new();
-    let mut stack: Vec<PathBuf> = vec![params.root.to_path_buf()];
+    // Each stack entry carries its depth below the library root (0 = the
+    // root itself) — the TV show/season shape is depth-relative.
+    let mut stack: Vec<(PathBuf, usize)> = vec![(params.root.to_path_buf(), 0)];
 
-    while let Some(dir) = stack.pop() {
+    while let Some((dir, depth)) = stack.pop() {
         // Only resolve the canonical path if the directory is a symlink.
         // `symlink_metadata` is a single stat (lstat) — much cheaper than
         // `canonicalize` (realpath), especially over NFS/SMB.
@@ -155,11 +162,13 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
 
             handle_entry(&mut HandleEntryParams {
                 entry,
+                depth,
                 stack: &mut stack,
                 extensions: params.extensions,
                 scanned_files: params.scanned_files,
                 seen: params.seen,
                 report: params.report,
+                tv_layout: params.tv_layout,
                 on_file_found: params.on_file_found.as_mut(),
             })
             .await;
@@ -174,11 +183,14 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
 /// Bundled parameters for [`handle_entry`].
 struct HandleEntryParams<'a> {
     entry: tokio::fs::DirEntry,
-    stack: &'a mut Vec<PathBuf>,
+    /// Depth of the directory being listed (0 = the library root).
+    depth: usize,
+    stack: &'a mut Vec<(PathBuf, usize)>,
     extensions: &'a [&'a str],
     scanned_files: &'a mut Vec<ScannedFile>,
     seen: &'a mut HashSet<String>,
     report: &'a mut ScanReport,
+    tv_layout: bool,
     on_file_found: Option<&'a mut Box<dyn FnMut() + Send>>,
 }
 
@@ -226,7 +238,17 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
     };
 
     if is_dir {
-        params.stack.push(path);
+        // A show lives directly under the root and holds season dirs; a
+        // non-season dir at depth ≥ 2 (Featurettes, Deleted Scenes, …) is
+        // never descended — its content is not episodes and must not
+        // scaffold a fake show.
+        if params.tv_layout
+            && params.depth >= 1
+            && parse_season_from_dir(&file_name.to_string_lossy()).is_none()
+        {
+            return;
+        }
+        params.stack.push((path, params.depth + 1));
         return;
     }
 
