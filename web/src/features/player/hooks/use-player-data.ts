@@ -211,12 +211,18 @@ export function usePlayerData(
     data: hlsSessionData,
     isLoading: hlsLoading,
     isError: hlsError,
+    isFetching: hlsFetching,
     refetch: refetchHls,
   } = useHlsSession(activeItemId, startSeconds, mode, partyMode);
-  // Party mode mints nothing and the stale solo row must not shadow the
-  // party session — shadow it here (the old session's cleanup effect still
-  // ends any real solo session when the mint is dropped).
-  const hlsSession = partyMode ? undefined : hlsSessionData;
+  // Party mode mints nothing — the shared session comes from the room
+  // transport (shadow the stale solo row; its cleanup effect still ends any
+  // real solo session when the mint is dropped).
+  //
+  // A session refetch (re-entry re-mint, error retry) is a re-mint in
+  // flight: attaching to the still-cached PREVIOUS session would poll a
+  // master.m3u8 whose server-side session may already be gone. Shadow it
+  // until the fresh session lands so attach runs once, against the new id.
+  const hlsSession = partyMode || hlsFetching ? undefined : hlsSessionData;
   const { data: subtitleTracks } = useSubtitleTracks(activeItemId);
   const { data: trickplay } = useTrickplayManifest(activeItemId);
   const { data: markers } = useMarkers(activeItemId);
