@@ -305,6 +305,10 @@ impl ScannerService {
             scanned_files: &mut scanned_files,
             seen: &mut seen,
             report: &mut report,
+            // TV libraries keep the show/season shape: a non-season dir
+            // below a show (Featurettes, Deleted Scenes, …) is not descended,
+            // so it can never scaffold a fake show.
+            tv_layout: library.r#type == LibraryType::Tv,
             on_file_found: Some(Box::new(move || {
                 files_found += 1;
                 if files_found.is_multiple_of(100) {
@@ -1282,6 +1286,158 @@ mod tests {
         let nums: Vec<i64> = seasons.iter().map(|s| s.season_number).collect();
         assert!(nums.contains(&1));
         assert!(nums.contains(&2));
+    }
+
+    #[tokio::test]
+    async fn tv_scan_ignores_extras_subtrees_under_a_show() {
+        // A show holds only season dirs; anything else nested under it
+        // (Featurettes/Deleted Scenes/Specials trees, or any other folder)
+        // is not descended, so it can never scaffold a show from a folder
+        // name — "Deleted Scenes" used to become a 39-episode fake show.
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
+        let dir = TempDir::new().expect("create temp dir");
+
+        let show = dir.path().join("Example Title (2013)");
+        fs::create_dir_all(show.join("Season 01")).expect("create season");
+        touch(&show.join("Season 01").join("Example Title S01E01.mkv"));
+        touch(&show.join("Season 01").join("Example Title S01E02.mkv"));
+
+        // Extras trees below the show — season-named folders INSIDE the
+        // extras container included — plus a folder that is extras by
+        // content, not by name ("Alternate Cuts").
+        let featurettes = show.join("Featurettes");
+        fs::create_dir_all(featurettes.join("Season 1").join("Deleted Scenes"))
+            .expect("create deleted scenes");
+        touch(
+            &featurettes
+                .join("Season 1")
+                .join("Deleted Scenes")
+                .join("S01E02 The Tagger.mkv"),
+        );
+        fs::create_dir_all(featurettes.join("Season 3")).expect("create season 3 extras");
+        touch(&featurettes.join("Season 3").join("Get Your Cop On.mkv"));
+        fs::create_dir_all(featurettes.join("Specials")).expect("create specials");
+        touch(
+            &featurettes
+                .join("Specials")
+                .join("S00E01 Six Minute Preview.mkv"),
+        );
+        fs::create_dir_all(show.join("Alternate Cuts")).expect("create alternate cuts");
+        touch(&show.join("Alternate Cuts").join("S01E03 Alternate.mkv"));
+
+        let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should succeed");
+
+        assert_eq!(report.files_found, 2, "extras files are not walked");
+        assert_eq!(report.files_inserted, 2);
+        assert_no_issues(&report);
+
+        let shows = crate::models::tv_show::find_by_library_id(&pool, lib.id.clone())
+            .await
+            .expect("find shows");
+        assert_eq!(
+            shows.len(),
+            1,
+            "no fake 'Deleted Scenes' / 'Featurettes' / 'Specials' shows"
+        );
+        assert_eq!(shows[0].title, "Example Title");
+
+        let items = crate::models::media_item::find_by_library_id_paginated(
+            &pool,
+            &crate::models::media_item::FindPaginated {
+                library_id: lib.id,
+                offset: 0,
+                limit: 10,
+                sort: Default::default(),
+            },
+            None,
+        )
+        .await
+        .expect("find items");
+        assert_eq!(items.len(), 2, "only the real episodes are inserted");
+    }
+
+    #[tokio::test]
+    async fn tv_rescan_marks_previously_scaffolded_extras_items_missing() {
+        // Installs scanned before the fix already hold the extras files as
+        // items; the walker no longer sees them, so the rescan's "not seen
+        // → missing" pass (built for file deletion) retires those rows.
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
+        let dir = TempDir::new().expect("create temp dir");
+
+        let show = dir.path().join("Example Title (2013)");
+        fs::create_dir_all(show.join("Season 01")).expect("create season");
+        touch(&show.join("Season 01").join("Example Title S01E01.mkv"));
+
+        let extras = [
+            show.join("Featurettes/Season 1/Deleted Scenes/S01E02 The Tagger.mkv"),
+            show.join("Featurettes/Season 3/Get Your Cop On.mkv"),
+            show.join("Featurettes/Specials/S00E01 Six Minute Preview.mkv"),
+        ];
+        for path in &extras {
+            fs::create_dir_all(path.parent().expect("extras dir")).expect("create extras dir");
+            touch(path);
+        }
+
+        // Simulate the pre-fix scanner: the extras files already sit in the
+        // DB as items (season-less rows are enough — the "not seen" pass
+        // keys on the path).
+        let now = crate::util::now_secs().expect("now");
+        let legacy: Vec<NewMediaItem> = extras
+            .iter()
+            .map(|path| {
+                NewMediaItem::builder()
+                    .library_id(lib.id.clone())
+                    .path(path.to_string_lossy().to_string())
+                    .size(7)
+                    .mtime(now)
+                    .season_id(None)
+                    .episode_number(None)
+                    .album_id(None)
+                    .track_number(None)
+                    .created_at(now)
+                    .updated_at(now)
+                    .build()
+                    .expect("valid item")
+            })
+            .collect();
+        crate::models::media_item::insert_batch(&db.handle, &legacy)
+            .await
+            .expect("seed legacy extras rows");
+
+        // Rescan with the fixed walker: only the real episode is seen; the
+        // legacy extras rows are marked missing.
+        let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should succeed");
+
+        assert_eq!(report.files_found, 1);
+        assert_eq!(report.files_marked_missing, 3, "legacy extras rows retire");
+        assert_no_issues(&report);
+
+        let items = crate::models::media_item::find_by_library_id_paginated(
+            &pool,
+            &crate::models::media_item::FindPaginated {
+                library_id: lib.id,
+                offset: 0,
+                limit: 10,
+                sort: Default::default(),
+            },
+            None,
+        )
+        .await
+        .expect("find items");
+        let visible: Vec<_> = items.iter().filter(|i| i.missing_since.is_none()).collect();
+        assert_eq!(visible.len(), 1, "only the real episode stays visible");
     }
 
     // ------------------------------------------------------------------
