@@ -1,7 +1,7 @@
 //! Local artwork serving routes (ADR-068) — the fetch-through proxy backed by
 //! [`ImageService`].
 //!
-//! Each route resolves one artwork kind for an owner (item / show / season):
+//! Each route resolves one artwork kind for a subject (item / show / season):
 //! cache hit → serve the bytes; miss → fetch the origin, cache, serve; no
 //! artwork → 302 to the stored origin URL (legacy items keep working); nothing
 //! anywhere → 404. Auth is the same session-cookie gate as every other route —
@@ -47,7 +47,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// The artwork kinds the image routes serve. `kind` is also a path segment in
-/// the cache layout (`{cache_dir}/{owner_id}/{kind}`), so it is allowlisted
+/// the cache layout (`{cache_dir}/{subject_id}/{kind}`), so it is allowlisted
 /// here rather than passed through — defense-in-depth against a crafted kind
 /// smuggling path separators (the DB row lookup already blocks it, but a 400
 /// is cheaper and clearer than a 404).
@@ -208,7 +208,7 @@ async fn get_person_image(
 /// origin URL when there is no cached copy.
 async fn respond(
     resolution: ImageResolution,
-    owner_id: &str,
+    subject_id: &str,
     kind: &str,
 ) -> Result<Response, ApiError> {
     match resolution {
@@ -231,15 +231,19 @@ async fn respond(
             .body(axum::body::Body::empty())
             .map_err(|e| ApiError::Internal(format!("redirect response failed to build: {e}"))),
         ImageResolution::NotFound => Err(ApiError::NotFound(format!(
-            "no {kind} artwork for {owner_id}"
+            "no {kind} artwork for {subject_id}"
         ))),
     }
 }
 
-fn api_error(e: mariner_core::services::ImageServiceError, owner_id: &str, kind: &str) -> ApiError {
+fn api_error(
+    e: mariner_core::services::ImageServiceError,
+    subject_id: &str,
+    kind: &str,
+) -> ApiError {
     match e {
         mariner_core::services::ImageServiceError::NotFound { .. } => {
-            ApiError::NotFound(format!("no {kind} artwork for {owner_id}"))
+            ApiError::NotFound(format!("no {kind} artwork for {subject_id}"))
         }
         mariner_core::services::ImageServiceError::NotAnImage { url, content_type } => {
             ApiError::BadGateway(format!(

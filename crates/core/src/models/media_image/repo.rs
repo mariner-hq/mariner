@@ -1,7 +1,8 @@
 use super::model::{CachedImageRow, MediaImage};
 use crate::domain::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use crate::models::error::ModelError;
-use crate::write_actor::TableName;
+use crate::util;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
 
 /// Images attached to a media item (movies, music, and episode files).
@@ -80,6 +81,77 @@ pub async fn find_best_item_kind(
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// The column referencing the artwork's subject in each artwork table — the
+/// item/show/season/person the artwork belongs to (all four share one row
+/// shape). The image service never deals with user accounts, so "subject"
+/// is unambiguous here.
+fn subject_column(table: TableName) -> Option<&'static str> {
+    match table {
+        TableName::MediaItemImages => Some("media_item_id"),
+        TableName::TvShowImages => Some("show_id"),
+        TableName::TvSeasonImages => Some("season_id"),
+        TableName::PeopleImages => Some("person_id"),
+        _ => None,
+    }
+}
+
+/// Create an artwork row on first serve for a subject whose artwork exists
+/// only in its stored URL columns (`poster_url` / `backdrop_url`), with no
+/// provider artwork row yet — so the artwork fills and caches like any
+/// provider row. Returns the new row's id; the caller fills it.
+///
+/// Provider `stored` (distinct from the metadata `fallback` provider used
+/// when enrichment degrades) + score 0 keep the row below any real provider
+/// row that arrives later; `UNIQUE(subject, kind, url)` makes concurrent
+/// first-serves idempotent. Writes go through the WriteActor like every
+/// other write (ADR-014).
+pub async fn materialize_stored_artwork(
+    wa: &WriteActorHandle,
+    table: TableName,
+    subject_id: &str,
+    kind: &str,
+    url: &str,
+) -> Result<ImageId, ModelError> {
+    let Some(subject_column) = subject_column(table) else {
+        return Err(ModelError::DatabaseError(
+            "artwork table has no subject column".to_owned(),
+        ));
+    };
+    let id = ImageId::new();
+    let now = util::now_secs()?;
+    wa.upsert(
+        WritePriority::Low,
+        table,
+        vec![
+            "id",
+            subject_column,
+            "kind",
+            "provider",
+            "url",
+            "score",
+            "sort",
+            "created_at",
+            "updated_at",
+        ],
+        vec![
+            SqlValue::text(id.to_string()),
+            SqlValue::text(subject_id.to_owned()),
+            SqlValue::text(kind.to_owned()),
+            SqlValue::text("stored"),
+            SqlValue::text(url.to_owned()),
+            SqlValue::real(0.0),
+            SqlValue::integer(0),
+            SqlValue::integer(now),
+            SqlValue::integer(now),
+        ],
+        vec![subject_column, "kind", "url"],
+        vec!["score", "updated_at"],
+    )
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(id)
 }
 
 /// The best image of a kind for a show — the cache/proxy route's origin-URL
@@ -194,13 +266,13 @@ pub async fn find_content_type(
 
 // -- maintenance sweep reads (ADR-068 Phase 4) -------------------------------
 //
-// `ImageMaintenance` reconstructs cache paths from (owner_id, kind) and needs
+// `ImageMaintenance` reconstructs cache paths from (subject_id, kind) and needs
 // every cached row across the three tables — one projection query per table.
 
 /// Every cached `media_item_images` row.
 pub async fn find_cached_items(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, media_item_id AS owner_id, kind, cached_at, cached_size \
+        "SELECT id, media_item_id AS subject_id, kind, cached_at, cached_size \
          FROM media_item_images WHERE cached_at IS NOT NULL",
     )
     .fetch_all(pool)
@@ -211,7 +283,7 @@ pub async fn find_cached_items(pool: &SqlitePool) -> Result<Vec<CachedImageRow>,
 /// Every cached `tv_show_images` row.
 pub async fn find_cached_shows(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, show_id AS owner_id, kind, cached_at, cached_size \
+        "SELECT id, show_id AS subject_id, kind, cached_at, cached_size \
          FROM tv_show_images WHERE cached_at IS NOT NULL",
     )
     .fetch_all(pool)
@@ -222,7 +294,7 @@ pub async fn find_cached_shows(pool: &SqlitePool) -> Result<Vec<CachedImageRow>,
 /// Every cached `tv_season_images` row.
 pub async fn find_cached_seasons(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, season_id AS owner_id, kind, cached_at, cached_size \
+        "SELECT id, season_id AS subject_id, kind, cached_at, cached_size \
          FROM tv_season_images WHERE cached_at IS NOT NULL",
     )
     .fetch_all(pool)
@@ -234,7 +306,7 @@ pub async fn find_cached_seasons(pool: &SqlitePool) -> Result<Vec<CachedImageRow
 /// (headshots, ADR-068).
 pub async fn find_cached_people(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, person_id AS owner_id, kind, cached_at, cached_size \
+        "SELECT id, person_id AS subject_id, kind, cached_at, cached_size \
          FROM people_images WHERE cached_at IS NOT NULL",
     )
     .fetch_all(pool)

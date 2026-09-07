@@ -53,7 +53,7 @@ pub trait MaintenanceTask: Send + Sync {
 ///   art warm (it is the most recently viewed).
 /// - **Orphan sweep:** files on disk with no backing row (stale rows from
 ///   re-enrichment with a changed URL, interrupted tmp writes, manual
-///   deletions of rows) are removed, along with now-empty per-owner dirs.
+///   deletions of rows) are removed, along with now-empty per-subject dirs.
 /// - **Self-healing:** rows whose `cached_at` is set but whose file is gone
 ///   get their cache state cleared so the next request refetches cleanly.
 pub struct ImageMaintenance {
@@ -102,7 +102,7 @@ impl ImageMaintenance {
         }
     }
 
-    /// Remove cache files with no backing row, plus now-empty per-owner dirs.
+    /// Remove cache files with no backing row, plus now-empty per-subject dirs.
     async fn remove_orphans(&self, expected: &HashSet<PathBuf>, report: &mut MaintenanceReport) {
         let Ok(mut entries) = tokio::fs::read_dir(&self.cache_dir).await else {
             return;
@@ -122,8 +122,8 @@ impl ImageMaintenance {
         }
     }
 
-    /// One per-owner dir: `{cache_dir}/{owner_id}/{kind}/{image_id}` files.
-    /// Kind dirs whose files were all orphans are removed; the owner dir goes
+    /// One per-subject dir: `{cache_dir}/{subject_id}/{kind}/{image_id}` files.
+    /// Kind dirs whose files were all orphans are removed; the subject dir goes
     /// too when nothing survives inside it.
     async fn remove_orphan_dir(
         &self,
@@ -138,7 +138,7 @@ impl ImageMaintenance {
         while let Ok(Some(kind_entry)) = kinds.next_entry().await {
             let kind_path = kind_entry.path();
             if !kind_path.is_dir() {
-                // A stray file directly in the owner dir (should not happen
+                // A stray file directly in the subject dir (should not happen
                 // with the per-row layout — clean it anyway).
                 if !expected.contains(&kind_path) {
                     if let Ok(meta) = tokio::fs::metadata(&kind_path).await {
@@ -234,7 +234,7 @@ impl ImageMaintenance {
         for (table, row) in cached {
             let path = self
                 .cache_dir
-                .join(&row.owner_id)
+                .join(&row.subject_id)
                 .join(&row.kind)
                 .join(row.id.to_string());
             expected.insert(path.clone());
@@ -529,7 +529,7 @@ mod tests {
 
         // An orphan: a file under the cache with no backing row (e.g. a stale
         // row from a re-enrichment whose URL changed), plus a tmp leftover.
-        let orphan_dir = cache_dir.path().join("dead-owner").join("poster");
+        let orphan_dir = cache_dir.path().join("dead-subject").join("poster");
         std::fs::create_dir_all(&orphan_dir).expect("orphan dir");
         let orphan = orphan_dir.join("dead-image-id");
         std::fs::write(&orphan, b"orphan bytes").expect("orphan file");
@@ -545,8 +545,8 @@ mod tests {
         assert!(!orphan.exists() && !tmp.exists());
         assert!(seeded.path.exists(), "expected files survive");
         assert!(
-            !cache_dir.path().join("dead-owner").exists(),
-            "empty owner dir removed"
+            !cache_dir.path().join("dead-subject").exists(),
+            "empty subject dir removed"
         );
     }
 
