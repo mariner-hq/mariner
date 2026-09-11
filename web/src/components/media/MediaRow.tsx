@@ -25,6 +25,8 @@ export interface MediaRowProps {
   items: MediaRowItem[];
   /** Per-item watched fraction keyed by item id (continue-watching only). */
   progress?: Record<string, number>;
+  /** Per-item context line (wide variant) — the up-next rail's `Show · S2E5`. */
+  context?: Record<string, string>;
   /** Whole-card selection: receives the entry id and whether it is a whole TV
    *  show (so the caller can route to /show vs /item). */
   onSelect?: (id: string, isShow: boolean) => void;
@@ -142,6 +144,7 @@ export function MediaRow({
   title,
   items,
   progress,
+  context,
   onSelect,
   onPlay,
   variant = "poster",
@@ -163,6 +166,7 @@ export function MediaRow({
               <ContinueWatchingCard
                 item={item}
                 progress={progress?.[item.id]}
+                context={context?.[item.id]}
                 onClick={onSelect ? () => onSelect(item.id, false) : undefined}
                 onPlay={onPlay ? () => onPlay(item.id) : undefined}
                 eager

@@ -7,9 +7,9 @@
 //! the "only presentable content" curation rules live in the core
 //! [`HomeService`](mariner_core::services::HomeService) (ADR-022/027); this
 //! handler maps the composed domain feed onto DTOs and resolves the
-//! episode → season → show poster fallback for the two flat item lists
-//! (`art_chain_resolved`), so the client renders them without a single
-//! follow-up season/show request.
+//! episode → season → show poster fallback for the flat item lists
+//! (continue-watching, up next, favorites — `art_chain_resolved`), so the
+//! client renders them without a single follow-up season/show request.
 
 use axum::extract::State;
 use axum::routing::get;
@@ -18,9 +18,7 @@ use mariner_core::parental::ContentRestriction;
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::{
-    HomeLibraryRowResponse, HomeResponse, ItemResponse, LibraryItemResponse, LibraryResponse,
-};
+use crate::routes::dto::HomeResponse;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -36,7 +34,7 @@ pub fn router() -> Router<crate::AppState> {
     get,
     path = "/api/v1/home",
     responses(
-        (status = 200, description = "The home feed: featured, continue-watching, favorites, and per-library recent additions", body = HomeResponse),
+        (status = 200, description = "The home feed: featured, continue-watching, up next, favorites, and per-library recent additions", body = HomeResponse),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "home"
@@ -54,77 +52,14 @@ pub async fn get_home(
     let is_admin = auth.is_admin();
 
     // Compose the whole feed domain-side (one scan per library serves both the
-    // rows and the featured union; continue-watching and favorites are the
-    // user-action lists and are never filtered).
+    // rows and the featured union; the rails are user-action lists and are
+    // never filtered).
     let feed = state
         .home_service
         .compose(&user_id, is_admin, restriction.as_ref())
         .await?;
 
-    // Resolve the episode → season → show poster fallback in two batched
-    // queries per list, so the item DTOs below are fully self-contained (the
-    // client renders them without follow-up season/show requests).
-    let continue_art = state
-        .browse_service
-        .resolve_episode_poster_fallback(&feed.continue_watching)
-        .await?;
-    let continue_watching: Vec<ItemResponse> = feed
-        .continue_watching
-        .iter()
-        .filter_map(|item| {
-            let s = feed.continue_states.get(&item.item.id)?;
-            Some(
-                ItemResponse::from_enriched(item)
-                    .with_playback_position(s.position_seconds, s.duration_seconds)
-                    .with_resolved_episode_art(continue_art.get(&item.item.id)),
-            )
-        })
-        .collect();
-
-    let favorites_art = state
-        .browse_service
-        .resolve_episode_poster_fallback(&feed.favorites)
-        .await?;
-    let favorites: Vec<ItemResponse> = feed
-        .favorites
-        .iter()
-        .map(|item| {
-            ItemResponse::from_enriched(item)
-                .with_resolved_episode_art(favorites_art.get(&item.item.id))
-        })
-        .collect();
-
-    let libraries: Vec<LibraryResponse> = feed
-        .libraries
-        .iter()
-        .map(|wc| LibraryResponse::from_library(&wc.library, wc.item_count))
-        .collect();
-    let featured: Vec<LibraryItemResponse> = feed
-        .featured
-        .iter()
-        .map(LibraryItemResponse::from_entry)
-        .collect();
-    let rows: Vec<HomeLibraryRowResponse> = feed
-        .rows
-        .into_iter()
-        .map(|row| {
-            HomeLibraryRowResponse::from_parts(
-                LibraryResponse::from_library(&row.library.library, row.library.item_count),
-                row.recently_added
-                    .iter()
-                    .map(LibraryItemResponse::from_entry)
-                    .collect(),
-            )
-        })
-        .collect();
-
-    Ok(Json(HomeResponse::assemble(
-        libraries,
-        featured,
-        continue_watching,
-        favorites,
-        rows,
-    )))
+    Ok(Json(HomeResponse::from_feed(&feed)))
 }
 
 #[cfg(test)]
@@ -135,7 +70,6 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::tv_season::NewTvSeason;
     use mariner_core::models::tv_show::NewTvShow;
     use mariner_core::test_support::now_secs;
@@ -151,14 +85,15 @@ mod tests {
         None,
     }
 
-    /// Seed a TV show whose season and episode carry no art of their own, with
-    /// the chain's single poster on the show or season row (`None` = art-less
-    /// everywhere) — the exact continue-watching shape that used to cost the
-    /// client a season + show fetch per episode.
-    async fn seed_artless_episode(
+    /// Seed a TV show whose season and episodes carry no art of their own,
+    /// with the chain's single poster on the show or season row (`None` =
+    /// art-less everywhere) — the exact shape that used to cost the client a
+    /// season + show fetch per episode.
+    async fn seed_artless_episodes(
         handle: &WriteActorHandle,
         poster: PosterScope,
-    ) -> (String, String, ItemId) {
+        episode_numbers: &[i64],
+    ) -> (String, String, Vec<ItemId>) {
         let t = now_secs();
         let lib = mariner_core::test_support::seed_library(handle, "TV", LibraryType::Tv, "").await;
         let show = mariner_core::test_support::insert_tv_show(
@@ -215,32 +150,51 @@ mod tests {
             }
             PosterScope::None => {}
         }
-        let episode = media_item::insert(
-            handle,
-            &NewMediaItem::builder()
-                .library_id(lib.id)
-                .path("/tv/the-show/s01e01.mkv".to_owned())
-                .size(1_000)
-                .mtime(t)
-                .season_id(Some(season.id.clone()))
-                .episode_number(Some(1))
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
-        )
-        .await
-        .expect("seed episode");
-        (show.id.to_string(), season.id.to_string(), episode.id)
+
+        let mut episodes = Vec::with_capacity(episode_numbers.len());
+        for &number in episode_numbers {
+            let episode = mariner_core::test_support::seed_media_item_with(
+                handle,
+                &lib.id,
+                &format!("/tv/the-show/s01e{number:02}.mkv"),
+                mariner_core::test_support::SeedMediaItemOptions {
+                    size: 1_000,
+                    mtime: t,
+                    season_id: Some(season.id.clone()),
+                    episode_number: Some(number),
+                    album_id: None,
+                    track_number: None,
+                    created_at: t,
+                    updated_at: t,
+                },
+            )
+            .await;
+            episodes.push(episode.id);
+        }
+
+        (show.id.to_string(), season.id.to_string(), episodes)
     }
 
-    /// PUT a saved playback position so the item lands in continue-watching.
-    async fn start_watching(
+    /// Seed a TV show whose season and episode carry no art of their own, with
+    /// the chain's single poster on the show or season row.
+    async fn seed_artless_episode(
+        handle: &WriteActorHandle,
+        poster: PosterScope,
+    ) -> (String, String, ItemId) {
+        let (show_id, season_id, mut episodes) = seed_artless_episodes(handle, poster, &[1]).await;
+        (
+            show_id,
+            season_id,
+            episodes.pop().expect("one seeded episode"),
+        )
+    }
+
+    /// PUT a saved playback position for an episode.
+    async fn save_position(
         state: &crate::AppState,
         token: &str,
         episode_id: &ItemId,
+        position_seconds: f64,
     ) -> StatusCode {
         let playback = crate::routes::playback::router().with_state(state.clone());
         playback
@@ -250,14 +204,33 @@ mod tests {
                     .uri(format!("/api/v1/items/{episode_id}/playback-state"))
                     .header("cookie", format!("mariner_session={token}"))
                     .header("content-type", "application/json")
-                    .body(Body::from(
-                        r#"{"position_seconds":300,"duration_seconds":1000}"#,
-                    ))
+                    .body(Body::from(format!(
+                        r#"{{"position_seconds":{position_seconds},"duration_seconds":1000}}"#
+                    )))
                     .unwrap(),
             )
             .await
             .unwrap()
             .status()
+    }
+
+    /// PUT an in-progress position so the item lands in continue-watching.
+    async fn start_watching(
+        state: &crate::AppState,
+        token: &str,
+        episode_id: &ItemId,
+    ) -> StatusCode {
+        save_position(state, token, episode_id, 300.0).await
+    }
+
+    /// PUT a finished position (95% of the duration) so the episode leaves
+    /// continue-watching and seeds the up-next rail.
+    async fn finish_episode(
+        state: &crate::AppState,
+        token: &str,
+        episode_id: &ItemId,
+    ) -> StatusCode {
+        save_position(state, token, episode_id, 960.0).await
     }
 
     async fn get_home_body(state: crate::AppState, token: &str) -> serde_json::Value {
@@ -284,6 +257,7 @@ mod tests {
             "libraries",
             "featured",
             "continue_watching",
+            "up_next",
             "favorites",
             "recently_added",
         ] {
@@ -293,6 +267,57 @@ mod tests {
                 "{key} should be empty on a fresh server"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn home_offers_the_next_episode_of_a_finished_show() {
+        let (state, token, db) = authenticated_test_state().await;
+        let (show_id, season_id, episodes) =
+            seed_artless_episodes(&db.handle, PosterScope::Show, &[1, 2]).await;
+        assert_eq!(
+            finish_episode(&state, &token, &episodes[0]).await,
+            StatusCode::OK
+        );
+
+        let body = get_home_body(state, &token).await;
+
+        // A finished episode leaves continue-watching and becomes the anchor
+        // for the show's up-next recommendation.
+        assert!(body["continue_watching"].as_array().unwrap().is_empty());
+        let row = &body["up_next"][0];
+        assert_eq!(row["id"], episodes[1].to_string());
+        assert_eq!(row["season_id"], season_id);
+        assert_eq!(row["episode_number"], 2);
+        // The card's context line comes from the payload: show + season.
+        assert_eq!(row["show_title"], "The Show");
+        assert_eq!(row["season_number"], 1);
+        // Same single-request art contract as the other flat lists.
+        assert_eq!(
+            row["poster_url"],
+            format!("/api/v1/shows/{show_id}/images/poster")
+        );
+        assert_eq!(row["art_chain_resolved"], true);
+        // Up-next entries are not resume positions.
+        assert!(row["position_seconds"].is_null());
+    }
+
+    #[tokio::test]
+    async fn home_omits_up_next_for_in_progress_episodes_only() {
+        let (state, token, db) = authenticated_test_state().await;
+        let (_show_id, _season_id, episodes) =
+            seed_artless_episodes(&db.handle, PosterScope::Show, &[1, 2]).await;
+        // Mid-episode, not finished: continue-watching owns the show.
+        assert_eq!(
+            start_watching(&state, &token, &episodes[0]).await,
+            StatusCode::OK
+        );
+
+        let body = get_home_body(state, &token).await;
+        assert_eq!(body["continue_watching"].as_array().unwrap().len(), 1);
+        assert!(
+            body["up_next"].as_array().unwrap().is_empty(),
+            "an unfinished episode seeds no up-next row"
+        );
     }
 
     #[tokio::test]

@@ -33,6 +33,24 @@ describe("ContinueWatchingCard", () => {
     expect(screen.getByText("12m left")).toBeInTheDocument();
   });
 
+  it("labels an up-next episode with its show and season/episode context", () => {
+    const upNext = { ...mockItems[0], title: "Breakage", year: 2008 };
+    renderWithProvider(
+      <ContinueWatchingCard item={upNext} context="Example Title · S2E5" onClick={vi.fn()} />,
+    );
+
+    // The context line replaces the year / time-left meta; the episode title
+    // stays the card's title, and no progress bar is drawn (nothing watched).
+    expect(screen.getByText("Breakage")).toBeInTheDocument();
+    expect(screen.getByText("Example Title · S2E5")).toBeInTheDocument();
+    expect(screen.queryByText("2008")).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    // The context is part of the accessible name, not visual-only.
+    expect(
+      screen.getByRole("button", { name: "Open Example Title · S2E5 · Breakage details" }),
+    ).toBeInTheDocument();
+  });
+
   it("fires the play handler from the hover overlay", () => {
     const onPlay = vi.fn();
     renderWithProvider(<ContinueWatchingCard item={mockItems[0]} progress={0.5} onPlay={onPlay} />);

@@ -1701,7 +1701,9 @@ a TV entry carries its full show → seasons → episodes subtree.
   type), movies, genre items, person credits, search, collections, smart
   playlists, guest-share items.
 - `ItemResponse` stays for file-tight lists where a flat list is unambiguous:
-  item detail, season episode grids, favorites, continue-watching.
+  item detail, season episode grids, favorites, continue-watching, and the home
+  feed's up-next rail (one episode per show, carrying `show_title` +
+  `season_number` so a card can label it without a season/show lookup).
 - `ShowResponse.episode_count` is gone — derive `seasons[].episodes.length`
   client-side (single source of truth, no counter to drift).
 - The merged-table union (`SearchMatch` + hydration) is gone; the internal
@@ -1714,6 +1716,12 @@ a TV entry carries its full show → seasons → episodes subtree.
 A media item is a file; a show owns episodes. Flattening pushed shape-sniffing
 into every consumer — a discriminated entry encodes the structure at the API
 boundary and the server walks a show's subtree once.
+
+**Amendment (2026-09-11, MAR-154):** the flat-`ItemResponse` enumeration above
+now includes the home feed's `up_next` rail. Its entries are episodes (a file,
+not a show subtree), and they carry two list-specific nullable fields —
+`show_title` and `season_number`, null on every other surface — so the card can
+say *which* show and season it is recommending.
 
 ------------------------------------------------------------------------
 
@@ -1888,4 +1896,3 @@ Spend CPU only when the browser can't play the source. The anchor-keyed cache
 makes every rewatch/resume an instant cache hit; the lifecycle work turns a
 fire-and-forget transcode into a supervised, reaped session; the per-codec
 probes make the new config surface fail-closed.
-

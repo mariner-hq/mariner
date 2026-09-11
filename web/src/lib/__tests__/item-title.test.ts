@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { itemDisplayTitle } from "@/lib/item-title";
+import { episodeContextLabel, itemDisplayTitle } from "@/lib/item-title";
 
 describe("itemDisplayTitle", () => {
   it("returns the real title when present", () => {
@@ -15,5 +15,28 @@ describe("itemDisplayTitle", () => {
   it("returns null for a non-episode without a title", () => {
     expect(itemDisplayTitle({ title: null, episode_number: null })).toBeNull();
     expect(itemDisplayTitle({ title: null })).toBeNull();
+  });
+});
+
+describe("episodeContextLabel", () => {
+  it("labels an up-next episode with its show and season/episode", () => {
+    expect(
+      episodeContextLabel({
+        show_title: "Example Title",
+        season_number: 2,
+        episode_number: 5,
+      }),
+    ).toBe("Example Title · S2E5");
+  });
+
+  it("returns null unless the payload carries the whole context", () => {
+    // Only the home feed's up-next rail sets these fields; a partially-set
+    // payload must fall back to the card's own meta line, never a half label.
+    expect(episodeContextLabel({})).toBeNull();
+    expect(episodeContextLabel({ show_title: "Example Title" })).toBeNull();
+    expect(
+      episodeContextLabel({ show_title: "Example Title", season_number: 2 }),
+    ).toBeNull();
+    expect(episodeContextLabel({ show_title: "", season_number: 2, episode_number: 5 })).toBeNull();
   });
 });

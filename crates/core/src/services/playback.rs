@@ -38,6 +38,24 @@ pub enum PositionUpdate {
     Saved(PlaybackState),
 }
 
+/// The up-next rail's card cap, applied after the grant filter — the repository
+/// fetches a wider window ([`playback_state::UP_NEXT_SCAN`]) so revoked grants
+/// can't crowd out shows the viewer can still watch.
+pub const UP_NEXT_LIMIT: usize = 12;
+
+/// One "up next" recommendation: the episode to play next for a show the
+/// viewer has finished at least one episode of. Carries the id, not a loaded
+/// item — the home feed enriches every rail in one pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpNextRecommendation {
+    /// The episode to play next.
+    pub item_id: ItemId,
+    /// The show's title — the card's `Show · S2E5` context line.
+    pub show_title: String,
+    /// The recommended episode's season number.
+    pub season_number: i64,
+}
+
 /// Per-session start options (ADR-020: a cohesive parameter object instead
 /// of a growing argument list — mirroring [`crate::services::HlsSessionOptions`]).
 #[derive(Debug, Clone, Copy, Default)]
@@ -365,6 +383,48 @@ impl PlaybackService {
             .collect())
     }
 
+    /// Up next: one recommendation per show the viewer has finished at least
+    /// one episode of — the first present, not-already-in-progress episode
+    /// after the furthest finished one, most recently progressed show first.
+    ///
+    /// The sequence walk and the restriction filter live in the repository read;
+    /// this adds the non-admin grant filter (as [`PlaybackService::continue_watching`]
+    /// does) and the rail's card cap.
+    pub async fn up_next(
+        &self,
+        user_id: UserId,
+        is_admin: bool,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<Vec<UpNextRecommendation>, ServiceError> {
+        let rows =
+            playback_state::find_up_next(&self.pool, user_id.clone(), IGNORE_FLOOR, restriction)
+                .await?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let granted = if is_admin {
+            None
+        } else {
+            Some(access::granted_library_ids(&self.pool, &user_id).await?)
+        };
+
+        Ok(rows
+            .into_iter()
+            .filter(|row| {
+                !granted
+                    .as_ref()
+                    .is_some_and(|granted| !granted.contains(&row.library_id))
+            })
+            .take(UP_NEXT_LIMIT)
+            .map(|row| UpNextRecommendation {
+                item_id: row.media_item_id,
+                show_title: row.show_title,
+                season_number: row.season_number,
+            })
+            .collect())
+    }
+
     /// Resolve the "next up" episode after a completed episode.
     ///
     /// TV only: the next episode in the same season, falling back to the
@@ -433,8 +493,6 @@ mod tests {
     use crate::domain::ShowId;
     use crate::models::library::LibraryType;
     use crate::models::media_item;
-    use crate::models::tv_season::NewTvSeason;
-    use crate::models::tv_show::NewTvShow;
     use crate::models::user;
     use crate::models::NewUser;
     use crate::test_support;
@@ -530,45 +588,9 @@ mod tests {
     ) {
         let lib = test_support::seed_library(handle, "TVLib", LibraryType::Tv, "").await;
 
-        let show = test_support::insert_tv_show(
-            handle,
-            &NewTvShow {
-                library_id: lib.id.clone(),
-                title: "Test Show".to_owned(),
-                provider_id: None,
-                provider: None,
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert show");
-
-        let season1 = test_support::insert_tv_season(
-            handle,
-            &NewTvSeason {
-                show_id: show.id.clone(),
-                season_number: 1,
-                provider_id: None,
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert season 1");
-
-        let season2 = test_support::insert_tv_season(
-            handle,
-            &NewTvSeason {
-                show_id: show.id.clone(),
-                season_number: 2,
-                provider_id: None,
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert season 2");
+        let show = test_support::seed_tv_show(handle, &lib.id, "Test Show", None).await;
+        let season1 = test_support::seed_tv_season(handle, &show.id, 1).await;
+        let season2 = test_support::seed_tv_season(handle, &show.id, 2).await;
 
         for &ep in season1_episodes {
             insert_episode(handle, lib.id.clone(), season1.id.clone(), ep, t).await;
@@ -606,6 +628,88 @@ mod tests {
         )
         .await
         .id
+    }
+
+    /// The episode with the given number inside a season (up-next tests).
+    async fn episode_by_number(
+        pool: &sqlx::SqlitePool,
+        season: &crate::domain::SeasonId,
+        number: i64,
+    ) -> ItemId {
+        media_item::find_by_season_id(pool, season.clone())
+            .await
+            .expect("episodes")
+            .into_iter()
+            .find(|e| e.episode_number == Some(number))
+            .expect("episode exists")
+            .id
+    }
+
+    /// Save an explicit playback row — the caller controls the timestamp so
+    /// ordering assertions are deterministic.
+    async fn save_state(
+        ctx: &TestContext,
+        media_item_id: &ItemId,
+        position: f64,
+        completed: bool,
+        updated_at: i64,
+    ) {
+        playback_state::upsert(
+            &ctx.pool,
+            &ctx.handle,
+            &UpsertPlaybackState {
+                user_id: ctx.user_id.clone(),
+                media_item_id: media_item_id.clone(),
+                position_seconds: position,
+                duration_seconds: DURATION,
+                completed,
+                updated_at,
+            },
+        )
+        .await
+        .expect("save playback state");
+    }
+
+    /// Mark an item missing on disk — the scanner's `missing_since` marker.
+    async fn mark_missing(ctx: &TestContext, media_item_id: &ItemId) {
+        media_item::mark_missing(&ctx.pool, &ctx.handle, media_item_id.clone(), ctx.t)
+            .await
+            .expect("mark missing");
+    }
+
+    /// Seed one more show (with its season 1 episodes) inside an existing TV
+    /// library — library names are unique, so multi-show tests reuse one.
+    async fn seed_show_in(
+        handle: &crate::write_actor::WriteActorHandle,
+        library: &crate::domain::LibraryId,
+        title: &str,
+        episodes: &[i64],
+        t: i64,
+    ) -> crate::domain::SeasonId {
+        let show = test_support::seed_tv_show(handle, library, title, None).await;
+        let season = test_support::seed_tv_season(handle, &show.id, 1).await;
+
+        for &episode in episodes {
+            // The season id in the path keeps (library_id, path) unique.
+            test_support::seed_media_item_with(
+                handle,
+                library,
+                &format!("/tv/{title}/s{}e{episode:02}.mkv", season.id),
+                test_support::SeedMediaItemOptions {
+                    size: 500_000_000,
+                    mtime: t,
+                    season_id: Some(season.id.clone()),
+                    episode_number: Some(episode),
+                    album_id: None,
+                    track_number: None,
+                    created_at: t,
+                    updated_at: t,
+                },
+            )
+            .await;
+        }
+
+        season.id
     }
 
     // -------------------------------------------------------------------
@@ -1062,9 +1166,407 @@ mod tests {
         assert!(next.is_none(), "movies have no episode sequence");
     }
 
+    #[tokio::test]
+    async fn up_next_recommends_the_episode_after_the_furthest_finished_one() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2, 3], &[]).await;
+
+        // S1E2 is finished first, S1E1 later: the recommendation follows the
+        // furthest finished POSITION (S1E2), never the most recent write.
+        let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
+        let s1e2 = episode_by_number(&ctx.pool, &season1, 2).await;
+        save_state(&ctx, &s1e2, 960.0, true, ctx.t + 1).await;
+        save_state(&ctx, &s1e1, 960.0, true, ctx.t + 2).await;
+
+        let up_next = service
+            .up_next(ctx.user_id, true, None)
+            .await
+            .expect("up_next");
+
+        assert_eq!(up_next.len(), 1);
+        assert_eq!(
+            up_next[0].item_id,
+            episode_by_number(&ctx.pool, &season1, 3).await,
+            "the recommendation is the episode after the furthest finished one"
+        );
+        assert_eq!(up_next[0].season_number, 1);
+        assert_eq!(up_next[0].show_title, "Test Show");
+    }
+
+    #[tokio::test]
+    async fn up_next_falls_back_to_the_next_season() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1], &[1, 2]).await;
+
+        let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
+        save_state(&ctx, &s1e1, 960.0, true, ctx.t).await;
+
+        let up_next = service
+            .up_next(ctx.user_id, true, None)
+            .await
+            .expect("up_next");
+
+        assert_eq!(up_next.len(), 1);
+        assert_eq!(
+            up_next[0].item_id,
+            episode_by_number(&ctx.pool, &season2, 1).await
+        );
+        assert_eq!(up_next[0].season_number, 2);
+    }
+
+    #[tokio::test]
+    async fn up_next_ignores_in_progress_only_history() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
+
+        // 10% of S1E1 — watched, never finished: no show has a next episode.
+        let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
+        save_state(&ctx, &s1e1, 100.0, false, ctx.t).await;
+
+        let up_next = service
+            .up_next(ctx.user_id, true, None)
+            .await
+            .expect("up_next");
+        assert!(
+            up_next.is_empty(),
+            "only-in-progress history must not populate up next"
+        );
+    }
+
+    #[tokio::test]
+    async fn up_next_skips_a_show_whose_next_episode_is_already_in_progress() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2, 3], &[]).await;
+
+        // S1E1 finished, S1E2 mid-episode: S1E2 is on the continue-watching
+        // surface, so the show must not be offered again as up next.
+        let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
+        let s1e2 = episode_by_number(&ctx.pool, &season1, 2).await;
+        save_state(&ctx, &s1e1, 960.0, true, ctx.t).await;
+        save_state(&ctx, &s1e2, 100.0, false, ctx.t + 1).await;
+
+        let up_next = service
+            .up_next(ctx.user_id.clone(), true, None)
+            .await
+            .expect("up_next");
+        assert!(
+            up_next.is_empty(),
+            "no duplicate of the continue-watching row"
+        );
+
+        let watching = service
+            .continue_watching(ctx.user_id, true, None)
+            .await
+            .expect("continue_watching");
+        assert_eq!(watching.len(), 1);
+        assert_eq!(watching[0].media_item_id, s1e2);
+    }
+
     // -------------------------------------------------------------------
     // MAR-033 grants — ungranted items report as not found
     // -------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn up_next_still_recommends_an_episode_opened_below_the_floor() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
+
+        // S1E1 finished, S1E2 merely opened at 0s — below the ignore floor it
+        // is not a continue-watching row, so the show stays in up next.
+        let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
+        let s1e2 = episode_by_number(&ctx.pool, &season1, 2).await;
+        save_state(&ctx, &s1e1, 960.0, true, ctx.t).await;
+        save_state(&ctx, &s1e2, 0.0, false, ctx.t + 1).await;
+
+        let up_next = service
+            .up_next(ctx.user_id, true, None)
+            .await
+            .expect("up_next");
+        assert_eq!(up_next.len(), 1);
+        assert_eq!(up_next[0].item_id, s1e2);
+    }
+
+    #[tokio::test]
+    async fn up_next_skips_missing_files_and_empties_when_none_remain() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2, 3, 4], &[]).await;
+
+        let s1e2 = episode_by_number(&ctx.pool, &season1, 2).await;
+        let s1e3 = episode_by_number(&ctx.pool, &season1, 3).await;
+        let s1e4 = episode_by_number(&ctx.pool, &season1, 4).await;
+        save_state(&ctx, &s1e2, 960.0, true, ctx.t).await;
+        mark_missing(&ctx, &s1e3).await;
+
+        let up_next = service
+            .up_next(ctx.user_id.clone(), true, None)
+            .await
+            .expect("up_next");
+        assert_eq!(up_next.len(), 1);
+        assert_eq!(
+            up_next[0].item_id, s1e4,
+            "the missing file is skipped, not recommended"
+        );
+
+        // Every remaining episode missing → the show contributes nothing.
+        mark_missing(&ctx, &s1e4).await;
+        let up_next = service
+            .up_next(ctx.user_id, true, None)
+            .await
+            .expect("up_next");
+        assert!(up_next.is_empty());
+    }
+
+    #[tokio::test]
+    async fn up_next_omits_a_show_at_the_end_of_its_sequence() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
+
+        let s1e2 = episode_by_number(&ctx.pool, &season1, 2).await;
+        save_state(&ctx, &s1e2, 960.0, true, ctx.t).await;
+
+        let up_next = service
+            .up_next(ctx.user_id, true, None)
+            .await
+            .expect("up_next");
+        assert!(up_next.is_empty(), "the last episode has no next up");
+    }
+
+    #[tokio::test]
+    async fn up_next_ignores_movies_and_unlinked_episodes() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+
+        let movie = insert_movie_item(&ctx.handle, ctx.t, "up_next_movie").await;
+        save_state(&ctx, &movie, 960.0, true, ctx.t).await;
+
+        // An episode with no episode number has no sequence position.
+        let (lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1], &[]).await;
+        let unlinked = test_support::seed_media_item_with(
+            &ctx.handle,
+            &lib,
+            "/tv/test_show/unlinked.mkv",
+            test_support::SeedMediaItemOptions {
+                size: 500_000_000,
+                mtime: ctx.t,
+                season_id: Some(season1),
+                episode_number: None,
+                album_id: None,
+                track_number: None,
+                created_at: ctx.t,
+                updated_at: ctx.t,
+            },
+        )
+        .await;
+        save_state(&ctx, &unlinked.id, 960.0, true, ctx.t).await;
+
+        let up_next = service
+            .up_next(ctx.user_id, true, None)
+            .await
+            .expect("up_next");
+        assert!(up_next.is_empty());
+    }
+
+    #[tokio::test]
+    async fn up_next_orders_by_anchor_recency_and_caps_the_rail() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
+
+        // The seed show's anchor is the oldest.
+        let first = episode_by_number(&ctx.pool, &season1, 1).await;
+        save_state(&ctx, &first, 960.0, true, ctx.t).await;
+
+        // 12 more shows, each finished one second later than the last: 13
+        // candidates for a 12-slot rail.
+        for index in 0..12 {
+            let season = seed_show_in(
+                &ctx.handle,
+                &lib,
+                &format!("Show {index:02}"),
+                &[1, 2],
+                ctx.t,
+            )
+            .await;
+            let episode = episode_by_number(&ctx.pool, &season, 1).await;
+            save_state(&ctx, &episode, 960.0, true, ctx.t + index + 1).await;
+        }
+
+        let up_next = service
+            .up_next(ctx.user_id, true, None)
+            .await
+            .expect("up_next");
+
+        assert_eq!(up_next.len(), 12, "the rail is capped at 12 shows");
+        assert_eq!(
+            up_next[0].show_title, "Show 11",
+            "most recently progressed show leads the rail"
+        );
+        assert!(
+            !up_next.iter().any(|entry| entry.show_title == "Test Show"),
+            "the oldest anchor drops off the capped rail"
+        );
+    }
+
+    #[tokio::test]
+    async fn up_next_suppresses_episodes_of_restricted_shows() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+
+        // Series are rated at the SHOW level — the episodes carry no rating of
+        // their own, exactly as the enrichment pipeline writes them.
+        let lib =
+            test_support::seed_library(&ctx.handle, "RestrictedTV", LibraryType::Tv, "").await;
+        let show =
+            test_support::seed_tv_show(&ctx.handle, &lib.id, "Adult Show", Some("TV-MA")).await;
+        let season = test_support::seed_tv_season(&ctx.handle, &show.id, 1).await;
+        let s1e1 = insert_episode(&ctx.handle, lib.id.clone(), season.id.clone(), 1, ctx.t).await;
+        let s1e2 = insert_episode(&ctx.handle, lib.id, season.id, 2, ctx.t).await;
+        save_state(&ctx, &s1e1, 960.0, true, ctx.t).await;
+
+        let ratings = media_item::find_restriction_ratings(&ctx.pool, s1e2)
+            .await
+            .expect("ratings")
+            .expect("episode exists");
+        assert_eq!(ratings.item_rating, None, "episodes carry no own rating");
+        assert_eq!(ratings.show_rating.as_deref(), Some("TV-MA"));
+
+        // Unrestricted requests still get the recommendation …
+        let unrestricted = service
+            .up_next(ctx.user_id.clone(), true, None)
+            .await
+            .expect("up_next");
+        assert_eq!(unrestricted.len(), 1);
+
+        // … and a profile below the show's rating does not, even though the
+        // episode's own metadata carries no rating to filter on.
+        let restriction = ContentRestriction::from_max_rating("TV-14");
+        let up_next = service
+            .up_next(ctx.user_id, true, Some(&restriction))
+            .await
+            .expect("up_next");
+        assert!(
+            up_next.is_empty(),
+            "an episode of a restricted show is suppressed like an ended show"
+        );
+    }
+
+    #[tokio::test]
+    async fn up_next_keeps_the_rail_full_when_the_newest_anchors_are_ungranted() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (granted_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
+
+        // The viewer is granted the first library only; the 12 most recently
+        // progressed shows all live in a second, revoked library.
+        crate::models::user_library::grant(&ctx.handle, ctx.user_id.clone(), granted_lib)
+            .await
+            .expect("grant");
+        let revoked_lib =
+            test_support::seed_library(&ctx.handle, "RevokedTV", LibraryType::Tv, "").await;
+        let anchor = episode_by_number(&ctx.pool, &season1, 1).await;
+        let granted_recommendation = episode_by_number(&ctx.pool, &season1, 2).await;
+        save_state(&ctx, &anchor, 960.0, true, ctx.t).await;
+        for index in 0..12 {
+            let season = seed_show_in(
+                &ctx.handle,
+                &revoked_lib.id,
+                &format!("Revoked {index:02}"),
+                &[1, 2],
+                ctx.t,
+            )
+            .await;
+            let episode = episode_by_number(&ctx.pool, &season, 1).await;
+            save_state(&ctx, &episode, 960.0, true, ctx.t + index + 1).await;
+        }
+
+        let up_next = service
+            .up_next(ctx.user_id, false, None)
+            .await
+            .expect("up_next");
+        assert_eq!(
+            up_next.len(),
+            1,
+            "the fetch window must be wide enough that revoked grants don't empty the rail"
+        );
+        assert_eq!(up_next[0].item_id, granted_recommendation);
+    }
+
+    #[tokio::test]
+    async fn continue_watching_hides_episodes_of_restricted_shows() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+
+        let lib =
+            test_support::seed_library(&ctx.handle, "RestrictedCW", LibraryType::Tv, "").await;
+        let show =
+            test_support::seed_tv_show(&ctx.handle, &lib.id, "Adult Show", Some("TV-MA")).await;
+        let season = test_support::seed_tv_season(&ctx.handle, &show.id, 1).await;
+        let episode = insert_episode(&ctx.handle, lib.id, season.id, 1, ctx.t).await;
+        save_state(&ctx, &episode, 100.0, false, ctx.t).await;
+
+        let restriction = ContentRestriction::from_max_rating("TV-14");
+        let watching = service
+            .continue_watching(ctx.user_id.clone(), true, Some(&restriction))
+            .await
+            .expect("continue_watching");
+        assert!(
+            watching.is_empty(),
+            "an unrated episode of a restricted show must not be listed"
+        );
+
+        let unrestricted = service
+            .continue_watching(ctx.user_id, true, None)
+            .await
+            .expect("continue_watching");
+        assert_eq!(unrestricted.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn up_next_hides_revoked_libraries_from_non_admins() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
+
+        crate::models::user_library::grant(&ctx.handle, ctx.user_id.clone(), lib.clone())
+            .await
+            .expect("grant");
+        let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
+        save_state(&ctx, &s1e1, 960.0, true, ctx.t).await;
+        crate::models::user_library::revoke(&ctx.handle, ctx.user_id.clone(), lib)
+            .await
+            .expect("revoke");
+
+        let hidden = service
+            .up_next(ctx.user_id.clone(), false, None)
+            .await
+            .expect("up_next");
+        assert!(hidden.is_empty(), "revoked-library rows must not surface");
+
+        // Admins bypass the grant filter (they manage the library).
+        let visible = service
+            .up_next(ctx.user_id, true, None)
+            .await
+            .expect("up_next");
+        assert_eq!(visible.len(), 1);
+    }
 
     #[tokio::test]
     async fn update_position_and_get_state_reject_ungranted_library_items() {

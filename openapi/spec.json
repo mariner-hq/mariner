@@ -2748,7 +2748,7 @@
         "operationId": "get_home",
         "responses": {
           "200": {
-            "description": "The home feed: featured, continue-watching, favorites, and per-library recent additions",
+            "description": "The home feed: featured, continue-watching, up next, favorites, and per-library recent additions",
             "content": {
               "application/json": {
                 "schema": {
@@ -9947,6 +9947,7 @@
           "libraries",
           "featured",
           "continue_watching",
+          "up_next",
           "favorites",
           "recently_added"
         ],
@@ -9985,6 +9986,13 @@
               "$ref": "#/components/schemas/HomeLibraryRowResponse"
             },
             "description": "One \"recently added\" row per library — every library, each on its own\nrow; row items require metadata + a poster."
+          },
+          "up_next": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemResponse"
+            },
+            "description": "Up next — the episode to play next for shows the viewer has finished\nat least one episode of, most recently progressed show first. Each\nentry carries its show's title and season number so the card can label\nit; never artwork-filtered (user action), art chain resolved\nserver-side. Empty when the viewer has finished nothing."
           }
         }
       },
@@ -10259,6 +10267,21 @@
               "null"
             ],
             "description": "TV season this episode belongs to; NULL for movies/music."
+          },
+          "season_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The episode's season number — set only on the home feed's `up_next`\nlist (the `Show · S2E5` context line); null elsewhere."
+          },
+          "show_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The show's title — set only on the home feed's `up_next` list, where\nthe card labels the episode with its show; null elsewhere."
           },
           "size": {
             "type": "integer",

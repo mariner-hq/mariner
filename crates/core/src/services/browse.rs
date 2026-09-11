@@ -341,15 +341,19 @@ impl BrowseService {
     ///
     /// The chain is walked in two batched round-trips (all needed seasons,
     /// then shows only for the art-less seasons) — never a query per episode.
-    pub async fn resolve_episode_poster_fallback(
+    pub async fn resolve_episode_poster_fallback<'a, I>(
         &self,
-        items: &[EnrichedItem],
-    ) -> Result<HashMap<ItemId, EpisodeArtSource>, ServiceError> {
+        items: I,
+    ) -> Result<HashMap<ItemId, EpisodeArtSource>, ServiceError>
+    where
+        I: IntoIterator<Item = &'a EnrichedItem>,
+    {
+        let items: Vec<&EnrichedItem> = items.into_iter().collect();
         // Candidate seasons: episodes whose effective metadata carries no
         // poster. Deduplicated so each season is walked once.
         let mut season_ids: Vec<SeasonId> = Vec::new();
         let mut seen: HashSet<SeasonId> = HashSet::new();
-        for item in items {
+        for item in &items {
             let Some(season_id) = &item.item.season_id else {
                 continue;
             };

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { authSession } from "@/test/mocks/auth";
@@ -31,13 +31,24 @@ const homeGetMock = mocks("home.list.get");
 
 import { useCurrentUser } from "@/hooks/use-auth";
 
-// No router needed for this page's assertions — navigation is a no-op here.
+// The page navigates through the router hooks; the spy lets routing
+// assertions read the exact `{ to, params }` a card produced.
 import type * as TanStackRouter from "@tanstack/react-router";
+
+const { navigateRef } = vi.hoisted(() => ({ navigateRef: { current: vi.fn() } }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof TanStackRouter>();
-  return { ...actual, useNavigate: () => vi.fn() };
+  return { ...actual, useNavigate: () => navigateRef.current };
 });
+
+const { setPlaybackLaunchMock } = vi.hoisted(() => ({
+  setPlaybackLaunchMock: vi.fn(),
+}));
+
+vi.mock("@/features/player/lib/playback-launch", () => ({
+  setPlaybackLaunch: setPlaybackLaunchMock,
+}));
 
 function renderHomePage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -68,6 +79,8 @@ function movieEntry(title: string, overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   homeGetMock.mockReset();
+  navigateRef.current.mockReset();
+  setPlaybackLaunchMock.mockReset();
   // Default admin session for every test; the standard-user test overrides it.
   vi.mocked(useCurrentUser).mockReturnValue(
     authSession({ username: "alice", display_name: "Alice" }) as never,
@@ -119,6 +132,140 @@ describe("HomePage", () => {
     // The rail is additive — it only renders when there is something to show.
     expect(await screen.findByText("My favorites")).toBeInTheDocument();
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
+  });
+
+  it("renders the up-next rail under continue watching, with show context", async () => {
+    homeGetMock.mockResolvedValue(
+      apiOk({
+        libraries: [LIBRARY],
+        featured: [],
+        continue_watching: [makeItem({ id: "cw-1", title: "Mid Episode", updated_at: 20 })],
+        up_next: [
+          makeItem({
+            id: "next-1",
+            title: "Breakage",
+            episode_number: 5,
+            season_number: 2,
+            show_title: "Example Title",
+          }),
+        ],
+        favorites: [],
+        recently_added: [],
+      }),
+    );
+
+    renderHomePage();
+
+    expect(await screen.findByText(strings.home.continueWatching)).toBeInTheDocument();
+    expect(screen.getByText(strings.home.upNext)).toBeInTheDocument();
+    // The card is the episode, labelled with its show and season/episode ref.
+    expect(screen.getAllByText("Breakage").length).toBeGreaterThan(0);
+    expect(screen.getByText("Example Title · S2E5")).toBeInTheDocument();
+    // Up next sits between continue watching and favorites.
+    const headings = screen
+      .getAllByRole("heading")
+      .map((heading) => heading.textContent);
+    expect(headings.indexOf(strings.home.continueWatching)).toBeLessThan(
+      headings.indexOf(strings.home.upNext),
+    );
+  });
+
+  it("renders no up-next rail when the feed carries none", async () => {
+    seedContent();
+
+    renderHomePage();
+
+    expect(await screen.findByText(strings.home.continueWatching)).toBeInTheDocument();
+    expect(screen.queryByText(strings.home.upNext)).not.toBeInTheDocument();
+  });
+
+  it("keeps the page when up next is the only populated rail", async () => {
+    // Every curated row is empty except up next: the role-aware empty state
+    // must not replace a page that has something to watch next.
+    homeGetMock.mockResolvedValue(
+      apiOk({
+        libraries: [LIBRARY],
+        featured: [],
+        continue_watching: [],
+        up_next: [
+          makeItem({
+            id: "next-1",
+            title: "Breakage",
+            episode_number: 5,
+            season_number: 2,
+            show_title: "Example Title",
+          }),
+        ],
+        favorites: [],
+        recently_added: [],
+      }),
+    );
+
+    renderHomePage();
+
+    expect(await screen.findByText(strings.home.upNext)).toBeInTheDocument();
+    expect(screen.queryByText(strings.home.emptyTitle)).not.toBeInTheDocument();
+  });
+
+  it("routes an up-next card to details and its play button to the player without a resume position", async () => {
+    seedFeed({
+      libraries: [LIBRARY],
+      featured: [],
+      continue_watching: [],
+      up_next: [
+        makeItem({
+          id: "next-1",
+          title: "Breakage",
+          episode_number: 5,
+          season_number: 2,
+          show_title: "Example Title",
+        }),
+      ],
+      favorites: [],
+      recently_added: [],
+    });
+
+    renderHomePage();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open Example Title · S2E5 · Breakage details" }),
+    );
+    expect(navigateRef.current).toHaveBeenCalledWith({
+      to: "/item/$id",
+      params: { id: "next-1" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Play / }));
+    expect(navigateRef.current).toHaveBeenCalledWith({
+      to: "/player/$id",
+      params: { id: "next-1" },
+    });
+    // Nothing is saved for an unwatched episode — the player starts fresh
+    // instead of being handed a resume position from another rail.
+    expect(setPlaybackLaunchMock).not.toHaveBeenCalled();
+  });
+
+  it("hands the continue-watching position to the player when its card is played", async () => {
+    seedFeed({
+      libraries: [LIBRARY],
+      featured: [],
+      continue_watching: [
+        makeItem({
+          id: "cw-1",
+          title: "Mid Episode",
+          position_seconds: 300,
+          duration_seconds: 1000,
+        }),
+      ],
+      up_next: [],
+      favorites: [],
+      recently_added: [],
+    });
+
+    renderHomePage();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Play / }));
+    expect(setPlaybackLaunchMock).toHaveBeenCalledWith("cw-1", 300, 1000);
   });
 
   it("renders every library's recently-added row — one row per library", async () => {

@@ -16,6 +16,9 @@
 //!   artwork it must still be fetchable and resumable. Their episode → season →
 //!   show poster fallback is resolved later, at the DTO layer, so the response
 //!   stays fully self-contained (`art_chain_resolved`).
+//! - **Up next** is likewise a user-action list (what to play after a
+//!   finished episode), never artwork-filtered, and omitted entirely when the
+//!   viewer has finished nothing.
 //!
 //! The composition deliberately spans several capability services — library,
 //! browse, playback, favorites — because the feed is a read-model aggregate of
@@ -28,7 +31,7 @@ use crate::domain::{ItemId, UserId};
 use crate::models::media_item::LibraryItemSort;
 use crate::models::PlaybackState;
 use crate::parental::ContentRestriction;
-use crate::services::browse::{BrowseService, EnrichedItem, LibraryItem};
+use crate::services::browse::{BrowseService, EnrichedItem, EpisodeArtSource, LibraryItem};
 use crate::services::error::ServiceError;
 use crate::services::favorite::FavoriteService;
 use crate::services::library::{LibraryService, LibraryWithCount};
@@ -58,8 +61,8 @@ pub struct HomeRow {
 }
 
 /// The composed home feed — every section the home page renders, as domain
-/// entries. The HTTP layer maps this onto DTOs (and resolves the episode-art
-/// fallback for the two flat item lists).
+/// entries, plus the resolved artwork for its flat rails. The HTTP layer only
+/// maps this onto DTOs.
 pub struct HomeFeed {
     /// Every library the viewer can access. Drives the role-aware empty
     /// states and tells the UI whether a library exists but has nothing
@@ -80,6 +83,31 @@ pub struct HomeFeed {
     /// The viewer's favorites, newest first, capped at [`FAVORITES_LIMIT`].
     /// Never artwork-filtered (user action).
     pub favorites: Vec<EnrichedItem>,
+    /// Up next — the episode to play next for shows the viewer has finished
+    /// at least one episode of, most recently progressed show first, each with
+    /// the show context its card labels it with. Never artwork-filtered (user
+    /// action).
+    pub up_next: Vec<UpNextEntry>,
+    /// Episode → season → show poster fallback per flat rail, keyed by item id,
+    /// so each rail ships fully self-contained.
+    pub artwork: HomeArtwork,
+}
+
+/// The resolved artwork for the home feed's flat item lists — one map per rail.
+pub struct HomeArtwork {
+    pub continue_watching: HashMap<ItemId, EpisodeArtSource>,
+    pub up_next: HashMap<ItemId, EpisodeArtSource>,
+    pub favorites: HashMap<ItemId, EpisodeArtSource>,
+}
+
+/// One up-next recommendation: the episode plus the context that labels it.
+pub struct UpNextEntry {
+    /// The episode to play next.
+    pub item: EnrichedItem,
+    /// The show the episode belongs to.
+    pub show_title: String,
+    /// The episode's season number.
+    pub season_number: i64,
 }
 
 /// Home-feed composition: aggregates the library/browse/playback/favorites
@@ -186,12 +214,57 @@ impl HomeService {
             .map(|state| (state.media_item_id.clone(), state))
             .collect();
 
+        // Up next — the playback service owns the sequence walk; this composer
+        // enriches the recommendations and pairs each with its show context.
+        let recommendations = self
+            .playback
+            .up_next(viewer.clone(), is_admin, restriction)
+            .await?;
+        let recommendation_ids: Vec<ItemId> = recommendations
+            .iter()
+            .map(|entry| entry.item_id.clone())
+            .collect();
+        let mut enriched: HashMap<ItemId, EnrichedItem> = self
+            .browse
+            .get_items_in_order(recommendation_ids, Some(viewer.clone()))
+            .await?
+            .into_iter()
+            .map(|item| (item.item.id.clone(), item))
+            .collect();
+        let up_next: Vec<UpNextEntry> = recommendations
+            .into_iter()
+            .filter_map(|entry| {
+                Some(UpNextEntry {
+                    item: enriched.remove(&entry.item_id)?,
+                    show_title: entry.show_title,
+                    season_number: entry.season_number,
+                })
+            })
+            .collect();
+
         // Favorites rail — same enrichment path as /favorites, capped.
         let favorites = self
             .favorite
             .list(viewer.clone(), 0, FAVORITES_LIMIT, restriction)
             .await?
             .items;
+
+        // Resolve each flat rail's episode → season → show poster fallback in one
+        // batched pass per rail, so the response needs no follow-up requests.
+        let artwork = HomeArtwork {
+            continue_watching: self
+                .browse
+                .resolve_episode_poster_fallback(&continue_watching)
+                .await?,
+            up_next: self
+                .browse
+                .resolve_episode_poster_fallback(up_next.iter().map(|entry| &entry.item))
+                .await?,
+            favorites: self
+                .browse
+                .resolve_episode_poster_fallback(&favorites)
+                .await?,
+        };
 
         Ok(HomeFeed {
             libraries,
@@ -200,6 +273,8 @@ impl HomeService {
             continue_watching,
             continue_states,
             favorites,
+            up_next,
+            artwork,
         })
     }
 }

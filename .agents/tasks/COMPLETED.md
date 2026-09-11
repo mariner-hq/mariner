@@ -33,6 +33,7 @@
 - MAR-046 — Offline downloads / mobile sync
 - MAR-119 — mkv→fMP4 remux
 - MAR-129 — AV1 playback verified on NAS
+- MAR-154 — Home "up next" rail (next episode per show, after the furthest finished one)
 
 ## Lane 2 — Trust & Transparency
 - MAR-013 — API scaffolding (Axum, health, OpenAPI)

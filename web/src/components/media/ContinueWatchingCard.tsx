@@ -12,6 +12,9 @@ import { cn } from "@/lib/utils";
 
 export interface ContinueWatchingCardProps {
   item: PosterCardData & { runtime?: number | null };
+  /** Rail context line (`Show · S2E5`) — replaces the year / time-left meta and
+   *  joins the accessible name, so the context is not visual-only. */
+  context?: string;
   /** Watched fraction 0–1; renders the slim progress bar along the art's
    *  bottom edge and the "x min left" meta line. */
   progress?: number;
@@ -27,21 +30,24 @@ export interface ContinueWatchingCardProps {
  *  scrim with a slim progress bar anchored to the thumbnail's bottom edge.
  *  Hover/focus reveals one affordance: the center play button (the bottom-
  *  right "Continue" pill was removed — one action, not two). */
-export function ContinueWatchingCard({ item, progress, onClick, onPlay, className, eager = false }: ContinueWatchingCardProps) {
+export function ContinueWatchingCard({ item, context, progress, onClick, onPlay, className, eager = false }: ContinueWatchingCardProps) {
   const setHoveredSrc = useSetPosterHover();
   // Continue-watching is file-level, so episodes appear here too — fall back
   // to the season, then the show, when an episode has no art (UI-only).
   const posterUrl = useEpisodePoster(item);
   const displayTitle = itemDisplayTitle(item);
-  const openLabel = strings.itemActions.openDetails(displayTitle ?? item.id);
-  const playLabel = strings.itemActions.playTitle(displayTitle ?? item.id);
   const hasProgress = typeof progress === "number";
+  const accessibleTitle =
+    context && displayTitle ? `${context} · ${displayTitle}` : (displayTitle ?? item.id);
+  const openLabel = strings.itemActions.openDetails(accessibleTitle);
+  const playLabel = strings.itemActions.playTitle(accessibleTitle);
   const metaText =
-    hasProgress && progress > 0 && item.runtime
+    context ??
+    (hasProgress && progress > 0 && item.runtime
       ? strings.home.minutesLeft(formatRemaining(item.runtime, progress))
       : item.year
         ? String(item.year)
-        : undefined;
+        : undefined);
 
   const art = (
     <ArtImage
