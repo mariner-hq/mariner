@@ -96,6 +96,11 @@ export const strings = {
   },
   home: {
     continueWatching: "Continue watching",
+    upNext: "Up next",
+    /** Up-next card context line: the show leads, then the season/episode
+     *  label (`Show · S2E5`) — the episode title stays the card's title. */
+    upNextContext: (showTitle: string, episodeLabel: string) =>
+      `${showTitle} · ${episodeLabel}`,
     featured: "Featured",
     minutesLeft: (time: string) => `${time} left`,
     // Cinema hero — slide navigation + CTAs.

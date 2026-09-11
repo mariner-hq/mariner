@@ -3074,6 +3074,14 @@ export interface components {
              *     row; row items require metadata + a poster.
              */
             recently_added: components["schemas"]["HomeLibraryRowResponse"][];
+            /**
+             * @description Up next — the episode to play next for shows the viewer has finished
+             *     at least one episode of, most recently progressed show first. Each
+             *     entry carries its show's title and season number so the card can label
+             *     it; never artwork-filtered (user action), art chain resolved
+             *     server-side. Empty when the viewer has finished nothing.
+             */
+            up_next: components["schemas"]["ItemResponse"][];
         };
         /** @description One artwork variant of an item — the art picker's grid (ADR-068 Phase 5). */
         ImageVariantResponse: {
@@ -3186,6 +3194,17 @@ export interface components {
             runtime?: number | null;
             /** @description TV season this episode belongs to; NULL for movies/music. */
             season_id?: string | null;
+            /**
+             * Format: int64
+             * @description The episode's season number — set only on the home feed's `up_next`
+             *     list (the `Show · S2E5` context line); null elsewhere.
+             */
+            season_number?: number | null;
+            /**
+             * @description The show's title — set only on the home feed's `up_next` list, where
+             *     the card labels the episode with its show; null elsewhere.
+             */
+            show_title?: string | null;
             /** Format: int64 */
             size: number;
             /** @description Release/broadcast status ("Released", "Returning Series", …). */
@@ -6931,7 +6950,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The home feed: featured, continue-watching, favorites, and per-library recent additions */
+            /** @description The home feed: featured, continue-watching, up next, favorites, and per-library recent additions */
             200: {
                 headers: {
                     [name: string]: unknown;

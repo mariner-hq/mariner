@@ -71,6 +71,44 @@ pub fn push_content_rating_filter(
     push_content_rating_filter_on(builder, restriction, "mm.content_rating");
 }
 
+/// Conditionally push the `media_items` → `tv_seasons` → `tv_shows` chain so a
+/// listing of episodes can enforce the SHOW's rating: series are rated at the
+/// show level, so the item-level predicate alone lets a restricted show's
+/// episodes through. `item_column` is the item id the chain starts from,
+/// `alias` prefixes the three joined tables; callers follow with
+/// [`push_content_rating_filter_on`] against `"{alias}_show.content_rating"`.
+/// Same placement contract as [`push_content_rating_join`]; no-op when
+/// unrestricted.
+pub fn push_episode_show_rating_join(
+    builder: &mut QueryBuilder<Sqlite>,
+    restriction: Option<&ContentRestriction>,
+    item_column: &str,
+    alias: &str,
+) {
+    if restriction.is_none() {
+        return;
+    }
+    builder.push(" LEFT JOIN media_items ");
+    builder.push(alias);
+    builder.push("_item ON ");
+    builder.push(alias);
+    builder.push("_item.id = ");
+    builder.push(item_column);
+    builder.push(" LEFT JOIN tv_seasons ");
+    builder.push(alias);
+    builder.push("_season ON ");
+    builder.push(alias);
+    builder.push("_season.id = ");
+    builder.push(alias);
+    builder.push("_item.season_id LEFT JOIN tv_shows ");
+    builder.push(alias);
+    builder.push("_show ON ");
+    builder.push(alias);
+    builder.push("_show.id = ");
+    builder.push(alias);
+    builder.push("_season.show_id");
+}
+
 /// Find media metadata by the associated media item id.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]

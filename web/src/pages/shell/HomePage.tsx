@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { useHomeFeed } from "@/hooks/use-items";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
-import { itemDisplayTitle } from "@/lib/item-title";
+import { episodeContextLabel, itemDisplayTitle } from "@/lib/item-title";
 import { POSTER_ASPECTS } from "@/lib/constants";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { strings } from "@/lib/strings";
@@ -99,6 +99,17 @@ function progressFrom(rows: ItemResponse[]): Record<string, number> {
   return map;
 }
 
+/** Context-label map for the up-next row, derived from the feed's own payload
+ *  (no extra request); unlabelled items keep their usual meta line. */
+function contextsFrom(rows: ItemResponse[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const item of rows) {
+    const label = episodeContextLabel(item);
+    if (label) map[item.id] = label;
+  }
+  return map;
+}
+
 export function HomePage() {
   const { data: user } = useCurrentUser();
   // The whole home page is one request: the server decides what is
@@ -114,6 +125,7 @@ export function HomePage() {
   const feedData = feed.data;
   const featured = useMemo(() => feedData?.featured ?? [], [feedData]);
   const continueWatching = useMemo(() => feedData?.continue_watching ?? [], [feedData]);
+  const upNext = useMemo(() => feedData?.up_next ?? [], [feedData]);
   const favorites = useMemo(() => feedData?.favorites.slice(0, FAVORITES_ROW_LIMIT) ?? [], [feedData]);
   const libraryRows = useMemo(() => feedData?.recently_added ?? [], [feedData]);
   const libraries = useMemo(() => feedData?.libraries ?? [], [feedData]);
@@ -125,6 +137,7 @@ export function HomePage() {
   const defaultWash = heroSlides.find((slide) => slide.artUrl)?.artUrl ?? null;
   usePosterDefault(defaultWash);
   const progress = useMemo(() => progressFrom(continueWatching), [continueWatching]);
+  const upNextContext = useMemo(() => contextsFrom(upNext), [upNext]);
 
   function goToItem(id: string) {
     void navigate({ to: "/item/$id", params: { id } });
@@ -192,6 +205,7 @@ export function HomePage() {
   const nothingToShow =
     featured.length === 0 &&
     continueWatching.length === 0 &&
+    upNext.length === 0 &&
     favorites.length === 0 &&
     libraryRows.length === 0;
 
@@ -247,6 +261,19 @@ export function HomePage() {
           title={strings.home.continueWatching}
           items={continueWatching}
           progress={progress}
+          onSelect={goToItem}
+          onPlay={goToPlayer}
+        />
+      )}
+
+      {/* Up next — the server owns the sequence walk and omits shows the row
+          would duplicate from continue watching; empty renders no section. */}
+      {upNext.length > 0 && (
+        <MediaRow
+          variant="wide"
+          title={strings.home.upNext}
+          items={upNext}
+          context={upNextContext}
           onSelect={goToItem}
           onPlay={goToPlayer}
         />

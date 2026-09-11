@@ -27,7 +27,7 @@ use mariner_core::models::SmartPlaylist;
 use mariner_core::models::{Company, Genre};
 use mariner_core::services::collection::CollectionWithCount;
 use mariner_core::services::{
-    DetectedFolder, EnrichedItem, EpisodeArtSource, HlsSessionInfo, LibraryItem,
+    DetectedFolder, EnrichedItem, EpisodeArtSource, HlsSessionInfo, HomeFeed, LibraryItem,
     PaginatedItemsResult, PaginatedLibraryResult, SearchResult, TechnicalInfoDetail,
     TrickplayGenerateReport, TvSeasonEntry, TvShowEntry,
 };
@@ -313,6 +313,13 @@ pub struct HomeResponse {
     /// (`art_chain_resolved`).
     #[schema(required)]
     pub continue_watching: Vec<ItemResponse>,
+    /// Up next — the episode to play next for shows the viewer has finished
+    /// at least one episode of, most recently progressed show first. Each
+    /// entry carries its show's title and season number so the card can label
+    /// it; never artwork-filtered (user action), art chain resolved
+    /// server-side. Empty when the viewer has finished nothing.
+    #[schema(required)]
+    pub up_next: Vec<ItemResponse>,
     /// The viewer's favorites, newest first, capped for the home rail. Never
     /// artwork-filtered (user action); the episode → season → show poster
     /// fallback is resolved server-side (`art_chain_resolved`).
@@ -325,18 +332,71 @@ pub struct HomeResponse {
 }
 
 impl HomeResponse {
-    /// Assemble the feed from its already-mapped sections.
-    pub fn assemble(
-        libraries: Vec<LibraryResponse>,
-        featured: Vec<LibraryItemResponse>,
-        continue_watching: Vec<ItemResponse>,
-        favorites: Vec<ItemResponse>,
-        recently_added: Vec<HomeLibraryRowResponse>,
-    ) -> Self {
+    /// Map a composed home feed onto the response DTOs. Takes the feed whole:
+    /// three rails share the `Vec<ItemResponse>` type, so a per-rail parameter
+    /// list can silently swap two of them.
+    pub fn from_feed(feed: &HomeFeed) -> Self {
+        let artwork = &feed.artwork;
+        let continue_watching: Vec<ItemResponse> = feed
+            .continue_watching
+            .iter()
+            .filter_map(|item| {
+                let state = feed.continue_states.get(&item.item.id)?;
+                Some(
+                    ItemResponse::from_enriched(item)
+                        .with_playback_position(state.position_seconds, state.duration_seconds)
+                        .with_resolved_episode_art(artwork.continue_watching.get(&item.item.id)),
+                )
+            })
+            .collect();
+        let up_next: Vec<ItemResponse> = feed
+            .up_next
+            .iter()
+            .map(|entry| {
+                ItemResponse::from_enriched(&entry.item)
+                    .with_resolved_episode_art(artwork.up_next.get(&entry.item.item.id))
+                    .with_show_context(&entry.show_title, entry.season_number)
+            })
+            .collect();
+        let favorites: Vec<ItemResponse> = feed
+            .favorites
+            .iter()
+            .map(|item| {
+                ItemResponse::from_enriched(item)
+                    .with_resolved_episode_art(artwork.favorites.get(&item.item.id))
+            })
+            .collect();
+        let libraries: Vec<LibraryResponse> = feed
+            .libraries
+            .iter()
+            .map(|with_count| {
+                LibraryResponse::from_library(&with_count.library, with_count.item_count)
+            })
+            .collect();
+        let featured: Vec<LibraryItemResponse> = feed
+            .featured
+            .iter()
+            .map(LibraryItemResponse::from_entry)
+            .collect();
+        let recently_added: Vec<HomeLibraryRowResponse> = feed
+            .rows
+            .iter()
+            .map(|row| {
+                HomeLibraryRowResponse::from_parts(
+                    LibraryResponse::from_library(&row.library.library, row.library.item_count),
+                    row.recently_added
+                        .iter()
+                        .map(LibraryItemResponse::from_entry)
+                        .collect(),
+                )
+            })
+            .collect();
+
         HomeResponse {
             libraries,
             featured,
             continue_watching,
+            up_next,
             favorites,
             recently_added,
         }
@@ -401,6 +461,12 @@ pub struct ItemResponse {
     pub season_id: Option<String>,
     /// Episode number within its season; NULL for movies/music.
     pub episode_number: Option<i64>,
+    /// The show's title — set only on the home feed's `up_next` list, where
+    /// the card labels the episode with its show; null elsewhere.
+    pub show_title: Option<String>,
+    /// The episode's season number — set only on the home feed's `up_next`
+    /// list (the `Show · S2E5` context line); null elsewhere.
+    pub season_number: Option<i64>,
     /// Album this track belongs to; NULL for movies/TV.
     pub album_id: Option<String>,
     /// Track number within its album; NULL for movies/TV.
@@ -789,6 +855,10 @@ impl ItemResponse {
             missing_since: item.missing_since,
             season_id: item.season_id.as_ref().map(|s| s.to_string()),
             episode_number: item.episode_number,
+            // Up-next-only context; every other surface leaves it null (the
+            // same list-specific-field precedent as position_seconds).
+            show_title: None,
+            season_number: None,
             album_id: item.album_id.as_ref().map(|a| a.to_string()),
             track_number: item.track_number,
             created_at: item.created_at,
@@ -867,6 +937,14 @@ impl ItemResponse {
     pub fn with_playback_position(mut self, position_seconds: f64, duration_seconds: f64) -> Self {
         self.position_seconds = Some(position_seconds);
         self.duration_seconds = Some(duration_seconds);
+        self
+    }
+
+    /// Attach TV show context — the home feed's up-next list sets it so the
+    /// card can label the episode with its show and season. Null elsewhere.
+    pub fn with_show_context(mut self, show_title: &str, season_number: i64) -> Self {
+        self.show_title = Some(show_title.to_owned());
+        self.season_number = Some(season_number);
         self
     }
 

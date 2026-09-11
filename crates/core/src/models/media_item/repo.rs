@@ -86,10 +86,38 @@ pub async fn find_by_id(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, Mode
     .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
 
+/// The two content ratings that decide whether one item may be served: the
+/// item's own and, for an episode, its show's. Series are rated at the show
+/// level, so an item-only check never blocks a restricted show's episodes.
+/// `show_rating` is NULL for movies, music and orphaned episodes.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct RestrictionRatings {
+    pub item_rating: Option<String>,
+    pub show_rating: Option<String>,
+}
+
+/// The rating pair for one item, or `None` when the item does not exist.
+pub async fn find_restriction_ratings(
+    pool: &SqlitePool,
+    id: ItemId,
+) -> Result<Option<RestrictionRatings>, ModelError> {
+    sqlx::query_as::<_, RestrictionRatings>(
+        "SELECT mm.content_rating AS item_rating, ts_show.content_rating AS show_rating \
+         FROM media_items mi \
+         LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         LEFT JOIN tv_seasons ts ON ts.id = mi.season_id \
+         LEFT JOIN tv_shows ts_show ON ts_show.id = ts.show_id \
+         WHERE mi.id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Return the library a media item belongs to — a single-column lookup for
 /// scope checks that do not need the full row.
 /// Returns `MediaItemNotFound` when the item does not exist.
-/// Find the library a media item belongs to.
 pub async fn find_library_id(pool: &SqlitePool, id: ItemId) -> Result<LibraryId, ModelError> {
     sqlx::query_as::<_, (LibraryId,)>("SELECT library_id FROM media_items WHERE id = ?1")
         .bind(id.clone())

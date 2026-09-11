@@ -1,7 +1,10 @@
 use super::model::{MonthlyWatchStat, PlaybackState, UpsertPlaybackState, UserWatchStats};
-use crate::domain::{ItemId, PlaybackStateId, UserId};
+use crate::domain::{ItemId, LibraryId, PlaybackStateId, UserId};
 use crate::models::error::ModelError;
-use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
+use crate::models::media_metadata::{
+    push_content_rating_filter, push_content_rating_filter_on, push_content_rating_join,
+    push_episode_show_rating_join,
+};
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -11,6 +14,35 @@ use tokio::sync::oneshot;
 /// in-progress items, so fetching (and fully enriching) every in-progress row
 /// of a heavy watcher is pure waste (SONIC-2026-08-16).
 pub const CONTINUE_WATCHING_LIMIT: i64 = 50;
+
+/// Fetch cap for the home feed's up-next rail (same role as
+/// [`CONTINUE_WATCHING_LIMIT`]) — wider than the rail's own card cap
+/// (`PlaybackService::UP_NEXT_LIMIT`) because the grant filter runs on this
+/// window; a fetch capped first would let revoked libraries crowd out
+/// watchable shows.
+pub const UP_NEXT_SCAN: i64 = 50;
+
+/// One "up next" recommendation: the episode to play next for a show whose
+/// furthest finished episode sits behind it. Resolved by sequence position,
+/// never by recency, so re-watching an old episode cannot rewind it.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct UpNextEpisode {
+    /// The episode to recommend.
+    pub media_item_id: ItemId,
+    /// The library the episode lives in — read by the grant filter, so the
+    /// service never loads the item just to learn it.
+    pub library_id: LibraryId,
+    /// The show's title — the card's context line.
+    pub show_title: String,
+    /// The recommended episode's season number.
+    pub season_number: i64,
+    /// The recommended episode's episode number. Never NULL: a candidate
+    /// must sit at a sequence position, so unlinked files are skipped.
+    pub episode_number: i64,
+    /// `updated_at` of the finished episode the recommendation builds on —
+    /// the rail's recency ordering key.
+    pub anchor_updated_at: i64,
+}
 
 /// Upsert a playback position for a (user, item) pair.
 ///
@@ -109,7 +141,10 @@ pub async fn find_by_user_and_item(
 /// `position_seconds >= ignore_floor * duration_seconds`. `ignore_floor` is
 /// the business constant from the playback service (`IGNORE_FLOOR` = 0.05);
 /// the repository stays free of business decisions.
-/// `restriction` excludes restricted items at the query layer.
+///
+/// `restriction` filters both rating columns that matter: the item's own and,
+/// for an episode, its show's (series are rated at the show level, so the
+/// episode column is usually NULL).
 pub async fn find_continue_watching(
     pool: &SqlitePool,
     user_id: UserId,
@@ -122,12 +157,14 @@ pub async fn find_continue_watching(
          FROM playback_state ps",
     );
     push_content_rating_join(&mut builder, restriction, "ps.media_item_id");
+    push_episode_show_rating_join(&mut builder, restriction, "ps.media_item_id", "cw");
     builder.push(" WHERE ps.user_id = ");
     builder.push_bind(user_id);
     builder.push(" AND ps.completed = 0 AND ps.position_seconds >= ");
     builder.push_bind(ignore_floor);
     builder.push(" * ps.duration_seconds");
     push_content_rating_filter(&mut builder, restriction);
+    push_content_rating_filter_on(&mut builder, restriction, "cw_show.content_rating");
     // `ps.id DESC` relies on UUID v7 time-ordering to list newest-first
     // within the same `updated_at` second.
     builder.push(" ORDER BY ps.updated_at DESC, ps.id DESC");
@@ -138,6 +175,89 @@ pub async fn find_continue_watching(
 
     builder
         .build_query_as::<PlaybackState>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Up next: one recommendation per show the viewer has finished at least one
+/// episode of — the first episode after the furthest finished one.
+///
+/// The walk skips files the scanner marked missing and stops at the first
+/// present episode; a show with no episodes left contributes no row. That
+/// candidate then decides whether the show surfaces at all — it is dropped when
+/// it already sits on the continue-watching surface (the show is represented
+/// there, using the same per-row predicate [`find_continue_watching`] applies,
+/// so an episode merely opened at 0% never suppresses its show) or when
+/// `restriction` filters it, never a skip-ahead to the episode after it.
+/// `ignore_floor` is passed in by the service.
+///
+/// Ordered by the finished episode's `updated_at` DESC, capped at
+/// [`UP_NEXT_SCAN`]. Cost is O(finished history) — the anchor pick sorts every
+/// finished row and the candidate lookup is correlated (~22 ms at 19k rows,
+/// in-memory SQLite); the caps bound the payload, not the scan.
+pub async fn find_up_next(
+    pool: &SqlitePool,
+    user_id: UserId,
+    ignore_floor: f64,
+    restriction: Option<&ContentRestriction>,
+) -> Result<Vec<UpNextEpisode>, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "WITH finished AS ( \
+             SELECT ts.show_id AS show_id, ts.season_number AS season_number, \
+                    mi.episode_number AS episode_number, ps.updated_at AS anchor_updated_at, \
+                    ROW_NUMBER() OVER ( \
+                        PARTITION BY ts.show_id \
+                        ORDER BY ts.season_number DESC, mi.episode_number DESC, ps.updated_at DESC \
+                    ) AS rn \
+             FROM playback_state ps \
+             JOIN media_items mi ON mi.id = ps.media_item_id \
+             JOIN tv_seasons ts ON ts.id = mi.season_id \
+             WHERE ps.user_id = ",
+    );
+    builder.push_bind(user_id.clone());
+    builder.push(
+        " AND ps.completed = 1 AND mi.episode_number IS NOT NULL \
+         ) \
+         SELECT cand.id AS media_item_id, cand.library_id AS library_id, \
+                sh.title AS show_title, \
+                cts.season_number AS season_number, cand.episode_number AS episode_number, \
+                f.anchor_updated_at AS anchor_updated_at \
+         FROM finished f \
+         JOIN tv_shows sh ON sh.id = f.show_id \
+         JOIN media_items cand ON cand.id = ( \
+             SELECT nxt.id FROM media_items nxt \
+             JOIN tv_seasons nts ON nts.id = nxt.season_id \
+             WHERE nts.show_id = f.show_id \
+               AND nxt.episode_number IS NOT NULL \
+               AND nxt.missing_since IS NULL \
+               AND (nts.season_number > f.season_number \
+                    OR (nts.season_number = f.season_number \
+                        AND nxt.episode_number > f.episode_number)) \
+               ORDER BY nts.season_number, nxt.episode_number LIMIT 1 \
+         ) \
+         JOIN tv_seasons cts ON cts.id = cand.season_id \
+         LEFT JOIN playback_state nps ON nps.user_id = ",
+    );
+    builder.push_bind(user_id);
+    builder.push(" AND nps.media_item_id = cand.id");
+    push_content_rating_join(&mut builder, restriction, "cand.id");
+    builder.push(
+        " WHERE f.rn = 1 \
+           AND (nps.id IS NULL OR nps.completed = 1 OR nps.position_seconds < ",
+    );
+    builder.push_bind(ignore_floor);
+    builder.push(" * nps.duration_seconds)");
+    push_content_rating_filter(&mut builder, restriction);
+    push_content_rating_filter_on(&mut builder, restriction, "sh.content_rating");
+    builder.push(
+        " ORDER BY f.anchor_updated_at DESC, cand.id \
+         LIMIT ",
+    );
+    builder.push_bind(UP_NEXT_SCAN);
+
+    builder
+        .build_query_as::<UpNextEpisode>()
         .fetch_all(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))

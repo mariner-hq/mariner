@@ -289,8 +289,10 @@ libraries themselves.
 
 Genre items, person credits, search, collections, and smart-playlist items
 return the same `LibraryItemResponse` shape, so a client renders any browse
-surface by switching on `kind`. `favorites` and continue-watching are
-file-level and still return flat `ItemResponse` lists.
+surface by switching on `kind`. `favorites`, continue-watching, and the
+home feed's `up_next` rail are file-level and still return flat
+`ItemResponse` lists — up-next entries add `show_title` and `season_number`
+(null everywhere else) so a card can label the episode with its show.
 
 ### 3.3 Get item detail
 

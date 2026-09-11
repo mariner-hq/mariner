@@ -44,12 +44,23 @@ UPPER(mm.content_rating) IN (…))` in the query):
 | Smart playlists (MAR-026) | `smart_playlist::find_matching_items` / `count_matching_items` |
 | Collections (MAR-016) | `collection::find_items_by_collection_id_paginated` / `count_items_by_collection_id` |
 | Favorites (MAR-022) | `favorite::list_for_user_paginated` / `count_by_user_id` |
-| Continue-watching (MAR-025) | `playback_state::find_continue_watching` |
+| Continue-watching (MAR-025) | `playback_state::find_continue_watching` (item **and** show rating) |
+| Up next / home feed (MAR-154) | `playback_state::find_up_next` (item **and** show rating) |
 | Shows / seasons (MAR-017) | `media_item::find_by_show_id_paginated` / `count_by_show_id` / season twins |
 | Artists / albums (MAR-018) | `media_item::find_by_artist_id_paginated` / `count_by_artist_id` / album twins |
 
+**TV is rated at the show level.** Episodes carry no content rating of their
+own (providers rate the series), so enforcing only the item column would let a
+restricted show's episodes through every playback surface. Listings that
+surface episodes therefore join the show chain
+(`media_metadata::push_episode_show_rating_join`) and apply the predicate to
+`tv_shows.content_rating` as well; the single-item check below does the same on
+one row (`media_item::find_restriction_ratings`). NULL still passes on both
+columns — an unrated *show* stays visible, exactly as before.
+
 **Single-item surfaces -- shared check** (`services/parental.rs`
-`assert_item_viewable` → `ContentRestriction::allows(rating)`, 404 semantics):
+`assert_item_viewable` → `ContentRestriction::allows(rating)` on the item's own
+rating **and** its show's, 404 semantics):
 item detail, direct-play streaming, HLS session start, subtitles (list +
 serve), technical-info, playback-state (GET/PUT), next-up (restricted next
 episode is suppressed as if the show ended), the enrichment trigger, the

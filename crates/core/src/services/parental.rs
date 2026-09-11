@@ -13,7 +13,7 @@
 
 use crate::domain::{ItemId, ShowId};
 use crate::models::error::ModelError;
-use crate::models::media_metadata;
+use crate::models::media_item;
 use crate::models::tv_show;
 use crate::parental::ContentRestriction;
 use sqlx::SqlitePool;
@@ -42,11 +42,11 @@ pub async fn assert_show_viewable(
     Ok(())
 }
 
-/// Whether the item's stored content rating is viewable under `restriction`.
-///
-/// Items with no metadata row or no rating pass (nothing to enforce — the
-/// caller's own item lookup reports a missing item as 404). `None` restriction
-/// (unrestricted request) short-circuits without a query.
+/// Whether the item is viewable under `restriction`, checking both ratings that
+/// can apply: the item's own and, for a TV episode, its show's (series are rated
+/// at the show level; episode rows usually carry no rating). A NULL rating passes
+/// on both. An item with no row passes too — the caller's own lookup reports it
+/// as 404. `None` restriction short-circuits without a query.
 pub async fn item_is_viewable(
     pool: &SqlitePool,
     restriction: Option<&ContentRestriction>,
@@ -55,10 +55,11 @@ pub async fn item_is_viewable(
     let Some(restriction) = restriction else {
         return Ok(true);
     };
-    let rating = media_metadata::find_optional_by_media_item_id(pool, item_id)
-        .await?
-        .and_then(|meta| meta.content_rating);
-    Ok(restriction.allows(rating.as_deref()))
+    let Some(ratings) = media_item::find_restriction_ratings(pool, item_id).await? else {
+        return Ok(true);
+    };
+    Ok(restriction.allows(ratings.item_rating.as_deref())
+        && restriction.allows(ratings.show_rating.as_deref()))
 }
 
 /// Reject access to an item whose rating exceeds the restriction with
@@ -184,5 +185,45 @@ mod tests {
         ));
 
         assert!(assert_item_viewable(&pool, None, restricted).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn item_is_viewable_blocks_an_unrated_episode_of_a_restricted_show() {
+        let db = test_support::test_db().await;
+        let lib = test_support::seed_library(&db.handle, "ParentalTV", LibraryType::Tv, "").await;
+        let show =
+            test_support::seed_tv_show(&db.handle, &lib.id, "Adult Show", Some("TV-MA")).await;
+        let season = test_support::seed_tv_season(&db.handle, &show.id, 1).await;
+        let episode = test_support::seed_media_item_with(
+            &db.handle,
+            &lib.id,
+            "/tv/adult-show/s01e01.mkv",
+            test_support::SeedMediaItemOptions {
+                season_id: Some(season.id.clone()),
+                episode_number: Some(1),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        // Series are rated at the show level, so the episode itself carries no
+        // rating — an item-only check would let it through every surface.
+        assert!(!item_is_viewable(
+            &db.pool,
+            Some(&ContentRestriction::from_max_rating("TV-14")),
+            episode.id.clone()
+        )
+        .await
+        .expect("query"));
+        assert!(item_is_viewable(
+            &db.pool,
+            Some(&ContentRestriction::from_max_rating("TV-MA")),
+            episode.id.clone()
+        )
+        .await
+        .expect("query"));
+        assert!(item_is_viewable(&db.pool, None, episode.id)
+            .await
+            .expect("query"));
     }
 }
