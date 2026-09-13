@@ -257,8 +257,15 @@ export const PlayerShell = memo(function PlayerShell() {
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
-      {/* Scrim for chrome readability */}
-      <div className="pointer-events-none absolute inset-0 bg-linear-to-b from-black/60 via-transparent to-black/70" />
+      {/* Chrome scrim. Gated on `showChrome` like every other chrome piece —
+          always-on it dims the top/bottom of every frame for the whole session. */}
+      <div
+        data-testid="player-scrim"
+        className={cn(
+          "pointer-events-none absolute inset-0 bg-linear-to-b from-black/60 via-transparent to-black/70 transition-opacity duration-300",
+          derived.showChrome ? "opacity-100" : "opacity-0",
+        )}
+      />
 
       {overlay}
 
