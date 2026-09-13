@@ -1164,4 +1164,31 @@ describe("PlayerProvider", () => {
     expect(resultRef.current?.actions.openSettings).toBe(first?.openSettings);
     expect(resultRef.current?.actions.toggleMute).toBe(first?.toggleMute);
   });
+
+  it("gates the readability scrim on the chrome, not on playback", async () => {
+    setupApi();
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.item).not.toBeNull());
+
+    const scrim = () => {
+      const el = document.querySelector('[data-testid="player-scrim"]');
+      if (!el) throw new Error("no player scrim rendered");
+      return el;
+    };
+    // Chrome is up before anything plays.
+    expect(scrim().className).toContain("opacity-100");
+
+    // Playing and undisturbed the chrome auto-hides, so the scrim must too.
+    // The element's listeners are wired by the attach, so drive it after.
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+    fireEvent(videoEl(), new Event("play"));
+    await waitFor(() => expect(resultRef.current?.state.playing).toBe(true));
+    expect(scrim().className).toContain("opacity-0");
+
+    // Interaction brings both back.
+    const stage = document.querySelector('[data-testid="player-stage"]');
+    if (!stage) throw new Error("no player stage rendered");
+    fireEvent.mouseMove(stage);
+    await waitFor(() => expect(scrim().className).toContain("opacity-100"));
+  });
 });
