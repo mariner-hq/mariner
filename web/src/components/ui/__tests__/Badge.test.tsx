@@ -7,4 +7,18 @@ describe("Badge", () => {
     render(<Badge>Active</Badge>);
     expect(screen.getByText("Active")).toBeInTheDocument();
   });
+
+  it("renders a decorative leading dot only when asked", () => {
+    const { container, unmount } = render(
+      <Badge variant="warning" dot>
+        Away
+      </Badge>,
+    );
+    expect(screen.getByText("Away")).toBeInTheDocument();
+    expect(container.querySelector("span[aria-hidden='true']")).not.toBeNull();
+
+    unmount();
+    const plain = render(<Badge variant="warning">Away</Badge>);
+    expect(plain.container.querySelector("span[aria-hidden='true']")).toBeNull();
+  });
 });

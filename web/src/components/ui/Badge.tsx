@@ -5,9 +5,13 @@ import { cn } from "@/lib/utils";
 export function Badge({
   className,
   variant = "muted",
+  dot = false,
+  children,
   ...props
 }: HTMLAttributes<HTMLSpanElement> & {
-  variant?: "muted" | "accent" | "outline" | "destructive" | "default";
+  variant?: "muted" | "accent" | "warning" | "outline" | "destructive" | "default";
+  /** Leading state dot on the current text color (presence/status pills). */
+  dot?: boolean;
 }) {
   return (
     <span
@@ -16,6 +20,7 @@ export function Badge({
         {
           muted: "bg-surface-container-high text-on-surface-variant",
           accent: "bg-accent-sea-glass/15 text-accent-sea-glass",
+          warning: "bg-warning/15 text-warning",
           outline: "border border-outline-variant text-on-surface-variant",
           destructive: "bg-error-container text-on-error-container",
           default: "bg-secondary-container text-on-secondary-container",
@@ -23,6 +28,9 @@ export function Badge({
         className,
       )}
       {...props}
-    />
+    >
+      {dot && <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />}
+      {children}
+    </span>
   );
 }

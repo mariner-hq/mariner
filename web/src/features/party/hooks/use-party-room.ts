@@ -113,6 +113,12 @@ export function usePartyRoom(
   const isMember =
     detail != null && myUserId.length > 0 && detail.seats.some((seat) => seat.user_id === myUserId);
 
+  // An eviction is terminal only while the caller's seat is gone: a join mints
+  // a NEW seat under the SAME party id, and that fresh seat must re-open the
+  // stream (otherwise it never arms and the sweep retires it). Derived, not
+  // stored — the raw status changes only when the room does.
+  const effectiveStatus: PartyRoomStatus = status === "evicted" && isMember ? "connecting" : status;
+
   // Latest-event handler through a ref (same pattern as useSseEvents).
   const onEventRef = useRef(onEvent);
   useEffect(() => {
@@ -124,13 +130,8 @@ export function usePartyRoom(
   // terminal state to evicted: the server drops the connection right after
   // delivering `party.ended`, the browser's error/retry may fire before React
   // closes the EventSource, and a 404 refetch of the removed room would
-  // otherwise surface the blocking eviction overlay at end-of-item (MAR-049).
+  // otherwise surface the blocking eviction overlay at end-of-item.
   const endedRef = useRef(false);
-  // True once the connection opened for THIS room. The first open follows the
-  // `usePartyDetail` query's own fetch by milliseconds — nothing is stale yet,
-  // so that open must not trigger the reconnect refetch (gauntlet L8); only
-  // genuine RECONNECTS (the connection re-opening after a drop) need it.
-  const hasOpenedRef = useRef(false);
 
   /** Refetch the detail and apply the snapshot (reconnect recovery). Reports
    *  WHY a fetch failed so the caller can tell a definitive eviction (room
@@ -162,7 +163,6 @@ export function usePartyRoom(
     setStatus("connecting");
     setEndedReason(null);
     endedRef.current = false;
-    hasOpenedRef.current = false;
   }, [partyId]);
 
   // The subscription IS the seat's watching liveness server-side: the SSE
@@ -171,13 +171,13 @@ export function usePartyRoom(
   // so their mere presence does NOT arm the seat: a member parked on the
   // live lobby is not watching, so the seat keeps the disconnect-grace clock
   // and decays instead of counting as a phantom watcher or keeping the room
-  // alive forever (MAR-049). Pre-live lobbies DO arm (the seat is genuinely
+  // alive forever. Pre-live lobbies DO arm (the seat is genuinely
   // present there, waiting for Start) — the default.
   const watching = options?.watching ?? true;
 
   // The event subscription itself. Terminal statuses stop delivery — a dead
   // room must not keep a connection open (the browser would retry forever).
-  const terminal = status === "evicted" || status === "ended";
+  const terminal = effectiveStatus === "evicted" || effectiveStatus === "ended";
   const subscribed =
     partyId.length > 0 && isMember && !terminal && (watching || detail.state !== "live");
   usePartyStream(subscribed ? partyId : "", (event) => {
@@ -226,10 +226,10 @@ export function usePartyRoom(
     if (!subscribed) return;
     const offOpen = onPartyOpen(partyId, () => {
       setStatus("connected");
-      if (!hasOpenedRef.current) {
-        hasOpenedRef.current = true;
-        return; // first connect — the initial detail fetch is already fresh
-      }
+      // Reconcile on EVERY open, including the first: the server arms the seat
+      // and broadcasts `party.updated` before this connection subscribes, so
+      // the pre-connect snapshot can never show the caller connected — and any
+      // change missed during a gap is recovered here.
       void refreshDetail();
     });
     const offError = onPartyError(partyId, () => {
@@ -247,7 +247,7 @@ export function usePartyRoom(
           // verdict means the room ENDED. If the terminal party.ended was
           // lost in the SSE close race at removal, read the absence as ENDED
           // so the tail plays out instead of the blocking "no longer in this
-          // party" eviction overlay (MAR-049).
+          // party" eviction overlay.
           endedRef.current = true;
           setEndedReason("item_completed");
           setStatus("ended");
@@ -266,7 +266,7 @@ export function usePartyRoom(
       offOpen();
       offError();
     };
-  }, [partyId, isMember, terminal, refreshDetail, myUserId, subscribed]);
+  }, [partyId, subscribed, refreshDetail, myUserId]);
 
-  return { status, endedReason };
+  return { status: effectiveStatus, endedReason };
 }

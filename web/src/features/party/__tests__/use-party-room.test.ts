@@ -7,7 +7,7 @@ import type { components } from "@/types/api";
 import { apiOk } from "@/test/api";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { FakeEventSource } from "@/test/mocks/event-source";
-import { makeUser } from "@/test/factories";
+import { makePartySeat, makeUser } from "@/test/factories";
 import { usePartyRoom, classifyPartyDetailError, appendPartyChat } from "@/features/party/hooks/use-party-room";
 import { partyKeys } from "@/lib/query-keys";
 import { PARTY_CHAT_CACHE_MAX } from "@/features/party/lib/party-constants";
@@ -22,9 +22,8 @@ vi.mock("@/lib/client", () => {
   return { client: shape };
 });
 
-function seat(userId: string, name: string) {
-  return { user_id: userId, display_name: name, ready: true, connected: false };
-}
+/** Room-channel sees unarmed seats (ready but not connected). */
+const seat = (userId: string, name: string) => makePartySeat(userId, name, true, false);
 
 function partyDetail(overrides: Partial<PartyDetail> = {}): PartyDetail {
   return {
@@ -239,6 +238,54 @@ describe("usePartyRoom", () => {
     expect(result.current.status).toBe("connecting");
   });
 
+  it("reconciles on the FIRST open — the connect-arm broadcast precedes this subscriber", async () => {
+    const api = setupApi();
+    const { queryClient, wrapper } = sharedClient();
+    const detailGet = api("party.parties.getById.get");
+    // Pre-connect snapshot: the caller's seat is not yet connected (the server
+    // arms it when the stream opens), and Bob's ready landed while the caller
+    // was away.
+    detailGet.mockResolvedValue(
+      apiOk(
+        partyDetail({
+          state: "lobby",
+          transport: null,
+          seats: [
+            { ...seat("u-1", "Alice"), ready: false, connected: false },
+            { ...seat("u-2", "Bob"), ready: false, connected: true },
+          ],
+        }),
+      ),
+    );
+    const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    await waitFor(() =>
+      expect(queryClient.getQueryData<PartyDetail>(partyKeys.detail("p-1"))?.seats).toBeDefined(),
+    );
+
+    // Post-connect truth: the caller is present and both seats are ready.
+    detailGet.mockResolvedValue(
+      apiOk(
+        partyDetail({
+          state: "lobby",
+          transport: null,
+          seats: [
+            { ...seat("u-1", "Alice"), ready: true, connected: true },
+            { ...seat("u-2", "Bob"), ready: true, connected: true },
+          ],
+        }),
+      ),
+    );
+    act(() => fireOpen());
+
+    await waitFor(() => {
+      const seats = queryClient.getQueryData<PartyDetail>(partyKeys.detail("p-1"))?.seats;
+      expect(seats?.find((s) => s.user_id === "u-1")?.connected).toBe(true);
+      expect(seats?.find((s) => s.user_id === "u-2")?.ready).toBe(true);
+    });
+    expect(result.current.status).toBe("connected");
+  });
+
   it("recovers on reconnect WITHOUT a join POST (refetch only)", async () => {
     const api = setupApi();
     const { wrapper } = sharedClient();
@@ -273,6 +320,31 @@ describe("usePartyRoom", () => {
 
     await waitFor(() => expect(result.current.status).toBe("evicted"));
     expect(FakeEventSource.instances[0].closed).toBe(true);
+  });
+
+  it("re-arms when an evicted member rejoins the SAME room", async () => {
+    const api = setupApi();
+    const { queryClient, wrapper } = sharedClient();
+    const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+
+    // The seat was swept while away — the refetch reports it and the stream is
+    // force-closed (terminal).
+    api("party.parties.getById.get").mockResolvedValue(
+      apiOk(partyDetail({ seats: [seat("u-2", "Bob")] })),
+    );
+    act(() => fireError());
+    await waitFor(() => expect(result.current.status).toBe("evicted"));
+
+    // The member rejoins: the join response carries their NEW seat under the
+    // SAME party id. The connection must re-open or the new seat never arms.
+    act(() => {
+      queryClient.setQueryData(partyKeys.detail("p-1"), partyDetail());
+    });
+
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(2));
+    expect(FakeEventSource.instances[1].closed).toBe(false);
+    expect(result.current.status).not.toBe("evicted");
   });
 
   it("flips to evicted the moment a live room event drops the caller's seat", async () => {

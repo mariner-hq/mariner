@@ -127,6 +127,7 @@ export const strings = {
     year: "Year",
     gridView: "Grid View",
     listView: "List View",
+    viewMode: "View",
     emptyTitle: "Nothing here yet",
     emptyBody: "This library has no items.",
     emptyAction: "Scan now",
@@ -241,6 +242,7 @@ export const strings = {
   },
   search: {
     placeholder: "Search your library…",
+    label: "Search",
     promptTitle: "Find something to watch",
     promptBody: "Search matches titles, cast, and genres in your library.",
     results: (q: string) => `Results for “${q}”`,
@@ -1327,6 +1329,8 @@ export const strings = {
     joinLive: "Join live",
     ready: "Ready",
     waiting: "Waiting…",
+    /** CTA copy for the ready toggle; the seat chips keep `waiting`. */
+    markReady: "Mark ready?",
     you: "You",
     watching: (n: number) => `${n} watching`,
     startedBy: (name: string) => `Started by ${name}`,
@@ -1334,6 +1338,8 @@ export const strings = {
     everyoneReady: "Everyone's ready — press start",
     waitingForReady: "Waiting for everyone to be ready",
     synced: "Synced",
+    online: "Online",
+    away: "Away",
     pausedBy: (name: string) => `${name} paused the movie 🎬`,
     youPaused: "You paused the movie 🎬",
     pausedEpisodeBy: (name: string) => `${name} paused the episode 🎬`,

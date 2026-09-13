@@ -6,7 +6,7 @@ import { useCurrentUser } from "@/hooks/use-auth";
 import { attemptPlay } from "@/features/player/lib/player-utils";
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import { strings } from "@/lib/strings";
-import { usePartyControl, usePartyLeave } from "@/features/party/hooks/use-party-actions";
+import { usePartyControl } from "@/features/party/hooks/use-party-actions";
 import { usePartyDetail } from "@/features/party/hooks/use-party-detail";
 import { usePartyRoom } from "@/features/party/hooks/use-party-room";
 import type { PartyRoomStatus } from "@/features/party/hooks/use-party-room";
@@ -71,9 +71,6 @@ export interface PartyModeController {
   hlsUrl: string | null;
   /** Send a transport-control intent (play/pause/seek) — last writer wins. */
   send: (action: ControlAction) => void;
-  /** Explicit leave: POST leave, then drop the room (SSE close is the
-   *  departure signal when the tab/app just goes away). */
-  leave: () => Promise<void>;
 }
 
 /**
@@ -109,7 +106,6 @@ export function usePartyMode({
   const active = roomId.length > 0;
   const { status, endedReason } = usePartyRoom(roomId);
   const control = usePartyControl();
-  const leaveMutation = usePartyLeave();
 
   const transport = active ? (detail?.transport ?? null) : null;
   const session = transport?.session ?? null;
@@ -266,15 +262,6 @@ export function usePartyMode({
     [control, roomId, refetchDetail],
   );
 
-  const leave = useCallback(async () => {
-    if (!roomId) return;
-    try {
-      await leaveMutation.mutateAsync(roomId);
-    } catch {
-      // The room may already be gone — departure still happens client-side.
-    }
-  }, [leaveMutation, roomId]);
-
   return {
     active,
     itemMismatch,
@@ -291,6 +278,5 @@ export function usePartyMode({
     session,
     hlsUrl,
     send,
-    leave,
   };
 }

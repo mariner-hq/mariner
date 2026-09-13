@@ -3,17 +3,14 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type * as TanStackRouter from "@tanstack/react-router";
-import type { components } from "@/types/api";
 import { apiOk } from "@/test/api";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { FakeEventSource } from "@/test/mocks/event-source";
 import { createNavigateMock } from "@/test/mocks/router";
-import { makeUser } from "@/test/factories";
+import { makePartyDetail as partyDetail, makePartySeat as seat, makeUser } from "@/test/factories";
 import { partyKeys } from "@/lib/query-keys";
 import { PartyLobbyPage } from "@/features/party/PartyLobbyPage";
 import { strings } from "@/lib/strings";
-
-type PartyDetail = components["schemas"]["PartyDetailResponse"];
 
 const { clientRef } = vi.hoisted(() => ({ clientRef: { current: null as ReturnType<typeof createClientMockShape> | null } }));
 vi.mock("@/lib/client", () => {
@@ -27,26 +24,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof TanStackRouter>();
   return { ...actual, useNavigate: () => navigate };
 });
-
-function seat(userId: string, name: string, ready: boolean) {
-  return { user_id: userId, display_name: name, ready, connected: true };
-}
-
-function partyDetail(overrides: Partial<PartyDetail> = {}): PartyDetail {
-  return {
-    id: "p-1",
-    item_id: "item-1",
-    item_title: "The Silent Void",
-    poster_url: "/api/v1/items/item-1/images/poster",
-    state: "lobby",
-    created_by: { user_id: "u-2", display_name: "Bob" },
-    seats: [seat("u-1", "Alice", false), seat("u-2", "Bob", false)],
-    transport: null,
-    duration_seconds: 2_590,
-    recent_chat: [],
-    ...overrides,
-  };
-}
 
 function setupApi() {
   const api = createClientMocksFromRef(clientRef);
@@ -70,7 +47,7 @@ function setupApi() {
     ),
   );
   api("party.parties.join.post").mockResolvedValue(apiOk(partyDetail()));
-  api("party.parties.leave.post").mockResolvedValue({ data: undefined, error: undefined });
+  api("party.parties.leave.post").mockResolvedValue(apiOk(undefined));
   return api;
 }
 
@@ -118,8 +95,10 @@ describe("PartyLobbyPage", () => {
     expect(screen.getByText("Alice")).toBeInTheDocument();
     expect(screen.getByText("Bob")).toBeInTheDocument();
 
-    // Not ready yet → the "waiting" toggle. Flip it.
-    fireEvent.click(screen.getByRole("button", { name: strings.party.waiting }));
+    // The CTA is distinct from the seat-status chips; both seats still wait.
+    expect(screen.getByRole("button", { name: strings.party.markReady })).toBeInTheDocument();
+    expect(screen.getAllByText(strings.party.waiting).length).toBe(2);
+    fireEvent.click(screen.getByRole("button", { name: strings.party.markReady }));
     await vi.waitFor(() =>
       expect(api("party.parties.ready.post")).toHaveBeenCalledWith("p-1", { ready: true }),
     );
@@ -135,7 +114,7 @@ describe("PartyLobbyPage", () => {
     // Alice readies; Bob is still Waiting (the ready echo keeps Bob false) →
     // Start must stay disabled with the waiting hint — a session cannot start
     // until EVERY member has pressed ready (MAR-049).
-    fireEvent.click(screen.getByRole("button", { name: strings.party.waiting }));
+    fireEvent.click(screen.getByRole("button", { name: strings.party.markReady }));
     await vi.waitFor(() =>
       expect(api("party.parties.ready.post")).toHaveBeenCalledWith("p-1", { ready: true }),
     );
@@ -154,7 +133,7 @@ describe("PartyLobbyPage", () => {
     renderLobby();
     await screen.findByText("The Silent Void");
 
-    fireEvent.click(screen.getByRole("button", { name: strings.party.waiting }));
+    fireEvent.click(screen.getByRole("button", { name: strings.party.markReady }));
     await vi.waitFor(() =>
       expect(api("party.parties.ready.post")).toHaveBeenCalledWith("p-1", { ready: true }),
     );
@@ -176,6 +155,39 @@ describe("PartyLobbyPage", () => {
     const api = setupApi();
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(partyDetail({ seats: [seat("u-1", "Alice", false)], created_by: { user_id: "u-1", display_name: "Alice" } })),
+    );
+    renderLobby();
+    await screen.findByText("The Silent Void");
+
+    expect(screen.getByRole("button", { name: strings.party.start })).toBeDisabled();
+    expect(screen.getByText(strings.party.waitingForOthers)).toBeInTheDocument();
+  });
+
+  it("ignores a departed seat in the Start gate", async () => {
+    const api = setupApi();
+    // Two present, ready members plus a departed one who never readied — the
+    // ghost must not block Start, and is marked Away.
+    api("party.parties.getById.get").mockResolvedValue(
+      apiOk(
+        partyDetail({
+          seats: [seat("u-1", "Alice", true), seat("u-2", "Bob", true), seat("u-3", "Carol", false, false)],
+        }),
+      ),
+    );
+    renderLobby();
+    await screen.findByText("The Silent Void");
+
+    expect(screen.getByRole("button", { name: strings.party.start })).toBeEnabled();
+    expect(screen.getByText(strings.party.everyoneReady)).toBeInTheDocument();
+    expect(screen.getByText(strings.party.away)).toBeInTheDocument();
+  });
+
+  it("a departed seat neither satisfies the gate nor counts toward the two", async () => {
+    const api = setupApi();
+    // One present (not ready) + one departed (ready): only ONE present seat
+    // exists, so Start stays disabled on the "needs someone to join" hint.
+    api("party.parties.getById.get").mockResolvedValue(
+      apiOk(partyDetail({ seats: [seat("u-1", "Alice", false), seat("u-2", "Bob", true, false)] })),
     );
     renderLobby();
     await screen.findByText("The Silent Void");

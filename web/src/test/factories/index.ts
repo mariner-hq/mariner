@@ -6,3 +6,4 @@ export { makeLibraryItem, makeMovieEntry, makeMusicEntry } from "./library-item"
 export { makeUser } from "./user";
 export { makeDetectedFolder } from "./detected-folder";
 export { makeImageVariant } from "./image-variant";
+export { makePartyDetail, makePartySeat } from "./party";

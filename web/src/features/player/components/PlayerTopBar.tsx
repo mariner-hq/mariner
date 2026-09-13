@@ -79,8 +79,7 @@ export const PlayerTopBar = memo(function PlayerTopBar({
         {party && (
           <div className="flex items-center gap-1.5">
             {party.playing && (
-              <Badge variant="accent" className="hidden gap-1 sm:flex">
-                <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
+              <Badge variant="accent" dot className="hidden sm:flex">
                 {strings.party.synced}
               </Badge>
             )}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { POSTER_ASPECTS, itemPosterAspect, isMediaFilter, isRequestFilter } from "@/lib/constants";
+import { POSTER_ASPECTS, itemPosterAspect, isMediaFilter, isRequestFilter, isSortMode, isViewMode } from "@/lib/constants";
 
 describe("itemPosterAspect", () => {
   it("maps TV items (season_id) to the video aspect", () => {
@@ -46,5 +46,24 @@ describe("isRequestFilter", () => {
   it("rejects unknown values", () => {
     expect(isRequestFilter("review")).toBe(false);
     expect(isRequestFilter(null)).toBe(false);
+  });
+});
+
+describe("isViewMode", () => {
+  it("accepts the vocabulary and rejects unknown URL values", () => {
+    expect(isViewMode("grid")).toBe(true);
+    expect(isViewMode("list")).toBe(true);
+    expect(isViewMode("table")).toBe(false);
+    expect(isViewMode(undefined)).toBe(false);
+  });
+});
+
+describe("isSortMode", () => {
+  it("accepts the vocabulary and rejects unknown URL values", () => {
+    expect(isSortMode("recent")).toBe(true);
+    expect(isSortMode("title")).toBe(true);
+    expect(isSortMode("year")).toBe(true);
+    expect(isSortMode("rating")).toBe(false);
+    expect(isSortMode(null)).toBe(false);
   });
 });

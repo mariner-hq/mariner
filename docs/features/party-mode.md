@@ -188,9 +188,12 @@ shows it is too aggressive.
   parental controls re-checked at join, not inherited from the room's
   existence). Parties show up in the nav "watch together" indicator and the
   item page's "Join — N watching".
-- **Start policy**: manual — Start needs ≥ 2 seats AND every member Ready
-  (client gate; no auto-start countdown). A direct player URL onto a room
-  still in its Lobby redirects to the lobby.
+- **Start policy**: manual — Start needs ≥ 2 PRESENT (connected) seats AND
+  every present seat Ready (client gate; no auto-start countdown). A departed
+  seat (connection dropped, still inside the sweep's grace) is shown as "Away"
+  and is ignored by the gate — it can neither block Start nor make the gate
+  look satisfied. A direct player URL onto a room still in its Lobby redirects
+  to the lobby.
 - **Guests**: share-token guests have no auth/SSE identity, so guest
   participation is explicitly deferred.
 
@@ -212,6 +215,22 @@ last connection goes away; explicit Leave is immediate. "N watching"
 everywhere (nav indicator, item-page "Join — N watching", the player's
 presence stack, the lobby badge) therefore means CONNECTED seats — people
 actually in the player — never registered-but-away seats.
+
+Because the server arms the seat and broadcasts `party.updated` **before** the
+new connection subscribes, the connecting client never receives its own
+connect update: `usePartyRoom` therefore reconciles by refetching the detail on
+**every** stream open, including the first (a pre-connect snapshot can never
+show the caller connected, and any seat change missed during a gap — e.g. a
+peer pressing ready while the caller was away — is recovered there). The
+pre-live Start gate reads that reconciled snapshot and counts PRESENT seats
+only (connected, or the caller), so presence is shown as an "Online" pill and a
+departed seat as an "Away" pill (warning tint) — an away seat can neither block
+Start nor make the gate look satisfied while the grace runs.
+Rejoining matters too: `evicted` is terminal for the client's connection, so
+when a freshly joined seat re-appears for the SAME room, `usePartyRoom` clears
+that terminal state and re-opens the stream — otherwise the new seat would
+never arm and the sweep would retire it after the grace (the member waiting in
+a room the server considers empty of them, everyone else seeing them as away).
 
 ## Playback & content lifecycle
 
@@ -264,7 +283,9 @@ actually in the player — never registered-but-away seats.
   second on every navigation into a lazy page like the lobby (MAR-049).
 
 - `/party/{id}` lobby under the shell — seat stack with ready states, the
-  caller's ready toggle, Start (≥ 2 seats AND every member ready), Leave;
+  caller's ready toggle, Start (≥ 2 present seats, all present ready), Leave;
+  the "N of M ready" line sits above the ready/Start row (ready one third,
+  Start two thirds);
   non-members see Join, with an "already started — join live?" confirm
   before landing at the current position of a Live room. The lobby is a HUB:
   a member who ARRIVES at an already-live room (nav dropdown, direct URL)
@@ -275,12 +296,10 @@ actually in the player — never registered-but-away seats.
   The hub seat is NOT armed: "Back to watching" re-arms it within the 30 s
   disconnect grace; a member who dawdles longer is swept, and the view
   becomes Join live (one confirm) — a parked member never shows as a watcher
-  or keeps the room alive on their own (MAR-049). A browser back/forward
-  traversal out of the PRE-LIVE lobby while the caller's seat is armed is a
-  silent departure — it is held behind the same "Leave the party?" confirm
-  as the player's exits (Leave posts the departure and completes the
-  traversal, Cancel stays). The already-live hub is not prompted (its seat
-  is not armed), and the labeled Leave button stays direct.
+  or keeps the room alive on their own (MAR-049). Browser back/forward is NOT
+  intercepted: a traversal out of the pre-live lobby simply leaves, and the
+  dropped seat is recoverable by rejoining (the labeled Leave button stays
+  direct too).
 - The player treats party as a **mode** (`/player/{id}?party=`): it attaches
   to the party's shared HLS session (never mints its own), routes local
   transport actions out as control POSTs, applies server transports to the
@@ -290,12 +309,15 @@ actually in the player — never registered-but-away seats.
   - There is NO separate Leave button: Back and Close (X) are exits, and
     leaving is a **confirmed, willing action** — every exit from the party
     surface opens the same confirm dialog ("Leave the party?") and the
-    departure POST fires only on its Leave button, then navigates to the
-    usual destinations (details / home). A browser back/forward traversal
-    out of the live full player is parked by a navigation blocker and held
-    behind the same dialog (Leave completes the traversal, Cancel stays). A
-    room already terminal for the caller (evicted / stream-failed overlay)
-    has nothing to leave — Back/Close navigate plainly.
+    departure fires only on its Leave button, then navigates to the item page.
+    One command (`useLeaveParty`) performs every departure: it posts
+    best-effort and navigates **even when the POST fails** — closing the room
+    stream is the authoritative departure, and a failed POST must never strand
+    a member on a dead room. Browser back/forward is NOT intercepted: leaving
+    that way just drops the seat, recoverable from the nav indicator within
+    the disconnect grace. A room already terminal for the caller
+    (evicted / stream-failed overlay) has nothing to leave — Back/Close
+    navigate plainly.
   - While a participant paused the room, a two-line card REPLACES the plain
     center play button: "<who> paused the movie 🎬" over the Resume-together
     CTA (solo playback keeps the plain button; no second bottom pill).

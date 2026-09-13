@@ -11,7 +11,7 @@ import { PersonPage } from "@/pages/browse/PersonPage";
 import { GenrePage } from "@/pages/browse/GenrePage";
 import { HomePage } from "@/pages/shell/HomePage";
 import { shellRoute } from "./layout.routes";
-import { isMediaFilter, type MediaFilter, type SortMode } from "@/lib/constants";
+import { isMediaFilter, isSortMode, isViewMode, type MediaFilter, type SortMode, type ViewMode } from "@/lib/constants";
 
 // Browsing flows (designs areas 03-06: home, library & browse, item detail, search).
 export const homeRoute = createRoute({
@@ -23,13 +23,13 @@ export const homeRoute = createRoute({
 export const libraryRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/library",
-  validateSearch: (search: Record<string, unknown>): { library: string; sort: SortMode; view: "grid" | "list" } => ({
+  validateSearch: (search: Record<string, unknown>): { library: string; sort: SortMode; view: ViewMode } => ({
     // Empty default = "the first library" — the page resolves libraries[0]
     // (never a fixture id baked into the router, so the swap can't point at
     // a library that no longer exists).
     library: typeof search.library === "string" ? search.library : "",
-    sort: search.sort === "recent" || search.sort === "title" || search.sort === "year" ? search.sort : "recent",
-    view: search.view === "list" ? "list" : "grid",
+    sort: isSortMode(search.sort) ? search.sort : "recent",
+    view: isViewMode(search.view) ? search.view : "grid",
   }),
   component: LibraryPage,
 });

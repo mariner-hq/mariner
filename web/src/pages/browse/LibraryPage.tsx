@@ -7,7 +7,7 @@ import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { ItemActionMenu } from "@/components/media/ItemActionMenu";
 import type { components } from "@/types/api";
-import { type SortMode } from "@/lib/constants";
+import { type SortMode, type ViewMode } from "@/lib/constants";
 import { useDownloadOptions } from "@/hooks/use-downloads";
 import { useLibraryContent, useProgressMap } from "@/hooks/use-items";
 import { useLibraries } from "@/hooks/use-libraries";
@@ -56,7 +56,7 @@ export function LibraryPage() {
     void navigate({ to: "/library", search: { library, sort: next, view } });
   }
 
-  function navigateView(next: "grid" | "list") {
+  function navigateView(next: ViewMode) {
     void navigate({ to: "/library", search: { library, sort, view: next } });
   }
 

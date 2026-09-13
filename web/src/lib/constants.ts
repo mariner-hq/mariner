@@ -30,9 +30,8 @@ export function asLibraryType(value: string): LibraryType {
 
 /** Media filter vocabulary (search tabs): "all", the media types, and the
  *  people tab. One definition so the URL validator, the hooks, and the page
- *  toolbar can never drift (mirrors the SORT_MODES pattern). The people tab
- *  is a client-side view of the same request as "all" — it never reaches
- *  the API as a `type` value. */
+ *  toolbar can never drift. The people tab is a client-side view of the same
+ *  request as "all" — it never reaches the API as a `type` value. */
 export type MediaFilter = "all" | MediaType | "people";
 
 /** Narrow an unknown URL-search value to a media filter (ADR-057: search
@@ -42,10 +41,24 @@ export function isMediaFilter(value: unknown): value is MediaFilter {
 }
 
 /** Library sort modes — the URL-validated vocabulary shared by the route's
- *  validateSearch, the hook comparators, and the page toolbar. One definition
- *  so the set can never drift between those three call sites. */
+ *  validateSearch and the hooks that order by it. */
 export const SORT_MODES = ["recent", "title", "year"] as const;
 export type SortMode = (typeof SORT_MODES)[number];
+
+/** Narrow an unknown URL-search value to a sort mode (ADR-057). */
+export function isSortMode(value: unknown): value is SortMode {
+  return SORT_MODES.some((mode) => mode === value);
+}
+
+/** Browse view modes — the URL-validated vocabulary shared by the library
+ *  route and every browse surface that renders the view switcher. */
+export const VIEW_MODES = ["grid", "list"] as const;
+export type ViewMode = (typeof VIEW_MODES)[number];
+
+/** Narrow an unknown URL-search value to a view mode (ADR-057). */
+export function isViewMode(value: unknown): value is ViewMode {
+  return VIEW_MODES.some((mode) => mode === value);
+}
 
 /** Poster aspect ratios per media type (design-system.md §5). */
 export const POSTER_ASPECTS: Record<MediaType, string> = {
