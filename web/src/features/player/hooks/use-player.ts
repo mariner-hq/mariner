@@ -171,13 +171,13 @@ export interface PlayerContextValue {
      *  present). `itemId` anchors the party's lifecycle: a different item
      *  clears party mode. */
     openParty: (itemId: string, partyId: string) => void;
-    /** Explicit leave: POST the leave, then the caller navigates away. No-op
-     *  outside party mode. */
+    /** Explicit leave: POST the departure best-effort, then the caller
+     *  navigates. No-op outside party mode. */
     leaveParty: () => Promise<void>;
-    /** Confirm-before-leave (MAR-049): show the leave dialog, then run
-     *  `afterLeave` once the leave POST completes. Every exit from a party
-     *  surface (chrome Back/Close, mini-player close, browser back) goes
-     *  through this so leaving is always a willing action. */
+    /** Confirm-before-leave: show the leave dialog, then run `afterLeave` after
+     *  the departure settles — success or failure. Every exit from a party
+     *  surface (chrome Back/Close, mini-player close) goes through this so
+     *  leaving is always a willing action. */
     requestPartyLeave: (afterLeave: () => void) => void;
   };
 }

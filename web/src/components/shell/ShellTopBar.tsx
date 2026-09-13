@@ -33,6 +33,7 @@ export interface ShellTopBarProps {
   username: string;
   easyReading: boolean;
   onToggleEasyReading: () => void;
+  isAdmin: boolean;
   /** Desktop rail dock expanded — drives the header offset and the toggle icon. */
   railCollapsed: boolean;
   /** Collapse/expand the desktop rail (the shell owns the shared state). */
@@ -82,6 +83,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   username,
   easyReading,
   onToggleEasyReading,
+  isAdmin,
   railCollapsed,
   onToggleRail,
 }: ShellTopBarProps) {
@@ -135,7 +137,16 @@ export const ShellTopBar = memo(function ShellTopBar({
           className="group relative hidden w-full max-w-xl sm:block"
           role="search"
         >
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant/70 transition-colors duration-200 group-focus-within:text-accent-sea-glass" />
+          {/* z-10 is load-bearing: the input's backdrop-blur and this
+              button's transform both paint at z-index 0, so the
+              later-in-DOM input would cover the icon and swallow the click. */}
+          <button
+            type="submit"
+            aria-label={strings.shell.searchLabel}
+            className="absolute left-0 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-on-surface-variant/70 transition-colors duration-200 hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-sea-glass group-focus-within:text-accent-sea-glass"
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </button>
           <input
             type="search"
             value={query}
@@ -173,15 +184,17 @@ export const ShellTopBar = memo(function ShellTopBar({
           <ActivityList entries={activity} showHeader={false} />
           <ActivityLink />
         </Popover>
-        {/* Watch-together indicator (MAR-049) — hidden when no party is active. */}
+        {/* Watch-together indicator — hidden when no party is active. */}
         <PartyNavIndicator />
-        <Link
-          to="/admin"
-          aria-label={strings.shell.nav.settings}
-          className="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-white/10 hover:text-on-surface"
-        >
-          <Settings className="h-5 w-5" />
-        </Link>
+        {isAdmin && (
+          <Link
+            to="/admin"
+            aria-label={strings.shell.nav.settings}
+            className="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-white/10 hover:text-on-surface"
+          >
+            <Settings className="h-5 w-5" />
+          </Link>
+        )}
         <DropdownMenu
           label={strings.shell.profile.menuLabel}
           trigger={

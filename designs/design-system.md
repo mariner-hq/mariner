@@ -181,6 +181,7 @@ tokens). The system is a navy-neutral M3 scale with **one** accent:
 | `text/primary` (foam) | `#F8FAFC` | headlines, body |
 | `text/secondary` (muted) | `#94A3B8` | metadata, captions |
 | `destructive` (`error`) | `#FFB4AB` | errors, delete actions, revoked states (M3 error scale) |
+| `warning` | `#FBBF24` | non-error attention — presence-away party seats, degraded states |
 | `overlay` | `black @ 70%` | hero gradients, modals, player chrome |
 
 Rules:

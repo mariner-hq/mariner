@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { cn } from "@/lib/utils";
-import type { SortMode } from "@/lib/constants";
+import type { SortMode, ViewMode } from "@/lib/constants";
 import type { components } from "@/types/api";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
@@ -9,7 +9,7 @@ interface LibrarySwitcherProps {
   libraries: LibraryResponse[];
   activeId: string;
   sort: SortMode;
-  view: "grid" | "list";
+  view: ViewMode;
 }
 
 export function LibrarySwitcher({ libraries, activeId, sort, view }: LibrarySwitcherProps) {

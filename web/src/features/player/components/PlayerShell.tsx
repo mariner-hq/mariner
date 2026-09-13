@@ -13,6 +13,7 @@ import { ResumeDialog } from "@/features/player/components/ResumeDialog";
 import { SettingsPanel } from "@/features/player/components/SettingsPanel";
 import { SkipMarkerPill } from "@/features/player/components/SkipMarkerPill";
 import { NEXT_UP_COUNTDOWN, usePlayer } from "@/features/player/hooks/use-player";
+import { useItemExit } from "@/features/party/hooks/use-item-exit";
 import { itemDisplayTitle } from "@/lib/item-title";
 import { isServableSubtitleFormat } from "@/features/player/lib/player-utils";
 import { cn } from "@/lib/utils";
@@ -117,37 +118,35 @@ export const PlayerShell = memo(function PlayerShell() {
       : "";
   const nextUpDisplayName = nextUp ? (itemDisplayTitle(nextUp) ?? "") : "";
 
+  const exitToItem = useItemExit();
   const onBack = useCallback(() => {
     // Episodes belong to a season page, not an item page — the browse flow's
     // canonical parent.
     if (item?.season_id) {
       void navigate({ to: "/season/$id", params: { id: item.season_id } });
     } else {
-      void navigate({ to: "/item/$id", params: { id: item?.id ?? "" } });
+      exitToItem(item?.id);
     }
-  }, [navigate, item]);
+  }, [navigate, item, exitToItem]);
   const onClose = useCallback(() => void navigate({ to: "/" }), [navigate]);
+  const onPartyExit = useCallback(() => exitToItem(item?.id), [exitToItem, item?.id]);
 
-  // Party mode (MAR-049): the exit controls ARE the leave — the separate
-  // Leave button is gone, and Back/Close open the confirm dialog and POST the
-  // departure only on its Leave button, then navigate to their usual
-  // destinations (details / home). A room already terminal for the caller
-  // (evicted / stream-failed overlay) has nothing to leave — plain
-  // navigation. Solo playback keeps its plain navigate-only exits.
+  // In party mode Back/Close confirm the leave first; a terminal room has
+  // nothing to leave and navigates plainly.
   const handleBack = useCallback(() => {
     if (party?.active && !party.failureMessage) {
-      requestPartyLeave(onBack);
+      requestPartyLeave(onPartyExit);
       return;
     }
     onBack();
-  }, [party?.active, party?.failureMessage, requestPartyLeave, onBack]);
+  }, [party?.active, party?.failureMessage, requestPartyLeave, onPartyExit, onBack]);
   const handleClose = useCallback(() => {
     if (party?.active && !party.failureMessage) {
-      requestPartyLeave(onClose);
+      requestPartyLeave(onPartyExit);
       return;
     }
     onClose();
-  }, [party?.active, party?.failureMessage, requestPartyLeave, onClose]);
+  }, [party?.active, party?.failureMessage, requestPartyLeave, onPartyExit, onClose]);
 
   const handlePlayNext = useCallback(() => {
     if (nextUp?.id) void navigate({ to: "/player/$id", params: { id: nextUp.id } });
@@ -182,8 +181,7 @@ export const PlayerShell = memo(function PlayerShell() {
   // still attaching to the shared window (a far-seek re-mint / live join
   // buffers before its first frame). Gating it behind the local player's
   // ready state made one member see "X paused" while the other — mid
-  // re-anchor after a near-end seek — stared at a loading spinner instead
-  // (MAR-049 round-8).
+  // re-anchor after a near-end seek — stared at a loading spinner instead.
   const partyPaused = party?.active === true && party.live && pausedBy != null;
 
   const overlay = (() => {
@@ -193,7 +191,7 @@ export const PlayerShell = memo(function PlayerShell() {
     if (party?.failureMessage) {
       return (
         <PlayerErrorOverlay variant="failure" message={party.failureMessage}>
-          <RetryButton label={strings.party.backToItem} onRetry={onBack} />
+          <RetryButton label={strings.party.backToItem} onRetry={onPartyExit} />
         </PlayerErrorOverlay>
       );
     }
@@ -354,7 +352,7 @@ export const PlayerShell = memo(function PlayerShell() {
           onRestart={handleRestart}
         />
       )}
-      {/* Up next — never in party mode (MAR-049): a party is single-item, and
+      {/* Up next — never in party mode: a party is single-item, and
           a member must not be offered a solo advance to the next episode (the
           shared room has no queue). The fetch is disabled in party mode too;
           this gate also covers a stale solo cache for the same item. */}

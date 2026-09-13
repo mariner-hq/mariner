@@ -11,15 +11,13 @@ import {
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/shell/AppShell";
 import { strings } from "@/lib/strings";
+import { useCurrentUser } from "@/hooks/use-auth";
+import { authSession } from "@/test/mocks/auth";
 import { FakeEventSource } from "@/test/mocks/event-source";
 import { FakeLocalStorage } from "@/test/mocks";
 
 vi.mock("@/hooks/use-auth", () => ({
-  useCurrentUser: () => ({
-    data: { id: "u1", username: "alice", display_name: "Alice", is_admin: true },
-    error: undefined,
-    isLoading: false,
-  }),
+  useCurrentUser: vi.fn(),
   useLogout: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -28,9 +26,23 @@ function renderAppShell(initialEntry = "/") {
   const shellRoute = createRoute({ getParentRoute: () => rootRoute, id: "shell", component: AppShell });
   const homeRoute = createRoute({ getParentRoute: () => shellRoute, path: "/", component: Outlet });
   const adminRoute = createRoute({ getParentRoute: () => shellRoute, path: "/admin", component: Outlet });
+  const searchRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/search",
+    validateSearch: (search: Record<string, unknown>) => ({
+      q: typeof search.q === "string" ? search.q : "",
+      filter: typeof search.filter === "string" ? search.filter : "all",
+    }),
+    component: function SearchStub() {
+      const { q } = searchRoute.useSearch();
+      return <p data-testid="search-query">{q}</p>;
+    },
+  });
   const fallbackRoute = createRoute({ getParentRoute: () => shellRoute, path: "/$", component: Outlet });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([shellRoute.addChildren([homeRoute, adminRoute, fallbackRoute])]),
+    routeTree: rootRoute.addChildren([
+      shellRoute.addChildren([homeRoute, adminRoute, searchRoute, fallbackRoute]),
+    ]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -51,6 +63,8 @@ describe("AppShell", () => {
     // (MAR-049) — jsdom has no EventSource.
     FakeEventSource.instances = [];
     vi.stubGlobal("EventSource", FakeEventSource);
+    // Default to an admin session; the settings-visibility tests override it.
+    vi.mocked(useCurrentUser).mockReturnValue(authSession({ username: "alice", display_name: "Alice" }) as never);
   });
 
   afterEach(() => {
@@ -97,5 +111,31 @@ describe("AppShell", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.shell.expandSidebar }));
     expect(screen.getByRole("button", { name: strings.shell.collapseSidebar })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText(strings.downloads.title)).toBeInTheDocument();
+  });
+
+  it("shows the settings shortcut to an admin", async () => {
+    renderAppShell();
+
+    expect(await screen.findByRole("link", { name: strings.shell.nav.settings })).toBeInTheDocument();
+  });
+
+  it("hides the settings shortcut from a non-admin", async () => {
+    vi.mocked(useCurrentUser).mockReturnValue(
+      authSession({ username: "viewer", display_name: "Viewer", is_admin: false }) as never,
+    );
+    renderAppShell();
+
+    expect(await screen.findByText(strings.downloads.title)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: strings.shell.nav.settings })).not.toBeInTheDocument();
+  });
+
+  it("submits the top-bar search from the magnifier button", async () => {
+    renderAppShell();
+
+    const input = await screen.findByRole("searchbox", { name: strings.shell.searchLabel });
+    fireEvent.change(input, { target: { value: "dune" } });
+    fireEvent.click(screen.getByRole("button", { name: strings.shell.searchLabel }));
+
+    expect(await screen.findByTestId("search-query")).toHaveTextContent("dune");
   });
 });

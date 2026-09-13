@@ -10,6 +10,7 @@ import {
   tvEpisodeCount,
   type LibraryItemResponse,
 } from "@/lib/library-item";
+import type { ViewMode } from "@/lib/constants";
 import type { components } from "@/types/api";
 import { strings } from "@/lib/strings";
 
@@ -19,7 +20,7 @@ export type LibraryEntry = LibraryItemResponse;
 
 export interface LibraryGridProps {
   entries: LibraryEntry[];
-  view: "grid" | "list";
+  view: ViewMode;
   progressMap?: Record<string, number>;
   onSelect: (entry: LibraryEntry) => void;
   /** Hover play affordance — shows open their detail page instead. */

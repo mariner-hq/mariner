@@ -208,13 +208,19 @@ function renderPartyPlayer(partyId: string) {
     path: "/",
     component: Harness,
   });
+  // Party exits must land here (the item page) — never the lobby.
+  const itemRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/item/$id",
+    component: () => <p>item page stub</p>,
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([harnessRoute]),
+    routeTree: rootRoute.addChildren([harnessRoute, itemRoute]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
     defaultNotFoundComponent: () => null,
   });
   const utils = renderWithProvider(<RouterProvider router={router} />);
-  return { resultRef, unmount: utils.unmount };
+  return { resultRef, unmount: utils.unmount, router };
 }
 
 function videoEl(): HTMLVideoElement {
@@ -615,9 +621,9 @@ describe("player party mode", () => {
     expect(api("playback.items.next_up.get")).not.toHaveBeenCalled();
   });
 
-  it("the top-bar close (X) opens the confirm and POSTs the leave on its button", async () => {
-    // The chrome wiring, not just the action: in party mode X routes through
-    // the dialog instead of leaving straight away.
+  it("the top-bar close (X) opens the confirm, POSTs the leave, and lands on the item page", async () => {
+    // X routes through the dialog, and the exit target is the item page —
+    // never the lobby, which the last leaver tears down (404).
     const api = setupApi();
     renderPartyPlayer("party-1");
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
@@ -629,6 +635,7 @@ describe("player party mode", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.party.leave }));
     await vi.waitFor(() => expect(api("party.parties.leave.post")).toHaveBeenCalledWith("party-1"));
     await vi.waitFor(() => expect(screen.queryByText(strings.party.leaveConfirmTitle)).not.toBeInTheDocument());
+    expect(await screen.findByText("item page stub")).toBeInTheDocument();
   });
 
   it("leaves only through the confirm dialog — the departure POST waits for its Leave button", async () => {

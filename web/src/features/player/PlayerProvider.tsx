@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useBlocker } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type HlsType from "hls.js";
 import { client } from "@/lib/client";
@@ -50,10 +49,7 @@ import { PlayerShell } from "@/features/player/components/PlayerShell";
 import { SubtitleLayer } from "@/features/player/components/SubtitleLayer";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { strings } from "@/lib/strings";
-import {
-  shouldBlockPartyTraversal,
-  type PartyTraversalAction,
-} from "@/features/party/lib/party-leave-guard";
+import { usePartyExit } from "@/features/party/hooks/use-party-actions";
 
 /* ------------------------------------------------------------------ */
 /*  Provider                                                           */
@@ -83,7 +79,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [activeItemId, setActiveItemId] = useState("");
-  /** Watch-together mode (MAR-049): the id of the party whose shared session
+  /** Watch-together mode: the id of the party whose shared session
    *  this player attaches to; "" = solo playback. Set by the player page
    *  (`?party=`), cleared when the active item changes. */
   const [partyId, setPartyId] = useState("");
@@ -352,7 +348,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setPartyId("");
   }
 
-  /* ---- Party-mode controller (MAR-049): the server-authoritative room.
+  /* ---- Party-mode controller: the server-authoritative room.
      Declared after the per-item reset so a same-commit item+party entry
      applies after the reset (the controller re-anchors startSeconds etc.). */
   const party = usePartyMode({
@@ -570,7 +566,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* ---- <video> event wiring: media events drive the playback state. The
      element only exists while an item is active, so the wiring re-runs per
      item; handlers read values from refs so they stay fresh. ---- */
-  /* ---- Optimistic party-seek hold (MAR-049): the server timeline is
+  /* ---- Optimistic party-seek hold: the server timeline is
      authoritative and the element is only moved by its transports, but a FAR
      seek re-mints server-side — the transport arrives only once the new
      window's first segment exists, which used to leave the scrubber on the
@@ -664,7 +660,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     refetchHls,
   });
 
-  /* ---- Party-mode transport routing (MAR-049): while party mode is active,
+  /* ---- Party-mode transport routing: while party mode is active,
      local transport actions are CONTROL INTENTS — the server timeline is
      authoritative and its broadcast drives the element (use-party-mode). The
      wrapper at this action layer covers the controls, the skip pills
@@ -676,10 +672,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
      ticks. ---- */
   const partySendRef = useRef(party.send);
   const partyPlayingRef = useRef(party.transport?.playing ?? false);
-  const partyLeaveRef = useRef(party.leave);
   partySendRef.current = party.send;
   partyPlayingRef.current = party.transport?.playing ?? false;
-  partyLeaveRef.current = party.leave;
   // Optimistic party-seek feedback — the position hold refs live above
   // (useVideoEvents consumes them); this block only arms them per seek.
   const partyTogglePlay = useCallback(() => {
@@ -737,92 +731,34 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const replayAction = partyActive ? partyReplay : replay;
   const forwardAction = partyActive ? partyForward : forward;
 
-  /* ---- Confirm-before-leave (MAR-049): leaving a party is a deliberately
-     confirmed action — chrome Back/Close, the mini-player's close, and a
-     browser back/forward traversal that would leave the player all open
-     the same dialog, and the departure POST fires only on its Leave button.
-     The blocker reads the party flags through refs (it is registered once
-     and must not re-register on the ~4 Hz position ticks);
-     `partyLeaveHandledRef` keeps a confirmed leave's own navigation from
-     re-triggering it. ---- */
+  /* ---- Confirm-before-leave: leaving a party is a deliberately confirmed
+     action — chrome Back/Close and the mini-player's close open the dialog,
+     and the departure fires only on its Leave button. Every exit leaves
+     through `leaveParty`, which navigates even when the POST fails. ---- */
   const partyActiveRef = useRef(false);
-  const partyLiveRef = useRef(false);
-  const isMiniRef = useRef(false);
-  const partyLeaveHandledRef = useRef(false);
   const partyLeaveAfterRef = useRef<() => void>(() => {});
+  const { leaveParty, leaving } = usePartyExit();
   partyActiveRef.current = party.active;
-  partyLiveRef.current = party.state === "live";
-  isMiniRef.current = isMini;
-
-  // A back/forward traversal from the live full player would silently leave
-  // the party — hold it behind the same confirm. Refresh is deliberately NOT
-  // intercepted: a reload re-enters the same `?party=` room (the disconnect
-  // grace covers the blip), and closing the tab is the server-side presence
-  // departure by design.
-  const partyBlockerShouldBlockRef = useRef<(args: { action: PartyTraversalAction }) => boolean>(() => false);
-  partyBlockerShouldBlockRef.current = (args) =>
-    shouldBlockPartyTraversal({
-      action: args.action,
-      partyActive: partyActiveRef.current,
-      partyLive: partyLiveRef.current,
-      isMini: isMiniRef.current,
-      leaveHandled: partyLeaveHandledRef.current,
-    });
-  const partyBlockerShouldBlock = useCallback(
-    (args: { action: PartyTraversalAction }) => partyBlockerShouldBlockRef.current(args),
-    [],
-  );
-  // Only registered while a LIVE room is active in the full player — solo
-  // playback and the mini player keep their plain, fully synchronous
-  // navigations (no history block is ever registered for them). A room
-  // already terminal for the caller (failure overlay) has nothing to guard.
-  const blockerActive =
-    partyActive && party.state === "live" && party.failureMessage == null;
-  const blocker = useBlocker({
-    shouldBlockFn: partyBlockerShouldBlock,
-    enableBeforeUnload: false,
-    disabled: !blockerActive,
-    withResolver: true,
-  });
 
   const [partyLeaveOpen, setPartyLeaveOpen] = useState(false);
-  const [partyLeaveBusy, setPartyLeaveBusy] = useState(false);
 
   const openPartyLeaveConfirm = useCallback((afterLeave: () => void) => {
     partyLeaveAfterRef.current = afterLeave;
     setPartyLeaveOpen(true);
   }, []);
   const cancelPartyLeave = useCallback(() => {
-    if (partyLeaveBusy) return; // the departure POST is in flight — no half-cancel
-    if (blocker.status === "blocked") blocker.reset();
+    if (leaving) return; // the departure POST is in flight — no half-cancel
     partyLeaveAfterRef.current = () => {};
     setPartyLeaveOpen(false);
-  }, [blocker, partyLeaveBusy]);
-  const confirmPartyLeave = useCallback(async () => {
-    if (partyLeaveBusy) return;
-    partyLeaveHandledRef.current = true;
-    setPartyLeaveBusy(true);
-    try {
-      // Best-effort departure — party.leave swallows a room that is already
-      // gone; the continuation runs either way.
-      if (partyActive) await partyLeaveRef.current();
-    } finally {
-      setPartyLeaveBusy(false);
-    }
+  }, [leaving]);
+  const confirmPartyLeave = useCallback(() => {
     const afterLeave = partyLeaveAfterRef.current;
-    partyLeaveAfterRef.current = () => {};
-    setPartyLeaveOpen(false);
-    afterLeave();
-  }, [partyLeaveBusy, partyActive, partyLeaveRef]);
-
-  // A blocked traversal parks the navigation in the resolver: opening the
-  // dialog with `proceed` as the continuation, so Leave completes the
-  // back/forward.
-  useEffect(() => {
-    if (blocker.status !== "blocked") return;
-    partyLeaveAfterRef.current = () => blocker.proceed();
-    setPartyLeaveOpen(true);
-  }, [blocker]);
+    void leaveParty(partyId, () => {
+      partyLeaveAfterRef.current = () => {};
+      setPartyLeaveOpen(false);
+      afterLeave();
+    });
+  }, [leaveParty, partyId]);
 
   // The mini-player's close stops watching — in party mode that IS a leave,
   // so it routes through the same confirm; solo playback closes straight
@@ -1009,13 +945,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           // party mode when the active item moves on, but not in the same
           // commit (item + party are set together by the player page).
           partyItemRef.current = itemId;
-          // A fresh entry must re-arm the traversal blocker: a previous
-          // confirmed leave left `partyLeaveHandledRef` set.
-          partyLeaveHandledRef.current = false;
           setPartyId(id);
         },
         leaveParty: async () => {
-          if (partyActive) await partyLeaveRef.current();
+          await leaveParty(partyId);
         },
         requestPartyLeave: openPartyLeaveConfirm,
       },
@@ -1036,6 +969,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setSettingsTab, setNextUpVisible, setAutoplayNext, setResumeOpen,
       resumeFromPosition, refetchHls, dismissError, open, leave, requestCloseMini, exitMini,
       openPartyLeaveConfirm,
+      leaveParty,
       // Party slice fields (stable across position ticks): discrete values,
       // NOT the controller object — its identity is per-render and would
       // recompute the context value at every room event.
@@ -1090,10 +1024,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             {isMini ? <MiniPlayer /> : <PlayerShell />}
           </div>
         )}
-        {/* Confirm-before-leave (MAR-049) — shared by the chrome exits, the
-            mini-player close, and a blocked browser back/forward. Rendered at
-            the provider level so it floats over both the full player and the
-            mini card. */}
+        {/* Confirm-before-leave — shared by the chrome exits and the
+            mini-player close. Rendered at the provider level so it floats over
+            both the full player and the mini card. */}
         <ConfirmDialog
           open={partyLeaveOpen}
           onOpenChange={(open) => {
@@ -1103,8 +1036,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           description={strings.party.leaveConfirmBody}
           confirmLabel={strings.party.leave}
           busyLabel={strings.party.leaving}
-          busy={partyLeaveBusy}
-          onConfirm={() => void confirmPartyLeave()}
+          busy={leaving}
+          onConfirm={confirmPartyLeave}
         />
       </PlayerContext.Provider>
     </PlayerPositionContext.Provider>

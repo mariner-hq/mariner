@@ -83,6 +83,7 @@ export function AppShell() {
           username={user?.username ?? ""}
           easyReading={easyReading}
           onToggleEasyReading={onToggleEasyReading}
+          isAdmin={isAdmin}
           railCollapsed={railCollapsed}
           onToggleRail={toggleRail}
         />

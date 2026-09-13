@@ -99,13 +99,19 @@ export function SearchPage() {
   return (
     <div className="py-4">
       <form onSubmit={onSubmit} className="relative" role="search">
-        <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-on-surface-variant" />
+        <button
+          type="submit"
+          aria-label={strings.search.label}
+          className="absolute left-2 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center text-on-surface-variant transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-sea-glass"
+        >
+          <Search className="h-5 w-5" aria-hidden="true" />
+        </button>
         <input
           type="search"
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
           placeholder={strings.search.placeholder}
-          aria-label={strings.shell.searchLabel}
+          aria-label={strings.search.label}
           autoFocus
           className="w-full rounded-full border border-outline-variant bg-surface-container-high py-3.5 pl-12 pr-4 text-body-lg text-on-surface placeholder:text-on-surface-variant/60 transition-all focus:border-accent-sea-glass focus:outline-none focus:ring-1 focus:ring-accent-sea-glass"
         />

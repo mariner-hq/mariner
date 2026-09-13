@@ -1,0 +1,28 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { Grid2x2, List } from "lucide-react";
+import { ViewToggle, type ViewOption } from "@/components/browse/ViewToggle";
+
+const OPTIONS: readonly ViewOption<"grid" | "list">[] = [
+  { value: "grid", label: "Grid View", icon: Grid2x2 },
+  { value: "list", label: "List View", icon: List },
+];
+
+describe("ViewToggle", () => {
+  it("exposes the selection with aria-pressed, not color alone", () => {
+    render(<ViewToggle label="View" value="grid" options={OPTIONS} onChange={vi.fn()} />);
+
+    expect(screen.getByRole("group", { name: "View" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Grid View" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "List View" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("reports the chosen view", () => {
+    const onChange = vi.fn();
+    render(<ViewToggle label="View" value="grid" options={OPTIONS} onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "List View" }));
+
+    expect(onChange).toHaveBeenCalledWith("list");
+  });
+});

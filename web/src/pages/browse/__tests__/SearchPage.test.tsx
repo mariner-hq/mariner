@@ -74,6 +74,20 @@ describe("SearchPage", () => {
     expect(searchMock).not.toHaveBeenCalled();
   });
 
+  it("submits the search form when the magnifier is clicked", async () => {
+    renderSearchPage("/search");
+
+    const button = await screen.findByRole("button", { name: strings.shell.searchLabel });
+    const form = button.closest("form");
+    expect(form).toHaveAttribute("role", "search");
+
+    const onSubmit = vi.fn();
+    form?.addEventListener("submit", onSubmit);
+    fireEvent.click(button);
+
+    expect(onSubmit).toHaveBeenCalledOnce();
+  });
+
   it("debounces typed input, then shows the API results", async () => {
     searchMock.mockResolvedValue(
       apiOk({ items: [makeMovieEntry({ id: "item-1", title: "Example Title" })], total: 1, offset: 0, limit: 20, people: [] }),

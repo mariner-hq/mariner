@@ -1,22 +1,17 @@
-import { ChevronDown, Film, Grid2x2, List, SortAsc } from "lucide-react";
-import { DropdownMenu, DropdownMenuItem } from "@/components/ui/DropdownMenu";
-import { cn } from "@/lib/utils";
+import { Film } from "lucide-react";
+import { SORT_OPTIONS, VIEW_OPTIONS } from "@/components/browse/browse-options";
+import { SortMenu } from "@/components/browse/SortMenu";
+import { ViewToggle } from "@/components/browse/ViewToggle";
+import type { SortMode, ViewMode } from "@/lib/constants";
 import { strings } from "@/lib/strings";
-import { SORT_MODES, type SortMode } from "@/lib/constants";
-
-const SORT_LABELS: Record<SortMode, string> = {
-  recent: strings.library.recentlyAdded,
-  title: strings.library.title,
-  year: strings.library.year,
-};
 
 interface LibraryToolbarProps {
   name: string;
   countLabel: string;
   sort: SortMode;
-  view: "grid" | "list";
+  view: ViewMode;
   onSort: (next: SortMode) => void;
-  onView: (next: "grid" | "list") => void;
+  onView: (next: ViewMode) => void;
 }
 
 export function LibraryToolbar({ name, countLabel, sort, view, onSort, onView }: LibraryToolbarProps) {
@@ -30,47 +25,13 @@ export function LibraryToolbar({ name, countLabel, sort, view, onSort, onView }:
         </p>
       </div>
       <div className="flex items-center gap-3 self-start sm:self-end">
-        <DropdownMenu
-          label={strings.library.sortBy}
-          align="left"
-          trigger={
-            <span className="inline-flex items-center gap-2 rounded-lg border border-outline-variant bg-surface-container-high px-3 py-1.5 text-label-md text-on-surface transition-colors hover:bg-surface-container">
-              <SortAsc className="h-4 w-4" aria-hidden="true" />
-              {SORT_LABELS[sort]}
-              <ChevronDown className="h-4 w-4" aria-hidden="true" />
-            </span>
-          }
-        >
-          {SORT_MODES.map((mode) => (
-            <DropdownMenuItem key={mode} onSelect={() => onSort(mode)}>
-              {SORT_LABELS[mode]}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenu>
-        <div className="flex rounded-lg border border-outline-variant bg-surface-container-high p-1">
-          <button
-            type="button"
-            aria-label={strings.library.gridView}
-            onClick={() => onView("grid")}
-            className={cn(
-              "rounded-md p-1.5 transition-colors",
-              view === "grid" ? "bg-secondary-container text-accent-sea-glass" : "text-on-surface-variant hover:text-on-surface",
-            )}
-          >
-            <Grid2x2 className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            aria-label={strings.library.listView}
-            onClick={() => onView("list")}
-            className={cn(
-              "rounded-md p-1.5 transition-colors",
-              view === "list" ? "bg-secondary-container text-accent-sea-glass" : "text-on-surface-variant hover:text-on-surface",
-            )}
-          >
-            <List className="h-4 w-4" />
-          </button>
-        </div>
+        <SortMenu label={strings.library.sortBy} value={sort} options={SORT_OPTIONS} onChange={onSort} />
+        <ViewToggle
+          label={strings.library.viewMode}
+          value={view}
+          options={VIEW_OPTIONS}
+          onChange={onView}
+        />
       </div>
     </div>
   );
