@@ -1,46 +1,161 @@
-import { ChevronDown, SortAsc } from "lucide-react";
-import { DropdownMenu, DropdownMenuItem } from "@/components/ui/DropdownMenu";
+import { ArrowDown, ArrowUp, ChevronDown, Plus, SortAsc, X } from "lucide-react";
+import { Popover } from "@/components/ui/Popover";
+import { Select } from "@/components/ui/Select";
+import { TOOLBAR_CONTROL_CLASSES } from "@/components/browse/browse-options";
+import type { SortFieldOption } from "@/lib/browse-model";
+import { strings } from "@/lib/strings";
+import { cn } from "@/lib/utils";
 
-export interface SortOption<T extends string> {
-  value: T;
+/** A parsed sort key — the field vocabulary is the caller's. */
+interface SortKey {
+  field: string;
+  direction: "asc" | "desc";
+}
+
+function flip(direction: "asc" | "desc"): "asc" | "desc" {
+  return direction === "asc" ? "desc" : "asc";
+}
+
+function parseKeys(value: string, isField: (field: string) => boolean): SortKey[] {
+  return value.split(",").flatMap((token) => {
+    const trimmed = token.trim();
+    const separator = trimmed.lastIndexOf("_");
+    if (separator <= 0) return [];
+    const field = trimmed.slice(0, separator);
+    const direction = trimmed.slice(separator + 1);
+    if (!isField(field) || (direction !== "asc" && direction !== "desc")) return [];
+    return [{ field, direction }];
+  });
+}
+
+function serialize(keys: SortKey[]): string {
+  return keys.map((key) => `${key.field}_${key.direction}`).join(",");
+}
+
+interface SortMenuProps {
+  /** Serialized sort list (URL form). */
+  value: string;
+  onChange: (next: string) => void;
+  /** The fields this surface can sort by (`field_direction` tokens). */
+  fields: readonly SortFieldOption[];
+  /** Guards a parsed field token against the caller's vocabulary. */
+  isField: (field: string) => boolean;
+  fieldLabel: (field: string) => string;
+  /** The field added as the first key when the list is empty. */
+  defaultField: string;
+  /** The field added as a tiebreaker level. */
+  tiebreakerField: string;
   label: string;
 }
 
-/** Sort dropdown for listing surfaces; the caller supplies the options. */
-export function SortMenu<T extends string>({
-  label,
+/**
+ * Multi-key sort editor — primary key first, then ordered tiebreakers. Field
+ * vocabulary and labels come from the caller, so the same control serves media
+ * and people listings. A positional list, so index keys are the row identity
+ * by construction.
+ */
+export function SortMenu({
   value,
-  options,
   onChange,
-}: {
-  /** Accessible name for the menu trigger. */
-  label: string;
-  value: T;
-  options: readonly SortOption<T>[];
-  onChange: (value: T) => void;
-}) {
-  const active = options.find((option) => option.value === value);
+  fields,
+  isField,
+  fieldLabel,
+  defaultField,
+  tiebreakerField,
+  label,
+}: SortMenuProps) {
+  const parsed = parseKeys(value, isField);
+  const active: SortKey[] = parsed.length > 0 ? parsed : [{ field: defaultField, direction: "asc" }];
+
+  function commit(next: SortKey[]) {
+    onChange(serialize(next));
+  }
+
+  function setField(index: number, raw: string) {
+    if (!isField(raw)) return;
+    commit(active.map((key, i) => (i === index ? { ...key, field: raw } : key)));
+  }
+
+  function setDirection(index: number) {
+    commit(active.map((key, i) => (i === index ? { ...key, direction: flip(key.direction) } : key)));
+  }
+
+  function removeLevel(index: number) {
+    commit(active.filter((_, i) => i !== index));
+  }
+
+  function addLevel() {
+    commit([...active, { field: tiebreakerField, direction: "desc" }]);
+  }
+
+  const primary = active[0];
+
   return (
-    <DropdownMenu
+    <Popover
       label={label}
-      align="left"
+      align="right"
       trigger={
-        <span className="inline-flex items-center gap-2 rounded-lg border border-outline-variant bg-surface-container-high px-3 py-1.5 text-label-md text-on-surface transition-colors hover:bg-surface-container">
+        <span className={TOOLBAR_CONTROL_CLASSES}>
           <SortAsc className="h-4 w-4" aria-hidden="true" />
-          {active?.label ?? value}
+          {fieldLabel(primary.field)}
+          {primary.direction === "asc" ? (
+            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
           <ChevronDown className="h-4 w-4" aria-hidden="true" />
         </span>
       }
+      contentClassName="w-80 p-3"
     >
-      {options.map((option) => (
-        <DropdownMenuItem
-          key={option.value}
-          checked={option.value === value}
-          onSelect={() => onChange(option.value)}
+      <div className="space-y-3">
+        {active.map((key, index) => (
+          <div key={index} className="flex items-center gap-2">
+            <label className="sr-only" htmlFor={`sort-field-${index}`}>
+              {index === 0 ? strings.browse.sortPrimary : strings.browse.sortThenBy}
+            </label>
+            <Select
+              id={`sort-field-${index}`}
+              value={key.field}
+              options={fields}
+              onChange={(event) => setField(index, event.target.value)}
+              className="flex-1"
+            />
+            <button
+              type="button"
+              aria-label={key.direction === "asc" ? strings.browse.sortAscending : strings.browse.sortDescending}
+              onClick={() => setDirection(index)}
+              className="rounded-md border border-outline-variant p-2 text-on-surface-variant transition-colors hover:text-on-surface"
+            >
+              {key.direction === "asc" ? (
+                <ArrowUp className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <ArrowDown className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+            {active.length > 1 && (
+              <button
+                type="button"
+                aria-label={strings.browse.removeSort}
+                onClick={() => removeLevel(index)}
+                className="rounded-md p-2 text-on-surface-variant transition-colors hover:text-error"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={addLevel}
+          className={cn(
+            "inline-flex items-center gap-1.5 text-label-md text-on-surface-variant transition-colors hover:text-on-surface",
+          )}
         >
-          {option.label}
-        </DropdownMenuItem>
-      ))}
-    </DropdownMenu>
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          {strings.browse.addTiebreaker}
+        </button>
+      </div>
+    </Popover>
   );
 }

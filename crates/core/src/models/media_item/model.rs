@@ -182,6 +182,89 @@ impl NewMediaItemBuilder {
     }
 }
 
+/// Which side of the items ∪ shows union a listing row matched.
+///
+/// Decoded from the SQL literal each branch selects (`'item'` / `'show'`),
+/// the union's one non-id column, so a new branch cannot be added without
+/// teaching this enum about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResultKind {
+    /// A `media_items` row (movie, episode, or music track).
+    Item,
+    /// A `tv_shows` row.
+    Show,
+}
+
+impl ResultKind {
+    /// The SQL/debug string for this kind.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ResultKind::Item => "item",
+            ResultKind::Show => "show",
+        }
+    }
+}
+
+impl std::str::FromStr for ResultKind {
+    type Err = ModelError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "item" => Ok(ResultKind::Item),
+            "show" => Ok(ResultKind::Show),
+            other => Err(ModelError::DatabaseError(format!(
+                "union query returned unknown result kind: {other}"
+            ))),
+        }
+    }
+}
+
+impl sqlx::Type<sqlx::Sqlite> for ResultKind {
+    fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
+        <String as sqlx::Type<sqlx::Sqlite>>::type_info()
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ResultKind {
+    fn decode(
+        value: <sqlx::Sqlite as sqlx::Database>::ValueRef<'r>,
+    ) -> Result<Self, Box<dyn std::error::Error + 'static + Send + Sync>> {
+        let raw = <String as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?;
+        raw.parse().map_err(|e: ModelError| e.to_string().into())
+    }
+}
+
+/// One row of a listing union: which table matched and the id that matched.
+///
+/// The typed successor to the raw `result_kind`/`result_id` string pair — the
+/// id is parsed into its newtype once, at the repository boundary, so every
+/// consumer matches on the variant instead of comparing strings (ADR-024).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SearchMatch {
+    /// A `media_items` row matched.
+    Item(ItemId),
+    /// A `tv_shows` row matched.
+    Show(ShowId),
+}
+
+impl SearchMatch {
+    /// Which side of the union this match names.
+    pub fn kind(&self) -> ResultKind {
+        match self {
+            SearchMatch::Item(_) => ResultKind::Item,
+            SearchMatch::Show(_) => ResultKind::Show,
+        }
+    }
+
+    /// The matched row's id as a string — the union's raw `result_id` value.
+    pub fn id(&self) -> &str {
+        match self {
+            SearchMatch::Item(id) => id.as_str(),
+            SearchMatch::Show(id) => id.as_str(),
+        }
+    }
+}
+
 /// A media item joined with its library data.
 /// Flat struct for `sqlx::FromRow` compatibility with a JOIN query.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -210,27 +293,6 @@ pub struct ScanPreload {
     pub size: i64,
     pub mtime: i64,
     pub missing_since: Option<i64>,
-}
-
-/// Sort order for paginated library item listings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LibraryItemSort {
-    /// By title alphabetically — `ORDER BY title ASC NULLS LAST, id`.
-    #[default]
-    Title,
-    /// By insert recency (newest first) — `ORDER BY created_at DESC, id DESC`.
-    Added,
-    /// By release year descending — `ORDER BY year DESC NULLS LAST, id`.
-    Year,
-}
-
-/// Parameters for paginated media item queries.
-#[derive(Debug, Clone)]
-pub struct FindPaginated {
-    pub library_id: LibraryId,
-    pub offset: i64,
-    pub limit: i64,
-    pub sort: LibraryItemSort,
 }
 
 /// Parameters for finding media items tagged with a given genre, paginated.

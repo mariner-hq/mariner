@@ -7,9 +7,7 @@
 
 use crate::domain::{LibraryId, SeasonId, ShowId, UserId};
 use crate::models::error::ModelError;
-use crate::models::media_item::{
-    self, FindBySeasonIdPaginated, FindByShowIdPaginated, LibraryItemSort,
-};
+use crate::models::media_item::{self, FindBySeasonIdPaginated, FindByShowIdPaginated};
 use crate::models::person::{self, AggregatedCast, AggregatedCrew};
 use crate::models::trailer::{self, Trailer};
 use crate::models::tv_season::{self, TvSeason};
@@ -105,32 +103,6 @@ impl ShowService {
             Some(limit) if (limit as usize) < shows.len() => Ok(shows[..limit as usize].to_vec()),
             _ => Ok(shows),
         }
-    }
-
-    /// List shows for a library, paginated and sorted.
-    ///
-    /// `restriction` excludes shows whose content rating exceeds the user's
-    /// maximum at the query layer, so the `/libraries/{id}/shows` surface
-    /// honors parental controls just like the `kind:"tv"` browse listing.
-    pub async fn list_shows_paginated(
-        &self,
-        library_id: LibraryId,
-        sort: LibraryItemSort,
-        offset: i64,
-        limit: i64,
-        restriction: Option<&crate::parental::ContentRestriction>,
-    ) -> Result<(Vec<TvShow>, i64), ServiceError> {
-        let (shows, total) = tv_show::find_by_library_id_paginated(
-            &self.pool,
-            library_id,
-            sort,
-            offset,
-            limit,
-            restriction,
-        )
-        .await?;
-
-        Ok((shows, total))
     }
 
     /// Fetch a show with its seasons (ordered by season number).

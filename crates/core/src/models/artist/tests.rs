@@ -2,11 +2,74 @@ use crate::models::error::ModelError;
 use uuid::Uuid;
 
 use super::*;
-use crate::domain::ArtistId;
+use crate::domain::{AlbumId, ArtistId, LibraryId};
+use crate::models::LibraryType;
+use crate::parental::ContentRestriction;
 use crate::test_support;
 
 fn now() -> i64 {
     test_support::now_secs()
+}
+
+/// Seed an artist with one album whose single track lives in `library_id`.
+///
+/// Returns the album id alongside the artist id, and optionally rates the
+/// track so the parental ceiling can be exercised.
+async fn seed_artist_with_track(
+    db: &test_support::TestDb,
+    name: &str,
+    library_id: &LibraryId,
+    path: &str,
+    content_rating: Option<&str>,
+) -> (ArtistId, AlbumId) {
+    let handle = &db.handle;
+    let t = now();
+    let artist = test_support::seed_artist(handle, name).await;
+
+    let album = test_support::insert_album(
+        handle,
+        &crate::models::NewAlbum::builder()
+            .artist_id(artist.id.clone())
+            .title("An Album")
+            .year(Some(2000))
+            .provider_id(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewAlbum"),
+    )
+    .await
+    .expect("insert album");
+
+    let track = test_support::seed_media_item_with(
+        handle,
+        library_id,
+        path,
+        test_support::SeedMediaItemOptions {
+            album_id: Some(album.id.clone()),
+            track_number: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    if let Some(rating) = content_rating {
+        test_support::insert_media_metadata(
+            handle,
+            &crate::models::NewMediaMetadata::builder()
+                .media_item_id(track.id)
+                .title("Track")
+                .content_rating(Some(rating.to_owned()))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
+        )
+        .await
+        .expect("insert track metadata");
+    }
+
+    (artist.id, album.id)
 }
 
 #[tokio::test]
@@ -139,4 +202,118 @@ async fn delete_artist_with_albums_fails() {
         .await
         .expect("artist still exists");
     assert_eq!(found.name, "Portishead");
+}
+
+#[tokio::test]
+async fn find_all_visible_omits_artists_with_only_ungranted_tracks() {
+    let db = test_support::test_db().await;
+    let granted =
+        test_support::seed_library(&db.handle, "Granted Music", LibraryType::Music, "").await;
+    let hidden =
+        test_support::seed_library(&db.handle, "Hidden Music", LibraryType::Music, "").await;
+
+    let (visible, _) = seed_artist_with_track(
+        &db,
+        "Visible Artist",
+        &granted.id,
+        "/music/visible/01.flac",
+        None,
+    )
+    .await;
+    let (hidden_artist, _) = seed_artist_with_track(
+        &db,
+        "Hidden Artist",
+        &hidden.id,
+        "/music/hidden/01.flac",
+        None,
+    )
+    .await;
+
+    let allowed = [granted.id.clone()];
+    let all = find_all_visible(&db.pool, None, Some(&allowed))
+        .await
+        .expect("find_all_visible");
+    assert_eq!(all.len(), 1, "only the granted library's artist is listed");
+    assert_eq!(all[0].id, visible);
+
+    let err = find_by_id_visible(&db.pool, hidden_artist.clone(), None, Some(&allowed))
+        .await
+        .expect_err("an ungranted artist does not exist to this viewer");
+    assert!(
+        matches!(&err, ModelError::ArtistNotFound(id) if id == &hidden_artist.to_string()),
+        "expected ArtistNotFound, got: {err}"
+    );
+
+    let found = find_by_id_visible(&db.pool, visible, None, Some(&allowed))
+        .await
+        .expect("the granted artist resolves by id");
+    assert_eq!(found.name, "Visible Artist");
+}
+
+#[tokio::test]
+async fn find_all_visible_includes_artist_after_the_library_is_granted() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Music", LibraryType::Music, "").await;
+    let (artist, _) =
+        seed_artist_with_track(&db, "Boards of Canada", &lib.id, "/music/boc/01.flac", None).await;
+
+    // Granted nothing: the artist does not exist to this viewer.
+    let no_grants: [LibraryId; 0] = [];
+    assert!(find_all_visible(&db.pool, None, Some(&no_grants))
+        .await
+        .expect("no grants")
+        .is_empty());
+    let err = find_by_id_visible(&db.pool, artist.clone(), None, Some(&no_grants))
+        .await
+        .expect_err("no grants hides the artist by id too");
+    assert!(matches!(err, ModelError::ArtistNotFound(_)));
+
+    // Granted the library: the artist appears and resolves by id.
+    let allowed = [lib.id.clone()];
+    let visible = find_all_visible(&db.pool, None, Some(&allowed))
+        .await
+        .expect("granted");
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, artist);
+    assert!(find_by_id_visible(&db.pool, artist, None, Some(&allowed))
+        .await
+        .is_ok());
+}
+
+#[tokio::test]
+async fn find_all_visible_respects_the_content_ceiling() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Music", LibraryType::Music, "").await;
+    let (artist, _) = seed_artist_with_track(
+        &db,
+        "Loud Artist",
+        &lib.id,
+        "/music/loud/01.flac",
+        Some("R"),
+    )
+    .await;
+    let allowed = [lib.id.clone()];
+
+    // Unrestricted: the artist is visible.
+    assert_eq!(
+        find_all_visible(&db.pool, None, Some(&allowed))
+            .await
+            .expect("unrestricted")
+            .len(),
+        1
+    );
+
+    // A PG-13 ceiling hides the R-rated-only artist, list and detail alike.
+    let pg13 = ContentRestriction::from_max_rating("PG-13");
+    assert!(
+        find_all_visible(&db.pool, Some(&pg13), Some(&allowed))
+            .await
+            .expect("restricted")
+            .is_empty(),
+        "an artist whose only track exceeds the ceiling must not be listed"
+    );
+    let err = find_by_id_visible(&db.pool, artist, Some(&pg13), Some(&allowed))
+        .await
+        .expect_err("an over-restricted artist does not exist to this viewer");
+    assert!(matches!(err, ModelError::ArtistNotFound(_)));
 }

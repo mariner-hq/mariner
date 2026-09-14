@@ -6,6 +6,7 @@
 //! items. Both use the same `media_item_id`-level convention as genres.
 
 use crate::domain::{ItemId, MediaItemCastId, MediaItemCrewId, PersonId};
+use crate::models::browse_query::SortDirection;
 
 /// A person — actor, director, writer, etc.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -137,4 +138,51 @@ pub struct AggregatedCrew {
     pub job: String,
     /// Number of episodes this person holds this job on.
     pub appearances: i64,
+}
+
+/// Browse order for the people listing. Distinct-title credit counts are the
+/// default (most-credited first); recency reads the newest credit row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PersonSort {
+    /// Most credited first, then name.
+    #[default]
+    CreditsDesc,
+    /// Least credited first, then name.
+    CreditsAsc,
+    /// Name ascending.
+    NameAsc,
+    /// Name descending.
+    NameDesc,
+    /// Most recently credited first (NULLs last), then name.
+    RecentlyCreditedDesc,
+}
+
+impl PersonSort {
+    /// Parse the API's `sort` + `direction` query pair.
+    ///
+    /// `sort` is a direction-less token (`credits`, `name`, `recent`); the
+    /// default direction depends on the field — credits default to descending
+    /// (most credited first), name defaults to ascending (A–Z). `recent` has
+    /// no meaningful ascending form. Returns `None` for an unknown token.
+    pub fn parse(sort: Option<&str>, direction: Option<&str>) -> Option<Self> {
+        // An unrecognized direction is a bad request, not a silent default:
+        // the sort control would otherwise show an arrow the data contradicts.
+        let direction = match direction {
+            None => None,
+            Some("asc") => Some(SortDirection::Asc),
+            Some("desc") => Some(SortDirection::Desc),
+            Some(_) => return None,
+        };
+        match (sort.unwrap_or("credits"), direction) {
+            ("credits", Some(SortDirection::Asc)) => Some(PersonSort::CreditsAsc),
+            ("credits", _) => Some(PersonSort::CreditsDesc),
+            ("name", Some(SortDirection::Desc)) => Some(PersonSort::NameDesc),
+            ("name", _) => Some(PersonSort::NameAsc),
+            // Recency is one-directional: the newest credit is the only
+            // meaningful order, so an explicit direction is rejected rather
+            // than silently ignored.
+            ("recent", None) => Some(PersonSort::RecentlyCreditedDesc),
+            _ => None,
+        }
+    }
 }

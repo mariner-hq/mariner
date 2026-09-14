@@ -7,10 +7,9 @@
 use crate::domain::{ItemId, UserId};
 use crate::models::favorite;
 use crate::models::media_item;
-use crate::parental::ContentRestriction;
+use crate::services::access::assert_item_visible;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
-use crate::services::parental::assert_item_viewable;
-use crate::services::ServiceError;
+use crate::services::{ServiceError, Viewer};
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -43,26 +42,40 @@ impl FavoriteService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// List a user's favorites, most recently added first, paginated and
+    /// List a viewer's favorites, most recently added first, paginated and
     /// fully enriched.
     ///
     /// Pagination happens in SQL (`LIMIT/OFFSET` on the `list_for_user_paginated`
-    /// query) rather than loading every favorite and slicing in memory.
-    /// `restriction` excludes restricted items at the query layer.
+    /// query) rather than loading every favorite and slicing in memory. The
+    /// viewer's parental ceiling **and** library grants filter at the query
+    /// layer, so this list can never disagree with `/browse/favorites`: a
+    /// favorite whose library was revoked disappears from both.
     pub async fn list(
         &self,
-        user_id: UserId,
+        viewer: &Viewer,
         offset: i64,
         limit: i64,
-        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        let total = favorite::count_by_user_id(&self.pool, user_id.clone(), restriction).await?;
+        let user_id = viewer
+            .user_id
+            .clone()
+            .ok_or(crate::models::ModelError::InvalidModel(
+                "favorites require an authenticated viewer",
+            ))?;
+        let total = favorite::count_by_user_id(
+            &self.pool,
+            user_id.clone(),
+            viewer.restriction(),
+            viewer.allowed_libraries(),
+        )
+        .await?;
         let page = favorite::list_for_user_paginated(
             &self.pool,
             user_id.clone(),
             offset,
             limit,
-            restriction,
+            viewer.restriction(),
+            viewer.allowed_libraries(),
         )
         .await?;
 
@@ -90,17 +103,18 @@ impl FavoriteService {
     /// Add a media item to the watchlist. Idempotent — a duplicate add
     /// returns the existing row unchanged (the toggle-button no-op).
     ///
-    /// Returns `ModelError::MediaItemNotFound` for a nonexistent item. A
-    /// `restriction` also reports restricted items as not found so the toggle
-    /// cannot be used to enumerate restricted items.
-    pub async fn add(
-        &self,
-        user_id: UserId,
-        media_item_id: ItemId,
-        restriction: Option<&ContentRestriction>,
-    ) -> Result<(), ServiceError> {
-        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
-        media_item::find_by_id(&self.pool, media_item_id.clone()).await?;
+    /// The item must be visible to the viewer (present, granted, and within the
+    /// parental ceiling) or it is reported as not found — the same 404 rule as
+    /// the item detail, so the toggle cannot be used to enumerate items the
+    /// viewer may not open.
+    pub async fn add(&self, viewer: &Viewer, media_item_id: ItemId) -> Result<(), ServiceError> {
+        let user_id = viewer
+            .user_id
+            .clone()
+            .ok_or(crate::models::ModelError::InvalidModel(
+                "favorites require an authenticated viewer",
+            ))?;
+        assert_item_visible(&self.pool, viewer, media_item_id.clone()).await?;
         favorite::add(&self.pool, self.wa()?, user_id, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite added");
         Ok(())

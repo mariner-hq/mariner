@@ -1,10 +1,101 @@
-use super::model::{FindItemsByGenreParams, Genre};
-use crate::domain::{GenreId, ItemId, SeasonId, ShowId};
+use super::model::{FindItemsByGenreParams, Genre, GenreArtwork};
+use crate::domain::{GenreId, ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::error::ModelError;
-use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
+use crate::models::media_item::push_library_filter;
+use crate::models::media_metadata::{
+    push_content_rating_filter, push_content_rating_filter_on, push_content_rating_join,
+};
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+
+/// The deterministic-but-arbitrary artwork source per genre.
+///
+/// Each genre resolves to one visible entry carrying a poster: items
+/// (movies/music) are preferred over shows, and within a branch the pick is
+/// `(rowid * golden-ratio) % 2^32` — stable across reloads, but not simply the
+/// newest or the alphabetically first. A genre with no poster-bearing entry
+/// (`mm.poster_url`/`ts.poster_url` NULL) is absent from the map.
+pub async fn representative_artwork(
+    pool: &SqlitePool,
+    genre_ids: &[GenreId],
+    restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
+) -> Result<std::collections::HashMap<GenreId, GenreArtwork>, ModelError> {
+    if genre_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        genre_id: GenreId,
+        subject_kind: String,
+        subject_id: String,
+    }
+
+    // The pick orders by the *random* tail of the entity's UUID — never
+    // `rowid`, which SQLite may renumber (VACUUM), and never the time-ordered
+    // prefix, which would always pick the oldest entry. Stable across reloads,
+    // arbitrary rather than first/newest (ADR-030/070).
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT genre_id, subject_kind, subject_id FROM ( \
+             SELECT mig.genre_id AS genre_id, 'item' AS subject_kind, mi.id AS subject_id, \
+                    ROW_NUMBER() OVER (PARTITION BY mig.genre_id \
+                        ORDER BY substr(mi.id, -12)) AS rn \
+             FROM media_item_genres mig \
+             JOIN media_items mi ON mi.id = mig.media_item_id \
+             JOIN media_metadata mm ON mm.media_item_id = mi.id \
+             WHERE mi.season_id IS NULL AND mm.poster_url IS NOT NULL AND mig.genre_id IN (",
+    );
+    push_genre_id_list(&mut builder, genre_ids);
+    builder.push(")");
+    push_library_filter(&mut builder, allowed, "mi");
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(
+        " UNION ALL \
+          SELECT mig.genre_id, 'show' AS subject_kind, ts.id AS subject_id, \
+                 ROW_NUMBER() OVER (PARTITION BY mig.genre_id \
+                     ORDER BY substr(ts.id, -12)) AS rn \
+          FROM media_item_genres mig \
+          JOIN media_items mi ON mi.id = mig.media_item_id \
+          JOIN tv_seasons tvs ON tvs.id = mi.season_id \
+          JOIN tv_shows ts ON ts.id = tvs.show_id \
+          WHERE ts.poster_url IS NOT NULL AND mig.genre_id IN (",
+    );
+    push_genre_id_list(&mut builder, genre_ids);
+    builder.push(")");
+    push_library_filter(&mut builder, allowed, "ts");
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+    // Items win the tie when a genre has both (the card wants a movie still).
+    builder.push(") WHERE rn = 1 ORDER BY genre_id, (subject_kind = 'item') DESC");
+
+    let rows: Vec<Row> = builder
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let mut artwork = std::collections::HashMap::new();
+    for row in rows {
+        // The query selects exactly one of the two subject kinds; a row that
+        // names neither is a compiler/query bug, not data the caller can see.
+        let subject = if row.subject_kind == "show" {
+            GenreArtwork::Show(crate::domain::ShowId::parse_str(&row.subject_id)?)
+        } else {
+            GenreArtwork::Item(crate::domain::ItemId::parse_str(&row.subject_id)?)
+        };
+        artwork.entry(row.genre_id).or_insert(subject);
+    }
+    Ok(artwork)
+}
+
+/// Push a `?`-parameterized IN-list of genre ids.
+fn push_genre_id_list(builder: &mut QueryBuilder<Sqlite>, genre_ids: &[GenreId]) {
+    let mut separated = builder.separated(", ");
+    for id in genre_ids {
+        separated.push_bind(id);
+    }
+}
 
 /// Find a genre by its id.
 pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelError> {

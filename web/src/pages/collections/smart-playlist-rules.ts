@@ -1,90 +1,280 @@
+/**
+ * Smart-playlist rule model — a two-level AND/OR tree built from the shared
+ * browse clause vocabulary. The builder edits a draft; saving compiles it
+ * to the same `FilterNode` a live browse sends, so a playlist and a live
+ * listing can express exactly the same query.
+ */
+
+import { LIBRARY_TYPE_LABELS } from "@/lib/constants";
 import { strings } from "@/lib/strings";
-import type { SmartPlaylistRulePayload } from "@/hooks/use-smart-playlists";
+import { clauseId } from "@/lib/browse-model";
+import type { SmartPlaylistRules } from "@/hooks/use-smart-playlists";
+import type {
+  FilterClause,
+  FilterField,
+  FilterLookups,
+  FilterOperator,
+  FilterValue,
+} from "@/lib/browse-model";
 
-export type RuleField = SmartPlaylistRulePayload["field"];
-export type RuleOperator = "in" | "not_in" | "eq" | "gt" | "gte" | "lt" | "lte" | "not_eq";
+export type Conjunction = "and" | "or";
 
-export interface RuleRow {
+/** One group of clauses combined by `conjunction`. */
+export interface RuleGroup {
   id: string;
-  field: RuleField;
-  operator: RuleOperator;
-  /** Raw input; parsed into the typed payload at submit. */
-  value: string;
+  conjunction: Conjunction;
+  clauses: FilterClause[];
 }
 
-/** Stable per-row ids — the rule list is add/remove by design, so index keys
- *  would reuse DOM and misbehave on removal (ADR-053). The seed makes ids
- *  unique across HMR (a plain counter would restart and collide). */
-const RULE_ID_SEED = Math.random().toString(36).slice(2, 8);
-let nextRuleId = 0;
-export function makeRule(): RuleRow {
-  nextRuleId += 1;
-  return { id: `rule-${RULE_ID_SEED}-${nextRuleId}`, field: "genre", operator: "in", value: "" };
+/** The builder's draft: groups combined by the top-level conjunction. */
+export interface RuleDraft {
+  conjunction: Conjunction;
+  groups: RuleGroup[];
 }
 
-/** The operators each field accepts — the backend rejects anything else
- *  (unknown `field`/`operator` is a 422), so only valid combos are offered. */
-export const OPERATORS_BY_FIELD: Record<RuleField, RuleOperator[]> = {
-  genre: ["in", "not_in"],
-  year: ["eq", "gt", "gte", "lt", "lte"],
-  rating: ["eq", "gt", "gte", "lt", "lte"],
-  added_within_days: [],
-  watched: [],
-  library_type: ["eq", "not_eq"],
-  title: [],
-};
+/** How a field's value is edited. */
+export type FilterControl = "text" | "number" | "float" | "bool" | "list";
 
-/** Numeric fields get a number input; everything else is text or a select. */
-export const NUMBER_FIELDS: RuleField[] = ["year", "rating", "added_within_days"];
+interface FieldSpec {
+  field: FilterField;
+  label: string;
+  control: FilterControl;
+  /** Operators offered; empty means the field has a fixed comparison. */
+  operators: FilterOperator[];
+}
 
-export const WATCHED_OPTIONS = [
-  { value: "yes", label: strings.collections.watchedYes },
-  { value: "no", label: strings.collections.watchedNo },
-] as const;
+/**
+ * The operators each field may use. A field offers the criterion that means
+ * what a user expects and nothing more: numeric fields are inclusive
+ * bounds ("at least" / "at most"), so `year > 2000` vs `year >= 2000` is not
+ * a choice anyone should have to reason about.
+ */
+const FIELD_SPECS: readonly FieldSpec[] = [
+  {
+    field: "title",
+    label: strings.collections.ruleFieldLabels.title,
+    control: "text",
+    operators: ["contains"],
+  },
+  { field: "kind", label: strings.collections.ruleFieldLabels.kind, control: "list", operators: ["in", "not_in"] },
+  { field: "genre", label: strings.collections.ruleFieldLabels.genre, control: "list", operators: ["in", "not_in"] },
+  {
+    field: "year",
+    label: strings.collections.ruleFieldLabels.year,
+    control: "number",
+    operators: ["gte", "lte"],
+  },
+  {
+    field: "rating",
+    label: strings.collections.ruleFieldLabels.rating,
+    control: "float",
+    operators: ["gte", "lte"],
+  },
+  {
+    field: "runtime",
+    label: strings.collections.ruleFieldLabels.runtime,
+    control: "number",
+    operators: ["gte", "lte"],
+  },
+  {
+    field: "release_date",
+    label: strings.collections.ruleFieldLabels.release_date,
+    control: "number",
+    operators: ["gte", "lte"],
+  },
+  {
+    field: "added_within_days",
+    label: strings.collections.ruleFieldLabels.added_within_days,
+    control: "number",
+    operators: [],
+  },
+  {
+    field: "content_rating",
+    label: strings.collections.ruleFieldLabels.content_rating,
+    control: "list",
+    operators: ["in", "not_in"],
+  },
+  {
+    field: "watched",
+    label: strings.collections.ruleFieldLabels.watched,
+    control: "bool",
+    operators: [],
+  },
+];
 
-export const TYPE_OPTIONS = [
-  { value: "movie", label: strings.collections.typeMovie },
-  { value: "tv", label: strings.collections.typeTv },
-  { value: "music", label: strings.collections.typeMusic },
-  { value: "other", label: strings.collections.typeOther },
-] as const;
+export function fieldSpec(field: FilterField): FieldSpec {
+  return FIELD_SPECS.find((spec) => spec.field === field) ?? FIELD_SPECS[0];
+}
 
-export const SORT_OPTIONS = [
-  "added_desc",
-  "added_asc",
-  "rating_desc",
-  "rating_asc",
-  "year_desc",
-  "year_asc",
-  "title_asc",
-] as const;
+export const RULE_FIELD_OPTIONS = FIELD_SPECS.map((spec) => ({ value: spec.field, label: spec.label }));
 
-/** Parse a draft row into the typed payload the API expects. */
-export function buildRule(rule: RuleRow): SmartPlaylistRulePayload {
-  switch (rule.field) {
-    case "genre":
-      return {
-        field: "genre",
-        operator: rule.operator as "in" | "not_in",
-        value: rule.value
-          .split(",")
-          .map((part) => part.trim())
-          .filter(Boolean),
-      };
-    case "year":
-    case "rating":
-      return {
-        field: rule.field,
-        operator: rule.operator as "eq" | "gt" | "gte" | "lt" | "lte",
-        value: Number(rule.value),
-      };
-    case "added_within_days":
-      return { field: "added_within_days", value: Number(rule.value) };
-    case "watched":
-      return { field: "watched", value: rule.value === "yes" };
-    case "library_type":
-      return { field: "library_type", operator: rule.operator as "eq" | "not_eq", value: rule.value };
-    case "title":
-      return { field: "title", value: rule.value.trim() };
+/** A fresh clause for a field, with its default operator and empty value.
+ *  Each clause gets its own identity — two rules on the same field must never
+ *  share one, or editing one would edit both. */
+export function makeClause(field: FilterField = "genre"): FilterClause {
+  const spec = fieldSpec(field);
+  return {
+    id: clauseId(),
+    field,
+    operator: spec.operators[0] ?? "eq",
+    value: emptyValue(spec.control),
+  };
+}
+
+/** Re-clause when the field changes — operator and value reset together. */
+export function changeClauseField(clause: FilterClause, field: FilterField): FilterClause {
+  return { ...makeClause(field), id: clause.id };
+}
+
+/** A fresh, still-empty value for one control. Numbers start `NaN` (an empty
+ *  input) rather than `0`, so an untouched rule contributes nothing. */
+function emptyValue(control: FilterControl): FilterValue {
+  switch (control) {
+    case "number":
+      return { type: "number", value: Number.NaN };
+    case "float":
+      return { type: "float", value: Number.NaN };
+    case "bool":
+      return { type: "bool", value: false };
+    case "list":
+      return { type: "text_list", value: [] };
+    case "text":
+      return { type: "text", value: "" };
   }
+}
+
+/** Whether a clause is complete enough to contribute to the query. */
+function clauseHasValue(clause: FilterClause): boolean {
+  switch (clause.value.type) {
+    case "text":
+      return clause.value.value.trim().length > 0;
+    case "number":
+    case "float":
+      return Number.isFinite(clause.value.value);
+    case "bool":
+      return true;
+    case "text_list":
+      return clause.value.value.length > 0;
+  }
+}
+
+let groupSeed = 0;
+/** A stable group id (the list is add/remove by design, ADR-053). */
+export function groupId(): string {
+  groupSeed += 1;
+  return `group-${groupSeed}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** A fresh draft with one empty group. */
+export function emptyDraft(): RuleDraft {
+  return { conjunction: "and", groups: [{ id: groupId(), conjunction: "and", clauses: [makeClause()] }] };
+}
+
+/**
+ * Compile the draft into the API's `FilterNode`. Empty clauses are dropped;
+ * a draft with nothing usable returns `null` (match everything).
+ */
+export function draftToFilterNode(draft: RuleDraft): SmartPlaylistRules {
+  const groups = draft.groups
+    .map((group) => ({ ...group, clauses: group.clauses.filter(clauseHasValue) }))
+    .filter((group) => group.clauses.length > 0);
+  if (groups.length === 0) return null;
+  return {
+    kind: "group",
+    conjunction: draft.conjunction,
+    children: groups.map((group) => ({
+      kind: "group",
+      conjunction: group.conjunction,
+      children: group.clauses.map((clause) => ({
+        kind: "clause",
+        field: clause.field,
+        operator: clause.operator,
+        value: clause.value,
+      })),
+    })),
+  };
+}
+
+/** The display label for a stored field name (falls back to the raw string). */
+function storedFieldLabel(field: string): string {
+  const labels: Record<string, string | undefined> = strings.collections.ruleFieldLabels;
+  return labels[field] ?? field;
+}
+
+/**
+ * The stored values of a list clause, as a reader recognizes them: genres are
+ * stored as ids and types as tokens, so both are resolved for display.
+ */
+function storedListValues(field: string, values: string[], lookups: FilterLookups): string[] {
+  if (field === "genre") return values.map((id) => lookups.genreName?.(id) ?? id);
+  const typeLabels: Record<string, string | undefined> = LIBRARY_TYPE_LABELS;
+  if (field === "kind") return values.map((kind) => typeLabels[kind] ?? kind);
+  return values;
+}
+
+/** One stored clause → a one-line summary; untyped JSON is parsed defensively. */
+function summarizeClause(
+  field: unknown,
+  operator: unknown,
+  value: unknown,
+  lookups: FilterLookups,
+): string {
+  if (typeof field !== "string") return "";
+  const label = storedFieldLabel(field);
+  const operators: Record<string, string | undefined> = strings.collections.operatorLabels;
+  const operatorLabel = typeof operator === "string" ? operators[operator] ?? null : null;
+
+  if (typeof value !== "object" || value === null) return "";
+  const tagged = value as { type?: unknown; value?: unknown };
+  switch (tagged.type) {
+    case "bool":
+      return typeof tagged.value === "boolean" && field === "watched"
+        ? strings.collections.ruleWatched(tagged.value)
+        : "";
+    case "text_list": {
+      const values = Array.isArray(tagged.value)
+        ? tagged.value.filter((entry): entry is string => typeof entry === "string")
+        : [];
+      return strings.collections.ruleFieldSummary(
+        label,
+        operatorLabel,
+        strings.collections.ruleValues(storedListValues(field, values, lookups)),
+      );
+    }
+    case "text":
+    case "number":
+    case "float":
+      if (field === "added_within_days" && typeof tagged.value === "number") {
+        return strings.collections.ruleAdded(tagged.value);
+      }
+      return strings.collections.ruleFieldSummary(label, operatorLabel, String(tagged.value));
+    default:
+      return "";
+  }
+}
+
+/**
+ * A stored `FilterNode` tree → a readable summary. Clause text joins with the
+ * group's conjunction (`and`/`or`), so nested groups read as sentences.
+ *
+ * Values that are stored as ids (genres) or tokens (library types) are
+ * resolved through `lookups` — a stored rule must never read as a UUID.
+ */
+export function summarizeFilterNode(node: unknown, lookups: FilterLookups = {}): string {
+  if (node === null || node === undefined) return strings.collections.matchesEverything;
+  if (typeof node !== "object") return "";
+  const record = node as Record<string, unknown>;
+  if (record.kind === "clause") {
+    return summarizeClause(record.field, record.operator, record.value, lookups);
+  }
+  if (record.kind === "group") {
+    const children = Array.isArray(record.children) ? record.children : [];
+    const parts = children
+      .map((child) => summarizeFilterNode(child, lookups))
+      .filter((part) => part.length > 0);
+    if (parts.length === 0) return strings.collections.matchesEverything;
+    const conjunction = record.conjunction === "or" ? "or" : "and";
+    return parts.join(` ${strings.collections.ruleConjunction(conjunction)} `);
+  }
+  return "";
 }

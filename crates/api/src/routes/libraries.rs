@@ -7,8 +7,7 @@ use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
-    DetectedFolderResponse, LibraryResponse, PaginatedLibraryItemsResponse, PaginatedShowsResponse,
-    ScanScheduleResponse,
+    DetectedFolderResponse, LibraryResponse, PaginatedLibraryItemsResponse, ScanScheduleResponse,
 };
 use crate::routes::pagination::clamp_pagination;
 use axum::extract::{Path, Query, State};
@@ -16,10 +15,11 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::LibraryId;
+use mariner_core::models::browse_query::{SortDirection, SortField, SortKey};
 use mariner_core::models::{LibraryType, ModelError};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::scanner::ScanOrchestratorService;
-use mariner_core::services::{BrowseService, LibraryService, ScheduleService};
+use mariner_core::services::{LibraryService, ScheduleService};
 use serde::Deserialize;
 use std::str::FromStr;
 use utoipa::ToSchema;
@@ -45,8 +45,6 @@ pub fn router() -> Router<crate::AppState> {
             get(get_library).put(update_library).delete(delete_library),
         )
         .route("/api/v1/libraries/:id/items", get(get_library_items))
-        .route("/api/v1/libraries/:id/movies", get(get_movie_library_items))
-        .route("/api/v1/libraries/:id/shows", get(get_tv_library_shows))
         .route("/api/v1/scan-schedules", get(list_scan_schedules))
         .route(
             "/api/v1/libraries/:id/schedule",
@@ -193,144 +191,39 @@ pub async fn get_library(
     tag = "libraries"
 )]
 pub async fn get_library_items(
-    State(service): State<BrowseService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(library_id): Path<String>,
     Query(params): Query<LibraryItemsParams>,
 ) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params.pagination());
-    let sort = match params.sort.as_deref() {
-        Some("added") => mariner_core::models::media_item::LibraryItemSort::Added,
-        Some("title") => mariner_core::models::media_item::LibraryItemSort::Title,
-        Some("year") => mariner_core::models::media_item::LibraryItemSort::Year,
-        _ => mariner_core::models::media_item::LibraryItemSort::Title,
-    };
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let result = service
+    let viewer = auth.viewer(&state.library_service).await?;
+    let result = state
+        .browse_service
         .list_library_entries(
             LibraryId::parse_str(&library_id)?,
             offset,
             limit,
-            sort,
-            restriction.as_ref(),
-            Some(auth.id()),
-            auth.is_admin(),
+            library_sorts(params.sort.as_deref()),
+            &viewer,
         )
         .await?;
 
     Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
 }
 
-/// Paginated items for a movie library.
-#[utoipa::path(
-    get,
-    path = "/api/v1/libraries/{id}/movies",
-    params(
-        ("id" = String, Path, description = "Library id"),
-        ("sort" = Option<String>, Query, description = "Sort order: added, title, or year"),
-        ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
-        ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
-    ),
-    responses(
-        (status = 200, description = "Structured movie entries", body = PaginatedLibraryItemsResponse),
-        (status = 404, description = "Library not found", body = ErrorBody),
-        (status = 422, description = "Invalid id", body = ErrorBody),
-        (status = 500, description = "Internal server error", body = ErrorBody),
-    ),
-    tag = "libraries"
-)]
-pub async fn get_movie_library_items(
-    State(state): State<crate::AppState>,
-    auth: AuthUser,
-    Path(library_id): Path<String>,
-    Query(params): Query<LibraryItemsParams>,
-) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
-    let lib_id = LibraryId::parse_str(&library_id)?;
-    let library = state.library_service.find_by_id(lib_id).await?;
-    if library.r#type != LibraryType::Movie {
-        return Err(ApiError::UnprocessableEntity(
-            "library is not a movie library".into(),
-        ));
+/// Map the documented `?sort=` vocabulary onto the engine's sort keys.
+///
+/// An unknown or absent value falls back to title ascending — the historical
+/// default. The engine owns the ordering, so this is a naming boundary, not a
+/// second sort implementation (ADR-070).
+fn library_sorts(sort: Option<&str>) -> Vec<SortKey> {
+    let key = |field, direction| SortKey { field, direction };
+    match sort {
+        Some("added") => vec![key(SortField::Added, SortDirection::Desc)],
+        Some("year") => vec![key(SortField::Year, SortDirection::Desc)],
+        _ => vec![key(SortField::Title, SortDirection::Asc)],
     }
-    get_library_items(
-        State(state.browse_service),
-        auth,
-        Path(library_id),
-        Query(params),
-    )
-    .await
-}
-
-/// Paginated shows for a TV library.
-#[utoipa::path(
-    get,
-    path = "/api/v1/libraries/{id}/shows",
-    params(
-        ("id" = String, Path, description = "Library id"),
-        ("sort" = Option<String>, Query, description = "Sort order: added, title, or year"),
-        ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
-        ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
-    ),
-    responses(
-        (status = 200, description = "Paginated shows with episode counts", body = PaginatedShowsResponse),
-        (status = 404, description = "Library not found", body = ErrorBody),
-        (status = 422, description = "Invalid id", body = ErrorBody),
-        (status = 500, description = "Internal server error", body = ErrorBody),
-    ),
-    tag = "libraries"
-)]
-pub async fn get_tv_library_shows(
-    State(state): State<crate::AppState>,
-    auth: AuthUser,
-    Path(library_id): Path<String>,
-    Query(params): Query<LibraryItemsParams>,
-) -> Result<Json<PaginatedShowsResponse>, ApiError> {
-    use mariner_core::models::media_item::LibraryItemSort;
-
-    let lib_id = LibraryId::parse_str(&library_id)?;
-    let library = state.library_service.find_by_id(lib_id.clone()).await?;
-    if library.r#type != LibraryType::Tv {
-        return Err(ApiError::UnprocessableEntity(
-            "library is not a TV library".into(),
-        ));
-    }
-    // MAR-033: an ungranted standard user gets the same 404 as a missing
-    // library — no existence leak.
-    if !state
-        .library_service
-        .can_access(auth.is_admin(), &auth.id(), &lib_id)
-        .await?
-    {
-        return Err(ApiError::Model(ModelError::LibraryNotFound(
-            lib_id.to_string(),
-        )));
-    }
-
-    let (offset, limit) = clamp_pagination(params.pagination());
-    let sort = match params.sort.as_deref() {
-        Some("added") => LibraryItemSort::Added,
-        Some("title") => LibraryItemSort::Title,
-        Some("year") => LibraryItemSort::Year,
-        _ => LibraryItemSort::Title,
-    };
-
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let (shows, total) = state
-        .show_service
-        .list_shows_paginated(lib_id, sort, offset, limit, restriction.as_ref())
-        .await?;
-
-    Ok(Json(PaginatedShowsResponse::from_show_list(
-        &shows, total, offset, limit,
-    )))
 }
 
 /// Create a library (admin only).

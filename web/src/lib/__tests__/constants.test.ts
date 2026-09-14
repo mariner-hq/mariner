@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { POSTER_ASPECTS, itemPosterAspect, isMediaFilter, isRequestFilter, isSortMode, isViewMode } from "@/lib/constants";
+import { POSTER_ASPECTS, itemPosterAspect, isMediaFilter, isRequestFilter, isViewMode } from "@/lib/constants";
 
 describe("itemPosterAspect", () => {
   it("maps TV items (season_id) to the video aspect", () => {
@@ -58,12 +58,3 @@ describe("isViewMode", () => {
   });
 });
 
-describe("isSortMode", () => {
-  it("accepts the vocabulary and rejects unknown URL values", () => {
-    expect(isSortMode("recent")).toBe(true);
-    expect(isSortMode("title")).toBe(true);
-    expect(isSortMode("year")).toBe(true);
-    expect(isSortMode("rating")).toBe(false);
-    expect(isSortMode(null)).toBe(false);
-  });
-});

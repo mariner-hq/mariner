@@ -31,7 +31,7 @@ const searchMock = mocks("search.list.get");
 
 // Mirrors the app's route nesting (router.ts) so the page's
 // `useSearch({ from: "/auth-guard/shell/search" })` resolves.
-function renderSearchPage(initialPath: string) {
+function renderSearchPage(initialPath: string, opener: string | null = null) {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
@@ -53,11 +53,26 @@ function renderSearchPage(initialPath: string) {
     path: "/show/$id",
     component: () => <div>Show page stub</div>,
   });
+  // The page the palette was opened from — closing must land back here.
+  const libraryStubRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/library",
+    component: () => <div>Library page stub</div>,
+  });
+  const homeStubRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/",
+    component: () => <div>Home page stub</div>,
+  });
   const router = createRouter({
     routeTree: rootRoute.addChildren([
-      authGuardRoute.addChildren([shellRoute.addChildren([searchRoute, showStubRoute])]),
+      authGuardRoute.addChildren([
+        shellRoute.addChildren([homeStubRoute, searchRoute, showStubRoute, libraryStubRoute]),
+      ]),
     ]),
-    history: createMemoryHistory({ initialEntries: [initialPath] }),
+    history: opener
+      ? createMemoryHistory({ initialEntries: [opener, initialPath], initialIndex: 1 })
+      : createMemoryHistory({ initialEntries: [initialPath] }),
   });
   return renderWithProvider(<RouterProvider router={router} />);
 }
@@ -317,5 +332,55 @@ describe("SearchPage", () => {
     );
 
     expect(await screen.findByText("Show page stub")).toBeInTheDocument();
+  });
+
+  it("renders as a labelled modal overlay with a dismissible backdrop", async () => {
+    searchMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20, people: [] }));
+
+    renderSearchPage("/search?q=matrix");
+
+    // The palette is a labelled dialog, not a full-page route body.
+    expect(await screen.findByRole("dialog", { name: strings.search.label })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.common.close })).toBeInTheDocument();
+  });
+
+  it("closes on a single outside click even after switching tabs", async () => {
+    // The palette was opened over the library page; tab switches are filters on
+    // an open palette, so they must replace the history entry rather than pile
+    // up. Otherwise one backdrop click only pops the last tab and the palette
+    // stays open.
+    searchMock.mockResolvedValue(
+      apiOk({
+        items: [makeMovieEntry({ id: "movie-1", title: "H Dabour" })],
+        total: 1,
+        offset: 0,
+        limit: 20,
+        people: [],
+      }),
+    );
+
+    renderSearchPage("/search?q=dab", "/library");
+    await screen.findAllByText("H Dabour");
+
+    fireEvent.click(screen.getByRole("tab", { name: strings.search.filterMovies }));
+    fireEvent.click(screen.getByRole("tab", { name: strings.search.filterTv }));
+    fireEvent.click(screen.getByRole("tab", { name: strings.search.filterAll }));
+
+    fireEvent.click(screen.getByRole("button", { name: strings.common.close }));
+
+    expect(await screen.findByText("Library page stub")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: strings.search.label })).not.toBeInTheDocument();
+  });
+
+  it("closes home when a deep-linked palette has no page to return to", async () => {
+    searchMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20, people: [] }));
+
+    renderSearchPage("/search?q=matrix");
+    fireEvent.click(await screen.findByRole("button", { name: strings.common.close }));
+
+    // No opener in the stack: the palette must still dismiss itself rather
+    // than walking the user out of the app.
+    expect(await screen.findByText("Home page stub")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: strings.search.label })).not.toBeInTheDocument();
   });
 });

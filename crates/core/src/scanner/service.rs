@@ -1236,18 +1236,9 @@ mod tests {
         assert_eq!(seasons[0].season_number, 1);
 
         // Verify the media item is linked to the season.
-        let items = crate::models::media_item::find_by_library_id_paginated(
-            &pool,
-            &crate::models::media_item::FindPaginated {
-                library_id: lib.id,
-                offset: 0,
-                limit: 10,
-                sort: Default::default(),
-            },
-            None,
-        )
-        .await
-        .expect("find items");
+        let items = crate::models::media_item::find_by_library_id(&pool, lib.id)
+            .await
+            .expect("find items");
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].season_id, Some(seasons[0].id.clone()));
     }
@@ -1347,18 +1338,9 @@ mod tests {
         );
         assert_eq!(shows[0].title, "Brooklyn Nine Nine");
 
-        let items = crate::models::media_item::find_by_library_id_paginated(
-            &pool,
-            &crate::models::media_item::FindPaginated {
-                library_id: lib.id,
-                offset: 0,
-                limit: 10,
-                sort: Default::default(),
-            },
-            None,
-        )
-        .await
-        .expect("find items");
+        let items = crate::models::media_item::find_by_library_id(&pool, lib.id)
+            .await
+            .expect("find items");
         assert_eq!(items.len(), 2, "only the real episodes are inserted");
     }
 
@@ -1424,194 +1406,10 @@ mod tests {
         assert_eq!(report.files_marked_missing, 3, "legacy extras rows retire");
         assert_no_issues(&report);
 
-        let items = crate::models::media_item::find_by_library_id_paginated(
-            &pool,
-            &crate::models::media_item::FindPaginated {
-                library_id: lib.id,
-                offset: 0,
-                limit: 10,
-                sort: Default::default(),
-            },
-            None,
-        )
-        .await
-        .expect("find items");
+        let items = crate::models::media_item::find_by_library_id(&pool, lib.id)
+            .await
+            .expect("find items");
         let visible: Vec<_> = items.iter().filter(|i| i.missing_since.is_none()).collect();
         assert_eq!(visible.len(), 1, "only the real episode stays visible");
-    }
-
-    // ------------------------------------------------------------------
-    // Library items sort order (Title / Year)
-    // ------------------------------------------------------------------
-
-    #[tokio::test]
-    async fn library_items_sort_by_title() {
-        let db = test_support::test_db().await;
-        let pool = db.pool.clone();
-        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
-        let dir = TempDir::new().expect("create temp dir");
-
-        // Create files that will get metadata titles in reverse order.
-        touch(&dir.path().join("Zulu (2020).mkv"));
-        touch(&dir.path().join("Alpha (2020).mkv"));
-        touch(&dir.path().join("Mike (2020).mkv"));
-
-        // Scan to create items.
-        let report = ScannerService::new(pool.clone())
-            .with_write_actor(db.handle.clone())
-            .scan_library(&lib, dir.path())
-            .await
-            .expect("scan");
-        assert_eq!(report.files_inserted, 3);
-
-        // Give each item metadata with its title.
-        let items = crate::models::media_item::find_by_library_id_paginated(
-            &pool,
-            &crate::models::media_item::FindPaginated {
-                library_id: lib.id.clone(),
-                offset: 0,
-                limit: 10,
-                sort: Default::default(),
-            },
-            None,
-        )
-        .await
-        .expect("find items");
-
-        let titles = ["Zulu", "Alpha", "Mike"];
-        for (item, title) in items.iter().zip(titles.iter()) {
-            let now = crate::util::now_secs().expect("now");
-            test_support::insert_media_metadata(
-                &db.handle,
-                &crate::models::NewMediaMetadata::builder()
-                    .media_item_id(item.id.clone())
-                    .title(title.to_string())
-                    .year(Some(2020))
-                    .runtime(None)
-                    .overview(None)
-                    .poster_url(None)
-                    .provider_id(None)
-                    .provider(None)
-                    .release_date(None)
-                    .vote_average(None)
-                    .vote_count(None)
-                    .created_at(now)
-                    .updated_at(now)
-                    .build()
-                    .expect("valid metadata"),
-            )
-            .await
-            .expect("insert metadata");
-        }
-
-        // Query sorted by title.
-        let sorted = crate::models::media_item::find_by_library_id_paginated(
-            &pool,
-            &crate::models::media_item::FindPaginated {
-                library_id: lib.id,
-                offset: 0,
-                limit: 10,
-                sort: crate::models::media_item::LibraryItemSort::Title,
-            },
-            None,
-        )
-        .await
-        .expect("find sorted");
-
-        assert_eq!(sorted.len(), 3);
-        // Verify alphabetical order by looking up metadata for each item.
-        let mut sorted_titles: Vec<String> = Vec::new();
-        for item in &sorted {
-            let meta = crate::models::media_metadata::find_by_media_item_id(&pool, item.id.clone())
-                .await
-                .expect("find metadata");
-            sorted_titles.push(meta.title);
-        }
-        assert_eq!(sorted_titles, vec!["Alpha", "Mike", "Zulu"]);
-    }
-
-    #[tokio::test]
-    async fn library_items_sort_by_year() {
-        let db = test_support::test_db().await;
-        let pool = db.pool.clone();
-        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
-        let dir = TempDir::new().expect("create temp dir");
-
-        touch(&dir.path().join("Old (1999).mkv"));
-        touch(&dir.path().join("New (2020).mkv"));
-        touch(&dir.path().join("NoYear.mkv"));
-
-        let report = ScannerService::new(pool.clone())
-            .with_write_actor(db.handle.clone())
-            .scan_library(&lib, dir.path())
-            .await
-            .expect("scan");
-        assert_eq!(report.files_inserted, 3);
-
-        let items = crate::models::media_item::find_by_library_id_paginated(
-            &pool,
-            &crate::models::media_item::FindPaginated {
-                library_id: lib.id.clone(),
-                offset: 0,
-                limit: 10,
-                sort: Default::default(),
-            },
-            None,
-        )
-        .await
-        .expect("find items");
-
-        let years = [Some(1999i64), Some(2020i64), None];
-        for (item, year) in items.iter().zip(years.iter()) {
-            let now = crate::util::now_secs().expect("now");
-            test_support::insert_media_metadata(
-                &db.handle,
-                &crate::models::NewMediaMetadata::builder()
-                    .media_item_id(item.id.clone())
-                    .title(item.path.clone())
-                    .year(*year)
-                    .runtime(None)
-                    .overview(None)
-                    .poster_url(None)
-                    .provider_id(None)
-                    .provider(None)
-                    .release_date(None)
-                    .vote_average(None)
-                    .vote_count(None)
-                    .created_at(now)
-                    .updated_at(now)
-                    .build()
-                    .expect("valid metadata"),
-            )
-            .await
-            .expect("insert metadata");
-        }
-
-        let sorted = crate::models::media_item::find_by_library_id_paginated(
-            &pool,
-            &crate::models::media_item::FindPaginated {
-                library_id: lib.id,
-                offset: 0,
-                limit: 10,
-                sort: crate::models::media_item::LibraryItemSort::Year,
-            },
-            None,
-        )
-        .await
-        .expect("find sorted");
-
-        assert_eq!(sorted.len(), 3);
-        let mut sorted_years: Vec<Option<i64>> = Vec::new();
-        for item in &sorted {
-            let meta = crate::models::media_metadata::find_by_media_item_id(&pool, item.id.clone())
-                .await
-                .expect("find metadata");
-            sorted_years.push(meta.year);
-        }
-        assert_eq!(
-            sorted_years,
-            vec![Some(2020), Some(1999), None],
-            "newest first, nulls last"
-        );
     }
 }

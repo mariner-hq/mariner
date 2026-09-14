@@ -9,6 +9,7 @@
 
 use crate::AppState;
 use http_body_util::BodyExt;
+use mariner_core::domain::LibraryId;
 use mariner_core::test_support;
 use mariner_core::test_support::TestDb;
 
@@ -42,6 +43,53 @@ pub async fn authenticated_test_state() -> (AppState, String, TestDb) {
         .expect("create session for test");
 
     (state, token, db)
+}
+
+/// Register a standard (non-admin) account on an existing test DB, granted
+/// exactly `granted` libraries and optionally capped at `max_content_rating`,
+/// and return its session token.
+///
+/// The grants path counterpart of [`authenticated_test_state`] — standard users
+/// see only granted libraries (MAR-033), so tests that assert scoping seed
+/// their libraries first and then call this. The caller keeps `db` alive.
+pub async fn standard_user_state(
+    db: &TestDb,
+    granted: &[LibraryId],
+    max_content_rating: Option<&str>,
+) -> (AppState, String) {
+    let state = AppState::new(db.pool.clone(), None)
+        .with_write_actor_all(&db.handle)
+        .with_markers(mariner_core::services::MarkerService::new(
+            db.pool.clone(),
+            db.handle.clone(),
+        ));
+
+    let user = state
+        .user_service
+        .create_user("viewer", "password", None, false)
+        .await
+        .expect("create standard user");
+    if let Some(rating) = max_content_rating {
+        state
+            .user_service
+            .update_user(user.id.clone(), None, false, Some(rating), None)
+            .await
+            .expect("set content rating");
+    }
+    for library_id in granted {
+        state
+            .user_service
+            .grant_library(user.id.clone(), library_id.clone())
+            .await
+            .expect("grant library");
+    }
+    let token = state
+        .auth_service
+        .create_session(user.id)
+        .await
+        .expect("create session");
+
+    (state, token)
 }
 
 /// Collect a response body and parse it as JSON. Shared by route test modules.

@@ -1,18 +1,22 @@
 import { Link } from "@tanstack/react-router";
 import { cn } from "@/lib/utils";
-import type { SortMode, ViewMode } from "@/lib/constants";
+import type { ViewMode } from "@/lib/constants";
 import type { components } from "@/types/api";
+import type { FilterParams } from "@/lib/browse-model";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
 interface LibrarySwitcherProps {
   libraries: LibraryResponse[];
   activeId: string;
-  sort: SortMode;
+  /** Serialized sort list (URL form). */
+  sort: string;
+  /** The clause params from the URL. */
+  filters: FilterParams;
   view: ViewMode;
 }
 
-export function LibrarySwitcher({ libraries, activeId, sort, view }: LibrarySwitcherProps) {
+export function LibrarySwitcher({ libraries, activeId, sort, filters, view }: LibrarySwitcherProps) {
   return (
     <div className="scrollbar-hidden mb-6 -mx-gutter-mobile overflow-x-auto px-gutter-mobile md:-mx-gutter-desktop md:px-gutter-desktop">
       <div className="flex gap-2">
@@ -22,7 +26,7 @@ export function LibrarySwitcher({ libraries, activeId, sort, view }: LibrarySwit
             <Link
               key={lib.id}
               to="/library"
-              search={{ library: lib.id, sort, view }}
+              search={{ library: lib.id, sort, view, ...filters }}
               className={cn(
                 "shrink-0 rounded-full border px-4 py-1.5 text-label-md uppercase tracking-wider transition-colors",
                 active

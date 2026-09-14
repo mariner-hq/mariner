@@ -1,3 +1,4 @@
+import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
 import { useNavigate } from "@tanstack/react-router";
 import { Heart } from "lucide-react";
 import type { ReactNode } from "react";
@@ -70,7 +71,7 @@ export function PersonLink({
       // Visible name is capitalizeName'd (see CreditRow) — the label must match.
       aria-label={strings.detail.openPerson(capitalizeName(person.name))}
       // `person_id` is the people-table id (`id` is the credit-row id).
-      onClick={() => void navigate({ to: "/person/$id", params: { id: person.person_id } })}
+      onClick={() => void navigate({ to: "/person/$id", params: { id: person.person_id }, search: DEFAULT_BROWSE_SEARCH })}
       className={cn("text-left transition-colors hover:text-accent-sea-glass", className)}
     >
       {children}

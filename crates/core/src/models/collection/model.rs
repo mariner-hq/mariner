@@ -111,7 +111,6 @@ pub struct CollectionItem {
     pub collection_id: CollectionId,
     pub media_item_id: Option<ItemId>,
     pub show_id: Option<ShowId>,
-    pub position: i64,
     pub created_at: i64,
 }
 
@@ -121,6 +120,5 @@ pub struct NewCollectionItem {
     pub collection_id: CollectionId,
     pub media_item_id: Option<ItemId>,
     pub show_id: Option<ShowId>,
-    pub position: i64,
     pub created_at: i64,
 }

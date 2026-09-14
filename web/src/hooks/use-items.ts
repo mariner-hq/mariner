@@ -2,21 +2,13 @@ import { useEffect, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { homeKeys, itemKeys, libraryKeys, showKeys, genreKeys } from "@/lib/query-keys";
+import { browseKeys, homeKeys, itemKeys, showKeys, genreKeys } from "@/lib/query-keys";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
 import { entryId, isMediaEntry, type LibraryItemResponse, type MediaItemEntry } from "@/lib/library-item";
 import type { components } from "@/types/api";
-import type { SortMode } from "@/lib/constants";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
-
-/** Map frontend SortMode → API sort query param. */
-const API_SORT = {
-  recent: "added",
-  title: "title",
-  year: "year",
-} as const satisfies Record<SortMode, "added" | "title" | "year">;
 
 /** Page size for library grid pagination. */
 const ITEMS_PER_PAGE = 20;
@@ -102,10 +94,8 @@ export function useRelatedItems(item: ItemResponse | undefined) {
   const isMusic = item?.album_id != null;
   const genreId = item?.genres[0]?.id ?? "";
   const query = useQuery({
-    // Shared with the genre browse page's first page (`useGenreItems` keys
-    // `["genres", id, "items", 24, offset]`): the explicit trailing 0 makes
-    // this the SAME cache entry, so "more like this" never double-fetches the
-    // identical payload the browse grid already holds (L16).
+    // Keyed on the genre-items endpoint (the explicit trailing 0 keeps one
+    // stable offset-0 entry) so re-opening the same item reuses the row.
     queryKey: [...genreKeys.items(genreId, RELATED_GENRE_FETCH), 0],
     queryFn: async () => assertOk(await client.genres.items.get(genreId, { limit: RELATED_GENRE_FETCH })),
     enabled: genreId.length > 0 && !isEpisode,
@@ -150,36 +140,12 @@ export function useToggleFavorite(itemId: string) {
       }
     },
     onSettled: () => {
-      // Refetch ground truth; also refreshes the favorites list if it is open
-      // and the home feed (whose slides/cards carry `favorited`) if it is.
+      // Refetch ground truth; also refresh the favorites listing (a browse
+      // query, in every sort/filter variant) and the home feed, whose
+      // slides/cards carry `favorited`.
       void queryClient.invalidateQueries({ queryKey: itemKeys.detail(itemId) });
-      void queryClient.invalidateQueries({ queryKey: itemKeys.favorites });
+      void queryClient.invalidateQueries({ queryKey: browseKeys.favoritesScope() });
       void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
-    },
-  });
-}
-
-/** Items of one library, server-sorted and paginated. The server returns the
- *  tagged `LibraryItemResponse` entries (kind-aware by library type), so a TV
- *  library yields `kind:"tv"` shows and a movie/library yields `kind:"movie"`/
- *  `kind:"music"` items.
- *
- *  Accumulates pages in local state so "Load more" appends rather than
- *  replacing. Resets on library-id or sort changes. */
-export function useItemsForLibrary(libraryId: string, sort: SortMode = "recent") {
-  return usePaginatedQuery<LibraryItemResponse>({
-    queryKey: libraryKeys.items(libraryId, sort),
-    enabled: libraryId.length > 0,
-    pageSize: ITEMS_PER_PAGE,
-    queryFn: async (offset) => {
-      const page = assertOk(
-        await client.libraries.items.get(libraryId, {
-          sort: API_SORT[sort],
-          limit: ITEMS_PER_PAGE,
-          offset,
-        }),
-      );
-      return { items: page.items, total: page.total, offset: page.offset };
     },
   });
 }
@@ -207,21 +173,6 @@ export function useSearchResults(query: string) {
   });
 
   return { ...result, people: result.page?.people ?? [] };
-}
-
-/** The user's favorited items — server-paginated with local offset
- *  accumulation ("Load more" appends), same driver as the other grids. The
- *  favorites endpoint returns flat playable items, not tagged entries. */
-export function useFavorites() {
-  return usePaginatedQuery<ItemResponse>({
-    queryKey: itemKeys.favorites,
-    enabled: true,
-    pageSize: ITEMS_PER_PAGE,
-    queryFn: async (offset) => {
-      const page = assertOk(await client.favorites.list.get({ limit: ITEMS_PER_PAGE, offset }));
-      return page;
-    },
-  });
 }
 
 /**
@@ -290,34 +241,6 @@ export function useResumeRow(itemId: string) {
       durationSeconds: typeof row.duration_seconds === "number" ? row.duration_seconds : 0,
     };
   }, [continueWatching, itemId]);
-}
-
-/** Browse content for a library — the backend is type-aware by library type:
- *  a TV library returns `kind:"tv"` entries, a movie/music library returns
- *  playable entries, so this single hook serves every library kind. */
-export function useLibraryContent(libraryId: string, sort: SortMode) {
-  const { data: library } = useQuery({
-    queryKey: libraryKeys.detail(libraryId),
-    queryFn: async () => assertOk(await client.libraries.getById.get(libraryId)),
-    enabled: libraryId.length > 0,
-  });
-
-  // Don't fire the items query until we know the library exists (prevents a
-  // wasted items-query that gets cancelled when the library resolves).
-  const resolvedId = library ? libraryId : "";
-  const items = useItemsForLibrary(resolvedId, sort);
-
-  return {
-    entries: items.items,
-    total: items.total,
-    hasMore: items.hasMore,
-    loadMore: items.loadMore,
-    isLoading: items.isLoading || !library,
-    isFetching: items.isFetching,
-    isError: items.isError,
-    refetch: items.refetch,
-    view: "items" as const,
-  };
 }
 
 /** Entry id for navigation — show id for shows, item id otherwise. */

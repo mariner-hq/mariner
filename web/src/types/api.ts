@@ -570,6 +570,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/browse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** List structured library entries for a compound query. */
+        post: operations["browse_entries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/browse/favorites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * List the viewer's favorited media items for a compound query.
+         * @description Flat `ItemResponse` entries — favorites are file-level, so episodes surface
+         *     directly rather than rolling up into their show (ADR-066).
+         */
+        post: operations["browse_favorites"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collections": {
         parameters: {
             query?: never;
@@ -578,13 +616,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the default owner's collections, each with its member count. The
+         * List the authenticated viewer's collections, each with its member count. The
          *     `contains_*` params turn the response into a membership probe for the
          *     add-to-collection picker (exactly one may be given).
          */
         get: operations["list_collections"];
         put?: never;
-        /** Create a collection for the default owner. */
+        /** Create a collection for the authenticated viewer. */
         post: operations["create_collection"];
         delete?: never;
         options?: never;
@@ -604,7 +642,10 @@ export interface paths {
         /** Rename a collection. */
         put: operations["update_collection"];
         post?: never;
-        /** Delete a collection. Idempotent. */
+        /**
+         * Delete a collection. A missing collection — or one owned by another
+         *     account — is a 404.
+         */
         delete: operations["delete_collection"];
         options?: never;
         head?: never;
@@ -620,8 +661,8 @@ export interface paths {
         };
         /**
          * List a collection's members as a mixed items+shows union, paginated and
-         *     fully enriched, in membership-position order — episodes never surface
-         *     (they collapse into their show), matching search/genre/person.
+         *     fully enriched — episodes never surface (they collapse into their show),
+         *     matching search/genre/person.
          */
         get: operations["get_collection_items"];
         put?: never;
@@ -630,23 +671,6 @@ export interface paths {
          *     success; exactly one of `media_item_id` / `show_id` is required.
          */
         post: operations["add_collection_item"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/collections/{id}/items/order": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Reorder a collection's items by replacing each item's position. */
-        put: operations["reorder_collection_items"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -781,7 +805,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the default owner's favorites, most recently added first, paginated
+         * List the viewer's favorites, most recently added first, paginated
          *     and fully enriched.
          */
         get: operations["list_favorites"];
@@ -821,7 +845,8 @@ export interface paths {
         /**
          * List all genres.
          * @description Returns every genre ordered by name, each with the count of tagged media
-         *     items it contains.
+         *     items it contains. Scoped to the viewer: a genre with no entry inside the
+         *     viewer's granted libraries (or within their content ceiling) is omitted.
          */
         get: operations["list_genres"];
         put?: never;
@@ -842,6 +867,7 @@ export interface paths {
         /**
          * Get a single genre by its id.
          * @description Returns detailed information including the count of tagged media items.
+         *     A genre with no entry the viewer may see is reported as not found.
          */
         get: operations["get_genre"];
         put?: never;
@@ -1181,10 +1207,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the default owner's saved resume position for an item. */
+        /** Get the viewer's saved resume position for an item. */
         get: operations["get_playback_state"];
         /**
-         * Update the default owner's resume position for an item.
+         * Update the viewer's resume position for an item.
          * @description Positions below 5% of the duration create no row (204 — nothing changed);
          *     positions at or above 95% flip the row to `completed`. One row per
          *     (user, item) pair — repeated calls upsert, never append.
@@ -1478,23 +1504,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/libraries/{id}/movies": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Paginated items for a movie library. */
-        get: operations["get_movie_library_items"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/libraries/{id}/scan": {
         parameters: {
             query?: never;
@@ -1551,23 +1560,6 @@ export interface paths {
         post?: never;
         /** Delete a library's schedule. Admin only. Idempotent. */
         delete: operations["delete_scan_schedule"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/libraries/{id}/shows": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Paginated shows for a TV library. */
-        get: operations["get_tv_library_shows"];
-        put?: never;
-        post?: never;
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1783,9 +1775,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List people, ordered by credit count (descending), paginated.
-         * @description Returns one page of people, each with the count of total credits
-         *     (cast + crew) they have across all media items.
+         * List people, paginated, in the requested order.
+         * @description Returns one page of people, each with the count of distinct titles (cast or
+         *     crew) they are credited in within the viewer's granted libraries. People
+         *     with no visible credit are omitted. `sort=credits` (default) orders by
+         *     credit count, `sort=name` alphabetically, `sort=recent` by newest credit;
+         *     `role` narrows to people holding a matching credit.
          */
         get: operations["list_people"];
         put?: never;
@@ -1805,8 +1800,9 @@ export interface paths {
         };
         /**
          * Get a single person by their id.
-         * @description Returns detailed information including the total count of credits
-         *     (cast + crew) across all media items.
+         * @description Returns detailed information including the count of distinct titles (cast
+         *     or crew) they are credited in. A person with no credit the viewer may see
+         *     is reported as not found.
          */
         get: operations["get_person"];
         put?: never;
@@ -2320,10 +2316,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the default owner's playlists, newest first. */
+        /** List the authenticated user's playlists, newest first. */
         get: operations["list_playlists"];
         put?: never;
-        /** Create a smart playlist for the default owner. */
+        /** Create a smart playlist for the authenticated user. */
         post: operations["create_playlist"];
         delete?: never;
         options?: never;
@@ -2338,12 +2334,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a single smart playlist by id. */
+        /** Get a single smart playlist by id (owner or admin). */
         get: operations["get_playlist"];
-        /** Fully replace a playlist's definition (name, rules, sort order). */
+        /** Fully replace a playlist's definition (name, filter tree, sort keys). */
         put: operations["update_playlist"];
         post?: never;
-        /** Delete a smart playlist. */
+        /** Delete a smart playlist (owner or admin). */
         delete: operations["delete_playlist"];
         options?: never;
         head?: never;
@@ -2358,9 +2354,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Evaluate a smart playlist at read time: run its saved rules against the
-         *     current library state, paginated and fully enriched (effective metadata,
-         *     genres, cast, crew). Every read re-runs the query — never materialized.
+         * Evaluate a smart playlist at read time through the shared browse engine:
+         *     run its saved filter against the current library state, paginated and fully
+         *     enriched. Every read re-runs the query — never materialized.
          */
         get: operations["get_playlist_items"];
         put?: never;
@@ -2566,11 +2562,6 @@ export interface components {
         AddCollectionItemRequest: {
             /** @description Media item to add — exactly one of `media_item_id` / `show_id`. */
             media_item_id?: string | null;
-            /**
-             * Format: int64
-             * @description Optional explicit position; defaults to appending at the end.
-             */
-            position?: number | null;
             /** @description TV show to add — exactly one of `media_item_id` / `show_id`. */
             show_id?: string | null;
         };
@@ -2691,6 +2682,32 @@ export interface components {
             id: string;
             /** Format: int64 */
             size_bytes: number;
+        };
+        /** @description Compound browse request body. */
+        BrowseRequest: {
+            /**
+             * @description Recursive filter tree (`{kind: "clause"|"group", …}`); omitted means no
+             *     filtering.
+             */
+            filter?: unknown;
+            /** Format: int64 */
+            limit?: number | null;
+            /** Format: int64 */
+            offset?: number | null;
+            /** @description The universe to list. */
+            scope: components["schemas"]["BrowseScopeRequest"];
+            /**
+             * @description Ordered sort tokens (`rating_desc`, `title_asc`, …), primary first.
+             *     Omitted defaults to title ascending.
+             */
+            sorts?: string[];
+        };
+        /** @description Which universe a browse request lists. */
+        BrowseScopeRequest: {
+            /** @description The scope's id — required for everything but `favorites` and `all`. */
+            id?: string | null;
+            /** @description One of `library`, `genre`, `person`, `collection`, `favorites`, `all`. */
+            kind: string;
         };
         /**
          * @description A generic health-bucket split into non-TV media items and whole TV shows.
@@ -2932,11 +2949,19 @@ export interface components {
             /** @description Restrict the pass to one library; absent/null = every library. */
             library_id?: string | null;
         };
-        /** @description A genre as exposed over the API — includes item count for UI badges. */
+        /**
+         * @description A genre as exposed over the API — includes item count for UI badges and a
+         *     representative poster for the genre card.
+         */
         GenreResponse: {
             /** Format: int64 */
             created_at: number;
             id: string;
+            /**
+             * @description Ready-to-use poster URL for the genre card, or `null` when no visible
+             *     entry carries artwork. Points at the subject's cached image route.
+             */
+            image_url?: string | null;
             /** Format: int64 */
             item_count: number;
             name: string;
@@ -3158,7 +3183,7 @@ export interface components {
              * @description Episode number within its season; NULL for movies/music.
              */
             episode_number?: number | null;
-            /** @description Whether the default owner has favorited this item. */
+            /** @description Whether the viewer has favorited this item. */
             favorited: boolean;
             /** @description Genres tagged on this item (empty vec if none or not yet enriched). */
             genres: components["schemas"]["GenreSummary"][];
@@ -3828,17 +3853,6 @@ export interface components {
             password: string;
             username: string;
         };
-        /** @description One entry of a reorder request: the item and its new position. */
-        ReorderEntry: {
-            media_item_id: string;
-            /** Format: int64 */
-            position: number;
-        };
-        /** @description Request body for reordering a collection (PUT .../items/order). */
-        ReorderRequest: {
-            /** @description New positions for every item being moved; applied in one transaction. */
-            order: components["schemas"]["ReorderEntry"][];
-        };
         /** @description Restore-accepted response — the UI shows the restart banner. */
         RestoreAcceptedResponse: {
             message: string;
@@ -4115,17 +4129,17 @@ export interface components {
             /** @description Playlist name (must not be empty). */
             name: string;
             /**
-             * @description Rule clauses: a flat array of `{field, operator, value}` objects,
-             *     combined with implicit AND. An empty array matches every item.
+             * @description Recursive filter tree (`{kind: "clause"|"group", …}`); `null`/omitted
+             *     matches every entry the viewer can see.
              */
-            rules: unknown;
-            /** @description Result-level ordering; omitted/`null` means `added_desc`. */
-            sort_order?: string | null;
+            rules?: unknown;
+            /** @description Ordered sort tokens (`rating_desc`, `title_asc`, …), primary first. */
+            sorts?: string[];
         };
         /**
          * @description A smart playlist as exposed over the API.
          *
-         *     `rules` is the stored JSON verbatim — the same `[{field, operator, value}]`
+         *     `rules` is the stored JSON verbatim — the same recursive `FilterNode`
          *     shape sent in the request — so the API is a faithful pass-through of the
          *     saved-query contract.
          */
@@ -4134,9 +4148,13 @@ export interface components {
             created_at: number;
             id: string;
             name: string;
+            /** @description The saved filter tree, or `null` for a match-everything playlist. */
             rules: unknown;
-            /** @description Result-level ordering; `null` means the default (`added_desc`). */
-            sort_order?: string | null;
+            /**
+             * @description Ordered sort tokens (`rating_desc,title_asc`); `null` means the engine
+             *     default (title ascending).
+             */
+            sorts?: string | null;
             /** Format: int64 */
             updated_at: number;
         };
@@ -5985,6 +6003,90 @@ export interface operations {
             };
         };
     };
+    browse_entries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowseRequest"];
+            };
+        };
+        responses: {
+            /** @description Structured library entries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedLibraryItemsResponse"];
+                };
+            };
+            /** @description Invalid scope, filter, or sort */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    browse_favorites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowseRequest"];
+            };
+        };
+        responses: {
+            /** @description Favorited items */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                };
+            };
+            /** @description Invalid filter or sort */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_collections: {
         parameters: {
             query?: {
@@ -6184,6 +6286,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Collection not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Invalid id */
             422: {
                 headers: {
@@ -6291,59 +6402,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Negative position, or neither/none target id */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    reorder_collection_items: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Collection id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReorderRequest"];
-            };
-        };
-        responses: {
-            /** @description Collection reordered */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Collection not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Negative position */
+            /** @description Neither or both target ids given */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8628,63 +8687,6 @@ export interface operations {
             };
         };
     };
-    get_movie_library_items: {
-        parameters: {
-            query?: {
-                /** @description Sort order: added, title, or year */
-                sort?: string;
-                /** @description Number of items to skip (default: 0) */
-                offset?: number;
-                /** @description Maximum items to return (default: 20, max: 100) */
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                /** @description Library id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Structured movie entries */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaginatedLibraryItemsResponse"];
-                };
-            };
-            /** @description Library not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Invalid id */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
     start_scan: {
         parameters: {
             query?: never;
@@ -8978,63 +8980,6 @@ export interface operations {
             };
             /** @description Invalid id */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_tv_library_shows: {
-        parameters: {
-            query?: {
-                /** @description Sort order: added, title, or year */
-                sort?: string;
-                /** @description Number of items to skip (default: 0) */
-                offset?: number;
-                /** @description Maximum items to return (default: 20, max: 100) */
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                /** @description Library id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Paginated shows with episode counts */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaginatedShowsResponse"];
-                };
-            };
-            /** @description Library not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Invalid id */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9619,6 +9564,12 @@ export interface operations {
                 offset?: number;
                 /** @description Maximum people to return (default: 20, max: 100) */
                 limit?: number;
+                /** @description Sort order: credits (default), name, or recent */
+                sort?: string;
+                /** @description Sort direction: asc or desc (default depends on sort) */
+                direction?: string;
+                /** @description Comma-separated role filter: actor, director, writer, … */
+                role?: string;
             };
             header?: never;
             path?: never;
@@ -9633,6 +9584,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaginatedPeopleResponse"];
+                };
+            };
+            /** @description Invalid sort or direction */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Internal server error */
@@ -11009,7 +10969,7 @@ export interface operations {
                     "application/json": components["schemas"]["SmartPlaylistResponse"];
                 };
             };
-            /** @description Invalid name, rules, or sort order */
+            /** @description Invalid name, rules, or sort */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11113,7 +11073,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Invalid name, rules, or sort order */
+            /** @description Invalid name, rules, or sort */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11198,7 +11158,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Structured library entries matching the playlist's rules — a TV hit carries its full seasons */
+            /** @description Structured library entries matching the playlist's filter — a TV hit carries its full seasons */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11216,7 +11176,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Stored rules are corrupt */
+            /** @description Stored rules or sorts are corrupt */
             422: {
                 headers: {
                     [name: string]: unknown;

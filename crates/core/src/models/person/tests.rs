@@ -3,7 +3,7 @@ use crate::write_actor::WriteActorHandle;
 use uuid::Uuid;
 
 use super::*;
-use crate::domain::{LibraryId, PersonId};
+use crate::domain::{ItemId, LibraryId, PersonId};
 use crate::models::library::{insert as insert_lib, Library, LibraryType, NewLibrary};
 use crate::models::media_item::{self, NewMediaItem};
 use crate::models::tv_season::{NewTvSeason, TvSeason};
@@ -55,6 +55,24 @@ async fn insert_test_item(
     )
     .await
     .expect("insert item")
+}
+
+/// Give an item a title row — the credits listing (and therefore the visible
+/// credit count) only surfaces items with metadata.
+async fn insert_test_metadata(handle: &WriteActorHandle, item_id: ItemId, title: &str) {
+    let t = now();
+    test_support::insert_media_metadata(
+        handle,
+        &crate::models::NewMediaMetadata::builder()
+            .media_item_id(item_id)
+            .title(title.to_owned())
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
+    )
+    .await
+    .expect("insert metadata");
 }
 
 /// Seed a TV library, show, season, and an episode — the fixture the
@@ -1071,11 +1089,12 @@ async fn batch_fetch_cast_for_multiple_items() {
 }
 
 #[tokio::test]
-async fn count_credits_by_person_counts_both_cast_and_crew() {
+async fn count_unique_credits_counts_cast_and_crew_once_per_title() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let lib = insert_test_library(&db.handle).await;
     let item = insert_test_item(&db.handle, lib.id, "/movies/matrix.mkv").await;
+    insert_test_metadata(&db.handle, item.id.clone(), "The Matrix").await;
     let t = now();
 
     let person = test_support::seed_person(&db.handle, "Keanu Reeves").await;
@@ -1105,31 +1124,33 @@ async fn count_credits_by_person_counts_both_cast_and_crew() {
     .await
     .expect("crew");
 
-    let count = count_credits_by_person(&pool, person.id)
+    // Actor AND producer on one movie is still one title, not two credits.
+    let count = count_unique_credits(&pool, person.id, None, None)
         .await
         .expect("count");
-    assert_eq!(count, 2);
+    assert_eq!(count, 1);
 }
 
 #[tokio::test]
-async fn count_credits_by_person_zero_when_no_credits() {
+async fn count_unique_credits_zero_when_no_credits() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
 
     let person = test_support::seed_person(&db.handle, "Unknown Person").await;
 
-    let count = count_credits_by_person(&pool, person.id)
+    let count = count_unique_credits(&pool, person.id, None, None)
         .await
         .expect("count");
     assert_eq!(count, 0);
 }
 
 #[tokio::test]
-async fn count_credits_by_people_batch_works() {
+async fn count_people_with_credits_skips_people_without_visible_credits() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let lib = insert_test_library(&db.handle).await;
     let item = insert_test_item(&db.handle, lib.id, "/movies/matrix.mkv").await;
+    insert_test_metadata(&db.handle, item.id.clone(), "The Matrix").await;
     let t = now();
 
     let keanu = test_support::seed_person(&db.handle, "Keanu Reeves").await;
@@ -1149,111 +1170,23 @@ async fn count_credits_by_people_batch_works() {
     .await
     .expect("credit");
 
-    let counts = count_credits_by_people_batch(&pool, &[keanu.id.clone(), moss.id.clone()])
+    // Only the credited person is counted; the creditless one is not a row.
+    let total = count_people_with_credits(&pool, None, None, &[])
         .await
-        .expect("batch count");
+        .expect("count people");
+    assert_eq!(total, 1);
 
-    assert_eq!(counts.get(&keanu.id).copied().unwrap_or(0), 1);
-    assert_eq!(counts.get(&moss.id).copied().unwrap_or(0), 0);
-}
-
-#[tokio::test]
-async fn count_items_by_person_deduplicates_cast_and_crew() {
-    let db = test_support::test_db().await;
-    let pool = db.pool.clone();
-    let lib = insert_test_library(&db.handle).await;
-    let item = insert_test_item(&db.handle, lib.id, "/movies/matrix.mkv").await;
-    let t = now();
-
-    let person = test_support::seed_person(&db.handle, "Keanu Reeves").await;
-
-    // Same person is both cast and crew on the same item.
-    test_support::credit_as_cast(
-        &db.handle,
-        &NewMediaItemCast {
-            media_item_id: item.id.clone(),
-            person_id: person.id.clone(),
-            character_name: Some("Neo".to_owned()),
-            billing_order: Some(1),
-            created_at: t,
-        },
-    )
-    .await
-    .expect("cast");
-
-    test_support::credit_as_crew(
-        &db.handle,
-        &NewMediaItemCrew {
-            media_item_id: item.id.clone(),
-            person_id: person.id.clone(),
-            job: "Producer".to_owned(),
-            created_at: t,
-        },
-    )
-    .await
-    .expect("crew");
-
-    // Should count as 1 distinct item, not 2.
-    let count = count_items_by_person(&pool, person.id, None)
-        .await
-        .expect("count");
-    assert_eq!(count, 1);
-}
-
-#[tokio::test]
-async fn count_items_by_person_respects_content_restriction() {
-    let db = test_support::test_db().await;
-    let pool = db.pool.clone();
-    let lib = insert_test_library(&db.handle).await;
-    let allowed = insert_test_item(&db.handle, lib.id.clone(), "/movies/good.mkv").await;
-    let restricted = insert_test_item(&db.handle, lib.id, "/movies/scary.mkv").await;
-    let t = now();
-
-    let person = test_support::seed_person(&db.handle, "Dual Role").await;
-
-    for item_id in [allowed.id, restricted.id.clone()] {
-        test_support::credit_as_cast(
-            &db.handle,
-            &NewMediaItemCast {
-                media_item_id: item_id,
-                person_id: person.id.clone(),
-                character_name: Some("Role".to_owned()),
-                billing_order: Some(1),
-                created_at: t,
-            },
-        )
-        .await
-        .expect("cast");
-    }
-
-    // The restricted item carries an R rating; the other has none.
-    test_support::insert_media_metadata(
-        &db.handle,
-        &crate::models::NewMediaMetadata::builder()
-            .media_item_id(restricted.id)
-            .title("Scary".to_owned())
-            .content_rating(Some("R".to_owned()))
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewMediaMetadata"),
-    )
-    .await
-    .expect("insert metadata");
-
-    let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
-    let filtered = count_items_by_person(&pool, person.id.clone(), Some(&restriction))
-        .await
-        .expect("filtered count");
-    assert_eq!(
-        filtered, 1,
-        "restricted item must not count towards the total"
+    let page =
+        find_paginated_by_credit_count(&pool, 0, 10, None, None, PersonSort::CreditsDesc, &[])
+            .await
+            .expect("page");
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].0.id, keanu.id);
+    assert_eq!(page[0].1, 1);
+    assert!(
+        page.iter().all(|(person, _)| person.id != moss.id),
+        "a person with no credit never reaches the page"
     );
-
-    let unfiltered = count_items_by_person(&pool, person.id, None)
-        .await
-        .expect("unfiltered count");
-    assert_eq!(unfiltered, 2);
 }
 
 #[tokio::test]
@@ -1424,4 +1357,317 @@ async fn crew_batch_empty_input_is_noop() {
     test_support::credit_as_crew_batch(&db.handle, &[])
         .await
         .expect("empty crew batch");
+}
+
+#[tokio::test]
+async fn find_paginated_by_credit_count_honours_each_sort_order() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item_a = insert_test_item(&db.handle, lib.id.clone(), "/movies/order_a.mkv").await;
+    let item_b = insert_test_item(&db.handle, lib.id, "/movies/order_b.mkv").await;
+    insert_test_metadata(&db.handle, item_a.id.clone(), "Order A").await;
+    insert_test_metadata(&db.handle, item_b.id.clone(), "Order B").await;
+    let t = now();
+
+    let zoe = test_support::seed_person(&db.handle, "Zoe Saldana").await;
+    let al = test_support::seed_person(&db.handle, "Al Pacino").await;
+    // Zoe: one title. Al: two titles (he sorts first alphabetically anyway).
+    test_support::credit_as_cast(
+        &db.handle,
+        &NewMediaItemCast {
+            media_item_id: item_a.id.clone(),
+            person_id: zoe.id.clone(),
+            character_name: Some("Neytiri".to_owned()),
+            billing_order: Some(1),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("zoe credit");
+    for (item, character) in [(&item_a, "Michael"), (&item_b, "Michael")] {
+        test_support::credit_as_cast(
+            &db.handle,
+            &NewMediaItemCast {
+                media_item_id: item.id.clone(),
+                person_id: al.id.clone(),
+                character_name: Some(character.to_owned()),
+                billing_order: Some(1),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("al credit");
+    }
+
+    let names = |page: Vec<(Person, i64)>| {
+        page.into_iter()
+            .map(|(person, _)| person.name)
+            .collect::<Vec<_>>()
+    };
+
+    let credits_desc =
+        find_paginated_by_credit_count(&pool, 0, 10, None, None, PersonSort::CreditsDesc, &[])
+            .await
+            .expect("credits desc");
+    assert_eq!(names(credits_desc), vec!["Al Pacino", "Zoe Saldana"]);
+
+    let credits_asc =
+        find_paginated_by_credit_count(&pool, 0, 10, None, None, PersonSort::CreditsAsc, &[])
+            .await
+            .expect("credits asc");
+    assert_eq!(names(credits_asc), vec!["Zoe Saldana", "Al Pacino"]);
+
+    let name_desc =
+        find_paginated_by_credit_count(&pool, 0, 10, None, None, PersonSort::NameDesc, &[])
+            .await
+            .expect("name desc");
+    assert_eq!(names(name_desc), vec!["Zoe Saldana", "Al Pacino"]);
+}
+
+#[tokio::test]
+async fn role_filter_narrows_people_to_a_matching_credit() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/roles.mkv").await;
+    insert_test_metadata(&db.handle, item.id.clone(), "Roles Movie").await;
+    let t = now();
+
+    let actor = test_support::seed_person(&db.handle, "Actor Person").await;
+    let director = test_support::seed_person(&db.handle, "Director Person").await;
+    test_support::credit_as_cast(
+        &db.handle,
+        &NewMediaItemCast {
+            media_item_id: item.id.clone(),
+            person_id: actor.id.clone(),
+            character_name: Some("Lead".to_owned()),
+            billing_order: Some(1),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("cast");
+    test_support::credit_as_crew(
+        &db.handle,
+        &NewMediaItemCrew {
+            media_item_id: item.id.clone(),
+            person_id: director.id.clone(),
+            job: "Director".to_owned(),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("crew");
+
+    let actor_roles = vec!["actor".to_owned()];
+    let actors =
+        find_paginated_by_credit_count(&pool, 0, 10, None, None, PersonSort::NameAsc, &actor_roles)
+            .await
+            .expect("actors");
+    assert_eq!(
+        actors
+            .iter()
+            .map(|(person, _)| person.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Actor Person"]
+    );
+
+    let director_roles = vec!["director".to_owned()];
+    let directors = find_paginated_by_credit_count(
+        &pool,
+        0,
+        10,
+        None,
+        None,
+        PersonSort::NameAsc,
+        &director_roles,
+    )
+    .await
+    .expect("directors");
+    assert_eq!(
+        directors
+            .iter()
+            .map(|(person, _)| person.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Director Person"]
+    );
+
+    assert_eq!(
+        count_people_with_credits(&pool, None, None, &actor_roles)
+            .await
+            .expect("count"),
+        1
+    );
+}
+
+/// A credit the viewer cannot open must not satisfy the role filter: the
+/// person's only *visible* credit is crew work, so `roles = ["actor"]` must
+/// skip them even though an actor credit exists in an ungranted library.
+#[tokio::test]
+async fn role_filter_ignores_credits_outside_the_viewers_grants() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let granted =
+        test_support::seed_library(&db.handle, "Granted Movies", LibraryType::Movie, "").await;
+    let hidden =
+        test_support::seed_library(&db.handle, "Hidden Movies", LibraryType::Movie, "").await;
+    let visible_item =
+        insert_test_item(&db.handle, granted.id.clone(), "/movies/visible.mkv").await;
+    insert_test_metadata(&db.handle, visible_item.id.clone(), "Visible Movie").await;
+    let hidden_item = insert_test_item(&db.handle, hidden.id.clone(), "/movies/hidden.mkv").await;
+    insert_test_metadata(&db.handle, hidden_item.id.clone(), "Hidden Movie").await;
+    let t = now();
+
+    let person = test_support::seed_person(&db.handle, "Mixed Credit Person").await;
+    test_support::credit_as_cast(
+        &db.handle,
+        &NewMediaItemCast {
+            media_item_id: hidden_item.id.clone(),
+            person_id: person.id.clone(),
+            character_name: Some("Lead".to_owned()),
+            billing_order: Some(1),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("hidden cast credit");
+    test_support::credit_as_crew(
+        &db.handle,
+        &NewMediaItemCrew {
+            media_item_id: visible_item.id.clone(),
+            person_id: person.id.clone(),
+            job: "Director".to_owned(),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("visible crew credit");
+
+    let allowed = [granted.id.clone()];
+    let actor_roles = vec!["actor".to_owned()];
+    assert!(
+        find_paginated_by_credit_count(
+            &pool,
+            0,
+            10,
+            None,
+            Some(&allowed),
+            PersonSort::NameAsc,
+            &actor_roles,
+        )
+        .await
+        .expect("actors")
+        .is_empty(),
+        "the actor credit lives in an ungranted library and must not match"
+    );
+    assert_eq!(
+        count_people_with_credits(&pool, None, Some(&allowed), &actor_roles)
+            .await
+            .expect("count"),
+        0
+    );
+
+    // The visible crew credit still matches its own role, and an unrestricted
+    // viewer sees the actor credit — proving the data is there.
+    let director_roles = vec!["director".to_owned()];
+    assert_eq!(
+        find_paginated_by_credit_count(
+            &pool,
+            0,
+            10,
+            None,
+            Some(&allowed),
+            PersonSort::NameAsc,
+            &director_roles,
+        )
+        .await
+        .expect("directors")
+        .len(),
+        1
+    );
+    assert_eq!(
+        find_paginated_by_credit_count(&pool, 0, 10, None, None, PersonSort::NameAsc, &actor_roles)
+            .await
+            .expect("unrestricted actors")
+            .len(),
+        1
+    );
+}
+
+/// "Recently credited" must be driven by the newest *visible* credit: a newer
+/// credit in an ungranted library cannot float a person up the list.
+#[tokio::test]
+async fn recent_sort_ignores_credits_outside_the_viewers_grants() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let granted =
+        test_support::seed_library(&db.handle, "Granted Movies", LibraryType::Movie, "").await;
+    let hidden =
+        test_support::seed_library(&db.handle, "Hidden Movies", LibraryType::Movie, "").await;
+    let granted_item =
+        insert_test_item(&db.handle, granted.id.clone(), "/movies/granted.mkv").await;
+    insert_test_metadata(&db.handle, granted_item.id.clone(), "Granted Movie").await;
+    let hidden_item = insert_test_item(&db.handle, hidden.id.clone(), "/movies/hidden.mkv").await;
+    insert_test_metadata(&db.handle, hidden_item.id.clone(), "Hidden Movie").await;
+
+    let ordinary = test_support::seed_person(&db.handle, "Ordinary Person").await;
+    let lately_hidden = test_support::seed_person(&db.handle, "Lately Hidden Person").await;
+    test_support::credit_as_cast(
+        &db.handle,
+        &NewMediaItemCast {
+            media_item_id: granted_item.id.clone(),
+            person_id: ordinary.id.clone(),
+            character_name: Some("Lead".to_owned()),
+            billing_order: Some(1),
+            created_at: 100,
+        },
+    )
+    .await
+    .expect("ordinary credit");
+    test_support::credit_as_cast(
+        &db.handle,
+        &NewMediaItemCast {
+            media_item_id: granted_item.id.clone(),
+            person_id: lately_hidden.id.clone(),
+            character_name: Some("Support".to_owned()),
+            billing_order: Some(2),
+            created_at: 50,
+        },
+    )
+    .await
+    .expect("visible older credit");
+    test_support::credit_as_cast(
+        &db.handle,
+        &NewMediaItemCast {
+            media_item_id: hidden_item.id.clone(),
+            person_id: lately_hidden.id.clone(),
+            character_name: Some("Cameo".to_owned()),
+            billing_order: Some(3),
+            created_at: 9_999,
+        },
+    )
+    .await
+    .expect("hidden newer credit");
+
+    let allowed = [granted.id.clone()];
+    let scoped = find_paginated_by_credit_count(
+        &pool,
+        0,
+        10,
+        None,
+        Some(&allowed),
+        PersonSort::RecentlyCreditedDesc,
+        &[],
+    )
+    .await
+    .expect("scoped recency");
+    assert_eq!(
+        scoped
+            .iter()
+            .map(|(person, _)| person.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Ordinary Person", "Lately Hidden Person"],
+        "the hidden 9_999 credit must not outrank the visible 100 credit"
+    );
 }

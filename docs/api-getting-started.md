@@ -250,11 +250,64 @@ The library endpoint is **type-aware by library type**: a TV library returns
 `kind:"music"`. There is no separate episode-count field on a show — derive it
 from `seasons[].episodes.length`.
 
-The `sort` query parameter accepts `recent` (default), `title`, `year`,
-and `added` — `added` orders by insertion (`created_at` descending) and is
-the per-library source for a "recently added" row (`?sort=added&limit=8`);
-no global recently-added endpoint exists yet, so clients merge a few
-libraries themselves.
+The `sort` query parameter accepts `title` (default), `added`, and `year` —
+`added` orders by insertion (`created_at` descending) and is the per-library
+source for a "recently added" row (`?sort=added&limit=8`); no global
+recently-added endpoint exists yet, so clients merge a few libraries
+themselves.
+
+### 3.2b Compound browsing: one query, every listing
+
+Every listing surface — a library, a genre, a person's credits, a collection,
+favorites, or the whole granted library set ("all") — is the same request:
+
+```http
+POST /api/v1/browse
+Cookie: mariner_session=<token>
+Content-Type: application/json
+
+{
+  "scope": { "kind": "library", "id": "<library-id>" },
+  "sorts": ["rating_desc", "title_asc"],
+  "filter": {
+    "kind": "group",
+    "conjunction": "and",
+    "children": [
+      { "kind": "clause", "field": "genre", "operator": "in",
+        "value": { "type": "text_list", "value": ["<genre-id>"] } },
+      { "kind": "clause", "field": "year", "operator": "gte",
+        "value": { "type": "number", "value": 1990 } },
+      { "kind": "clause", "field": "watched", "operator": "eq",
+        "value": { "type": "bool", "value": false } }
+    ]
+  },
+  "offset": 0,
+  "limit": 24
+}
+```
+
+`scope.kind` is one of `library`, `genre`, `person`, `collection`,
+`favorites`, `all` (the id is required for everything but the last two).
+`sorts` is an ordered list of `field_direction` tokens — `title`, `added`,
+`updated`, `year`, `release_date`, `rating`, `popularity`, `runtime`, `size`,
+`episode_count`, `season_count`, `next_air_date` — with `asc`/`desc`; unknown
+tokens are rejected with `422`. A filter tree nests (`group` inside `group`)
+and combines with `and`/`or`; each field accepts only the operators it means
+(`year`/`rating`/`runtime` take comparisons, `genre`/`kind`/`person` take
+membership, `title`/`company`/`network` take `contains`), and invalid pairs,
+over-deep trees, or wrong-typed values are `422`s, never silent drops.
+
+The response is the same `PaginatedLibraryItemsResponse` the library listing
+returns, with `total` computed from the same predicate as the page — a card's
+count can never disagree with the list it opens. `favorites` is the flat
+exception: `POST /api/v1/browse/favorites` returns `PaginatedItemsResponse`
+(file-level items, episodes included).
+
+Gating is part of the query: a standard user only ever sees granted libraries
+within their parental ceiling, and genre/person/favorites/collection listings
+apply the same scope. A scope the viewer cannot see returns an empty page from
+`POST /browse` (identical to a nonexistent id — no existence leak); the
+convenience listing `GET /libraries/{id}/items` answers `404` instead.
 
 ```json
 {
@@ -287,12 +340,13 @@ libraries themselves.
 }
 ```
 
-Genre items, person credits, search, collections, and smart-playlist items
-return the same `LibraryItemResponse` shape, so a client renders any browse
-surface by switching on `kind`. `favorites`, continue-watching, and the
-home feed's `up_next` rail are file-level and still return flat
-`ItemResponse` lists — up-next entries add `show_title` and `season_number`
-(null everywhere else) so a card can label the episode with its show.
+Genre items, person credits, collections, and smart-playlist items return the
+same `LibraryItemResponse` shape, so a client renders any browse surface by
+switching on `kind`; so does `POST /api/v1/browse` (§3.2b), which is the one
+transport behind them all. `favorites`, continue-watching, and the home
+feed's `up_next` rail are file-level and still return flat `ItemResponse`
+lists — up-next entries add `show_title` and `season_number` (null everywhere
+else) so a card can label the episode with its show.
 
 ### 3.3 Get item detail
 

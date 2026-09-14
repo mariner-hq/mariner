@@ -108,6 +108,16 @@ export const client = {
         api.POST("/api/v1/backups/{id}/restore", { params: { path: { id } }, ...init }),
     },
   },
+  browse: {
+    favorites: {
+      post: (body: components["schemas"]["BrowseRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.POST("/api/v1/browse/favorites", { body, ...init }),
+    },
+    list: {
+      post: (body: components["schemas"]["BrowseRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.POST("/api/v1/browse", { body, ...init }),
+    },
+  },
   collections: {
     deleteById: {
       delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
@@ -125,10 +135,6 @@ export const client = {
       deleteById: {
         delete: (id: string, itemId: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.DELETE("/api/v1/collections/{id}/items/{itemId}", { params: { path: { id, itemId } }, ...init }),
-      },
-      order: {
-        put: (id: string, body: components["schemas"]["ReorderRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.PUT("/api/v1/collections/{id}/items/order", { params: { path: { id } }, body, ...init }),
       },
     },
     list: {
@@ -297,10 +303,6 @@ export const client = {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/libraries/{id}/markers-status", { params: { path: { id } }, ...init }),
     },
-    movies: {
-      get: (id: string, query: paths["/api/v1/libraries/{id}/movies"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/libraries/{id}/movies", { params: { path: { id }, query }, ...init }),
-    },
     scan: {
       post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/libraries/{id}/scan", { params: { path: { id } }, ...init }),
@@ -320,10 +322,6 @@ export const client = {
         api.PUT("/api/v1/libraries/{id}/schedule", { params: { path: { id } }, body, ...init }),
       delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/libraries/{id}/schedule", { params: { path: { id } }, ...init }),
-    },
-    shows: {
-      get: (id: string, query: paths["/api/v1/libraries/{id}/shows"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/libraries/{id}/shows", { params: { path: { id }, query }, ...init }),
     },
     trickplay_status: {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Film } from "lucide-react";
 import { CollectionPickerDialog } from "@/components/collections/CollectionPickerDialog";
 import { DownloadDialog } from "@/components/downloads/DownloadDialog";
 import { Button } from "@/components/ui/Button";
@@ -7,20 +8,30 @@ import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { ItemActionMenu } from "@/components/media/ItemActionMenu";
 import type { components } from "@/types/api";
-import { type SortMode, type ViewMode } from "@/lib/constants";
+import { type ViewMode } from "@/lib/constants";
 import { useDownloadOptions } from "@/hooks/use-downloads";
-import { useLibraryContent, useProgressMap } from "@/hooks/use-items";
+import { useProgressMap } from "@/hooks/use-items";
 import { useLibraries } from "@/hooks/use-libraries";
 import { useStartScan } from "@/hooks/use-scan";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
-import { entryId, entryItem, entryPosterCard, isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
+import {
+  entryId,
+  entryItem,
+  entryPosterCard,
+  entryRoute,
+  isTvEntry,
+  type LibraryItemResponse,
+} from "@/lib/library-item";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
+import { BrowseToolbar } from "@/components/browse/BrowseToolbar";
+import { useBrowseEntries } from "@/hooks/use-browse";
+import { gridIsLoading, mergeBrowseState } from "@/lib/browse-search";
+import { filterParams, type FilterParams } from "@/lib/browse-model";
 import { LibrarySwitcher } from "./components/LibrarySwitcher";
-import { LibraryToolbar } from "./components/LibraryToolbar";
 import { LibraryGrid } from "./components/LibraryGrid";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
@@ -29,6 +40,7 @@ export function LibraryPage() {
   const navigate = useNavigate();
   const search = useSearch({ from: "/auth-guard/shell/library" });
   const { library, sort, view } = search;
+  const filters = filterParams(search);
   const [downloadItem, setDownloadItem] = useState<ItemResponse | null>(null);
   const closeDownloadDialog = useCallback(() => setDownloadItem(null), []);
   const [pickerTarget, setPickerTarget] = useState<{ kind: "item" | "show"; id: string } | null>(null);
@@ -42,8 +54,8 @@ export function LibraryPage() {
   } = useLibraries();
   const current = libraries.find((l) => l.id === library) ?? (libraries.length > 0 ? libraries[0] : undefined);
   const libraryId = current?.id ?? "";
-  const { entries, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } =
-    useLibraryContent(libraryId, sort);
+  const { items: entries, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } =
+    useBrowseEntries({ kind: "library", id: libraryId }, sort, filters);
   const progressMap = useProgressMap();
   const { data: downloadOptions } = useDownloadOptions();
   const startScan = useStartScan();
@@ -52,22 +64,25 @@ export function LibraryPage() {
   // The ambient backdrop echoes the first entry with art.
   usePosterDefault(entries.map(entryPosterCard).find((entry) => entry.poster_url)?.poster_url ?? null);
 
-  function navigateSort(next: SortMode) {
-    void navigate({ to: "/library", search: { library, sort: next, view } });
-  }
-
-  function navigateView(next: ViewMode) {
-    void navigate({ to: "/library", search: { library, sort, view: next } });
+  /** Navigate with the browse state merged over the current URL state. */
+  function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
+    const merged = mergeBrowseState({ sort, view, filters }, next);
+    void navigate({
+      to: "/library",
+      search: {
+        library,
+        sort: merged.sort,
+        view: merged.view,
+        ...merged.filters,
+      },
+    });
   }
 
   /** Route a tagged entry by kind — shows open their show page, playable
    *  items their item page. */
   function goToEntry(entry: LibraryItemResponse) {
-    if (isTvEntry(entry)) {
-      void navigate({ to: "/show/$id", params: { id: entry.show.id } });
-    } else {
-      void navigate({ to: "/item/$id", params: { id: entry.item.id } });
-    }
+    const route = entryRoute(entry);
+    void navigate({ to: route.to, params: { id: route.id } });
   }
 
   function runScan() {
@@ -132,24 +147,36 @@ export function LibraryPage() {
   // resolves, so there is a render where the query is settled but the list is
   // still empty). Only a settled, genuinely-empty series may show the empty
   // state — never a flash of it while items may still land.
-  if (entries.length === 0 && (isLoading || isFetching || total > 0)) {
-    return skeleton;
-  }
+  // The grid's own loading state never replaces the page: tearing the toolbar
+  // down would close an open filter popover mid-edit.
+  const contentLoading = gridIsLoading(entries.length, { isLoading, isFetching, total });
+
+  const countLabel =
+    current.type === "tv"
+      ? strings.library.shows(total > 0 ? total : entries.length)
+      : strings.library.items(total > 0 ? total : entries.length);
 
   return (
     <div className="py-4">
-      <LibrarySwitcher libraries={libraries} activeId={current.id} sort={sort} view={view} />
-      <LibraryToolbar
-        name={current.name}
-        countLabel={
-          current.type === "tv"
-            ? strings.library.shows(total > 0 ? total : entries.length)
-            : strings.library.items(total > 0 ? total : entries.length)
+      <LibrarySwitcher libraries={libraries} activeId={current.id} sort={sort} filters={filters} view={view} />
+      <BrowseToolbar
+        heading={
+          <div>
+            <h1 className="text-display-hero font-display-hero uppercase tracking-wider text-on-surface">
+              {current.name}
+            </h1>
+            <p className="mt-2 flex items-center gap-2 text-numeral-data text-on-surface-variant">
+              <Film className="h-4 w-4" aria-hidden="true" />
+              {countLabel}
+            </p>
+          </div>
         }
         sort={sort}
+        filters={filters}
         view={view}
-        onSort={navigateSort}
-        onView={navigateView}
+        onSortChange={(next) => navigateBrowse({ sort: next })}
+        onFiltersChange={(next) => navigateBrowse({ filters: next })}
+        onViewChange={(next) => navigateBrowse({ view: next })}
       />
 
       {isError && (
@@ -167,39 +194,42 @@ export function LibraryPage() {
         </div>
       )}
 
-      {!isError && (
-        <LibraryGrid
-          entries={entries}
-          progressMap={progressMap}
-          view={view}
-          onSelect={goToEntry}
-          emptyAction={
-            <Button variant="accent" disabled={startScan.isPending} onClick={runScan}>
-              {strings.library.emptyAction}
-            </Button>
-          }
-          onPlay={(item) => void navigate({ to: "/player/$id", params: { id: item.id } })}
-          menuContent={(entry) => {
-            const show = isTvEntry(entry);
-            const item = entryItem(entry);
-            return (
-              <ItemActionMenu
-                item={item ?? undefined}
-                isShow={show}
-                onPlay={
-                  !show && item
-                    ? () => void navigate({ to: "/player/$id", params: { id: item.id } })
-                    : undefined
-                }
-                onAddToCollection={() =>
-                  setPickerTarget({ kind: show ? "show" : "item", id: entryId(entry) })
-                }
-                onDownload={!show && item ? () => setDownloadItem(item) : undefined}
-              />
-            );
-          }}
-        />
-      )}
+      {!isError &&
+        (contentLoading ? (
+          <PosterGridSkeleton count={10} className="mt-0" />
+        ) : (
+          <LibraryGrid
+            entries={entries}
+            progressMap={progressMap}
+            view={view}
+            onSelect={goToEntry}
+            emptyAction={
+              <Button variant="accent" disabled={startScan.isPending} onClick={runScan}>
+                {strings.library.emptyAction}
+              </Button>
+            }
+            onPlay={(item) => void navigate({ to: "/player/$id", params: { id: item.id } })}
+            menuContent={(entry) => {
+              const show = isTvEntry(entry);
+              const item = entryItem(entry);
+              return (
+                <ItemActionMenu
+                  item={item ?? undefined}
+                  isShow={show}
+                  onPlay={
+                    !show && item
+                      ? () => void navigate({ to: "/player/$id", params: { id: item.id } })
+                      : undefined
+                  }
+                  onAddToCollection={() =>
+                    setPickerTarget({ kind: show ? "show" : "item", id: entryId(entry) })
+                  }
+                  onDownload={!show && item ? () => setDownloadItem(item) : undefined}
+                />
+              );
+            }}
+          />
+        ))}
 
       <CollectionPickerDialog
         open={pickerTarget !== null}
@@ -210,7 +240,7 @@ export function LibraryPage() {
         targetId={pickerTarget?.id ?? ""}
       />
 
-      {hasMore && (
+      {hasMore && !contentLoading && (
         <div className="mt-8 flex justify-center">
           <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
         </div>

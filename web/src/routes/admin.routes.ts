@@ -67,10 +67,14 @@ export const adminScanRoute = createRoute({
   // auto-opens that library's schedule dialog (Libraries page button).
   validateSearch: (search: Record<string, unknown>) => ({
     library: typeof search.library === "string" ? search.library : undefined,
-    // The default search parser turns `?schedule=1` into the number 1, and
-    // validateSearch runs twice (raw then already-validated) — accept all
-    // three forms so the validator is idempotent.
-    schedule: search.schedule === 1 || search.schedule === "1" || search.schedule === true,
+    // Search params are plain strings (ADR-057) and validateSearch runs twice
+    // (raw then already-validated) — accept every form `?schedule=1` can take
+    // so the validator is idempotent.
+    schedule:
+      search.schedule === "1" ||
+      search.schedule === "true" ||
+      search.schedule === 1 ||
+      search.schedule === true,
   }),
   component: AdminScanPage,
 });

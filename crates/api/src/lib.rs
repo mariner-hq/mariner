@@ -111,8 +111,6 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::libraries::delete_library,
         routes::libraries::detect_folders,
         routes::libraries::get_library_items,
-        routes::libraries::get_movie_library_items,
-        routes::libraries::get_tv_library_shows,
         routes::scan::start_scan,
         routes::scan::cancel_scan,
         routes::genres::list_genres,
@@ -122,6 +120,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::people::get_person,
         routes::people::get_person_credits,
         routes::home::get_home,
+        routes::browse::browse_entries,
+        routes::browse::browse_favorites,
         routes::items::get_item,
         routes::images::get_item_image,
         routes::images::get_show_image,
@@ -145,7 +145,6 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::collections::get_collection_items,
         routes::collections::add_collection_item,
         routes::collections::remove_collection_item,
-        routes::collections::reorder_collection_items,
         routes::favorites::list_favorites,
         routes::favorites::add_favorite,
         routes::favorites::remove_favorite,
@@ -260,6 +259,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
     components(
         schemas(
             routes::dto::HealthResponse,
+            routes::browse::BrowseRequest,
+            routes::browse::BrowseScopeRequest,
             routes::dto::LibraryResponse,
             routes::dto::DetectedFolderResponse,
             routes::dto::HomeResponse,
@@ -306,8 +307,6 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::smart_playlists::SmartPlaylistRequest,
             routes::collections::CollectionRequest,
             routes::collections::AddCollectionItemRequest,
-            routes::collections::ReorderEntry,
-            routes::collections::ReorderRequest,
             routes::overrides::ApplyOverrideRequest,
             routes::overrides::ClearOverrideRequest,
             routes::playback::PlaybackUpdateRequest,
@@ -374,6 +373,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "settings", description = "Runtime settings — read, apply, and reset editable config"),
         (name = "users", description = "User management — admin-invite flow, profile, library grants, parental controls"),
         (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
+        (name = "browse", description = "Compound browsing — one query with multi-key sort and compound filters across every listing surface"),
         (name = "items", description = "Media item detail — single item with merged metadata"),
         (name = "home", description = "Home feed — one request with featured, continue-watching, favorites, and per-library recent additions"),
         (name = "search", description = "Local library search — title substring matching against scanned metadata"),
@@ -385,7 +385,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "subtitles", description = "Subtitle tracks — discovery, extraction, and WebVTT serving"),
         (name = "playback", description = "Playback resume state — positions, continue-watching, next-up"),
         (name = "party", description = "Watch-together party mode — server-authoritative rooms, lobby, and synced transport"),
-        (name = "favorites", description = "Favorites/watchlist — the default owner's marked items"),
+        (name = "favorites", description = "Favorites/watchlist — the viewer's marked items"),
         (name = "collections", description = "Collections — curated, ordered item groups"),
         (name = "smart-playlists", description = "Smart playlists — rule-based saved queries evaluated at read time"),
         (name = "metadata", description = "Manual metadata overrides on top of provider values"),
@@ -424,7 +424,7 @@ pub struct AppState {
     pub smart_playlist_service: SmartPlaylistService,
     /// User-owned collections: curated, ordered item groups.
     pub collection_service: CollectionService,
-    /// Watchlist: the default owner's marked items.
+    /// Watchlist: the viewer's marked items.
     pub favorite_service: FavoriteService,
     /// Home-feed composition: aggregates library/browse/playback/favorites
     /// into the single snapshot `GET /api/v1/home` serves.
@@ -606,13 +606,15 @@ impl AppState {
 
         Self {
             pool: pool.clone(),
-            browse_service,
+            browse_service: browse_service.clone(),
             genre_service: GenreService::new(pool.clone()),
             library_service,
             person_service: PersonService::new(pool.clone()),
             search_service: SearchService::new(pool.clone()),
-            smart_playlist_service: SmartPlaylistService::new(pool.clone()),
-            collection_service: CollectionService::new(pool.clone()),
+            smart_playlist_service: SmartPlaylistService::new(pool.clone())
+                .with_browse(browse_service.clone()),
+            collection_service: CollectionService::new(pool.clone())
+                .with_browse(browse_service.clone()),
             favorite_service,
             home_service,
             override_service: OverrideService::new(pool.clone()),

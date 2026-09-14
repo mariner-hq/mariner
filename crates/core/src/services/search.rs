@@ -1,11 +1,9 @@
 //! Search service — local title/person-name search.
 
-use crate::domain::{LibraryId, UserId};
 use crate::models::{media_item, person, tv_show, ModelError};
-use crate::parental::ContentRestriction;
 use crate::services::browse::{hydrate_union_entries, PaginatedLibraryResult};
 use crate::services::person::PersonWithCount;
-use crate::services::ServiceError;
+use crate::services::{ServiceError, Viewer};
 use sqlx::SqlitePool;
 
 /// People-search cap — the search page shows a fixed-size people section.
@@ -52,10 +50,11 @@ impl SearchService {
         media_type: Option<&str>,
         offset: i64,
         limit: i64,
-        restriction: Option<&ContentRestriction>,
-        viewer: Option<UserId>,
-        allowed: Option<&[LibraryId]>,
+        viewer: &Viewer,
     ) -> Result<SearchResult, ServiceError> {
+        let restriction = viewer.restriction();
+        let allowed = viewer.allowed_libraries();
+        let viewer = viewer.user_id.clone();
         if query.trim().is_empty() {
             return Ok(SearchResult {
                 entries: PaginatedLibraryResult {
@@ -83,15 +82,17 @@ impl SearchService {
                 }
             },
             async {
-                // `search_by_name_like` counts credits (cast + crew) in the same
-                // query and orders by count DESC, name ASC — no separate batch
-                // round-trip. Credit counts are deliberately unrestricted: they
-                // match `GET /people` and `GET /people/{id}`, which also report
-                // total credits for every user. Only the credits *listing*
-                // (`/people/{id}/credits`) enforces the restriction — a count
-                // is metadata, not content.
-                let people =
-                    person::search_by_name_like(&self.pool, query, PEOPLE_SEARCH_CAP).await?;
+                // People are scoped like the media results: a name with no
+                // credit the viewer may see is omitted, and the count is the
+                // same distinct-title number the credits listing reports.
+                let people = person::search_by_name_like(
+                    &self.pool,
+                    query,
+                    PEOPLE_SEARCH_CAP,
+                    restriction,
+                    allowed,
+                )
+                .await?;
                 Ok::<_, ModelError>(
                     people
                         .into_iter()

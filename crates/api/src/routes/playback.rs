@@ -41,7 +41,7 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/items/:id/next-up", get(get_next_up))
 }
 
-/// Update the default owner's resume position for an item.
+/// Update the viewer's resume position for an item.
 ///
 /// Positions below 5% of the duration create no row (204 — nothing changed);
 /// positions at or above 95% flip the row to `completed`. One row per
@@ -83,7 +83,7 @@ pub async fn update_playback_state(
     }
 }
 
-/// Get the default owner's saved resume position for an item.
+/// Get the viewer's saved resume position for an item.
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/playback-state",

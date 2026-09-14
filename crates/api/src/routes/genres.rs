@@ -11,8 +11,6 @@ use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::GenreId;
-use mariner_core::parental::ContentRestriction;
-use mariner_core::services::GenreService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -29,7 +27,8 @@ pub fn router() -> Router<crate::AppState> {
 /// List all genres.
 ///
 /// Returns every genre ordered by name, each with the count of tagged media
-/// items it contains.
+/// items it contains. Scoped to the viewer: a genre with no entry inside the
+/// viewer's granted libraries (or within their content ceiling) is omitted.
 #[utoipa::path(
     get,
     path = "/api/v1/genres",
@@ -40,14 +39,15 @@ pub fn router() -> Router<crate::AppState> {
     tag = "genres"
 )]
 pub async fn list_genres(
-    State(service): State<GenreService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
 ) -> Result<Json<Vec<GenreResponse>>, ApiError> {
-    let genres = service.list_all().await?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    let genres = state.genre_service.list_all(&viewer).await?;
 
     let result = genres
         .iter()
-        .map(|g| GenreResponse::from_genre(&g.genre, g.item_count))
+        .map(|g| GenreResponse::from_genre(&g.genre, g.item_count, g.artwork.as_ref()))
         .collect();
 
     Ok(Json(result))
@@ -56,6 +56,7 @@ pub async fn list_genres(
 /// Get a single genre by its id.
 ///
 /// Returns detailed information including the count of tagged media items.
+/// A genre with no entry the viewer may see is reported as not found.
 #[utoipa::path(
     get,
     path = "/api/v1/genres/{id}",
@@ -68,20 +69,21 @@ pub async fn list_genres(
     tag = "genres"
 )]
 pub async fn get_genre(
-    State(service): State<GenreService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<GenreResponse>, ApiError> {
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let g = service
-        .get_by_id(GenreId::parse_str(&id)?, restriction.as_ref())
+    let viewer = auth.viewer(&state.library_service).await?;
+    let g = state
+        .genre_service
+        .get_by_id(GenreId::parse_str(&id)?, &viewer)
         .await?;
 
-    Ok(Json(GenreResponse::from_genre(&g.genre, g.item_count)))
+    Ok(Json(GenreResponse::from_genre(
+        &g.genre,
+        g.item_count,
+        g.artwork.as_ref(),
+    )))
 }
 
 /// Get paginated media items and shows tagged with a genre.
@@ -113,26 +115,10 @@ pub async fn get_genre_items(
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    // MAR-033: scope the genre listing to the viewer's granted libraries.
-    let allowed = state
-        .library_service
-        .accessible_library_ids(auth.is_admin(), &auth.id())
-        .await?;
+    let viewer = auth.viewer(&state.library_service).await?;
     let result = state
         .browse_service
-        .list_genre_items(
-            GenreId::parse_str(&genre_id)?,
-            offset,
-            limit,
-            restriction.as_ref(),
-            Some(auth.id()),
-            allowed.as_deref(),
-        )
+        .list_genre_items(GenreId::parse_str(&genre_id)?, offset, limit, &viewer)
         .await?;
 
     Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
@@ -143,6 +129,7 @@ mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
     use crate::test_helpers::body_json;
+    use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use mariner_core::domain::{ItemId, LibraryId, SeasonId};
@@ -728,5 +715,197 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["item"]["title"], "Delta Movie");
         assert_eq!(items[1]["item"]["title"], "Gamma Movie");
+    }
+
+    /// A named movie library — two calls in one test must not collide on the
+    /// UNIQUE library name the timestamp-based helper would produce.
+    async fn seed_named_movie_library(handle: &WriteActorHandle, name: &str) -> Library {
+        mariner_core::test_support::seed_library(handle, name, LibraryType::Movie, "").await
+    }
+
+    async fn tag_item_with_genre(
+        handle: &WriteActorHandle,
+        item_id: ItemId,
+        genre: &mariner_core::models::Genre,
+    ) {
+        mariner_core::test_support::tag_genre(
+            handle,
+            &NewMediaItemGenre {
+                media_item_id: item_id,
+                genre_id: genre.id.clone(),
+                created_at: now_secs(),
+            },
+        )
+        .await
+        .expect("tag genre");
+    }
+
+    /// Seed an item carrying a content rating — the restriction fixtures.
+    async fn seed_item_with_rating(
+        handle: &WriteActorHandle,
+        library_id: LibraryId,
+        path: &str,
+        rating: &str,
+    ) -> ItemId {
+        let item_id = seed_item_at(handle, library_id, path).await;
+        let t = now_secs();
+        mariner_core::test_support::insert_media_metadata(
+            handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(item_id.clone())
+                .title("Rated".to_owned())
+                .content_rating(Some(rating.to_owned()))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
+        )
+        .await
+        .expect("seed rated metadata");
+        item_id
+    }
+
+    #[tokio::test]
+    async fn list_genres_is_scoped_to_granted_libraries() {
+        let db = mariner_core::test_support::test_db().await;
+        let granted = seed_named_movie_library(&db.handle, "genres_granted").await;
+        let hidden = seed_named_movie_library(&db.handle, "genres_hidden").await;
+        let visible_genre = seed_genre(&db.handle, "Comedy").await;
+        let hidden_genre = seed_genre(&db.handle, "Horror").await;
+        let visible_item = seed_item(&db.handle, granted.id.clone()).await;
+        let hidden_item = seed_item(&db.handle, hidden.id.clone()).await;
+        tag_item_with_genre(&db.handle, visible_item, &visible_genre).await;
+        tag_item_with_genre(&db.handle, hidden_item, &hidden_genre).await;
+
+        let (state, token) =
+            standard_user_state(&db, std::slice::from_ref(&granted.id), None).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/genres")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let genres = body.as_array().unwrap();
+        assert_eq!(
+            genres.len(),
+            1,
+            "only the granted library's genre is listed"
+        );
+        assert_eq!(genres[0]["name"], "Comedy");
+        assert_eq!(genres[0]["item_count"], 1);
+
+        // The hidden library's genre does not exist to this viewer.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/genres/{}", hidden_genre.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn list_genres_returns_a_representative_poster() {
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_named_movie_library(&db.handle, "genres_art").await;
+        let item = seed_item_at(&db.handle, lib.id.clone(), "/movies/art.mkv").await;
+        let t = now_secs();
+        mariner_core::test_support::insert_media_metadata(
+            &db.handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(item.clone())
+                .title("Art Movie".to_owned())
+                .poster_url(Some("https://example.test/poster.jpg".to_owned()))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid metadata"),
+        )
+        .await
+        .expect("insert metadata");
+        let genre = seed_genre(&db.handle, "Arthouse").await;
+        tag_item_with_genre(&db.handle, item.clone(), &genre).await;
+
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/genres")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let entry = body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|genre| genre["name"] == "Arthouse")
+            .expect("genre present");
+        assert_eq!(
+            entry["image_url"],
+            format!("/api/v1/items/{}/images/poster", item)
+        );
+    }
+
+    #[tokio::test]
+    async fn list_genres_hides_genres_with_only_restricted_content() {
+        let db = mariner_core::test_support::test_db().await;
+        let lib = seed_named_movie_library(&db.handle, "genres_restricted").await;
+        let genre = seed_genre(&db.handle, "Horror").await;
+        let item =
+            seed_item_with_rating(&db.handle, lib.id.clone(), "/movies/scary.mkv", "R").await;
+        tag_item_with_genre(&db.handle, item, &genre).await;
+
+        // The kid is granted the library but capped at PG-13: the only entry
+        // is R-rated, so the genre itself is hidden.
+        let (state, token) =
+            standard_user_state(&db, std::slice::from_ref(&lib.id), Some("PG-13")).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/genres")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(
+            body_json(res).await.as_array().unwrap().is_empty(),
+            "a genre whose only content is above the ceiling is hidden"
+        );
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/genres/{}", genre.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 }

@@ -1,4 +1,5 @@
 import { createRouter } from "@tanstack/react-router";
+import { parseSearch, stringifySearch } from "@/lib/search-serialization";
 import { activityRoute } from "@/routes/activity.routes";
 import { adminRequestsRoute, adminRoute, adminScanRoute, adminSharesRoute, adminStorageRoute, adminSyncRoute, adminUserDetailRoute, adminUsersRoute, adminBackupRoute, adminDevicesRoute, adminDuplicatesRoute, adminHealthRoute, adminImportRoute, adminLibrariesRoute, adminLibraryFormRoute, adminWebhooksRoute, settingsRoute, settingsSimpleRoute } from "@/routes/admin.routes";
 import { loginRoute, registerRoute } from "@/routes/auth.routes";
@@ -73,7 +74,7 @@ const routeTree = rootRoute.addChildren([
   rootNotFoundRoute,
 ]);
 
-export const router = createRouter({ routeTree });
+export const router = createRouter({ routeTree, parseSearch, stringifySearch });
 
 // Typed navigation: registers the router instance so `to: "/login"` etc. are
 // compile-checked against the actual route tree.

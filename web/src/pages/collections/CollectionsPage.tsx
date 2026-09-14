@@ -1,18 +1,49 @@
+import { SortMenu } from "@/components/browse/SortMenu";
+import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
 import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, Sparkles } from "lucide-react";
 import { CollectionCard } from "@/components/collections/CollectionCard";
 import { CreateCollectionDialog } from "@/components/collections/CreateCollectionDialog";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { ViewToggle } from "@/components/browse/ViewToggle";
+import { VIEW_OPTIONS } from "@/components/browse/browse-options";
 import { useCollections } from "@/hooks/use-collections";
 import { useSmartPlaylists } from "@/hooks/use-smart-playlists";
 import { strings } from "@/lib/strings";
+import {
+  COLLECTION_SORT_OPTIONS,
+  collectionSortFieldLabel,
+  isCollectionSortField,
+  parseCollectionSort,
+} from "./collection-sort";
+
+interface CollectionCardData {
+  kind: "collection" | "smart";
+  id: string;
+  name: string;
+  itemCount?: number;
+}
+
+/** Client-side card order — collections have no backend query. */
+function sortCards(cards: CollectionCardData[], sort: string): CollectionCardData[] {
+  const primary = parseCollectionSort(sort);
+  const direction = primary.direction === "desc" ? -1 : 1;
+  return [...cards].sort((a, b) => {
+    if (primary.field === "count") {
+      return ((a.itemCount ?? 0) - (b.itemCount ?? 0)) * direction;
+    }
+    return a.name.localeCompare(b.name) * direction;
+  });
+}
 
 /** Collections grid — curated collections + smart playlists (08). */
 export function CollectionsPage() {
   const navigate = useNavigate();
+  const search = useSearch({ from: "/auth-guard/shell/collections" });
+  const { sort, view } = search;
   const [createOpen, setCreateOpen] = useState(false);
   const {
     data: collections = [],
@@ -27,7 +58,7 @@ export function CollectionsPage() {
     refetch: refetchPlaylists,
   } = useSmartPlaylists();
 
-  const cards: { kind: "collection" | "smart"; id: string; name: string; itemCount?: number }[] = [
+  const cards: CollectionCardData[] = [
     ...collections.map((collection) => ({
       kind: "collection" as const,
       id: collection.id,
@@ -36,8 +67,13 @@ export function CollectionsPage() {
     })),
     ...playlists.map((playlist) => ({ kind: "smart" as const, id: playlist.id, name: playlist.name })),
   ];
+  const orderedCards = sortCards(cards, sort);
   const isPending = collectionsPending || playlistsPending;
   const isError = collectionsError || playlistsError;
+
+  function navigateBrowse(next: { sort?: string; view?: "grid" | "list" }) {
+    void navigate({ to: "/collections", search: { sort, view, ...next } });
+  }
 
   if (isPending) {
     return (
@@ -95,7 +131,7 @@ export function CollectionsPage() {
           onOpenChange={setCreateOpen}
           onCreated={(id) => {
             setCreateOpen(false);
-            void navigate({ to: "/collections/$id", params: { id } });
+            void navigate({ to: "/collections/$id", params: { id }, search: DEFAULT_BROWSE_SEARCH });
           }}
         />
       </>
@@ -109,7 +145,23 @@ export function CollectionsPage() {
           <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{strings.collections.title}</h1>
           <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.collections.count(cards.length)}</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <SortMenu
+            value={sort}
+            onChange={(next) => navigateBrowse({ sort: next })}
+            fields={COLLECTION_SORT_OPTIONS}
+            isField={isCollectionSortField}
+            fieldLabel={collectionSortFieldLabel}
+            defaultField="name"
+            tiebreakerField="count"
+            label={strings.library.sortBy}
+          />
+          <ViewToggle
+            label={strings.library.viewMode}
+            value={view}
+            options={VIEW_OPTIONS}
+            onChange={(next) => navigateBrowse({ view: next })}
+          />
           <button
             type="button"
             onClick={() => void navigate({ to: "/collections/new" })}
@@ -129,29 +181,57 @@ export function CollectionsPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {cards.map((card) => (
-          <CollectionCard
-            key={card.id}
-            name={card.name}
-            itemCount={card.itemCount}
-            kind={card.kind}
-            onClick={() =>
-              void navigate({
-                to: card.kind === "collection" ? "/collections/$id" : "/smart-playlists/$id",
-                params: { id: card.id },
-              })
-            }
-          />
-        ))}
-      </div>
+      {view === "list" ? (
+        <ul className="divide-y divide-outline-variant/20">
+          {orderedCards.map((card) => (
+            <li key={card.id}>
+              <button
+                type="button"
+                onClick={() =>
+                  void navigate({
+                    to: card.kind === "collection" ? "/collections/$id" : "/smart-playlists/$id",
+                    params: { id: card.id },
+                    search: DEFAULT_BROWSE_SEARCH,
+                  })
+                }
+                className="flex w-full items-center justify-between gap-4 rounded-lg px-2 py-3 text-left transition-colors hover:bg-surface-container"
+              >
+                <span className="truncate font-medium text-on-surface">{card.name}</span>
+                <span className="shrink-0 text-label-md text-on-surface-variant">
+                  {card.kind === "smart"
+                    ? strings.collections.smart
+                    : strings.collections.items(card.itemCount ?? 0)}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {orderedCards.map((card) => (
+            <CollectionCard
+              key={card.id}
+              name={card.name}
+              itemCount={card.itemCount}
+              kind={card.kind}
+              onClick={() =>
+                void navigate({
+                  to: card.kind === "collection" ? "/collections/$id" : "/smart-playlists/$id",
+                  params: { id: card.id },
+                  search: DEFAULT_BROWSE_SEARCH,
+                })
+              }
+            />
+          ))}
+        </div>
+      )}
 
       <CreateCollectionDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
         onCreated={(id) => {
           setCreateOpen(false);
-          void navigate({ to: "/collections/$id", params: { id } });
+          void navigate({ to: "/collections/$id", params: { id }, search: DEFAULT_BROWSE_SEARCH });
         }}
       />
     </div>

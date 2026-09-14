@@ -1,17 +1,22 @@
 //! Person service — person list/detail with credit counts.
 
 use crate::domain::PersonId;
-use crate::models::person;
+use crate::models::error::ModelError;
+use crate::models::person::{self, PersonSort};
 use crate::models::Person;
+use crate::services::viewer::Viewer;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 
-/// A person paired with their total credit count (cast + crew).
+/// A person paired with their visible credit count — distinct titles, not
+/// credit rows (a person who is actor, director, and writer on one movie
+/// counts once).
 #[derive(Debug, Clone)]
 pub struct PersonWithCount {
     /// The person row.
     pub person: Person,
-    /// Total number of credits (cast + crew) across all media items.
+    /// Number of distinct titles (non-episode items + TV shows) the viewer can
+    /// see this person credited on.
     pub credit_count: i64,
 }
 
@@ -28,32 +33,33 @@ impl PersonService {
         Self { pool }
     }
 
-    /// Return all people ordered by name, each with their credit count.
-    pub async fn list_all(&self) -> Result<Vec<PersonWithCount>, ServiceError> {
-        let people = person::find_all(&self.pool).await?;
-        let ids: Vec<PersonId> = people.iter().map(|p| p.id.clone()).collect();
-        let counts = person::count_credits_by_people_batch(&self.pool, &ids).await?;
-
-        Ok(people
-            .into_iter()
-            .map(|person| PersonWithCount {
-                credit_count: counts.get(&person.id).copied().unwrap_or(0),
-                person,
-            })
-            .collect())
-    }
-
-    /// Return a page of people ordered by credit count (descending), then
-    /// name — the people page's browse order — each with their credit count.
-    /// Returns the page plus the total person count for pagination.
+    /// Return a page of people in the requested order, each with their count
+    /// of distinct visible titles. People with no visible credit are excluded.
+    /// Returns the page plus the total number of such people for pagination.
     pub async fn list_paginated(
         &self,
         offset: i64,
         limit: i64,
+        viewer: &Viewer,
+        sort: PersonSort,
+        roles: &[String],
     ) -> Result<(Vec<PersonWithCount>, i64), ServiceError> {
         let (people, total) = tokio::try_join!(
-            person::find_paginated_by_credit_count(&self.pool, offset, limit),
-            person::count_all(&self.pool),
+            person::find_paginated_by_credit_count(
+                &self.pool,
+                offset,
+                limit,
+                viewer.restriction(),
+                viewer.allowed_libraries(),
+                sort,
+                roles,
+            ),
+            person::count_people_with_credits(
+                &self.pool,
+                viewer.restriction(),
+                viewer.allowed_libraries(),
+                roles,
+            ),
         )?;
         Ok((
             people
@@ -67,10 +73,26 @@ impl PersonService {
         ))
     }
 
-    /// Fetch a single person with their credit count.
-    pub async fn get_by_id(&self, id: PersonId) -> Result<PersonWithCount, ServiceError> {
+    /// Fetch a single person with their visible credit count.
+    ///
+    /// A person with no credit the viewer may see is reported as not found —
+    /// the same no-existence-leak rule the library and item detail paths use.
+    pub async fn get_by_id(
+        &self,
+        id: PersonId,
+        viewer: &Viewer,
+    ) -> Result<PersonWithCount, ServiceError> {
         let person = person::find_by_id(&self.pool, id.clone()).await?;
-        let credit_count = person::count_credits_by_person(&self.pool, id).await?;
+        let credit_count = person::count_unique_credits(
+            &self.pool,
+            id.clone(),
+            viewer.restriction(),
+            viewer.allowed_libraries(),
+        )
+        .await?;
+        if credit_count == 0 {
+            return Err(ModelError::PersonNotFound(id.to_string()).into());
+        }
         Ok(PersonWithCount {
             person,
             credit_count,

@@ -27,15 +27,15 @@
 
 use std::collections::HashMap;
 
-use crate::domain::{ItemId, UserId};
-use crate::models::media_item::LibraryItemSort;
+use crate::domain::ItemId;
+use crate::models::browse_query::{SortDirection, SortField, SortKey};
 use crate::models::PlaybackState;
-use crate::parental::ContentRestriction;
 use crate::services::browse::{BrowseService, EnrichedItem, EpisodeArtSource, LibraryItem};
 use crate::services::error::ServiceError;
 use crate::services::favorite::FavoriteService;
 use crate::services::library::{LibraryService, LibraryWithCount};
 use crate::services::playback::PlaybackService;
+use crate::services::viewer::Viewer;
 
 /// Entries fetched per library before the artwork filter — the rows want ≤
 /// [`ROW_LIMIT`] with art and the featured union needs backdrops on top, so
@@ -138,17 +138,21 @@ impl HomeService {
 
     /// Compose the full home feed for a viewer.
     ///
-    /// `restriction` excludes restricted content the same way every other
-    /// browse surface does; `is_admin`/`viewer` enforce the MAR-033 grants
-    /// model on the library list.
-    pub async fn compose(
-        &self,
-        viewer: &UserId,
-        is_admin: bool,
-        restriction: Option<&ContentRestriction>,
-    ) -> Result<HomeFeed, ServiceError> {
+    /// Every rail is scoped by the same `Viewer` the browse surfaces use — the
+    /// parental ceiling and the MAR-033 library grants — so the home screen can
+    /// never show a card the corresponding listing would hide.
+    pub async fn compose(&self, viewer: &Viewer) -> Result<HomeFeed, ServiceError> {
+        let user_id = viewer
+            .user_id
+            .clone()
+            .ok_or(crate::models::ModelError::InvalidModel(
+                "the home feed requires an authenticated viewer",
+            ))?;
+        let is_admin = viewer.is_admin;
+        let restriction = viewer.restriction();
+
         // Libraries the viewer can see — the rows iterate every one of them.
-        let libraries = self.library.list_all(is_admin, viewer).await?;
+        let libraries = self.library.list_all(is_admin, &user_id).await?;
 
         // Per-library recently added rows + the featured union, from one scan
         // of each library. Filtering happens on the domain entries first, so
@@ -162,10 +166,11 @@ impl HomeService {
                     with_count.library.id.clone(),
                     0,
                     ROW_SCAN,
-                    LibraryItemSort::Added,
-                    restriction,
-                    Some(viewer.clone()),
-                    is_admin,
+                    vec![SortKey {
+                        field: SortField::Added,
+                        direction: SortDirection::Desc,
+                    }],
+                    viewer,
                 )
                 .await?;
 
@@ -202,12 +207,12 @@ impl HomeService {
         // resolve are dropped when the caller pairs them).
         let states = self
             .playback
-            .continue_watching(viewer.clone(), is_admin, restriction)
+            .continue_watching(user_id.clone(), is_admin, restriction)
             .await?;
         let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
         let continue_watching = self
             .browse
-            .get_items_in_order(item_ids, Some(viewer.clone()))
+            .get_items_in_order(item_ids, Some(user_id.clone()))
             .await?;
         let continue_states: HashMap<ItemId, PlaybackState> = states
             .into_iter()
@@ -218,7 +223,7 @@ impl HomeService {
         // enriches the recommendations and pairs each with its show context.
         let recommendations = self
             .playback
-            .up_next(viewer.clone(), is_admin, restriction)
+            .up_next(user_id.clone(), is_admin, restriction)
             .await?;
         let recommendation_ids: Vec<ItemId> = recommendations
             .iter()
@@ -226,7 +231,7 @@ impl HomeService {
             .collect();
         let mut enriched: HashMap<ItemId, EnrichedItem> = self
             .browse
-            .get_items_in_order(recommendation_ids, Some(viewer.clone()))
+            .get_items_in_order(recommendation_ids, Some(user_id.clone()))
             .await?
             .into_iter()
             .map(|item| (item.item.id.clone(), item))
@@ -242,12 +247,8 @@ impl HomeService {
             })
             .collect();
 
-        // Favorites rail — same enrichment path as /favorites, capped.
-        let favorites = self
-            .favorite
-            .list(viewer.clone(), 0, FAVORITES_LIMIT, restriction)
-            .await?
-            .items;
+        // Favorites rail — the same service, viewer, and gating as /favorites.
+        let favorites = self.favorite.list(viewer, 0, FAVORITES_LIMIT).await?.items;
 
         // Resolve each flat rail's episode → season → show poster fallback in one
         // batched pass per rail, so the response needs no follow-up requests.

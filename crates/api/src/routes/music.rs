@@ -16,7 +16,6 @@ use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::{AlbumId, ArtistId};
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::MusicService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -44,10 +43,23 @@ pub fn router() -> Router<crate::AppState> {
     tag = "music"
 )]
 pub async fn list_artists(
-    State(service): State<MusicService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
 ) -> Result<Json<Vec<ArtistResponse>>, ApiError> {
-    let artists = service.list_artists().await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    // MAR-033: scope the artist listing to the viewer's granted libraries.
+    let allowed = state
+        .library_service
+        .accessible_library_ids(auth.is_admin(), &auth.id())
+        .await?;
+    let artists = state
+        .music_service
+        .list_artists(restriction.as_ref(), allowed.as_deref())
+        .await?;
     let result = artists
         .iter()
         .map(|a| ArtistResponse::from_artist(&a.artist, a.album_count))
@@ -69,11 +81,28 @@ pub async fn list_artists(
     tag = "music"
 )]
 pub async fn get_artist(
-    State(service): State<MusicService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<ArtistDetailResponse>, ApiError> {
-    let (artist, albums) = service.get_artist(ArtistId::parse_str(&id)?).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    // MAR-033: an artist with no track in a granted library is not found.
+    let allowed = state
+        .library_service
+        .accessible_library_ids(auth.is_admin(), &auth.id())
+        .await?;
+    let (artist, albums) = state
+        .music_service
+        .get_artist(
+            ArtistId::parse_str(&id)?,
+            restriction.as_ref(),
+            allowed.as_deref(),
+        )
+        .await?;
     Ok(Json(ArtistDetailResponse::from_artist_and_albums(
         &artist,
         albums.len() as i64,
@@ -95,11 +124,28 @@ pub async fn get_artist(
     tag = "music"
 )]
 pub async fn get_artist_albums(
-    State(service): State<MusicService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<AlbumResponse>>, ApiError> {
-    let (_, albums) = service.get_artist(ArtistId::parse_str(&id)?).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    // MAR-033: an artist with no track in a granted library is not found.
+    let allowed = state
+        .library_service
+        .accessible_library_ids(auth.is_admin(), &auth.id())
+        .await?;
+    let (_, albums) = state
+        .music_service
+        .get_artist(
+            ArtistId::parse_str(&id)?,
+            restriction.as_ref(),
+            allowed.as_deref(),
+        )
+        .await?;
     let result = albums.iter().map(AlbumResponse::from_album).collect();
     Ok(Json(result))
 }
@@ -167,11 +213,28 @@ pub async fn get_artist_items(
     tag = "music"
 )]
 pub async fn get_album(
-    State(service): State<MusicService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<AlbumDetailResponse>, ApiError> {
-    let (album, artist) = service.get_album(AlbumId::parse_str(&id)?).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    // MAR-033: an album with no track in a granted library is not found.
+    let allowed = state
+        .library_service
+        .accessible_library_ids(auth.is_admin(), &auth.id())
+        .await?;
+    let (album, artist) = state
+        .music_service
+        .get_album(
+            AlbumId::parse_str(&id)?,
+            restriction.as_ref(),
+            allowed.as_deref(),
+        )
+        .await?;
     Ok(Json(AlbumDetailResponse::from_album_and_artist(
         &album, &artist,
     )))
@@ -231,6 +294,7 @@ mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
     use crate::test_helpers::body_json;
+    use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use mariner_core::domain::ItemId;
@@ -414,6 +478,61 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(res.status(), StatusCode::NOT_FOUND, "path {path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn standard_user_with_no_grants_sees_no_music_metadata() {
+        let db = mariner_core::test_support::test_db().await;
+        let (artist_id, album_id, _track) = seed_artist(&db.handle, &db.pool).await;
+
+        // A standard account granted nothing: every artist/album read —
+        // metadata and track listings alike — looks missing.
+        let (state, token) = standard_user_state(&db, &[], None).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/artists")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(
+            body.as_array().unwrap().len(),
+            0,
+            "a viewer granted no music library sees an empty artist list"
+        );
+
+        for path in [
+            format!("/api/v1/artists/{artist_id}"),
+            format!("/api/v1/artists/{artist_id}/albums"),
+            format!("/api/v1/artists/{artist_id}/items"),
+            format!("/api/v1/albums/{album_id}"),
+            format!("/api/v1/albums/{album_id}/items"),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(&path)
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::NOT_FOUND,
+                "ungranted music read {path} must look missing"
+            );
         }
     }
 }

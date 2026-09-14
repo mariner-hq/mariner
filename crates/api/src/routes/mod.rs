@@ -11,6 +11,7 @@
 //! module and one `.merge()` line here, never a growing list of `.route()`
 //! calls.
 
+pub mod browse;
 pub mod collections;
 pub mod downloads;
 pub mod dto;
@@ -66,6 +67,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(health::router())
         .merge(openapi::router())
         .merge(home::router())
+        .merge(browse::router())
         .merge(libraries::router())
         .merge(scan::router())
         .merge(items::router())

@@ -25,7 +25,7 @@ export function ViewToggle<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className="flex rounded-lg border border-outline-variant bg-surface-container-high p-1"
+      className="flex h-9 items-center rounded-lg border border-outline-variant bg-surface-container-high p-1"
     >
       {options.map((option) => {
         const Icon = option.icon;
@@ -38,7 +38,7 @@ export function ViewToggle<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(option.value)}
             className={cn(
-              "rounded-md p-1.5 transition-colors",
+              "flex h-7 w-7 items-center justify-center rounded-md transition-colors",
               active
                 ? "bg-secondary-container text-accent-sea-glass"
                 : "text-on-surface-variant hover:text-on-surface",

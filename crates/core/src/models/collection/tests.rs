@@ -1,9 +1,48 @@
 use crate::domain::{CollectionId, ItemId, UserId};
+use crate::models::browse_query::{
+    browse_matches, count_browse_matches, BrowseParams, BrowseQuery, BrowseScope,
+};
 use crate::models::error::ModelError;
+use crate::models::media_item::ResultKind;
+use crate::parental::ContentRestriction;
 use sqlx::SqlitePool;
 
 use super::*;
 use crate::test_support;
+
+/// The collection's members through the shared browse engine — the same
+/// predicate `GET /collections/{id}/items` and `POST /browse` page over.
+async fn collection_entries(
+    pool: &SqlitePool,
+    id: CollectionId,
+    restriction: Option<&ContentRestriction>,
+) -> Vec<crate::models::media_item::SearchMatch> {
+    let query = BrowseQuery::new(BrowseScope::Collection(id), 0, 20);
+    let params = BrowseParams {
+        query: &query,
+        restriction,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    };
+    browse_matches(pool, &params).await.expect("browse")
+}
+
+async fn collection_count(
+    pool: &SqlitePool,
+    id: CollectionId,
+    restriction: Option<&ContentRestriction>,
+) -> i64 {
+    let query = BrowseQuery::new(BrowseScope::Collection(id), 0, 20);
+    let params = BrowseParams {
+        query: &query,
+        restriction,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    };
+    count_browse_matches(pool, &params).await.expect("count")
+}
 
 struct TestContext {
     #[allow(dead_code)]
@@ -305,7 +344,6 @@ async fn add_item_to_collection() {
             collection_id: col.id.clone(),
             media_item_id: Some(media_item_id.clone()),
             show_id: None,
-            position: 0,
             created_at: ctx.t,
         },
     )
@@ -314,7 +352,6 @@ async fn add_item_to_collection() {
 
     assert_eq!(item.collection_id, col.id);
     assert_eq!(item.media_item_id, Some(media_item_id));
-    assert_eq!(item.position, 0);
     assert!(!item.id.as_str().is_empty());
 }
 
@@ -342,7 +379,6 @@ async fn add_duplicate_item_to_collection_rejected() {
             collection_id: col.id.clone(),
             media_item_id: Some(media_item_id.clone()),
             show_id: None,
-            position: 0,
             created_at: ctx.t,
         },
     )
@@ -355,7 +391,6 @@ async fn add_duplicate_item_to_collection_rejected() {
             collection_id: col.id,
             media_item_id: Some(media_item_id),
             show_id: None,
-            position: 1,
             created_at: ctx.t,
         },
     )
@@ -413,7 +448,6 @@ async fn show_membership_round_trips_and_collapses_episodes() {
             collection_id: col.id.clone(),
             media_item_id: None,
             show_id: Some(show.id.clone()),
-            position: 0,
             created_at: ctx.t,
         },
     )
@@ -432,12 +466,10 @@ async fn show_membership_round_trips_and_collapses_episodes() {
     );
 
     // The mixed list surfaces the show, never the episode.
-    let matches = find_mixed_by_collection_id_paginated(&ctx.pool, col.id.clone(), 0, 20, None)
-        .await
-        .expect("mixed members");
+    let matches = collection_entries(&ctx.pool, col.id.clone(), None).await;
     assert_eq!(matches.len(), 1);
-    assert_eq!(matches[0].result_kind, "show");
-    assert_eq!(matches[0].result_id, show.id.to_string());
+    assert_eq!(matches[0].kind(), ResultKind::Show);
+    assert_eq!(matches[0].id(), show.id.to_string());
 
     // An episode membership collapses into its show — the count stays 1.
     add_item(
@@ -446,15 +478,12 @@ async fn show_membership_round_trips_and_collapses_episodes() {
             collection_id: col.id.clone(),
             media_item_id: Some(episode.id.clone()),
             show_id: None,
-            position: 1,
             created_at: ctx.t,
         },
     )
     .await
     .expect("add episode");
-    let count = count_items_by_collection_id(&ctx.pool, col.id.clone(), None)
-        .await
-        .expect("count");
+    let count = collection_count(&ctx.pool, col.id.clone(), None).await;
     assert_eq!(count, 1, "episode membership collapses into its show");
 
     // The picker probe finds the collection for the show.
@@ -495,7 +524,6 @@ async fn remove_item_from_collection() {
             collection_id: col.id.clone(),
             media_item_id: Some(media_item_id.clone()),
             show_id: None,
-            position: 0,
             created_at: ctx.t,
         },
     )
@@ -535,203 +563,6 @@ async fn remove_item_idempotent() {
         result.is_ok(),
         "removing a non-existent item should be idempotent"
     );
-}
-
-#[tokio::test]
-async fn update_item_position_idempotent_on_nonexistent_row() {
-    let ctx = setup().await;
-
-    let col = insert(
-        &ctx.handle,
-        &NewCollection::builder()
-            .name("Pos Idempotent".to_owned())
-            .owner_user_id(ctx.user_id)
-            .created_at(ctx.t)
-            .updated_at(ctx.t)
-            .build()
-            .expect("valid NewCollection"),
-    )
-    .await
-    .expect("insert collection");
-
-    // Updating a position on a non-existent item should not error.
-    let result = update_item_position(
-        &ctx.handle,
-        &UpdateItemPosition {
-            collection_id: col.id,
-            media_item_id: ItemId::new(),
-            position: 42,
-        },
-    )
-    .await;
-    assert!(
-        result.is_ok(),
-        "update_item_position on a non-existent row should be idempotent"
-    );
-}
-
-#[tokio::test]
-async fn update_item_position_works() {
-    let ctx = setup().await;
-    let item_a = insert_test_media_item(&ctx.handle, ctx.t, "pos_a").await;
-    let item_b = insert_test_media_item(&ctx.handle, ctx.t, "pos_b").await;
-
-    let col = insert(
-        &ctx.handle,
-        &NewCollection::builder()
-            .name("Reorder Test".to_owned())
-            .owner_user_id(ctx.user_id)
-            .created_at(ctx.t)
-            .updated_at(ctx.t)
-            .build()
-            .expect("valid NewCollection"),
-    )
-    .await
-    .expect("insert collection");
-
-    add_item(
-        &ctx.handle,
-        &NewCollectionItem {
-            collection_id: col.id.clone(),
-            media_item_id: Some(item_a.clone()),
-            show_id: None,
-            position: 0,
-            created_at: ctx.t,
-        },
-    )
-    .await
-    .expect("add item A");
-
-    add_item(
-        &ctx.handle,
-        &NewCollectionItem {
-            collection_id: col.id.clone(),
-            media_item_id: Some(item_b.clone()),
-            show_id: None,
-            position: 1,
-            created_at: ctx.t,
-        },
-    )
-    .await
-    .expect("add item B");
-
-    // Swap positions: A → 1, B → 0.
-    update_item_position(
-        &ctx.handle,
-        &UpdateItemPosition {
-            collection_id: col.id.clone(),
-            media_item_id: item_a.clone(),
-            position: 1,
-        },
-    )
-    .await
-    .expect("update position A");
-    update_item_position(
-        &ctx.handle,
-        &UpdateItemPosition {
-            collection_id: col.id.clone(),
-            media_item_id: item_b.clone(),
-            position: 0,
-        },
-    )
-    .await
-    .expect("update position B");
-
-    let items = find_items_by_collection_id(&ctx.pool, col.id)
-        .await
-        .expect("find items");
-
-    assert_eq!(items.len(), 2);
-    // Now B should be first (position 0), A second (position 1).
-    assert_eq!(items[0].media_item_id, Some(item_b));
-    assert_eq!(items[0].position, 0);
-    assert_eq!(items[1].media_item_id, Some(item_a));
-    assert_eq!(items[1].position, 1);
-}
-
-#[tokio::test]
-async fn reorder_items_in_transaction() {
-    let ctx = setup().await;
-    let item_a = insert_test_media_item(&ctx.handle, ctx.t, "reorder_a").await;
-    let item_b = insert_test_media_item(&ctx.handle, ctx.t, "reorder_b").await;
-    let item_c = insert_test_media_item(&ctx.handle, ctx.t, "reorder_c").await;
-
-    let col = insert(
-        &ctx.handle,
-        &NewCollection::builder()
-            .name("Transaction Reorder".to_owned())
-            .owner_user_id(ctx.user_id)
-            .created_at(ctx.t)
-            .updated_at(ctx.t)
-            .build()
-            .expect("valid NewCollection"),
-    )
-    .await
-    .expect("insert collection");
-
-    add_item(
-        &ctx.handle,
-        &NewCollectionItem {
-            collection_id: col.id.clone(),
-            media_item_id: Some(item_a.clone()),
-            show_id: None,
-            position: 0,
-            created_at: ctx.t,
-        },
-    )
-    .await
-    .expect("add A");
-
-    add_item(
-        &ctx.handle,
-        &NewCollectionItem {
-            collection_id: col.id.clone(),
-            media_item_id: Some(item_b.clone()),
-            show_id: None,
-            position: 1,
-            created_at: ctx.t,
-        },
-    )
-    .await
-    .expect("add B");
-
-    add_item(
-        &ctx.handle,
-        &NewCollectionItem {
-            collection_id: col.id.clone(),
-            media_item_id: Some(item_c.clone()),
-            show_id: None,
-            position: 2,
-            created_at: ctx.t,
-        },
-    )
-    .await
-    .expect("add C");
-
-    // Reverse order: C→0, B→1, A→2.
-    reorder_items(
-        &ctx.handle,
-        col.id.clone(),
-        &[
-            (item_c.clone(), 0),
-            (item_b.clone(), 1),
-            (item_a.clone(), 2),
-        ],
-    )
-    .await
-    .expect("reorder items");
-
-    let items = find_items_by_collection_id(&ctx.pool, col.id)
-        .await
-        .expect("find items");
-
-    assert_eq!(items.len(), 3);
-    assert_eq!(items[0].media_item_id, Some(item_c));
-    assert_eq!(items[0].position, 0);
-    assert_eq!(items[1].media_item_id, Some(item_b));
-    assert_eq!(items[1].position, 1);
-    assert_eq!(items[2].media_item_id, Some(item_a));
-    assert_eq!(items[2].position, 2);
 }
 
 #[tokio::test]
@@ -776,12 +607,7 @@ async fn count_items_by_collection_id_works() {
     .await
     .expect("insert collection");
 
-    assert_eq!(
-        count_items_by_collection_id(&ctx.pool, col.id.clone(), None)
-            .await
-            .expect("count"),
-        0
-    );
+    assert_eq!(collection_count(&ctx.pool, col.id.clone(), None).await, 0);
 
     add_item(
         &ctx.handle,
@@ -789,7 +615,6 @@ async fn count_items_by_collection_id_works() {
             collection_id: col.id.clone(),
             media_item_id: Some(item_a.clone()),
             show_id: None,
-            position: 0,
             created_at: ctx.t,
         },
     )
@@ -802,19 +627,13 @@ async fn count_items_by_collection_id_works() {
             collection_id: col.id.clone(),
             media_item_id: Some(item_b.clone()),
             show_id: None,
-            position: 1,
             created_at: ctx.t,
         },
     )
     .await
     .expect("add B");
 
-    assert_eq!(
-        count_items_by_collection_id(&ctx.pool, col.id, None)
-            .await
-            .expect("count"),
-        2
-    );
+    assert_eq!(collection_count(&ctx.pool, col.id, None).await, 2);
 }
 
 #[tokio::test]
@@ -836,17 +655,13 @@ async fn collection_items_respect_content_restriction() {
     .await
     .expect("insert collection");
 
-    for (index, item_id) in [allowed.clone(), restricted.clone()]
-        .into_iter()
-        .enumerate()
-    {
+    for item_id in [allowed.clone(), restricted.clone()] {
         add_item(
             &ctx.handle,
             &NewCollectionItem {
                 collection_id: col.id.clone(),
                 media_item_id: Some(item_id),
                 show_id: None,
-                position: index as i64,
                 created_at: ctx.t,
             },
         )
@@ -871,22 +686,15 @@ async fn collection_items_respect_content_restriction() {
 
     let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
 
-    let rows =
-        find_mixed_by_collection_id_paginated(&ctx.pool, col.id.clone(), 0, 20, Some(&restriction))
-            .await
-            .expect("paginated members");
+    let rows = collection_entries(&ctx.pool, col.id.clone(), Some(&restriction)).await;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].result_kind, "item");
-    assert_eq!(rows[0].result_id, allowed.to_string());
+    assert_eq!(rows[0].kind(), ResultKind::Item);
+    assert_eq!(rows[0].id(), allowed.to_string());
 
-    let count = count_items_by_collection_id(&ctx.pool, col.id.clone(), Some(&restriction))
-        .await
-        .expect("filtered count");
+    let count = collection_count(&ctx.pool, col.id.clone(), Some(&restriction)).await;
     assert_eq!(count, 1);
 
-    let unfiltered = count_items_by_collection_id(&ctx.pool, col.id, None)
-        .await
-        .expect("unfiltered count");
+    let unfiltered = collection_count(&ctx.pool, col.id, None).await;
     assert_eq!(unfiltered, 2);
 }
 
@@ -914,7 +722,6 @@ async fn deleting_media_item_cascades_from_collection_items() {
             collection_id: col.id.clone(),
             media_item_id: Some(media_item_id.clone()),
             show_id: None,
-            position: 0,
             created_at: ctx.t,
         },
     )
@@ -965,7 +772,6 @@ async fn deleting_collection_cascades_its_items() {
             collection_id: col.id.clone(),
             media_item_id: Some(media_item_id.clone()),
             show_id: None,
-            position: 0,
             created_at: ctx.t,
         },
     )

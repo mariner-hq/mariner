@@ -1,12 +1,14 @@
 -- Smart playlists (MAR-026) — rule-based playlists evaluated at read time.
 --
 -- Design notes:
---   * `rules` is a JSON array of {field, operator, value} clauses, validated
---     at create/update time in the service layer. The CHECK(json_valid(rules))
---     guard makes corrupt rules impossible at the schema level (bundled SQLite
---     is 3.51.3, so json_valid is available).
---   * `sort_order` is result-level ordering ("added_desc", "rating_desc", ...),
---     stored as the bare enum string. NULL means the default (added_desc).
+--   * `rules` is a recursive `FilterNode` tree (AND/OR groups of
+--     {field, operator, value} clauses), validated at create/update time in the
+--     service layer. The CHECK(json_valid(rules)) guard makes corrupt rules
+--     impossible at the schema level (bundled SQLite is 3.51.3, so json_valid
+--     is available).
+--   * `sorts` is the ordered `field_direction` token list ("rating_desc,
+--     title_asc") the browse engine orders by. NULL means the engine's default
+--     (title ascending).
 --   * `owner_user_id` uses ON DELETE RESTRICT — deliberate, same rationale as
 --     MAR-016's collections.owner_user_id: a smart playlist is an entity with
 --     identity (a name, a saved query) worth preserving even if its owner is
@@ -21,7 +23,7 @@ CREATE TABLE IF NOT EXISTS smart_playlists (
     owner_user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     name            TEXT NOT NULL,
     rules           TEXT NOT NULL CHECK (json_valid(rules)),
-    sort_order      TEXT,
+    sorts           TEXT,
     created_at      INTEGER NOT NULL,
     updated_at      INTEGER NOT NULL
 );

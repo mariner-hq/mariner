@@ -29,6 +29,12 @@ export interface LibraryGridProps {
   /** Overflow-menu content — movies and shows both get one (e.g. add to
    *  collection); the caller decides what the entry kind may do. */
   menuContent?: (entry: LibraryEntry) => ReactNode;
+  /** Per-entry meta line override (e.g. a person's role on their credits
+   *  page). Defaults to the entry's derived meta line (episode count). */
+  metaForEntry?: (entry: LibraryEntry) => string | undefined;
+  /** A corner action rendered over each card in grid view (e.g. the
+   *  collection grid's remove button). Omitted in list view. */
+  overlayAction?: (entry: LibraryEntry) => ReactNode;
   /** Empty-state CTA — the page owns what it does (e.g. start a scan). */
   emptyAction?: ReactNode;
 }
@@ -41,6 +47,8 @@ export function LibraryGrid({
   onPlay,
   onFavorite,
   menuContent,
+  metaForEntry,
+  overlayAction,
   emptyAction,
 }: LibraryGridProps) {
   if (entries.length === 0) {
@@ -67,6 +75,8 @@ export function LibraryGrid({
           ]
             .filter(Boolean)
             .join(" · ");
+          const metaLine =
+            metaForEntry?.(entry) ?? (show ? strings.detail.episodes(episodeCount) : mediaMeta);
           return (
             <li key={entryId(entry)}>
               <button
@@ -84,9 +94,7 @@ export function LibraryGrid({
                 />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium text-on-surface">{poster.title}</p>
-                  <p className="mt-0.5 text-label-md text-on-surface-variant">
-                    {show ? strings.detail.episodes(episodeCount) : mediaMeta}
-                  </p>
+                  <p className="mt-0.5 text-label-md text-on-surface-variant">{metaLine}</p>
                 </div>
               </button>
             </li>
@@ -102,17 +110,26 @@ export function LibraryGrid({
         const show = isTvEntry(entry);
         const item = show ? null : entry.item;
         const episodeCount = show ? tvEpisodeCount(entry) : 0;
-        return (
+        const meta = metaForEntry?.(entry) ?? (show ? strings.detail.episodes(episodeCount) : undefined);
+        const card = (
           <PosterCard
-            key={entryId(entry)}
             item={entryPosterCard(entry)}
-            meta={show ? strings.detail.episodes(episodeCount) : undefined}
+            meta={meta}
             progress={progressMap?.[entryId(entry)]}
             onClick={() => onSelect(entry)}
             onPlay={!show && onPlay && item ? () => onPlay(item) : undefined}
             onFavorite={!show && onFavorite && item ? () => onFavorite(item) : undefined}
             menuContent={!menuContent ? undefined : menuContent(entry)}
           />
+        );
+        if (!overlayAction) {
+          return <div key={entryId(entry)}>{card}</div>;
+        }
+        return (
+          <div key={entryId(entry)} className="relative">
+            <div className="absolute -right-2 -top-2 z-20">{overlayAction(entry)}</div>
+            {card}
+          </div>
         );
       })}
     </div>

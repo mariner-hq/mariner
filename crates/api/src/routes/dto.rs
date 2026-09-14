@@ -24,7 +24,7 @@ use mariner_core::models::tv_show::TvShow;
 use mariner_core::models::MediaItem;
 use mariner_core::models::Person;
 use mariner_core::models::SmartPlaylist;
-use mariner_core::models::{Company, Genre};
+use mariner_core::models::{Company, Genre, GenreArtwork};
 use mariner_core::services::collection::CollectionWithCount;
 use mariner_core::services::{
     DetectedFolder, EnrichedItem, EpisodeArtSource, HlsSessionInfo, HomeFeed, LibraryItem,
@@ -481,7 +481,7 @@ pub struct ItemResponse {
     /// Crew (directors, writers, etc.) credited on this item, ordered by job.
     #[schema(required)]
     pub crew: Vec<CrewSummary>,
-    /// Whether the default owner has favorited this item.
+    /// Whether the viewer has favorited this item.
     pub favorited: bool,
     /// Resume position in seconds — set only on playback-list responses
     /// (`/continue-watching`); null elsewhere.
@@ -527,26 +527,30 @@ impl PaginatedShowsResponse {
 
 /// A smart playlist as exposed over the API.
 ///
-/// `rules` is the stored JSON verbatim — the same `[{field, operator, value}]`
+/// `rules` is the stored JSON verbatim — the same recursive `FilterNode`
 /// shape sent in the request — so the API is a faithful pass-through of the
 /// saved-query contract.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SmartPlaylistResponse {
     pub id: String,
     pub name: String,
+    /// The saved filter tree, or `null` for a match-everything playlist.
     pub rules: serde_json::Value,
-    /// Result-level ordering; `null` means the default (`added_desc`).
-    pub sort_order: Option<String>,
+    /// Ordered sort tokens (`rating_desc,title_asc`); `null` means the engine
+    /// default (title ascending).
+    pub sorts: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
-/// A genre as exposed over the API — includes item count for UI badges.
+/// A genre as exposed over the API — includes item count for UI badges and a
+/// representative poster for the genre card.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct GenreResponse {
     pub id: String,
     pub name: String,
     pub item_count: i64,
+    pub image_url: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -703,7 +707,7 @@ impl SmartPlaylistResponse {
             // plus the schema's json_valid CHECK), so decoding them to a
             // Value is infallible at this boundary.
             rules: playlist.rules.0.clone(),
-            sort_order: playlist.sort_order.clone(),
+            sorts: playlist.sorts.clone(),
             created_at: playlist.created_at,
             updated_at: playlist.updated_at,
         }
@@ -711,12 +715,21 @@ impl SmartPlaylistResponse {
 }
 
 impl GenreResponse {
-    /// Build a `GenreResponse` from a domain genre and its tagged-item count.
-    pub fn from_genre(genre: &Genre, item_count: i64) -> Self {
+    /// Build a `GenreResponse` from a domain genre, its tagged-item count, and
+    /// the representative entry its card borrows artwork from.
+    pub fn from_genre(genre: &Genre, item_count: i64, artwork: Option<&GenreArtwork>) -> Self {
         GenreResponse {
             id: genre.id.to_string(),
             name: genre.name.clone(),
             item_count,
+            image_url: artwork.map(|art| match art {
+                GenreArtwork::Show(show_id) => {
+                    format!("/api/v1/shows/{show_id}/images/poster")
+                }
+                GenreArtwork::Item(item_id) => {
+                    format!("/api/v1/items/{item_id}/images/poster")
+                }
+            }),
             created_at: genre.created_at,
             updated_at: genre.updated_at,
         }
@@ -926,7 +939,7 @@ impl ItemResponse {
         self
     }
 
-    /// Attach the default owner's favorite state to an item response.
+    /// Attach the viewer's favorite state to an item response.
     pub fn with_favorited(mut self, favorited: bool) -> Self {
         self.favorited = favorited;
         self

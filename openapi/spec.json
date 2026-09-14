@@ -1557,12 +1557,115 @@
         }
       }
     },
+    "/api/v1/browse": {
+      "post": {
+        "tags": [
+          "browse"
+        ],
+        "summary": "List structured library entries for a compound query.",
+        "operationId": "browse_entries",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Structured library entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedLibraryItemsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid scope, filter, or sort",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/browse/favorites": {
+      "post": {
+        "tags": [
+          "browse"
+        ],
+        "summary": "List the viewer's favorited media items for a compound query.",
+        "description": "Flat `ItemResponse` entries — favorites are file-level, so episodes surface\ndirectly rather than rolling up into their show (ADR-066).",
+        "operationId": "browse_favorites",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Favorited items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedItemsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filter or sort",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/collections": {
       "get": {
         "tags": [
           "collections"
         ],
-        "summary": "List the default owner's collections, each with its member count. The\n`contains_*` params turn the response into a membership probe for the\nadd-to-collection picker (exactly one may be given).",
+        "summary": "List the authenticated viewer's collections, each with its member count. The\n`contains_*` params turn the response into a membership probe for the\nadd-to-collection picker (exactly one may be given).",
         "operationId": "list_collections",
         "parameters": [
           {
@@ -1614,7 +1717,7 @@
         "tags": [
           "collections"
         ],
-        "summary": "Create a collection for the default owner.",
+        "summary": "Create a collection for the authenticated viewer.",
         "operationId": "create_collection",
         "requestBody": {
           "content": {
@@ -1795,7 +1898,7 @@
         "tags": [
           "collections"
         ],
-        "summary": "Delete a collection. Idempotent.",
+        "summary": "Delete a collection. A missing collection — or one owned by another\naccount — is a 404.",
         "operationId": "delete_collection",
         "parameters": [
           {
@@ -1811,6 +1914,16 @@
         "responses": {
           "204": {
             "description": "Collection deleted"
+          },
+          "404": {
+            "description": "Collection not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "422": {
             "description": "Invalid id",
@@ -1840,7 +1953,7 @@
         "tags": [
           "collections"
         ],
-        "summary": "List a collection's members as a mixed items+shows union, paginated and\nfully enriched, in membership-position order — episodes never surface\n(they collapse into their show), matching search/genre/person.",
+        "summary": "List a collection's members as a mixed items+shows union, paginated and\nfully enriched — episodes never surface (they collapse into their show),\nmatching search/genre/person.",
         "operationId": "get_collection_items",
         "parameters": [
           {
@@ -1958,72 +2071,7 @@
             }
           },
           "422": {
-            "description": "Negative position, or neither/none target id",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/collections/{id}/items/order": {
-      "put": {
-        "tags": [
-          "collections"
-        ],
-        "summary": "Reorder a collection's items by replacing each item's position.",
-        "operationId": "reorder_collection_items",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Collection id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReorderRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Collection reordered"
-          },
-          "404": {
-            "description": "Collection not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Negative position",
+            "description": "Neither or both target ids given",
             "content": {
               "application/json": {
                 "schema": {
@@ -2289,7 +2337,7 @@
         "tags": [
           "favorites"
         ],
-        "summary": "List the default owner's favorites, most recently added first, paginated\nand fully enriched.",
+        "summary": "List the viewer's favorites, most recently added first, paginated\nand fully enriched.",
         "operationId": "list_favorites",
         "parameters": [
           {
@@ -2441,7 +2489,7 @@
           "genres"
         ],
         "summary": "List all genres.",
-        "description": "Returns every genre ordered by name, each with the count of tagged media\nitems it contains.",
+        "description": "Returns every genre ordered by name, each with the count of tagged media\nitems it contains. Scoped to the viewer: a genre with no entry inside the\nviewer's granted libraries (or within their content ceiling) is omitted.",
         "operationId": "list_genres",
         "responses": {
           "200": {
@@ -2476,7 +2524,7 @@
           "genres"
         ],
         "summary": "Get a single genre by its id.",
-        "description": "Returns detailed information including the count of tagged media items.",
+        "description": "Returns detailed information including the count of tagged media items.\nA genre with no entry the viewer may see is reported as not found.",
         "operationId": "get_genre",
         "parameters": [
           {
@@ -3570,7 +3618,7 @@
         "tags": [
           "playback"
         ],
-        "summary": "Get the default owner's saved resume position for an item.",
+        "summary": "Get the viewer's saved resume position for an item.",
         "operationId": "get_playback_state",
         "parameters": [
           {
@@ -3630,7 +3678,7 @@
         "tags": [
           "playback"
         ],
-        "summary": "Update the default owner's resume position for an item.",
+        "summary": "Update the viewer's resume position for an item.",
         "description": "Positions below 5% of the duration create no row (204 — nothing changed);\npositions at or above 95% flip the row to `completed`. One row per\n(user, item) pair — repeated calls upsert, never append.",
         "operationId": "update_playback_state",
         "parameters": [
@@ -4799,97 +4847,6 @@
         }
       }
     },
-    "/api/v1/libraries/{id}/movies": {
-      "get": {
-        "tags": [
-          "libraries"
-        ],
-        "summary": "Paginated items for a movie library.",
-        "operationId": "get_movie_library_items",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Library id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "sort",
-            "in": "query",
-            "description": "Sort order: added, title, or year",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "description": "Number of items to skip (default: 0)",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Maximum items to return (default: 20, max: 100)",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Structured movie entries",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaginatedLibraryItemsResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Library not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid id",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/libraries/{id}/scan": {
       "post": {
         "tags": [
@@ -5241,97 +5198,6 @@
           },
           "422": {
             "description": "Invalid id",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/libraries/{id}/shows": {
-      "get": {
-        "tags": [
-          "libraries"
-        ],
-        "summary": "Paginated shows for a TV library.",
-        "operationId": "get_tv_library_shows",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Library id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "sort",
-            "in": "query",
-            "description": "Sort order: added, title, or year",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "description": "Number of items to skip (default: 0)",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Maximum items to return (default: 20, max: 100)",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Paginated shows with episode counts",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaginatedShowsResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Library not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid id",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
             "content": {
               "application/json": {
                 "schema": {
@@ -6031,8 +5897,8 @@
         "tags": [
           "people"
         ],
-        "summary": "List people, ordered by credit count (descending), paginated.",
-        "description": "Returns one page of people, each with the count of total credits\n(cast + crew) they have across all media items.",
+        "summary": "List people, paginated, in the requested order.",
+        "description": "Returns one page of people, each with the count of distinct titles (cast or\ncrew) they are credited in within the viewer's granted libraries. People\nwith no visible credit are omitted. `sort=credits` (default) orders by\ncredit count, `sort=name` alphabetically, `sort=recent` by newest credit;\n`role` narrows to people holding a matching credit.",
         "operationId": "list_people",
         "parameters": [
           {
@@ -6054,6 +5920,33 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort order: credits (default), name, or recent",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: asc or desc (default depends on sort)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "description": "Comma-separated role filter: actor, director, writer, …",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6063,6 +5956,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PaginatedPeopleResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid sort or direction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -6086,7 +5989,7 @@
           "people"
         ],
         "summary": "Get a single person by their id.",
-        "description": "Returns detailed information including the total count of credits\n(cast + crew) across all media items.",
+        "description": "Returns detailed information including the count of distinct titles (cast\nor crew) they are credited in. A person with no credit the viewer may see\nis reported as not found.",
         "operationId": "get_person",
         "parameters": [
           {
@@ -7602,7 +7505,7 @@
         "tags": [
           "smart-playlists"
         ],
-        "summary": "List the default owner's playlists, newest first.",
+        "summary": "List the authenticated user's playlists, newest first.",
         "operationId": "list_playlists",
         "responses": {
           "200": {
@@ -7634,7 +7537,7 @@
         "tags": [
           "smart-playlists"
         ],
-        "summary": "Create a smart playlist for the default owner.",
+        "summary": "Create a smart playlist for the authenticated user.",
         "operationId": "create_playlist",
         "requestBody": {
           "content": {
@@ -7658,7 +7561,7 @@
             }
           },
           "422": {
-            "description": "Invalid name, rules, or sort order",
+            "description": "Invalid name, rules, or sort",
             "content": {
               "application/json": {
                 "schema": {
@@ -7685,7 +7588,7 @@
         "tags": [
           "smart-playlists"
         ],
-        "summary": "Get a single smart playlist by id.",
+        "summary": "Get a single smart playlist by id (owner or admin).",
         "operationId": "get_playlist",
         "parameters": [
           {
@@ -7745,7 +7648,7 @@
         "tags": [
           "smart-playlists"
         ],
-        "summary": "Fully replace a playlist's definition (name, rules, sort order).",
+        "summary": "Fully replace a playlist's definition (name, filter tree, sort keys).",
         "operationId": "update_playlist",
         "parameters": [
           {
@@ -7790,7 +7693,7 @@
             }
           },
           "422": {
-            "description": "Invalid name, rules, or sort order",
+            "description": "Invalid name, rules, or sort",
             "content": {
               "application/json": {
                 "schema": {
@@ -7815,7 +7718,7 @@
         "tags": [
           "smart-playlists"
         ],
-        "summary": "Delete a smart playlist.",
+        "summary": "Delete a smart playlist (owner or admin).",
         "operationId": "delete_playlist",
         "parameters": [
           {
@@ -7870,7 +7773,7 @@
         "tags": [
           "smart-playlists"
         ],
-        "summary": "Evaluate a smart playlist at read time: run its saved rules against the\ncurrent library state, paginated and fully enriched (effective metadata,\ngenres, cast, crew). Every read re-runs the query — never materialized.",
+        "summary": "Evaluate a smart playlist at read time through the shared browse engine:\nrun its saved filter against the current library state, paginated and fully\nenriched. Every read re-runs the query — never materialized.",
         "operationId": "get_playlist_items",
         "parameters": [
           {
@@ -7905,7 +7808,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Structured library entries matching the playlist's rules — a TV hit carries its full seasons",
+            "description": "Structured library entries matching the playlist's filter — a TV hit carries its full seasons",
             "content": {
               "application/json": {
                 "schema": {
@@ -7925,7 +7828,7 @@
             }
           },
           "422": {
-            "description": "Stored rules are corrupt",
+            "description": "Stored rules or sorts are corrupt",
             "content": {
               "application/json": {
                 "schema": {
@@ -8682,14 +8585,6 @@
             ],
             "description": "Media item to add — exactly one of `media_item_id` / `show_id`."
           },
-          "position": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "Optional explicit position; defaults to appending at the end."
-          },
           "show_id": {
             "type": [
               "string",
@@ -9049,6 +8944,63 @@
           "size_bytes": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "BrowseRequest": {
+        "type": "object",
+        "description": "Compound browse request body.",
+        "required": [
+          "scope"
+        ],
+        "properties": {
+          "filter": {
+            "description": "Recursive filter tree (`{kind: \"clause\"|\"group\", …}`); omitted means no\nfiltering."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/BrowseScopeRequest",
+            "description": "The universe to list."
+          },
+          "sorts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ordered sort tokens (`rating_desc`, `title_asc`, …), primary first.\nOmitted defaults to title ascending."
+          }
+        }
+      },
+      "BrowseScopeRequest": {
+        "type": "object",
+        "description": "Which universe a browse request lists.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The scope's id — required for everything but `favorites` and `all`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "One of `library`, `genre`, `person`, `collection`, `favorites`, `all`."
           }
         }
       },
@@ -9684,7 +9636,7 @@
       },
       "GenreResponse": {
         "type": "object",
-        "description": "A genre as exposed over the API — includes item count for UI badges.",
+        "description": "A genre as exposed over the API — includes item count for UI badges and a\nrepresentative poster for the genre card.",
         "required": [
           "id",
           "name",
@@ -9699,6 +9651,13 @@
           },
           "id": {
             "type": "string"
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ready-to-use poster URL for the genre card, or `null` when no visible\nentry carries artwork. Points at the subject's cached image route."
           },
           "item_count": {
             "type": "integer",
@@ -10162,7 +10121,7 @@
           },
           "favorited": {
             "type": "boolean",
-            "description": "Whether the default owner has favorited this item."
+            "description": "Whether the viewer has favorited this item."
           },
           "genres": {
             "type": "array",
@@ -11733,39 +11692,6 @@
           }
         }
       },
-      "ReorderEntry": {
-        "type": "object",
-        "description": "One entry of a reorder request: the item and its new position.",
-        "required": [
-          "media_item_id",
-          "position"
-        ],
-        "properties": {
-          "media_item_id": {
-            "type": "string"
-          },
-          "position": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "ReorderRequest": {
-        "type": "object",
-        "description": "Request body for reordering a collection (PUT .../items/order).",
-        "required": [
-          "order"
-        ],
-        "properties": {
-          "order": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReorderEntry"
-            },
-            "description": "New positions for every item being moved; applied in one transaction."
-          }
-        }
-      },
       "RestoreAcceptedResponse": {
         "type": "object",
         "description": "Restore-accepted response — the UI shows the restart banner.",
@@ -12470,8 +12396,7 @@
         "type": "object",
         "description": "Request body for creating (POST) or fully replacing (PUT) a playlist.",
         "required": [
-          "name",
-          "rules"
+          "name"
         ],
         "properties": {
           "name": {
@@ -12479,20 +12404,20 @@
             "description": "Playlist name (must not be empty)."
           },
           "rules": {
-            "description": "Rule clauses: a flat array of `{field, operator, value}` objects,\ncombined with implicit AND. An empty array matches every item."
+            "description": "Recursive filter tree (`{kind: \"clause\"|\"group\", …}`); `null`/omitted\nmatches every entry the viewer can see."
           },
-          "sort_order": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Result-level ordering; omitted/`null` means `added_desc`."
+          "sorts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ordered sort tokens (`rating_desc`, `title_asc`, …), primary first."
           }
         }
       },
       "SmartPlaylistResponse": {
         "type": "object",
-        "description": "A smart playlist as exposed over the API.\n\n`rules` is the stored JSON verbatim — the same `[{field, operator, value}]`\nshape sent in the request — so the API is a faithful pass-through of the\nsaved-query contract.",
+        "description": "A smart playlist as exposed over the API.\n\n`rules` is the stored JSON verbatim — the same recursive `FilterNode`\nshape sent in the request — so the API is a faithful pass-through of the\nsaved-query contract.",
         "required": [
           "id",
           "name",
@@ -12511,13 +12436,15 @@
           "name": {
             "type": "string"
           },
-          "rules": {},
-          "sort_order": {
+          "rules": {
+            "description": "The saved filter tree, or `null` for a match-everything playlist."
+          },
+          "sorts": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Result-level ordering; `null` means the default (`added_desc`)."
+            "description": "Ordered sort tokens (`rating_desc,title_asc`); `null` means the engine\ndefault (title ascending)."
           },
           "updated_at": {
             "type": "integer",
@@ -13384,6 +13311,10 @@
       "description": "Library browsing — list, detail, and paginated items"
     },
     {
+      "name": "browse",
+      "description": "Compound browsing — one query with multi-key sort and compound filters across every listing surface"
+    },
+    {
       "name": "items",
       "description": "Media item detail — single item with merged metadata"
     },
@@ -13429,7 +13360,7 @@
     },
     {
       "name": "favorites",
-      "description": "Favorites/watchlist — the default owner's marked items"
+      "description": "Favorites/watchlist — the viewer's marked items"
     },
     {
       "name": "collections",
