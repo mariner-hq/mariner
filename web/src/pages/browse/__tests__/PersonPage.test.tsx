@@ -24,10 +24,13 @@ import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { makeMovieEntry } from "@/test/factories";
 import { strings } from "@/lib/strings";
+import { DEFAULT_SORT } from "@/lib/browse-model";
+import { validateBrowseSearch } from "@/lib/browse-search";
+import { BROWSE_PAGE_SIZE } from "@/hooks/use-browse";
 
 const mocks = createClientMocks(clientRef.current!);
 const personGetMock = mocks("people.getById.get");
-const creditsGetMock = mocks("people.credits.get");
+const browseListMock = mocks("browse.list.post");
 
 const PERSON = {
   id: "person-1",
@@ -40,14 +43,20 @@ const PERSON = {
 
 beforeEach(() => {
   personGetMock.mockReset();
-  creditsGetMock.mockReset();
+  browseListMock.mockReset();
+  browseListMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: BROWSE_PAGE_SIZE }));
 });
 
 function renderPersonPage(id = "person-1") {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
-  const personRoute = createRoute({ getParentRoute: () => shellRoute, path: "/person/$id", component: PersonPage });
+  const personRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/person/$id",
+    validateSearch: (search: Record<string, unknown>) => validateBrowseSearch(search, DEFAULT_SORT),
+    component: PersonPage,
+  });
   const router = createRouter({
     routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([personRoute])])]),
     history: createMemoryHistory({ initialEntries: [`/person/${id}`] }),
@@ -58,7 +67,7 @@ function renderPersonPage(id = "person-1") {
 describe("PersonPage", () => {
   it("renders the person, credit count, and their credited items with roles", async () => {
     personGetMock.mockResolvedValue(apiOk(PERSON));
-    creditsGetMock.mockResolvedValue(
+    browseListMock.mockResolvedValue(
       apiOk({
         items: [
           makeMovieEntry({
@@ -69,7 +78,7 @@ describe("PersonPage", () => {
         ],
         total: 1,
         offset: 0,
-        limit: 24,
+        limit: BROWSE_PAGE_SIZE,
       }),
     );
 
@@ -80,6 +89,9 @@ describe("PersonPage", () => {
     // The title renders both in the hover overlay and under the art.
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
     expect(screen.getByText("Hero")).toBeInTheDocument();
+    expect(browseListMock).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: { kind: "person", id: "person-1" } }),
+    );
   });
 
   it("shows the not-found state when the person is missing", async () => {

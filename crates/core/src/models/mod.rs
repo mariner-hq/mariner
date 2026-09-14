@@ -9,6 +9,7 @@ pub mod album;
 pub mod app_setting;
 pub mod artist;
 pub mod backup;
+pub mod browse_query;
 pub mod collection;
 pub mod company;
 pub mod download;
@@ -44,12 +45,18 @@ pub use album::{Album, NewAlbum};
 pub use app_setting::AppSetting;
 pub use artist::{Artist, NewArtist};
 pub use backup::Backup;
+pub use browse_query::{
+    parse_sort_key, BrowseQuery, BrowseScope, Conjunction, FilterField, FilterNode, FilterOperator,
+    FilterValue, SortDirection, SortField, SortKey,
+};
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
 pub use company::{Company, MediaItemCompany, NewCompany, NewMediaItemCompany};
 pub use download::{Download, DownloadWithUser};
 pub use error::ModelError;
 pub use favorite::UserFavorite;
-pub use genre::{FindItemsByGenreParams, Genre, MediaItemGenre, NewGenre, NewMediaItemGenre};
+pub use genre::{
+    FindItemsByGenreParams, Genre, GenreArtwork, MediaItemGenre, NewGenre, NewMediaItemGenre,
+};
 pub use library::{Library, LibraryType, NewLibrary, PipelineStatus, ScanStatus};
 pub use marker_analysis::{AnalysisStatus, AttemptCountOp, MarkerAnalysis};
 pub use media_image::MediaImage;
@@ -57,7 +64,7 @@ pub use media_item::{
     DuplicateGroup, DuplicateItem, FindByAlbumIdPaginated, FindByArtistIdPaginated,
     FindByGenrePaginated, FindByPersonPaginated, FindBySeasonIdPaginated, FindByShowIdPaginated,
     LinkToAlbumParams, LinkToSeasonParams, MediaItem, MediaItemWithLibrary, NewMediaItem,
-    ScanPreload,
+    ResultKind, ScanPreload, SearchMatch,
 };
 pub use media_marker::{DetectionMethod, MarkerKind, MarkerSource, MediaMarker, NewMarker};
 pub use media_metadata::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata};
@@ -73,10 +80,7 @@ pub use provider_id::{NewProviderId, ProviderId, ProviderIdEntity};
 pub use scan_schedule::{ScanSchedule, UpsertScanSchedule};
 pub use session::{NewSession, Session, SessionWithUser};
 pub use share_token::{NewShareToken, ShareScope, ShareToken};
-pub use smart_playlist::{
-    ComparisonOperator, EqualityOperator, GenreOperator, SmartPlaylist, SmartPlaylistRule,
-    SmartPlaylistSort,
-};
+pub use smart_playlist::{NewSmartPlaylist, SmartPlaylist};
 pub use subtitle::{NewSubtitle, Subtitle, SubtitleSource};
 pub use technical_info::{MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo};
 pub use trailer::Trailer;

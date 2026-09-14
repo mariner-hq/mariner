@@ -4,24 +4,19 @@ import { client } from "@/lib/client";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { smartPlaylistKeys } from "@/lib/query-keys";
 import type { LibraryItemResponse } from "@/lib/library-item";
+import type { components } from "@/types/api";
+
+/** The generated request body for creating/updating a playlist. */
+export type SmartPlaylistRequest = components["schemas"]["SmartPlaylistRequest"];
+/** The stored rule tree the builder compiles (the API models it as JSON). */
+export type SmartPlaylistRules = SmartPlaylistRequest["rules"];
 
 /** Page size for the evaluated playlist grid. */
 const ITEMS_PER_PAGE = 24;
 
-/** One rule clause as the API stores it. `SmartPlaylistRequest.rules` is
- *  typed `unknown`, so the builder's typed shape lives here. Clauses combine
- *  with implicit AND; an empty list matches every item. */
-export type SmartPlaylistRulePayload =
-  | { field: "genre"; operator: "in" | "not_in"; value: string[] }
-  | { field: "year" | "rating"; operator: "eq" | "gt" | "gte" | "lt" | "lte"; value: number }
-  | { field: "added_within_days"; value: number }
-  | { field: "watched"; value: boolean }
-  | { field: "library_type"; operator: "eq" | "not_eq"; value: string }
-  | { field: "title"; value: string };
-
 export function useSmartPlaylists() {
   return useQuery({
-    queryKey: smartPlaylistKeys.all,
+    queryKey: smartPlaylistKeys.list,
     queryFn: async () => assertOk(await client.smart_playlists.list.get()),
   });
 }
@@ -34,9 +29,9 @@ export function useSmartPlaylist(id: string) {
   });
 }
 
-/** Items and shows matching a playlist's rules, server-paginated with local
- *  offset accumulation ("Load more" appends) — episodes never appear, they
- *  collapse into their show. */
+/** Items and shows matching a playlist's saved filter, server-paginated with
+ *  local offset accumulation ("Load more" appends) — episodes never appear,
+ *  they collapse into their show. */
 export function useSmartPlaylistItems(id: string) {
   return usePaginatedQuery<LibraryItemResponse>({
     queryKey: smartPlaylistKeys.items(id),
@@ -49,14 +44,34 @@ export function useSmartPlaylistItems(id: string) {
   });
 }
 
+/**
+ * Live match count for a draft playlist — one `POST /browse` with `limit: 1`,
+ * reading only the total. The builder debounces the draft before calling so
+ * typing does not fire a request per keystroke.
+ */
+export function useSmartPlaylistPreview(filter: SmartPlaylistRules, sorts: string[]) {
+  return useQuery({
+    queryKey: smartPlaylistKeys.preview(filter ?? null, sorts),
+    queryFn: async () => {
+      const page = assertOk(
+        await client.browse.list.post({
+          scope: { kind: "all" },
+          filter,
+          sorts,
+          offset: 0,
+          limit: 1,
+        }),
+      );
+      return page.total;
+    },
+  });
+}
+
 export function useCreateSmartPlaylist() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: {
-      name: string;
-      rules: SmartPlaylistRulePayload[];
-      sort_order?: string | null;
-    }) => assertOk(await client.smart_playlists.list.post(body)),
+    mutationFn: async (body: SmartPlaylistRequest) =>
+      assertOk(await client.smart_playlists.list.post(body)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: smartPlaylistKeys.all });
     },

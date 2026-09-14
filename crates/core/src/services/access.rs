@@ -10,7 +10,7 @@
 //! the token's `ShareScope` and pass `None` for the viewer, skipping this
 //! check — never via a privileged viewer flag.
 
-use crate::domain::{LibraryId, UserId};
+use crate::domain::{ItemId, LibraryId, ShowId, UserId};
 use crate::models::user_library;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
@@ -41,4 +41,44 @@ pub async fn granted_library_ids(
 ) -> Result<HashSet<LibraryId>, ServiceError> {
     let ids = user_library::find_for_user(pool, user_id.clone()).await?;
     Ok(ids.into_iter().collect())
+}
+
+/// Report `item_id` as not found unless `viewer` may open it.
+///
+/// The single rule behind every item-level 404: a missing item, an item in a
+/// library the viewer has no grant for, and an item above the parental ceiling
+/// are indistinguishable to the caller (no existence leak, ADR-061).
+pub async fn assert_item_visible(
+    pool: &SqlitePool,
+    viewer: &crate::services::Viewer,
+    item_id: ItemId,
+) -> Result<(), ServiceError> {
+    let item = crate::models::media_item::find_by_id(pool, item_id.clone()).await?;
+    if let Some(user_id) = &viewer.user_id {
+        if !can_access_library(pool, viewer.is_admin, user_id, &item.library_id).await? {
+            return Err(crate::models::ModelError::MediaItemNotFound(item_id.to_string()).into());
+        }
+    }
+    crate::services::parental::assert_item_viewable(pool, viewer.restriction(), item_id).await?;
+    Ok(())
+}
+
+/// Report `show_id` as not found unless `viewer` may open it.
+///
+/// The show-level twin of [`assert_item_visible`]: a missing show, a show in a
+/// library the viewer has no grant for, and one above the parental ceiling are
+/// indistinguishable to the caller (ADR-061).
+pub async fn assert_show_visible(
+    pool: &SqlitePool,
+    viewer: &crate::services::Viewer,
+    show_id: ShowId,
+) -> Result<(), ServiceError> {
+    let show = crate::models::tv_show::find_by_id(pool, show_id.clone()).await?;
+    if let Some(user_id) = &viewer.user_id {
+        if !can_access_library(pool, viewer.is_admin, user_id, &show.library_id).await? {
+            return Err(crate::models::ModelError::TvShowNotFound(show_id.to_string()).into());
+        }
+    }
+    crate::services::parental::assert_show_viewable(pool, viewer.restriction(), show_id).await?;
+    Ok(())
 }

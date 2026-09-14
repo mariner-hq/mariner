@@ -1,6 +1,7 @@
 use super::model::UserFavorite;
-use crate::domain::{ItemId, UserFavoriteId, UserId};
+use crate::domain::{ItemId, LibraryId, UserFavoriteId, UserId};
 use crate::models::error::ModelError;
+use crate::models::media_item::push_library_filter;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
@@ -162,12 +163,15 @@ pub async fn count_by_user_id(
     pool: &SqlitePool,
     user_id: UserId,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM user_favorites f");
     push_content_rating_join(&mut builder, restriction, "f.media_item_id");
+    push_grants_join(&mut builder, allowed);
     builder.push(" WHERE f.user_id = ");
     builder.push_bind(user_id);
     push_content_rating_filter(&mut builder, restriction);
+    push_library_filter(&mut builder, allowed, "mi");
 
     let row: (i64,) = builder
         .build_query_as()
@@ -175,6 +179,15 @@ pub async fn count_by_user_id(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
+}
+
+/// Join the favorited item's row so the viewer's library grants can filter it.
+/// No-op for an unscoped viewer (an admin sees every library), and placed
+/// before the `WHERE` so [`push_library_filter`] applies to the join.
+fn push_grants_join(builder: &mut QueryBuilder<Sqlite>, allowed: Option<&[LibraryId]>) {
+    if allowed.is_some() {
+        builder.push(" JOIN media_items mi ON mi.id = f.media_item_id");
+    }
 }
 
 /// List a user's favorites, most recently added first, with offset/limit
@@ -186,15 +199,18 @@ pub async fn list_for_user_paginated(
     offset: i64,
     limit: i64,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<Vec<UserFavorite>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT f.id, f.user_id, f.media_item_id, f.created_at \
          FROM user_favorites f",
     );
     push_content_rating_join(&mut builder, restriction, "f.media_item_id");
+    push_grants_join(&mut builder, allowed);
     builder.push(" WHERE f.user_id = ");
     builder.push_bind(user_id);
     push_content_rating_filter(&mut builder, restriction);
+    push_library_filter(&mut builder, allowed, "mi");
     builder.push(" ORDER BY f.created_at DESC, f.id DESC LIMIT ");
     builder.push_bind(limit);
     builder.push(" OFFSET ");

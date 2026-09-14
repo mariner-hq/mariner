@@ -339,7 +339,7 @@ impl DomainEvent for ProbeBatchProgress {
 /// without the streaming handler knowing about them.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct StreamStarted {
-    /// The user who started the stream (the default owner in v1).
+    /// The user who started the stream.
     pub user_id: UserId,
     /// The media item being streamed.
     pub item_id: ItemId,

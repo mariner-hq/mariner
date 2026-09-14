@@ -1,28 +1,76 @@
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Avatar } from "@/components/ui/Avatar";
+import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { PosterCard } from "@/components/media/PosterCard";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
-import { usePerson, usePersonCredits } from "@/hooks/use-people";
-import { entryId, entryPosterCard, isTvEntry } from "@/lib/library-item";
+import { usePerson } from "@/hooks/use-people";
+import { entryPosterCard, entryRoute, isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
 import { capitalizeName } from "@/lib/format";
+import type { ViewMode } from "@/lib/constants";
 import { strings } from "@/lib/strings";
+import { BrowseToolbar } from "@/components/browse/BrowseToolbar";
+import { useBrowseEntries } from "@/hooks/use-browse";
+import { gridIsLoading, hasFilters, mergeBrowseState } from "@/lib/browse-search";
+import { filterParams, type FilterParams } from "@/lib/browse-model";
+import { LibraryGrid } from "./components/LibraryGrid";
 
 export function PersonPage() {
   const { id } = useParams({ from: "/auth-guard/shell/person/$id" });
+  const search = useSearch({ from: "/auth-guard/shell/person/$id" });
+  const { sort, view } = search;
+  const filters = filterParams(search);
   const navigate = useNavigate();
-  const { data: person, isLoading } = usePerson(id);
-  const { data: creditsPage, isLoading: creditsLoading } = usePersonCredits(id);
+  const { data: person, isLoading: personLoading } = usePerson(id);
+  const {
+    items: credits,
+    total,
+    hasMore,
+    loadMore,
+    isLoading: creditsLoading,
+    isFetching,
+    isError,
+    refetch,
+  } = useBrowseEntries({ kind: "person", id }, sort, filters);
 
-  const credits = creditsPage?.items ?? [];
   // The ambient backdrop echoes the first credited item with art.
   usePosterDefault(credits.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
-  // The credits fetch resolves separately from the person — the page must
-  // keep its skeleton until BOTH are here, never flash "no credits" mid-load.
-  if (isLoading || creditsLoading) {
+  function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
+    const merged = mergeBrowseState({ sort, view, filters }, next);
+    void navigate({
+      to: "/person/$id",
+      params: { id }, search: {
+        sort: merged.sort,
+        view: merged.view,
+        ...merged.filters,
+      },
+    });
+  }
+
+  function goToEntry(entry: LibraryItemResponse) {
+    const route = entryRoute(entry);
+    void navigate({ to: route.to, params: { id: route.id } });
+  }
+
+  /** The person's role on a media credit — shows carry no per-role credit. */
+  function roleFor(entry: LibraryItemResponse): string | undefined {
+    if (isTvEntry(entry)) return undefined;
+    return (
+      entry.item.cast.find((credit) => credit.person_id === id)?.character_name ??
+      entry.item.crew.find((credit) => credit.person_id === id)?.job ??
+      undefined
+    );
+  }
+
+  const contentLoading = gridIsLoading(credits.length, { isLoading: creditsLoading, isFetching, total });
+
+  // The person record gates the page; the credits grid then loads in place, so
+  // a filter change never tears the toolbar down mid-edit.
+  if (personLoading) {
     return (
       <div className="pb-8">
         <div className="flex items-center gap-6 px-4 pt-6 md:px-6">
@@ -44,42 +92,57 @@ export function PersonPage() {
   const name = capitalizeName(person.name);
 
   return (
-    <div className="pb-8">
-      <header className="flex items-center gap-6 px-4 pt-6 md:px-6">
+    <div className="pb-8 px-4 pt-6 md:px-6">
+      <div className="mb-6 flex items-center gap-6">
         <Avatar name={name} src={person.headshot_url} size="xl" />
         <div className="min-w-0">
           <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{name}</h1>
-          <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.person.credits(person.credit_count)}</p>
+          <p className="mt-2 text-numeral-data text-on-surface-variant">
+            {strings.person.credits(total > 0 ? total : credits.length)}
+          </p>
         </div>
-      </header>
+      </div>
 
-      {credits.length === 0 ? (
-        <EmptyState className="mt-6" title={strings.person.noCreditsTitle} body={strings.person.noCreditsBody} />
-      ) : (
-        <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-8 px-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 md:px-6">
-          {credits.map((entry) => {
-            // Shows surface whole (episodes roll up) and carry no per-role
-            // cast/crew — only media items get the character/job meta line.
-            const role = isTvEntry(entry)
-              ? null
-              : (entry.item.cast.find((item) => item.person_id === id)?.character_name ??
-                entry.item.crew.find((item) => item.person_id === id)?.job ??
-                null);
-            return (
-              <PosterCard
-                key={entryId(entry)}
-                item={entryPosterCard(entry)}
-                meta={role ?? undefined}
-                onClick={() => {
-                  if (isTvEntry(entry)) {
-                    void navigate({ to: "/show/$id", params: { id: entry.show.id } });
-                  } else {
-                    void navigate({ to: "/item/$id", params: { id: entry.item.id } });
-                  }
-                }}
-              />
-            );
-          })}
+      <BrowseToolbar
+        sort={sort}
+        filters={filters}
+        view={view}
+        onSortChange={(next) => navigateBrowse({ sort: next })}
+        onFiltersChange={(next) => navigateBrowse({ filters: next })}
+        onViewChange={(next) => navigateBrowse({ view: next })}
+      />
+
+      {isError && (
+        <ErrorState
+          title={strings.error.generic}
+          action={
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+              {strings.error.retry}
+            </Button>
+          }
+        />
+      )}
+
+      {!isError &&
+        (contentLoading ? (
+          <PosterGridSkeleton count={10} className="mt-0" />
+        ) : credits.length === 0 ? (
+          <EmptyState
+            title={hasFilters(filters) ? strings.person.noMatchesTitle : strings.person.noCreditsTitle}
+            body={hasFilters(filters) ? strings.person.noMatchesBody : strings.person.noCreditsBody}
+          />
+        ) : (
+          <LibraryGrid
+            entries={credits}
+            view={view}
+            onSelect={goToEntry}
+            metaForEntry={(entry) => roleFor(entry)}
+          />
+        ))}
+
+      {hasMore && !contentLoading && (
+        <div className="mt-8 flex justify-center">
+          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
     </div>

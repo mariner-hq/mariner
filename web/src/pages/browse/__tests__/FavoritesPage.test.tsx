@@ -18,21 +18,29 @@ vi.mock("@/lib/client", () => {
 import { FavoritesPage } from "@/pages/browse/FavoritesPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
+import { BROWSE_PAGE_SIZE } from "@/hooks/use-browse";
 
 const mocks = createClientMocks(clientRef.current!);
 
-const favoritesMock = mocks("favorites.list.get");
+const favoritesMock = mocks("browse.favorites.post");
+const genresMock = mocks("genres.list.get");
 
-// No router needed: navigation is a no-op for these assertions.
+// No router needed: navigation/search are stubbed for these assertions.
 import type * as TanStackRouter from "@tanstack/react-router";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof TanStackRouter>();
-  return { ...actual, useNavigate: () => () => {} };
+  return {
+    ...actual,
+    useNavigate: () => () => {},
+    useSearch: () => ({ sort: "added_desc", view: "grid" }),
+  };
 });
 
 beforeEach(() => {
   favoritesMock.mockReset();
+  genresMock.mockReset();
+  genresMock.mockResolvedValue(apiOk([]));
 });
 
 describe("FavoritesPage", () => {
@@ -46,7 +54,7 @@ describe("FavoritesPage", () => {
         ],
         total: 3,
         offset: 0,
-        limit: 20,
+        limit: BROWSE_PAGE_SIZE,
       }),
     );
 
@@ -57,20 +65,25 @@ describe("FavoritesPage", () => {
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
+    expect(favoritesMock).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: { kind: "favorites" }, offset: 0 }),
+    );
   });
 
   it("loads more favorites when the list overflows a page", async () => {
-    const page1 = Array.from({ length: 20 }, (_, i) => makeItem({ id: `p1-${i}`, title: `Fav ${i}` }));
+    const page1 = Array.from({ length: BROWSE_PAGE_SIZE }, (_, i) => makeItem({ id: `p1-${i}`, title: `Fav ${i}` }));
     const page2 = [makeItem({ id: "p2-0", title: "Last One" })];
     favoritesMock
-      .mockResolvedValueOnce(apiOk({ items: page1, total: 21, offset: 0, limit: 20 }))
-      .mockResolvedValueOnce(apiOk({ items: page2, total: 21, offset: 20, limit: 20 }));
+      .mockResolvedValueOnce(apiOk({ items: page1, total: BROWSE_PAGE_SIZE + 1, offset: 0, limit: BROWSE_PAGE_SIZE }))
+      .mockResolvedValueOnce(apiOk({ items: page2, total: BROWSE_PAGE_SIZE + 1, offset: BROWSE_PAGE_SIZE, limit: BROWSE_PAGE_SIZE }));
 
     renderWithProvider(<FavoritesPage />);
 
     fireEvent.click(await screen.findByRole("button", { name: strings.library.loadMore }));
 
     expect((await screen.findAllByText("Last One")).length).toBeGreaterThan(0);
-    expect(favoritesMock).toHaveBeenCalledWith({ limit: 20, offset: 20 });
+    expect(favoritesMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ offset: BROWSE_PAGE_SIZE }),
+    );
   });
 });

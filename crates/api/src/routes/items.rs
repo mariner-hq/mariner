@@ -203,7 +203,6 @@ mod tests {
                 collection_id: collection.id,
                 media_item_id: Some(item.id.clone()),
                 show_id: None,
-                position: 0,
                 created_at: now_secs(),
             },
         )

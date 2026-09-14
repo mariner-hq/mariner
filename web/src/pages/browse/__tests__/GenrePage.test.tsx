@@ -24,24 +24,37 @@ import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { makeMovieEntry } from "@/test/factories";
 import { strings } from "@/lib/strings";
+import { DEFAULT_SORT } from "@/lib/browse-model";
+import { validateBrowseSearch } from "@/lib/browse-search";
+import { BROWSE_PAGE_SIZE } from "@/hooks/use-browse";
 
 const mocks = createClientMocks(clientRef.current!);
 const genreGetMock = mocks("genres.getById.get");
-const genreItemsMock = mocks("genres.items.get");
+const browseListMock = mocks("browse.list.post");
+const genresListMock = mocks("genres.list.get");
 
-const GENRE = { id: "g-1", name: "science fiction", item_count: 2, created_at: 1, updated_at: 1 };
-const PAGE_SIZE = 24;
+const GENRE = { id: "g-1", name: "science fiction", item_count: 1, created_at: 1, updated_at: 1 };
+const PAGE_SIZE = BROWSE_PAGE_SIZE;
 
 beforeEach(() => {
   genreGetMock.mockReset();
-  genreItemsMock.mockReset();
+  browseListMock.mockReset();
+  genresListMock.mockReset();
+  genresListMock.mockResolvedValue(apiOk([]));
+  // Default: a settled empty genre list so error tests fail only where intended.
+  browseListMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: PAGE_SIZE }));
 });
 
 function renderGenrePage(id = "g-1") {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
-  const genreRoute = createRoute({ getParentRoute: () => shellRoute, path: "/genre/$id", component: GenrePage });
+  const genreRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/genre/$id",
+    validateSearch: (search: Record<string, unknown>) => validateBrowseSearch(search, DEFAULT_SORT),
+    component: GenrePage,
+  });
   const router = createRouter({
     routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([genreRoute])])]),
     history: createMemoryHistory({ initialEntries: [`/genre/${id}`] }),
@@ -52,21 +65,24 @@ function renderGenrePage(id = "g-1") {
 describe("GenrePage", () => {
   it("renders the title-cased genre name, count, and its items", async () => {
     genreGetMock.mockResolvedValue(apiOk(GENRE));
-    genreItemsMock.mockResolvedValue(
+    browseListMock.mockResolvedValue(
       apiOk({ items: [makeMovieEntry({ id: "item-1", title: "Example Title" })], total: 1, offset: 0, limit: PAGE_SIZE }),
     );
 
     renderGenrePage();
 
     expect(await screen.findByRole("heading", { name: "Science Fiction" })).toBeInTheDocument();
-    expect(screen.getByText(strings.genre.items(2))).toBeInTheDocument();
+    expect(screen.getByText(strings.genre.items(1))).toBeInTheDocument();
     // The title renders both in the hover overlay and under the art.
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
+    expect(browseListMock).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: { kind: "genre", id: "g-1" } }),
+    );
   });
 
   it("loads the next page of items", async () => {
     genreGetMock.mockResolvedValue(apiOk(GENRE));
-    genreItemsMock
+    browseListMock
       .mockResolvedValueOnce(
         apiOk({ items: Array.from({ length: PAGE_SIZE }, (_, i) => makeMovieEntry({ id: `p1-${i}`, title: `Page One ${i}` })), total: PAGE_SIZE + 1, offset: 0, limit: PAGE_SIZE }),
       )
@@ -80,9 +96,11 @@ describe("GenrePage", () => {
     fireEvent.click(loadMore);
 
     await vi.waitFor(() => {
-      expect(genreItemsMock).toHaveBeenCalledTimes(2);
+      expect(browseListMock).toHaveBeenCalledTimes(2);
     });
-    expect(genreItemsMock).toHaveBeenLastCalledWith("g-1", { limit: PAGE_SIZE, offset: PAGE_SIZE });
+    expect(browseListMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ offset: PAGE_SIZE }),
+    );
     expect((await screen.findAllByText("Second Page Item")).length).toBeGreaterThan(0);
   });
 
@@ -96,7 +114,7 @@ describe("GenrePage", () => {
 
   it("shows an error state with retry when the items fetch fails", async () => {
     genreGetMock.mockResolvedValue(apiOk(GENRE));
-    genreItemsMock.mockRejectedValue({ code: "internal", message: "database unavailable" });
+    browseListMock.mockRejectedValue({ code: "internal", message: "database unavailable" });
 
     renderGenrePage();
 
@@ -106,12 +124,12 @@ describe("GenrePage", () => {
 
   it("recovers from an items fetch error via retry", async () => {
     genreGetMock.mockResolvedValue(apiOk(GENRE));
-    genreItemsMock.mockRejectedValueOnce({ code: "internal", message: "database unavailable" });
+    browseListMock.mockRejectedValueOnce({ code: "internal", message: "database unavailable" });
 
     renderGenrePage();
 
     await screen.findByRole("alert");
-    genreItemsMock.mockResolvedValueOnce(
+    browseListMock.mockResolvedValueOnce(
       apiOk({ items: [makeMovieEntry({ id: "item-1", title: "Recovered" })], total: 1, offset: 0, limit: PAGE_SIZE }),
     );
     fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));

@@ -1,8 +1,8 @@
 //! Collection endpoints — CRUD for user-owned collections plus item
 //! membership management.
 //!
-//! Collections attach to the single default owner; the service resolves
-//! ownership.
+//! A collection is private to the authenticated account (admins may manage
+//! any); the service resolves and enforces ownership.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -10,10 +10,9 @@ use crate::routes::dto::{CollectionResponse, PaginatedLibraryItemsResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{delete, get, put};
+use axum::routing::{delete, get};
 use axum::{Json, Router};
 use mariner_core::domain::{CollectionId, ItemId, ShowId};
-use mariner_core::parental::ContentRestriction;
 use mariner_core::services::collection::CollectionMembershipTarget;
 use mariner_core::services::CollectionService;
 use serde::Deserialize;
@@ -36,22 +35,6 @@ pub struct AddCollectionItemRequest {
     pub media_item_id: Option<String>,
     /// TV show to add — exactly one of `media_item_id` / `show_id`.
     pub show_id: Option<String>,
-    /// Optional explicit position; defaults to appending at the end.
-    pub position: Option<i64>,
-}
-
-/// One entry of a reorder request: the item and its new position.
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub struct ReorderEntry {
-    pub media_item_id: String,
-    pub position: i64,
-}
-
-/// Request body for reordering a collection (PUT .../items/order).
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub struct ReorderRequest {
-    /// New positions for every item being moved; applied in one transaction.
-    pub order: Vec<ReorderEntry>,
 }
 
 /// Routes for the collections resource.
@@ -72,10 +55,6 @@ pub fn router() -> Router<crate::AppState> {
             get(get_collection_items).post(add_collection_item),
         )
         .route(
-            "/api/v1/collections/:id/items/order",
-            put(reorder_collection_items),
-        )
-        .route(
             "/api/v1/collections/:id/items/:itemId",
             delete(remove_collection_item),
         )
@@ -91,7 +70,7 @@ pub struct ListCollectionsParams {
     pub contains_show_id: Option<String>,
 }
 
-/// List the default owner's collections, each with its member count. The
+/// List the authenticated viewer's collections, each with its member count. The
 /// `contains_*` params turn the response into a membership probe for the
 /// add-to-collection picker (exactly one may be given).
 #[utoipa::path(
@@ -108,7 +87,7 @@ pub struct ListCollectionsParams {
     tag = "collections"
 )]
 pub async fn list_collections(
-    State(service): State<CollectionService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Query(params): Query<ListCollectionsParams>,
 ) -> Result<Json<Vec<CollectionResponse>>, ApiError> {
@@ -126,7 +105,8 @@ pub async fn list_collections(
         }
         (None, None) => None,
     };
-    let collections = service.list(auth.id(), contains).await?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    let collections = state.collection_service.list(&viewer, contains).await?;
     let result = collections
         .iter()
         .map(CollectionResponse::from_collection_with_count)
@@ -134,7 +114,7 @@ pub async fn list_collections(
     Ok(Json(result))
 }
 
-/// Create a collection for the default owner.
+/// Create a collection for the authenticated viewer.
 #[utoipa::path(
     post,
     path = "/api/v1/collections",
@@ -173,11 +153,15 @@ pub async fn create_collection(
     tag = "collections"
 )]
 pub async fn get_collection(
-    State(service): State<CollectionService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<CollectionResponse>, ApiError> {
-    let collection = service.get(CollectionId::parse_str(&id)?).await?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    let collection = state
+        .collection_service
+        .get(CollectionId::parse_str(&id)?, &viewer)
+        .await?;
     Ok(Json(CollectionResponse::from_collection(
         &collection.collection,
         collection.item_count,
@@ -199,13 +183,15 @@ pub async fn get_collection(
     tag = "collections"
 )]
 pub async fn update_collection(
-    State(service): State<CollectionService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Path(id): Path<String>,
     Json(body): Json<CollectionRequest>,
 ) -> Result<Json<CollectionResponse>, ApiError> {
-    let collection = service
-        .update_name(CollectionId::parse_str(&id)?, &body.name)
+    let viewer = auth.viewer(&state.library_service).await?;
+    let collection = state
+        .collection_service
+        .update_name(CollectionId::parse_str(&id)?, &body.name, &viewer)
         .await?;
     Ok(Json(CollectionResponse::from_collection(
         &collection.collection,
@@ -213,30 +199,36 @@ pub async fn update_collection(
     )))
 }
 
-/// Delete a collection. Idempotent.
+/// Delete a collection. A missing collection — or one owned by another
+/// account — is a 404.
 #[utoipa::path(
     delete,
     path = "/api/v1/collections/{id}",
     params(("id" = String, Path, description = "Collection id")),
     responses(
         (status = 204, description = "Collection deleted"),
+        (status = 404, description = "Collection not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "collections"
 )]
 pub async fn delete_collection(
-    State(service): State<CollectionService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    service.delete(CollectionId::parse_str(&id)?).await?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    state
+        .collection_service
+        .delete(CollectionId::parse_str(&id)?, &viewer)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// List a collection's members as a mixed items+shows union, paginated and
-/// fully enriched, in membership-position order — episodes never surface
-/// (they collapse into their show), matching search/genre/person.
+/// fully enriched — episodes never surface (they collapse into their show),
+/// matching search/genre/person.
 #[utoipa::path(
     get,
     path = "/api/v1/collections/{id}/items",
@@ -254,25 +246,16 @@ pub async fn delete_collection(
     tag = "collections"
 )]
 pub async fn get_collection_items(
-    State(service): State<CollectionService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let result = service
-        .list_items(
-            CollectionId::parse_str(&id)?,
-            offset,
-            limit,
-            restriction.as_ref(),
-            Some(auth.id()),
-        )
+    let viewer = auth.viewer(&state.library_service).await?;
+    let result = state
+        .collection_service
+        .list_items(CollectionId::parse_str(&id)?, offset, limit, &viewer)
         .await?;
     Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
 }
@@ -287,13 +270,13 @@ pub async fn get_collection_items(
     responses(
         (status = 204, description = "Item or show added (or already present)"),
         (status = 404, description = "Collection, media item, or show not found", body = ErrorBody),
-        (status = 422, description = "Negative position, or neither/none target id", body = ErrorBody),
+        (status = 422, description = "Neither or both target ids given", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "collections"
 )]
 pub async fn add_collection_item(
-    State(service): State<CollectionService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(id): Path<String>,
     Json(body): Json<AddCollectionItemRequest>,
@@ -309,18 +292,14 @@ pub async fn add_collection_item(
             "exactly one of media_item_id or show_id is required".into(),
         ));
     }
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    service
+    let viewer = auth.viewer(&state.library_service).await?;
+    state
+        .collection_service
         .add_item(
             CollectionId::parse_str(&id)?,
             media_item_id,
             show_id,
-            body.position,
-            restriction.as_ref(),
+            &viewer,
         )
         .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -343,48 +322,21 @@ pub async fn add_collection_item(
     tag = "collections"
 )]
 pub async fn remove_collection_item(
-    State(service): State<CollectionService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Path((id, item_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     // The `{itemId}` path slot serves both membership kinds (both are UUIDs) —
     // the service tries the item membership first, then the show membership.
-    service
+    let viewer = auth.viewer(&state.library_service).await?;
+    state
+        .collection_service
         .remove_membership(
             CollectionId::parse_str(&id)?,
             Some(ItemId::parse_str(&item_id)?),
             Some(ShowId::parse_str(&item_id)?),
+            &viewer,
         )
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Reorder a collection's items by replacing each item's position.
-#[utoipa::path(
-    put,
-    path = "/api/v1/collections/{id}/items/order",
-    params(("id" = String, Path, description = "Collection id")),
-    request_body = ReorderRequest,
-    responses(
-        (status = 204, description = "Collection reordered"),
-        (status = 404, description = "Collection not found", body = ErrorBody),
-        (status = 422, description = "Negative position", body = ErrorBody),
-        (status = 500, description = "Internal server error", body = ErrorBody),
-    ),
-    tag = "collections"
-)]
-pub async fn reorder_collection_items(
-    State(service): State<CollectionService>,
-    _auth: AuthUser,
-    Path(id): Path<String>,
-    Json(body): Json<ReorderRequest>,
-) -> Result<StatusCode, ApiError> {
-    let mut ordering: Vec<(ItemId, i64)> = Vec::with_capacity(body.order.len());
-    for e in &body.order {
-        ordering.push((ItemId::parse_str(&e.media_item_id)?, e.position));
-    }
-    service
-        .reorder(CollectionId::parse_str(&id)?, &ordering)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -662,12 +614,23 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
+    /// A collection belongs to one account: every by-id route answers a
+    /// foreign id with the same 404 as a missing one — no existence leak and
+    /// no cross-user read, rename, delete, or membership change.
     #[tokio::test]
-    async fn reorder_items_changes_positions() {
-        let (state, token, _db) = authenticated_test_state().await;
-
-        let item_a = seed_item(&_db.handle, "first").await;
-        let item_b = seed_item(&_db.handle, "second").await;
+    async fn collections_are_private_to_their_owner() {
+        let (state, owner_token, db) = authenticated_test_state().await;
+        let other = state
+            .user_service
+            .create_user("other", "password", None, false)
+            .await
+            .expect("other user");
+        let other_token = state
+            .auth_service
+            .create_session(other.id)
+            .await
+            .expect("other session");
+        let item_id = seed_item(&db.handle, "private").await;
         let app = router().with_state(state);
 
         let res = app
@@ -677,84 +640,93 @@ mod tests {
                     .method("POST")
                     .uri("/api/v1/collections")
                     .header("content-type", "application/json")
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::from(r#"{"name":"ReorderTest"}"#))
+                    .header("cookie", format!("mariner_session={owner_token}"))
+                    .body(Body::from(r#"{"name":"Private"}"#))
                     .unwrap(),
             )
             .await
             .unwrap();
         let collection_id = body_json(res).await["id"].as_str().unwrap().to_owned();
 
-        // Add both items with explicit positions (a=0, b=1).
-        for (item, pos) in [(item_a.clone(), 0), (item_b.clone(), 1)] {
-            let res = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .method("POST")
-                        .uri(format!("/api/v1/collections/{collection_id}/items"))
-                        .header("content-type", "application/json")
-                        .header("cookie", format!("mariner_session={token}"))
-                        .body(Body::from(format!(
-                            r#"{{"media_item_id":"{}","position":{}}}"#,
-                            item, pos
-                        )))
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(res.status(), StatusCode::NO_CONTENT);
-        }
-
-        // Verify initial order: a (pos 0), b (pos 1).
+        // The owner can populate it; the other account cannot touch any of it.
         let res = app
             .clone()
             .oneshot(
                 Request::builder()
+                    .method("POST")
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let body = body_json(res).await;
-        assert_eq!(body["items"][0]["item"]["id"], item_a.to_string());
-        assert_eq!(body["items"][1]["item"]["id"], item_b.to_string());
-
-        // Reorder: swap a and b.
-        let reorder_body = format!(
-            r#"{{"order":[{{"media_item_id":"{}","position":1}},{{"media_item_id":"{}","position":0}}]}}"#,
-            item_a, item_b,
-        );
-        let res = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("PUT")
-                    .uri(format!("/api/v1/collections/{collection_id}/items/order"))
                     .header("content-type", "application/json")
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::from(reorder_body))
+                    .header("cookie", format!("mariner_session={owner_token}"))
+                    .body(Body::from(format!(r#"{{"media_item_id":"{item_id}"}}"#)))
                     .unwrap(),
             )
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // Verify new order: b (pos 0), a (pos 1).
+        let foreign_requests = [
+            Request::builder()
+                .uri(format!("/api/v1/collections/{collection_id}"))
+                .header("cookie", format!("mariner_session={other_token}"))
+                .body(Body::empty())
+                .unwrap(),
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/collections/{collection_id}"))
+                .header("content-type", "application/json")
+                .header("cookie", format!("mariner_session={other_token}"))
+                .body(Body::from(r#"{"name":"Stolen"}"#))
+                .unwrap(),
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/collections/{collection_id}"))
+                .header("cookie", format!("mariner_session={other_token}"))
+                .body(Body::empty())
+                .unwrap(),
+            Request::builder()
+                .uri(format!("/api/v1/collections/{collection_id}/items"))
+                .header("cookie", format!("mariner_session={other_token}"))
+                .body(Body::empty())
+                .unwrap(),
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/collections/{collection_id}/items"))
+                .header("content-type", "application/json")
+                .header("cookie", format!("mariner_session={other_token}"))
+                .body(Body::from(format!(r#"{{"media_item_id":"{item_id}"}}"#)))
+                .unwrap(),
+            Request::builder()
+                .method("DELETE")
+                .uri(format!(
+                    "/api/v1/collections/{collection_id}/items/{item_id}"
+                ))
+                .header("cookie", format!("mariner_session={other_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        ];
+        for request in foreign_requests {
+            let uri = request.uri().to_string();
+            let method = request.method().clone();
+            let res = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::NOT_FOUND,
+                "expected 404 for {method} {uri}"
+            );
+        }
+
+        // Untouched by the foreign attempts.
         let res = app
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
-                    .header("cookie", format!("mariner_session={token}"))
+                    .header("cookie", format!("mariner_session={owner_token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
         let body = body_json(res).await;
-        assert_eq!(body["items"][0]["item"]["id"], item_b.to_string());
-        assert_eq!(body["items"][1]["item"]["id"], item_a.to_string());
+        assert_eq!(body["total"], 1);
     }
 }

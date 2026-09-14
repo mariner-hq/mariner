@@ -28,9 +28,10 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::{ItemId, LibraryId};
+use mariner_core::models::browse_query::{SortDirection, SortField, SortKey};
 use mariner_core::models::error::ModelError;
 use mariner_core::models::share_token::ShareScope;
-use mariner_core::services::{RemuxService, ShareService, StreamService, TranscodeService};
+use mariner_core::services::{RemuxService, ShareService, StreamService, TranscodeService, Viewer};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -321,16 +322,19 @@ async fn get_share_library_items(
         .ok_or(ModelError::ShareTokenScopeMismatch)?;
 
     let (offset, limit) = clamp_pagination(params);
+    // A guest's visible universe is exactly the token's library.
+    let viewer = Viewer::guest(library_id.clone());
     let result = state
         .browse_service
         .list_library_entries(
             library_id,
             offset,
             limit,
-            Default::default(),
-            None,
-            None,
-            false,
+            vec![SortKey {
+                field: SortField::Title,
+                direction: SortDirection::Asc,
+            }],
+            &viewer,
         )
         .await?;
 

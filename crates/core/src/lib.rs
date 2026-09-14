@@ -42,7 +42,7 @@ pub use services::{
     PersonWithCount, PlaybackService, PositionUpdate, SearchService, ServiceError, StreamError,
     StreamMetadata, StreamService, SubtitleService, SubtitleServiceError, TranscodeProfile,
     TranscodeService, TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TrickplayTask,
-    TrickplayWorkerPool, TvSeasonEntry, TvShowEntry, WebhookError, WebhookService,
+    TrickplayWorkerPool, TvSeasonEntry, TvShowEntry, Viewer, WebhookError, WebhookService,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.

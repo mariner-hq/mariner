@@ -42,6 +42,8 @@ pub mod system;
 pub mod auth;
 pub mod user;
 
+pub mod viewer;
+
 pub mod activity_feed;
 pub mod webhook;
 
@@ -125,4 +127,5 @@ pub use trickplay::{
     TrickplayTask, TrickplayWorkerPool,
 };
 pub use user::{PinCheck, UserService};
+pub use viewer::Viewer;
 pub use webhook::{WebhookError, WebhookService};

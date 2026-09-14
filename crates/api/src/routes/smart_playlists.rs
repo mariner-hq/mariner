@@ -1,11 +1,11 @@
-//! Smart playlist endpoints — CRUD for rule-based playlists plus
-//! read-time evaluation.
+//! Smart playlist endpoints — CRUD for saved browse queries plus read-time
+//! evaluation.
 //!
-//! The request body carries `rules` as raw JSON (`[{field, operator, value},
-//! ...]`); the handler converts it to the typed rule list so unknown fields
-//! and operators are rejected here with a 422 before the service (or DB) ever
-//! sees them. Rule *semantics* (value normalization, positivity, library-type
-//! validity) are enforced by the service.
+//! The request body carries `rules` as raw JSON (a recursive `FilterNode`); the
+//! handler decodes it to the typed tree and the service validates every clause
+//! before anything is stored, so an unknown field/operator is a 422 at the
+//! boundary. Evaluation runs through the shared browse engine, so a playlist
+//! sees exactly what a live listing with the same filter would.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -16,9 +16,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::SmartPlaylistId;
-use mariner_core::models::{SmartPlaylistRule, SmartPlaylistSort};
-use mariner_core::parental::ContentRestriction;
-use mariner_core::services::SmartPlaylistService;
+use mariner_core::models::browse_query::{parse_sort_key, FilterNode, SortKey};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -45,63 +43,68 @@ pub fn router() -> Router<crate::AppState> {
 pub struct SmartPlaylistRequest {
     /// Playlist name (must not be empty).
     pub name: String,
-    /// Rule clauses: a flat array of `{field, operator, value}` objects,
-    /// combined with implicit AND. An empty array matches every item.
-    pub rules: serde_json::Value,
-    /// Result-level ordering; omitted/`null` means `added_desc`.
-    pub sort_order: Option<String>,
+    /// Recursive filter tree (`{kind: "clause"|"group", …}`); `null`/omitted
+    /// matches every entry the viewer can see.
+    #[serde(default)]
+    pub rules: Option<serde_json::Value>,
+    /// Ordered sort tokens (`rating_desc`, `title_asc`, …), primary first.
+    #[serde(default)]
+    pub sorts: Vec<String>,
 }
 
-/// Parse the raw `rules` JSON into typed rules. Unknown rule fields and
-/// operators fail here — the create-time rejection the acceptance criteria
-/// require.
-fn parse_rules(value: serde_json::Value) -> Result<Vec<SmartPlaylistRule>, ApiError> {
-    serde_json::from_value(value)
-        .map_err(|e| ApiError::UnprocessableEntity(format!("invalid rules: {e}")))
-}
-
-/// Parse the raw `sort_order` string into its enum form.
-fn parse_sort(value: Option<String>) -> Result<Option<SmartPlaylistSort>, ApiError> {
+/// Decode the raw `rules` JSON into the typed filter tree.
+fn parse_rules(value: Option<serde_json::Value>) -> Result<Option<FilterNode>, ApiError> {
     match value {
-        None => Ok(None),
-        Some(s) => SmartPlaylistSort::from_stored_str(&s)
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value(value)
             .map(Some)
-            .ok_or_else(|| {
-                ApiError::UnprocessableEntity(format!(
-                    "invalid sort_order: {s} (expected added_desc, added_asc, rating_desc, \
-                 rating_asc, year_desc, year_asc, or title_asc)"
-                ))
-            }),
+            .map_err(|e| ApiError::UnprocessableEntity(format!("invalid rules: {e}"))),
     }
 }
 
-/// Create a smart playlist for the default owner.
+/// Decode the sort token list; an unknown token is a 422.
+fn parse_sorts(tokens: &[String]) -> Result<Vec<SortKey>, ApiError> {
+    tokens
+        .iter()
+        .map(|token| {
+            parse_sort_key(token).ok_or_else(|| {
+                ApiError::UnprocessableEntity(format!("invalid sort token: {token}"))
+            })
+        })
+        .collect()
+}
+
+/// Create a smart playlist for the authenticated user.
 #[utoipa::path(
     post,
     path = "/api/v1/smart-playlists",
     request_body = SmartPlaylistRequest,
     responses(
         (status = 201, description = "Playlist created", body = SmartPlaylistResponse),
-        (status = 422, description = "Invalid name, rules, or sort order", body = ErrorBody),
+        (status = 422, description = "Invalid name, rules, or sort", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "smart-playlists"
 )]
 pub async fn create_playlist(
-    State(service): State<SmartPlaylistService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Json(body): Json<SmartPlaylistRequest>,
 ) -> Result<(StatusCode, Json<SmartPlaylistResponse>), ApiError> {
-    let rules = parse_rules(body.rules)?;
-    let sort = parse_sort(body.sort_order)?;
-    let playlist = service.create(auth.id(), &body.name, rules, sort).await?;
+    let filter = parse_rules(body.rules)?;
+    let sorts = parse_sorts(&body.sorts)?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    let playlist = state
+        .smart_playlist_service
+        .create(&viewer, &body.name, filter, &sorts)
+        .await?;
     Ok((
         StatusCode::CREATED,
         Json(SmartPlaylistResponse::from_playlist(&playlist)),
     ))
 }
 
-/// List the default owner's playlists, newest first.
+/// List the authenticated user's playlists, newest first.
 #[utoipa::path(
     get,
     path = "/api/v1/smart-playlists",
@@ -112,10 +115,11 @@ pub async fn create_playlist(
     tag = "smart-playlists"
 )]
 pub async fn list_playlists(
-    State(service): State<SmartPlaylistService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
 ) -> Result<Json<Vec<SmartPlaylistResponse>>, ApiError> {
-    let playlists = service.list(auth.id()).await?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    let playlists = state.smart_playlist_service.list(&viewer).await?;
     let result = playlists
         .iter()
         .map(SmartPlaylistResponse::from_playlist)
@@ -123,7 +127,7 @@ pub async fn list_playlists(
     Ok(Json(result))
 }
 
-/// Get a single smart playlist by id.
+/// Get a single smart playlist by id (owner or admin).
 #[utoipa::path(
     get,
     path = "/api/v1/smart-playlists/{id}",
@@ -137,15 +141,19 @@ pub async fn list_playlists(
     tag = "smart-playlists"
 )]
 pub async fn get_playlist(
-    State(service): State<SmartPlaylistService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<SmartPlaylistResponse>, ApiError> {
-    let playlist = service.get(SmartPlaylistId::parse_str(&id)?).await?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    let playlist = state
+        .smart_playlist_service
+        .get(SmartPlaylistId::parse_str(&id)?, &viewer)
+        .await?;
     Ok(Json(SmartPlaylistResponse::from_playlist(&playlist)))
 }
 
-/// Fully replace a playlist's definition (name, rules, sort order).
+/// Fully replace a playlist's definition (name, filter tree, sort keys).
 #[utoipa::path(
     put,
     path = "/api/v1/smart-playlists/{id}",
@@ -154,26 +162,34 @@ pub async fn get_playlist(
     responses(
         (status = 200, description = "Playlist updated", body = SmartPlaylistResponse),
         (status = 404, description = "Playlist not found", body = ErrorBody),
-        (status = 422, description = "Invalid name, rules, or sort order", body = ErrorBody),
+        (status = 422, description = "Invalid name, rules, or sort", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "smart-playlists"
 )]
 pub async fn update_playlist(
-    State(service): State<SmartPlaylistService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Path(id): Path<String>,
     Json(body): Json<SmartPlaylistRequest>,
 ) -> Result<Json<SmartPlaylistResponse>, ApiError> {
-    let rules = parse_rules(body.rules)?;
-    let sort = parse_sort(body.sort_order)?;
-    let playlist = service
-        .update(SmartPlaylistId::parse_str(&id)?, &body.name, rules, sort)
+    let filter = parse_rules(body.rules)?;
+    let sorts = parse_sorts(&body.sorts)?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    let playlist = state
+        .smart_playlist_service
+        .update(
+            SmartPlaylistId::parse_str(&id)?,
+            &viewer,
+            &body.name,
+            filter,
+            &sorts,
+        )
         .await?;
     Ok(Json(SmartPlaylistResponse::from_playlist(&playlist)))
 }
 
-/// Delete a smart playlist.
+/// Delete a smart playlist (owner or admin).
 #[utoipa::path(
     delete,
     path = "/api/v1/smart-playlists/{id}",
@@ -187,17 +203,21 @@ pub async fn update_playlist(
     tag = "smart-playlists"
 )]
 pub async fn delete_playlist(
-    State(service): State<SmartPlaylistService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    service.delete(SmartPlaylistId::parse_str(&id)?).await?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    state
+        .smart_playlist_service
+        .delete(SmartPlaylistId::parse_str(&id)?, &viewer)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Evaluate a smart playlist at read time: run its saved rules against the
-/// current library state, paginated and fully enriched (effective metadata,
-/// genres, cast, crew). Every read re-runs the query — never materialized.
+/// Evaluate a smart playlist at read time through the shared browse engine:
+/// run its saved filter against the current library state, paginated and fully
+/// enriched. Every read re-runs the query — never materialized.
 #[utoipa::path(
     get,
     path = "/api/v1/smart-playlists/{id}/items",
@@ -207,33 +227,24 @@ pub async fn delete_playlist(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Structured library entries matching the playlist's rules — a TV hit carries its full seasons", body = PaginatedLibraryItemsResponse),
+        (status = 200, description = "Structured library entries matching the playlist's filter — a TV hit carries its full seasons", body = PaginatedLibraryItemsResponse),
         (status = 404, description = "Playlist not found", body = ErrorBody),
-        (status = 422, description = "Stored rules are corrupt", body = ErrorBody),
+        (status = 422, description = "Stored rules or sorts are corrupt", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "smart-playlists"
 )]
 pub async fn get_playlist_items(
-    State(service): State<SmartPlaylistService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let result = service
-        .evaluate(
-            SmartPlaylistId::parse_str(&id)?,
-            offset,
-            limit,
-            restriction.as_ref(),
-            Some(auth.id()),
-        )
+    let viewer = auth.viewer(&state.library_service).await?;
+    let result = state
+        .smart_playlist_service
+        .evaluate(SmartPlaylistId::parse_str(&id)?, offset, limit, &viewer)
         .await?;
     Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
 }
@@ -241,302 +252,131 @@ pub async fn get_playlist_items(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_helpers::authenticated_test_state;
-    use crate::test_helpers::body_json;
+    use crate::test_helpers::{authenticated_test_state, body_json};
     use axum::body::Body;
-    use axum::http::{Request, StatusCode};
-    use mariner_core::domain::{ItemId, LibraryId, UserId};
-    use mariner_core::models::library::{Library, LibraryType};
-    use mariner_core::models::media_item::{self, NewMediaItem};
+    use axum::http::Request;
+    use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_metadata::NewMediaMetadata;
-    use mariner_core::models::{SmartPlaylistRule, SmartPlaylistSort};
-    use mariner_core::test_support::now_secs;
+    use mariner_core::test_support::{self, TestDb};
     use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
-    /// The id of the user authenticated by `token` — direct service calls in
-    /// tests bypass the router, so they need the user explicitly.
-    async fn session_user_id(state: &crate::AppState, token: &str) -> UserId {
-        state
-            .auth_service
-            .validate_session(token)
-            .await
-            .expect("valid session")
-            .user
-            .id
+    async fn seed_library(handle: &WriteActorHandle, name: &str) -> mariner_core::models::Library {
+        test_support::seed_library(handle, name, LibraryType::Movie, "").await
     }
 
-    async fn seed_library(handle: &WriteActorHandle, name: &str, type_: LibraryType) -> Library {
-        mariner_core::test_support::seed_library(handle, name, type_, "").await
-    }
-
-    async fn seed_item(
-        handle: &WriteActorHandle,
-        library_id: LibraryId,
+    async fn seed_movie(
+        db: &TestDb,
+        library_id: &mariner_core::LibraryId,
         path: &str,
-    ) -> mariner_core::models::MediaItem {
-        let t = now_secs();
-        media_item::insert(
-            handle,
-            &NewMediaItem::builder()
-                .library_id(library_id)
-                .path(path.to_owned())
-                .size(1024)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
-        )
-        .await
-        .expect("seed item")
-    }
-
-    async fn seed_metadata(
-        handle: &WriteActorHandle,
-        item_id: ItemId,
         title: &str,
-        year: Option<i64>,
-    ) {
-        let t = now_secs();
-        mariner_core::test_support::insert_media_metadata(
-            handle,
+        year: i64,
+    ) -> mariner_core::ItemId {
+        let item = test_support::seed_media_item(&db.handle, library_id, path).await;
+        let t = test_support::now_secs();
+        test_support::insert_media_metadata(
+            &db.handle,
             &NewMediaMetadata::builder()
-                .media_item_id(item_id)
+                .media_item_id(item.id.clone())
                 .title(title.to_owned())
-                .year(year)
-                .runtime(Some(120))
-                .overview(Some("Test overview".to_owned()))
-                .poster_url(None)
-                .provider_id(None)
-                .provider(None)
-                .release_date(None)
-                .vote_average(None)
-                .vote_count(None)
-                .content_rating(None)
+                .year(Some(year))
                 .created_at(t)
                 .updated_at(t)
                 .build()
-                .expect("valid NewMediaMetadata"),
+                .expect("valid metadata"),
         )
         .await
-        .expect("seed metadata");
+        .expect("insert metadata");
+        item.id
     }
 
-    fn post_json(token: &str, body: serde_json::Value) -> Request<Body> {
+    fn post(uri: &str, token: &str, body: serde_json::Value) -> Request<Body> {
         Request::builder()
             .method("POST")
-            .uri("/api/v1/smart-playlists")
+            .uri(uri)
             .header("content-type", "application/json")
             .header("cookie", format!("mariner_session={token}"))
             .body(Body::from(body.to_string()))
             .unwrap()
     }
 
+    fn get(uri: &str, token: &str) -> Request<Body> {
+        Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header("cookie", format!("mariner_session={token}"))
+            .body(Body::empty())
+            .unwrap()
+    }
+
     #[tokio::test]
-    async fn create_playlist_returns_201_with_echoed_rules() {
+    async fn create_list_get_update_delete_round_trip() {
         let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
-        let body = serde_json::json!({
-            "name": "Unwatched 2000s",
-            "rules": [
-                {"field": "year", "operator": "gte", "value": 2000},
-                {"field": "watched", "value": false}
-            ],
-            "sort_order": "rating_desc"
+        let rules = serde_json::json!({
+            "kind": "clause",
+            "field": "year",
+            "operator": "gte",
+            "value": { "type": "number", "value": 2000 }
         });
-        let res = app.clone().oneshot(post_json(&token, body)).await.unwrap();
+        let res = app
+            .clone()
+            .oneshot(post(
+                "/api/v1/smart-playlists",
+                &token,
+                serde_json::json!({ "name": "Modern", "rules": rules, "sorts": ["rating_desc"] }),
+            ))
+            .await
+            .unwrap();
         assert_eq!(res.status(), StatusCode::CREATED);
-
-        let json = body_json(res).await;
-        assert_eq!(json["name"], "Unwatched 2000s");
-        assert_eq!(json["sort_order"], "rating_desc");
-        assert_eq!(json["rules"][0]["field"], "year");
-        assert_eq!(json["rules"][1]["field"], "watched");
-        assert!(json["id"].is_string());
-    }
-
-    #[tokio::test]
-    async fn create_playlist_rejects_unknown_rule_field_with_422() {
-        let (state, token, _db) = authenticated_test_state().await;
-        let app = router().with_state(state);
-
-        let body = serde_json::json!({
-            "name": "Bad rules",
-            "rules": [{"field": "nonexistent", "value": 1}]
-        });
-        let res = app.clone().oneshot(post_json(&token, body)).await.unwrap();
-        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    }
-
-    #[tokio::test]
-    async fn create_playlist_rejects_bad_sort_order_with_422() {
-        let (state, token, _db) = authenticated_test_state().await;
-        let app = router().with_state(state);
-
-        let body = serde_json::json!({
-            "name": "Bad sort",
-            "rules": [],
-            "sort_order": "sideways"
-        });
-        let res = app.clone().oneshot(post_json(&token, body)).await.unwrap();
-        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    }
-
-    #[tokio::test]
-    async fn list_playlists_returns_created_playlists() {
-        let (state, token, _db) = authenticated_test_state().await;
-        let user_id = session_user_id(&state, &token).await;
-        state
-            .smart_playlist_service
-            .create(
-                user_id.clone(),
-                "One",
-                vec![SmartPlaylistRule::Watched { value: false }],
-                None,
-            )
-            .await
-            .expect("create one");
-        state
-            .smart_playlist_service
-            .create(user_id, "Two", vec![], Some(SmartPlaylistSort::RatingDesc))
-            .await
-            .expect("create two");
-
-        let app = router().with_state(state);
+        let body = body_json(res).await;
+        let id = body["id"].as_str().unwrap().to_owned();
+        assert_eq!(body["rules"]["field"], "year");
+        assert_eq!(body["sorts"], "rating_desc");
 
         let res = app
-            .oneshot(
-                Request::builder()
-                    .uri("/api/v1/smart-playlists")
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .clone()
+            .oneshot(get("/api/v1/smart-playlists", &token))
+            .await
+            .unwrap();
+        assert_eq!(body_json(res).await.as_array().unwrap().len(), 1);
+
+        let res = app
+            .clone()
+            .oneshot(get(&format!("/api/v1/smart-playlists/{id}"), &token))
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-
-        let json = body_json(res).await;
-        let mut names: Vec<_> = json
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| p["name"].as_str().unwrap())
-            .collect();
-        names.sort();
-        assert_eq!(
-            names,
-            vec!["One", "Two"],
-            "both created playlists are listed"
-        );
-    }
-
-    #[tokio::test]
-    async fn get_playlist_returns_playlist_and_404_when_missing() {
-        let (state, token, _db) = authenticated_test_state().await;
-        let user_id = session_user_id(&state, &token).await;
-        let created = state
-            .smart_playlist_service
-            .create(user_id, "Solo", vec![], None)
-            .await
-            .expect("create");
-
-        let app = router().with_state(state);
 
         let res = app
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/smart-playlists/{}", created.id))
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let json = body_json(res).await;
-        assert_eq!(json["name"], "Solo");
-
-        let missing = app
-            .oneshot(
-                Request::builder()
-                    .uri("/api/v1/smart-playlists/00000000-0000-4000-8000-000000000000")
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn update_playlist_replaces_definition() {
-        let (state, token, _db) = authenticated_test_state().await;
-        let user_id = session_user_id(&state, &token).await;
-        let created = state
-            .smart_playlist_service
-            .create(
-                user_id,
-                "Before",
-                vec![SmartPlaylistRule::Watched { value: false }],
-                None,
-            )
-            .await
-            .expect("create");
-
-        let app = router().with_state(state);
-
-        let body = serde_json::json!({
-            "name": "After",
-            "rules": [{"field": "library_type", "operator": "eq", "value": "movie"}],
-            "sort_order": "year_desc"
-        });
-        let res = app
-            .oneshot(
-                Request::builder()
                     .method("PUT")
-                    .uri(format!("/api/v1/smart-playlists/{}", created.id))
+                    .uri(format!("/api/v1/smart-playlists/{id}"))
                     .header("content-type", "application/json")
                     .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::from(body.to_string()))
+                    .body(Body::from(
+                        serde_json::json!({ "name": "Renamed", "rules": null, "sorts": [] })
+                            .to_string(),
+                    ))
                     .unwrap(),
             )
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-
-        let json = body_json(res).await;
-        assert_eq!(json["name"], "After");
-        assert_eq!(json["sort_order"], "year_desc");
-        assert_eq!(json["rules"][0]["field"], "library_type");
-    }
-
-    #[tokio::test]
-    async fn delete_playlist_returns_204_then_404() {
-        let (state, token, _db) = authenticated_test_state().await;
-        let user_id = session_user_id(&state, &token).await;
-        let created = state
-            .smart_playlist_service
-            .create(user_id, "Doomed", vec![], None)
-            .await
-            .expect("create");
-
-        let app = router().with_state(state);
+        let body = body_json(res).await;
+        assert_eq!(body["name"], "Renamed");
+        assert_eq!(body["rules"], serde_json::Value::Null);
+        assert_eq!(body["sorts"], serde_json::Value::Null);
 
         let res = app
             .clone()
             .oneshot(
                 Request::builder()
                     .method("DELETE")
-                    .uri(format!("/api/v1/smart-playlists/{}", created.id))
+                    .uri(format!("/api/v1/smart-playlists/{id}"))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -544,79 +384,170 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
-
-        let missing = app
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/api/v1/smart-playlists/{}", created.id))
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
-    async fn playlist_items_returns_matching_enriched_items() {
-        let (state, token, _db) = authenticated_test_state().await;
-        let user_id = session_user_id(&state, &token).await;
-        let lib = seed_library(&_db.handle, "Movies", LibraryType::Movie).await;
-        let die_hard = seed_item(&_db.handle, lib.id.clone(), "/movies/die-hard.mkv").await;
-        seed_metadata(&_db.handle, die_hard.id, "Die Hard", Some(1988)).await;
-        let gladiator = seed_item(&_db.handle, lib.id, "/movies/gladiator.mkv").await;
-        seed_metadata(&_db.handle, gladiator.id, "Gladiator", Some(2000)).await;
-
-        let playlist = state
-            .smart_playlist_service
-            .create(
-                user_id,
-                "2000s",
-                vec![SmartPlaylistRule::Year {
-                    operator: mariner_core::models::ComparisonOperator::Gte,
-                    value: 2000,
-                }],
-                None,
-            )
-            .await
-            .expect("create playlist");
-
+    async fn evaluate_runs_the_saved_filter_through_the_browse_engine() {
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies").await;
+        seed_movie(&db, &lib.id, "/movies/old.mkv", "Old", 1980).await;
+        seed_movie(&db, &lib.id, "/movies/new.mkv", "New", 2020).await;
         let app = router().with_state(state);
 
+        let rules = serde_json::json!({
+            "kind": "group",
+            "conjunction": "and",
+            "children": [{
+                "kind": "clause",
+                "field": "year",
+                "operator": "gte",
+                "value": { "type": "number", "value": 2000 }
+            }]
+        });
         let res = app
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/api/v1/smart-playlists/{}/items", playlist.id))
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .clone()
+            .oneshot(post(
+                "/api/v1/smart-playlists",
+                &token,
+                serde_json::json!({ "name": "Modern", "rules": rules, "sorts": ["title_asc"] }),
+            ))
+            .await
+            .unwrap();
+        let id = body_json(res).await["id"].as_str().unwrap().to_owned();
+
+        let res = app
+            .oneshot(get(&format!("/api/v1/smart-playlists/{id}/items"), &token))
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-
-        let json = body_json(res).await;
-        assert_eq!(json["total"], 1);
-        assert_eq!(json["items"][0]["item"]["title"], "Gladiator");
-        assert_eq!(json["items"][0]["item"]["year"], 2000);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["items"][0]["item"]["title"], "New");
     }
 
     #[tokio::test]
-    async fn playlist_items_returns_404_for_missing_playlist() {
+    async fn evaluate_supports_added_within_days_and_watched() {
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies").await;
+        seed_movie(&db, &lib.id, "/movies/fresh.mkv", "Fresh", 2020).await;
+        let app = router().with_state(state);
+
+        // Added within the last day matches the just-scanned item; watched=false
+        // matches it too (nothing has played).
+        let rules = serde_json::json!({
+            "kind": "group",
+            "conjunction": "and",
+            "children": [
+                { "kind": "clause", "field": "added_within_days", "operator": "eq", "value": { "type": "number", "value": 1 } },
+                { "kind": "clause", "field": "watched", "operator": "eq", "value": { "type": "bool", "value": false } }
+            ]
+        });
+        let res = app
+            .clone()
+            .oneshot(post(
+                "/api/v1/smart-playlists",
+                &token,
+                serde_json::json!({ "name": "Fresh unwatched", "rules": rules, "sorts": [] }),
+            ))
+            .await
+            .unwrap();
+        let id = body_json(res).await["id"].as_str().unwrap().to_owned();
+
+        let res = app
+            .oneshot(get(&format!("/api/v1/smart-playlists/{id}/items"), &token))
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["items"][0]["item"]["title"], "Fresh");
+    }
+
+    #[tokio::test]
+    async fn create_rejects_unknown_rule_operator() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        let rules = serde_json::json!({
+            "kind": "clause",
+            "field": "year",
+            "operator": "sideways",
+            "value": { "type": "number", "value": 2000 }
+        });
+        let res = app
+            .oneshot(post(
+                "/api/v1/smart-playlists",
+                &token,
+                serde_json::json!({ "name": "Bad", "rules": rules, "sorts": [] }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn create_rejects_an_unknown_sort_token() {
         let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
-            .oneshot(
-                Request::builder()
-                    .uri("/api/v1/smart-playlists/00000000-0000-4000-8000-000000000000/items")
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(post(
+                "/api/v1/smart-playlists",
+                &token,
+                serde_json::json!({ "name": "Bad sort", "rules": null, "sorts": ["nonsense_desc"] }),
+            ))
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn playlists_are_private_to_their_owner() {
+        let db = test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let owner = state
+            .user_service
+            .create_user("owner", "password", None, false)
+            .await
+            .expect("owner");
+        let other = state
+            .user_service
+            .create_user("other", "password", None, false)
+            .await
+            .expect("other");
+        let owner_token = state
+            .auth_service
+            .create_session(owner.id)
+            .await
+            .expect("owner session");
+        let other_token = state
+            .auth_service
+            .create_session(other.id)
+            .await
+            .expect("other session");
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(post(
+                "/api/v1/smart-playlists",
+                &owner_token,
+                serde_json::json!({ "name": "Private", "rules": null, "sorts": [] }),
+            ))
+            .await
+            .unwrap();
+        let id = body_json(res).await["id"].as_str().unwrap().to_owned();
+
+        // Another user sees the same 404 as a missing playlist — no existence leak.
+        for uri in [
+            format!("/api/v1/smart-playlists/{id}"),
+            format!("/api/v1/smart-playlists/{id}/items"),
+        ] {
+            let res = app.clone().oneshot(get(&uri, &other_token)).await.unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::NOT_FOUND,
+                "expected 404 for {uri}"
+            );
+        }
     }
 }

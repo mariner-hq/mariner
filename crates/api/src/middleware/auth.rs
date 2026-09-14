@@ -13,6 +13,8 @@ use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use mariner_core::models::User;
+use mariner_core::services::{LibraryService, ServiceError, Viewer};
+use mariner_core::ContentRestriction;
 use std::convert::Infallible;
 
 /// An authenticated user, extracted from the session cookie. Handlers use
@@ -38,6 +40,27 @@ impl AuthUser {
     /// Convenience: is this user an admin?
     pub fn is_admin(&self) -> bool {
         self.user.is_admin
+    }
+
+    /// Resolve the read-path viewer context for this session: the parental
+    /// ceiling plus the granted-library scope. One helper so every content
+    /// read enforces the same two filters instead of re-deriving them.
+    pub async fn viewer(&self, libraries: &LibraryService) -> Result<Viewer, ServiceError> {
+        let allowed = libraries
+            .accessible_library_ids(self.is_admin(), &self.id())
+            .await?;
+        match allowed {
+            None => Ok(Viewer::admin(self.id())),
+            Some(grants) => Ok(Viewer::standard(
+                self.id(),
+                ContentRestriction::for_session(
+                    self.is_admin(),
+                    self.user.max_content_rating.as_deref(),
+                    self.pin_override_active,
+                ),
+                grants,
+            )),
+        }
     }
 }
 

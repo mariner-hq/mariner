@@ -15,6 +15,35 @@ pub struct Genre {
     pub updated_at: i64,
 }
 
+/// The entry a genre card borrows its artwork from — one visible item or show.
+///
+/// The pick is deterministic but arbitrary (a stable hash over the entry's id),
+/// so the card's art never shuffles between reloads. The subject is a typed id
+/// variant: "show" and "item" cannot be confused, and each id keeps its
+/// newtype (ADR-024/030).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GenreArtwork {
+    /// A non-episode media item's poster.
+    Item(crate::domain::ItemId),
+    /// A TV show's poster (its own route serves it).
+    Show(crate::domain::ShowId),
+}
+
+impl GenreArtwork {
+    /// The subject's id as a string (the artwork cache's owner id).
+    pub fn subject_id(&self) -> String {
+        match self {
+            Self::Item(id) => id.to_string(),
+            Self::Show(id) => id.to_string(),
+        }
+    }
+
+    /// Whether the subject is a show (the poster route differs).
+    pub fn is_show(&self) -> bool {
+        matches!(self, Self::Show(_))
+    }
+}
+
 /// Fields needed to create a new genre row.
 #[derive(Debug, Clone)]
 pub struct NewGenre {

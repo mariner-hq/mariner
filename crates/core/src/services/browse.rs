@@ -5,6 +5,7 @@
 //! in every item-returning HTTP handler.
 
 use crate::domain::{GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId};
+use crate::models::browse_query::{self, BrowseParams, BrowseQuery, BrowseScope, SortKey};
 use crate::models::error::ModelError;
 use crate::models::favorite;
 use crate::models::genre;
@@ -17,11 +18,12 @@ use crate::models::technical_info::{
 };
 use crate::models::tv_season::{self, TvSeason};
 use crate::models::tv_show::{self, TvShow};
-use crate::models::{Genre, MediaItem};
+use crate::models::{Genre, MediaItem, SearchMatch};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
 use crate::services::probe::{ProbeTask, ProbeWorkerPool};
+use crate::services::viewer::Viewer;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -122,133 +124,166 @@ impl BrowseService {
     }
 
     /// List a library's content as structured [`LibraryItem`] entries,
-    /// paginated and enriched, **type-aware by library type**.
+    /// paginated and enriched.
     ///
-    /// A TV library returns `LibraryItem::Tv` entries (each carrying its full
-    /// season → episodes subtree) so the client never sees a show's episodes
-    /// flattened into the same list as movies/tracks. Movie/music/other
-    /// libraries return `LibraryItem::Movie`/`Music` items. Sorting and
-    /// pagination follow the library's item sort.
-    //
-    // 8 params — same ADR-020 wart acknowledged on `list_library_items`.
-    #[allow(clippy::too_many_arguments)]
+    /// A scope adapter over [`Self::query_entries`]: the library listing and
+    /// `POST /browse {scope: library}` are one predicate, so the grid, its
+    /// total, and the gating can never drift (ADR-070). A TV library yields
+    /// `LibraryItem::Tv` entries (with their season → episode subtree); every
+    /// other type yields flat items, because the engine's item branch excludes
+    /// episodes.
+    ///
+    /// An unknown or ungranted library is a 404 — the engine's `allowed`
+    /// conjunct would otherwise report an empty page for a library the viewer
+    /// may not know exists.
     pub async fn list_library_entries(
         &self,
         library_id: LibraryId,
         offset: i64,
         limit: i64,
-        sort: media_item::LibraryItemSort,
-        restriction: Option<&ContentRestriction>,
-        viewer: Option<UserId>,
-        is_admin: bool,
+        sorts: Vec<SortKey>,
+        viewer: &Viewer,
     ) -> Result<PaginatedLibraryResult, ServiceError> {
-        let library = library::find_by_id(&self.pool, library_id.clone()).await?;
-        if let Some(viewer) = &viewer {
-            if !access::can_access_library(&self.pool, is_admin, viewer, &library_id.clone())
+        library::find_by_id(&self.pool, library_id.clone()).await?;
+        if let Some(user_id) = &viewer.user_id {
+            if !access::can_access_library(&self.pool, viewer.is_admin, user_id, &library_id)
                 .await?
             {
                 return Err(ModelError::LibraryNotFound(library_id.to_string()).into());
             }
         }
-
-        // TV libraries browse shows (with nested seasons → episodes); every
-        // other library type browses flat media items.
-        if library.r#type == crate::models::library::LibraryType::Tv {
-            let (shows, total) = tv_show::find_by_library_id_paginated(
-                &self.pool,
-                library_id,
-                sort,
+        self.query_entries(
+            &BrowseQuery {
+                scope: BrowseScope::Library(library_id),
+                filter: None,
+                sorts,
                 offset,
                 limit,
-                restriction,
-            )
-            .await?;
-            let entries = hydrate_shows(&self.pool, shows, viewer).await?;
-            let entries = entries.into_iter().map(LibraryItem::Tv).collect();
-            return Ok(PaginatedLibraryResult {
-                items: entries,
-                total,
-                offset,
-                limit,
-            });
-        }
-
-        let total =
-            media_item::count_by_library_id(&self.pool, library_id.clone(), restriction).await?;
-        let items = media_item::find_by_library_id_paginated(
-            &self.pool,
-            &media_item::FindPaginated {
-                library_id,
-                offset,
-                limit,
-                sort,
             },
-            restriction,
+            viewer,
         )
-        .await?;
-        let items = self.enrich_batch(items, viewer).await?;
-        Ok(PaginatedLibraryResult {
-            items: items.into_iter().map(library_item_from_enriched).collect(),
-            total,
-            offset,
-            limit,
-        })
+        .await
     }
 
     /// List items tagged with a genre, paginated and enriched.
-    /// `restriction` excludes restricted items at the query layer.
-    /// `allowed` restricts to the viewer's granted libraries (MAR-033) —
-    /// `None` (admins) is unrestricted.
+    ///
+    /// A thin scope adapter over [`Self::query_entries`]: the genre listing and
+    /// `POST /browse {scope: genre}` are the same predicate, so a genre's grid
+    /// and the same query sent through the compound engine can never disagree
+    /// (ADR-070). A missing genre is still a 404 — the scope predicate would
+    /// only report an empty page.
     pub async fn list_genre_items(
         &self,
         genre_id: GenreId,
         offset: i64,
         limit: i64,
-        restriction: Option<&ContentRestriction>,
-        viewer: Option<UserId>,
-        allowed: Option<&[LibraryId]>,
+        viewer: &Viewer,
     ) -> Result<PaginatedLibraryResult, ServiceError> {
         genre::find_by_id(&self.pool, genre_id.clone()).await?;
-        let (item_total, show_total, matches) = tokio::try_join!(
-            media_item::count_genre_matches(&self.pool, genre_id.clone(), restriction, allowed),
-            media_item::count_genre_shows(&self.pool, genre_id.clone(), restriction, allowed),
-            media_item::genre_matches(&self.pool, genre_id, restriction, allowed, offset, limit),
-        )?;
-        let entries = hydrate_union_entries(&self.pool, matches, viewer).await?;
-        Ok(PaginatedLibraryResult {
-            items: entries,
-            total: item_total + show_total,
-            offset,
-            limit,
-        })
+        self.query_entries(
+            &BrowseQuery::new(BrowseScope::Genre(genre_id), offset, limit),
+            viewer,
+        )
+        .await
     }
 
     /// List items a person is credited in (cast or crew), paginated and
     /// enriched. TV hits surface as their full show entry.
-    /// `restriction` excludes restricted items at the query layer.
-    /// `allowed` restricts to the viewer's granted libraries (MAR-033) —
-    /// `None` (admins) is unrestricted.
+    ///
+    /// The person-credits scope adapter over [`Self::query_entries`], exactly
+    /// like [`Self::list_genre_items`]. A missing person is still a 404.
     pub async fn list_person_items(
         &self,
         person_id: PersonId,
         offset: i64,
         limit: i64,
-        restriction: Option<&ContentRestriction>,
-        viewer: Option<UserId>,
-        allowed: Option<&[LibraryId]>,
+        viewer: &Viewer,
     ) -> Result<PaginatedLibraryResult, ServiceError> {
         person::find_by_id(&self.pool, person_id.clone()).await?;
-        let (item_total, show_total, matches) = tokio::try_join!(
-            media_item::count_person_matches(&self.pool, person_id.clone(), restriction, allowed),
-            media_item::count_person_shows(&self.pool, person_id.clone(), restriction, allowed),
-            media_item::person_matches(&self.pool, person_id, restriction, allowed, offset, limit),
+        self.query_entries(
+            &BrowseQuery::new(BrowseScope::Person(person_id), offset, limit),
+            viewer,
+        )
+        .await
+    }
+
+    /// Run a compound [`BrowseQuery`] against the items ∪ shows union — the
+    /// unified listing behind library, genre, person, and collection browse.
+    ///
+    /// The page and its total come from one predicate, so they cannot drift.
+    /// `scope` selects the universe; `Favorites` is rejected here because
+    /// favorites are file-level and use [`Self::query_favorites`].
+    pub async fn query_entries(
+        &self,
+        query: &BrowseQuery,
+        viewer: &Viewer,
+    ) -> Result<PaginatedLibraryResult, ServiceError> {
+        if query.scope == BrowseScope::Favorites {
+            return Err(ModelError::InvalidModel(
+                "favorites use the flat favorites query, not the entries query",
+            )
+            .into());
+        }
+        let params = BrowseParams::new(query, viewer, crate::util::now_secs()?);
+        let (matches, total) = tokio::try_join!(
+            browse_query::browse_matches(&self.pool, &params),
+            browse_query::count_browse_matches(&self.pool, &params),
         )?;
-        let entries = hydrate_union_entries(&self.pool, matches, viewer).await?;
+        let items = hydrate_union_entries(&self.pool, matches, viewer.user_id.clone()).await?;
         Ok(PaginatedLibraryResult {
-            items: entries,
-            total: item_total + show_total,
-            offset,
-            limit,
+            items,
+            total,
+            offset: query.offset,
+            limit: query.limit,
+        })
+    }
+
+    /// The viewer-scoped total for a query — the same predicate
+    /// [`Self::query_entries`] pages over, so a card's count can never disagree
+    /// with the list it heads (ADR-070).
+    pub async fn count_entries(
+        &self,
+        query: &BrowseQuery,
+        viewer: &Viewer,
+    ) -> Result<i64, ServiceError> {
+        let params = BrowseParams::new(query, viewer, crate::util::now_secs()?);
+        Ok(browse_query::count_browse_matches(&self.pool, &params).await?)
+    }
+
+    /// Run a compound [`BrowseQuery`] against the viewer's favorited media
+    /// items — the flat, file-level counterpart of [`Self::query_entries`]
+    /// (ADR-066 keeps favorites an `ItemResponse` list, episodes included).
+    pub async fn query_favorites(
+        &self,
+        query: &BrowseQuery,
+        viewer: &Viewer,
+    ) -> Result<PaginatedItemsResult, ServiceError> {
+        let user_id = viewer.user_id.clone().ok_or(ModelError::InvalidModel(
+            "favorites require an authenticated viewer",
+        ))?;
+        let params = BrowseParams::new(query, viewer, crate::util::now_secs()?);
+        let (matches, total) = tokio::try_join!(
+            browse_query::browse_favorite_matches(&self.pool, &params, &user_id),
+            browse_query::count_favorite_matches(&self.pool, &params, &user_id),
+        )?;
+        let ids = matches
+            .iter()
+            .map(|m| match m {
+                // The favorites path reads media_items only, so every match is
+                // an item; a show would mean the compiler drifted from the flat
+                // favorites predicate.
+                SearchMatch::Item(id) => Ok(id.clone()),
+                SearchMatch::Show(id) => Err(ModelError::DatabaseError(format!(
+                    "favorites query returned a show match: {id}"
+                ))),
+            })
+            .collect::<Result<Vec<ItemId>, ModelError>>()?;
+        let items = self.get_items_in_order(ids, viewer.user_id.clone()).await?;
+        Ok(PaginatedItemsResult {
+            items,
+            total,
+            offset: query.offset,
+            limit: query.limit,
         })
     }
 
@@ -573,14 +608,9 @@ pub(crate) async fn hydrate_union_entries(
     let mut item_ids: Vec<ItemId> = Vec::new();
     let mut show_ids: Vec<ShowId> = Vec::new();
     for m in &matches {
-        match m.result_kind.as_str() {
-            "item" => item_ids.push(ItemId::parse_str(&m.result_id)?),
-            "show" => show_ids.push(ShowId::parse_str(&m.result_id)?),
-            other => {
-                return Err(ServiceError::Repository(ModelError::DatabaseError(
-                    format!("union match returned unknown result kind: {other}"),
-                )));
-            }
+        match m {
+            SearchMatch::Item(id) => item_ids.push(id.clone()),
+            SearchMatch::Show(id) => show_ids.push(id.clone()),
         }
     }
 
@@ -603,18 +633,17 @@ pub(crate) async fn hydrate_union_entries(
 
     let mut ordered: Vec<LibraryItem> = Vec::with_capacity(matches.len());
     for m in &matches {
-        match m.result_kind.as_str() {
-            "item" => {
-                if let Some(item) = item_map.remove(m.result_id.as_str()) {
+        match m {
+            SearchMatch::Item(id) => {
+                if let Some(item) = item_map.remove(id.as_str()) {
                     ordered.push(library_item_from_enriched(item));
                 }
             }
-            "show" => {
-                if let Some(entry) = show_map.remove(m.result_id.as_str()) {
+            SearchMatch::Show(id) => {
+                if let Some(entry) = show_map.remove(id.as_str()) {
                     ordered.push(LibraryItem::Tv(entry));
                 }
             }
-            _ => {}
         }
     }
 

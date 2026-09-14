@@ -9,7 +9,6 @@ CREATE TABLE collection_items_new (
     collection_id   TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
     media_item_id   TEXT REFERENCES media_items(id) ON DELETE CASCADE,
     show_id         TEXT REFERENCES tv_shows(id) ON DELETE CASCADE,
-    position        INTEGER NOT NULL,
     created_at      INTEGER NOT NULL,
     -- Exactly one membership kind per row — never both, never neither.
     CHECK ((media_item_id IS NULL) != (show_id IS NULL)),
@@ -17,8 +16,8 @@ CREATE TABLE collection_items_new (
     UNIQUE(collection_id, show_id)
 );
 
-INSERT INTO collection_items_new (id, collection_id, media_item_id, position, created_at)
-    SELECT id, collection_id, media_item_id, position, created_at
+INSERT INTO collection_items_new (id, collection_id, media_item_id, created_at)
+    SELECT id, collection_id, media_item_id, created_at
     FROM collection_items;
 
 DROP TABLE collection_items;

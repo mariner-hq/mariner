@@ -40,16 +40,6 @@ export function isMediaFilter(value: unknown): value is MediaFilter {
   return value === "all" || value === "people" || MEDIA_TYPES.some((type) => type === value);
 }
 
-/** Library sort modes — the URL-validated vocabulary shared by the route's
- *  validateSearch and the hooks that order by it. */
-export const SORT_MODES = ["recent", "title", "year"] as const;
-export type SortMode = (typeof SORT_MODES)[number];
-
-/** Narrow an unknown URL-search value to a sort mode (ADR-057). */
-export function isSortMode(value: unknown): value is SortMode {
-  return SORT_MODES.some((mode) => mode === value);
-}
-
 /** Browse view modes — the URL-validated vocabulary shared by the library
  *  route and every browse surface that renders the view switcher. */
 export const VIEW_MODES = ["grid", "list"] as const;

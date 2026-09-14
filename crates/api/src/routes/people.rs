@@ -11,8 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::PersonId;
-use mariner_core::parental::ContentRestriction;
-use mariner_core::services::PersonService;
+use mariner_core::models::person::PersonSort;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -26,30 +25,80 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/people/:id/credits", get(get_person_credits))
 }
 
-/// List people, ordered by credit count (descending), paginated.
+/// Query parameters for the people list.
+#[derive(Debug, serde::Deserialize)]
+pub struct ListPeopleParams {
+    pub offset: Option<i64>,
+    pub limit: Option<i64>,
+    /// `credits` (default), `name`, or `recent`.
+    pub sort: Option<String>,
+    /// `asc` or `desc`; the default depends on `sort`.
+    pub direction: Option<String>,
+    /// Comma-separated role filter: `actor` matches any cast credit, any other
+    /// value matches a crew job case-insensitively (e.g. `director,writer`).
+    pub role: Option<String>,
+}
+
+/// Parse the comma-separated `role` filter into trimmed, non-empty values.
+fn parse_roles(role: Option<&str>) -> Vec<String> {
+    role.map(|value| {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// List people, paginated, in the requested order.
 ///
-/// Returns one page of people, each with the count of total credits
-/// (cast + crew) they have across all media items.
+/// Returns one page of people, each with the count of distinct titles (cast or
+/// crew) they are credited in within the viewer's granted libraries. People
+/// with no visible credit are omitted. `sort=credits` (default) orders by
+/// credit count, `sort=name` alphabetically, `sort=recent` by newest credit;
+/// `role` narrows to people holding a matching credit.
 #[utoipa::path(
     get,
     path = "/api/v1/people",
     params(
         ("offset" = Option<i64>, Query, description = "Number of people to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum people to return (default: 20, max: 100)"),
+        ("sort" = Option<String>, Query, description = "Sort order: credits (default), name, or recent"),
+        ("direction" = Option<String>, Query, description = "Sort direction: asc or desc (default depends on sort)"),
+        ("role" = Option<String>, Query, description = "Comma-separated role filter: actor, director, writer, …"),
     ),
     responses(
         (status = 200, description = "Paginated people ordered by credit count", body = PaginatedPeopleResponse),
+        (status = 422, description = "Invalid sort or direction", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "people"
 )]
 pub async fn list_people(
-    State(service): State<PersonService>,
-    _auth: AuthUser,
-    Query(params): Query<PaginationParams>,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Query(params): Query<ListPeopleParams>,
 ) -> Result<Json<PaginatedPeopleResponse>, ApiError> {
-    let (offset, limit) = clamp_pagination(params);
-    let (people, total) = service.list_paginated(offset, limit).await?;
+    let (offset, limit) = clamp_pagination(PaginationParams {
+        offset: params.offset,
+        limit: params.limit,
+    });
+    let sort = PersonSort::parse(params.sort.as_deref(), params.direction.as_deref()).ok_or_else(
+        || {
+            ApiError::UnprocessableEntity(format!(
+                "invalid sort: {}",
+                params.sort.as_deref().unwrap_or("")
+            ))
+        },
+    )?;
+    let roles = parse_roles(params.role.as_deref());
+    let viewer = auth.viewer(&state.library_service).await?;
+    let (people, total) = state
+        .person_service
+        .list_paginated(offset, limit, &viewer, sort, &roles)
+        .await?;
 
     let people = people
         .iter()
@@ -63,8 +112,9 @@ pub async fn list_people(
 
 /// Get a single person by their id.
 ///
-/// Returns detailed information including the total count of credits
-/// (cast + crew) across all media items.
+/// Returns detailed information including the count of distinct titles (cast
+/// or crew) they are credited in. A person with no credit the viewer may see
+/// is reported as not found.
 #[utoipa::path(
     get,
     path = "/api/v1/people/{id}",
@@ -77,11 +127,15 @@ pub async fn list_people(
     tag = "people"
 )]
 pub async fn get_person(
-    State(service): State<PersonService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<PersonResponse>, ApiError> {
-    let p = service.get_by_id(PersonId::parse_str(&id)?).await?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    let p = state
+        .person_service
+        .get_by_id(PersonId::parse_str(&id)?, &viewer)
+        .await?;
 
     Ok(Json(PersonResponse::from_person(&p.person, p.credit_count)))
 }
@@ -115,26 +169,10 @@ pub async fn get_person_credits(
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    // MAR-033: scope the credits listing to the viewer's granted libraries.
-    let allowed = state
-        .library_service
-        .accessible_library_ids(auth.is_admin(), &auth.id())
-        .await?;
+    let viewer = auth.viewer(&state.library_service).await?;
     let result = state
         .browse_service
-        .list_person_items(
-            PersonId::parse_str(&person_id)?,
-            offset,
-            limit,
-            restriction.as_ref(),
-            Some(auth.id()),
-            allowed.as_deref(),
-        )
+        .list_person_items(PersonId::parse_str(&person_id)?, offset, limit, &viewer)
         .await?;
 
     Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
@@ -145,15 +183,32 @@ mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
     use crate::test_helpers::body_json;
+    use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::domain::{ItemId, LibraryId, SeasonId};
+    use mariner_core::domain::{ItemId, LibraryId, PersonId, SeasonId};
     use mariner_core::models::library::{Library, LibraryType};
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
+
+    /// Credit a person as an unnamed cast member on an item.
+    async fn credit_cast(handle: &WriteActorHandle, item_id: ItemId, person_id: PersonId) {
+        mariner_core::test_support::credit_as_cast(
+            handle,
+            &NewMediaItemCast {
+                media_item_id: item_id,
+                person_id,
+                character_name: None,
+                billing_order: None,
+                created_at: now_secs(),
+            },
+        )
+        .await
+        .expect("credit cast");
+    }
 
     async fn seed_library(handle: &WriteActorHandle) -> Library {
         let t = now_secs();
@@ -295,10 +350,12 @@ mod tests {
         let lib = seed_library(&_db.handle).await;
         let item_a = seed_item_at(&_db.handle, lib.id.clone(), "/tmp/person_a.mkv").await;
         let item_b = seed_item_at(&_db.handle, lib.id, "/tmp/person_b.mkv").await;
+        seed_metadata(&_db.handle, item_a.clone(), "Movie A").await;
+        seed_metadata(&_db.handle, item_b.clone(), "Movie B").await;
 
-        // "Zoe Saldana" credits on BOTH items (2 credits) — her name sorts
-        // after "Al Pacino" alphabetically, so credit-count ordering is what
-        // puts her first.
+        // "Zoe Saldana" credits on BOTH items (2 distinct titles) — her name
+        // sorts after "Al Pacino" alphabetically, so credit-count ordering is
+        // what puts her first.
         let zoe = seed_person(&_db.handle, "Zoe Saldana").await;
         let al = seed_person(&_db.handle, "Al Pacino").await;
 
@@ -361,88 +418,28 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
         let lib = seed_library(&_db.handle).await;
         let item_a = seed_item_at(&_db.handle, lib.id.clone(), "/tmp/page_a.mkv").await;
-        let item_b = seed_item_at(&_db.handle, lib.id, "/tmp/page_b.mkv").await;
+        let item_b = seed_item_at(&_db.handle, lib.id.clone(), "/tmp/page_b.mkv").await;
+        let item_c = seed_item_at(&_db.handle, lib.id, "/tmp/page_c.mkv").await;
+        seed_metadata(&_db.handle, item_a.clone(), "Page A").await;
+        seed_metadata(&_db.handle, item_b.clone(), "Page B").await;
+        seed_metadata(&_db.handle, item_c.clone(), "Page C").await;
 
         let three = seed_person(&_db.handle, "Three Credits").await;
         let two = seed_person(&_db.handle, "Two Credits").await;
         let one = seed_person(&_db.handle, "One Credit").await;
 
-        let t = now_secs();
-        // one → 1 credit (item_a); two → 2 credits (item_a + item_b);
-        // three → 3 credits (item_a cast ×2 + item_b cast ×1 — a person can
-        // hold multiple cast rows per item, and each row counts).
-        mariner_core::test_support::credit_as_cast(
-            &_db.handle,
-            &NewMediaItemCast {
-                media_item_id: item_a.clone(),
-                person_id: one.id.clone(),
-                character_name: None,
-                billing_order: None,
-                created_at: t,
-            },
-        )
-        .await
-        .expect("1 credit");
-        mariner_core::test_support::credit_as_cast(
-            &_db.handle,
-            &NewMediaItemCast {
-                media_item_id: item_a.clone(),
-                person_id: two.id.clone(),
-                character_name: None,
-                billing_order: None,
-                created_at: t,
-            },
-        )
-        .await
-        .expect("2a");
-        mariner_core::test_support::credit_as_cast(
-            &_db.handle,
-            &NewMediaItemCast {
-                media_item_id: item_b.clone(),
-                person_id: two.id,
-                character_name: None,
-                billing_order: None,
-                created_at: t,
-            },
-        )
-        .await
-        .expect("2b");
-        mariner_core::test_support::credit_as_cast(
-            &_db.handle,
-            &NewMediaItemCast {
-                media_item_id: item_a.clone(),
-                person_id: three.id.clone(),
-                character_name: None,
-                billing_order: None,
-                created_at: t,
-            },
-        )
-        .await
-        .expect("3a");
-        mariner_core::test_support::credit_as_cast(
-            &_db.handle,
-            &NewMediaItemCast {
-                media_item_id: item_b.clone(),
-                person_id: three.id.clone(),
-                character_name: None,
-                billing_order: None,
-                created_at: t,
-            },
-        )
-        .await
-        .expect("3b");
-        mariner_core::test_support::credit_as_cast(
-            &_db.handle,
-            &NewMediaItemCast {
-                media_item_id: item_a,
-                person_id: three.id,
-                character_name: None,
-                billing_order: None,
-                created_at: t,
-            },
-        )
-        .await
-        .expect("3c");
+        // Counts are distinct TITLES, not cast rows: one → item_a;
+        // two → item_a + item_b; three → item_a + item_b + item_c, where the
+        // second cast row on item_a must not inflate the count.
+        credit_cast(&_db.handle, item_a.clone(), one.id.clone()).await;
+        credit_cast(&_db.handle, item_a.clone(), two.id.clone()).await;
+        credit_cast(&_db.handle, item_b.clone(), two.id.clone()).await;
+        credit_cast(&_db.handle, item_a.clone(), three.id.clone()).await;
+        credit_cast(&_db.handle, item_b.clone(), three.id.clone()).await;
+        credit_cast(&_db.handle, item_c.clone(), three.id.clone()).await;
+        // A second cast row for the same (person, title) is a duplicate credit,
+        // not a second title.
+        credit_cast(&_db.handle, item_a, three.id).await;
 
         let app = router().with_state(state);
 
@@ -495,6 +492,7 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
         let lib = seed_library(&_db.handle).await;
         let item_id = seed_item(&_db.handle, lib.id).await;
+        seed_metadata(&_db.handle, item_id.clone(), "Example Title").await;
 
         let person = seed_person(&_db.handle, "Keanu Reeves").await;
         let t = now_secs();
@@ -1002,5 +1000,158 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["item"]["title"], "Delta Movie");
         assert_eq!(items[1]["item"]["title"], "Gamma Movie");
+    }
+
+    /// A named movie library — two calls in one test must not collide on the
+    /// UNIQUE library name the timestamp-based helper would produce.
+    async fn seed_named_movie_library(handle: &WriteActorHandle, name: &str) -> Library {
+        mariner_core::test_support::seed_library(handle, name, LibraryType::Movie, "").await
+    }
+
+    #[tokio::test]
+    async fn list_people_hides_people_the_viewer_cannot_see() {
+        let db = mariner_core::test_support::test_db().await;
+        let lib = seed_named_movie_library(&db.handle, "people_hidden").await;
+        let item = seed_item_at(&db.handle, lib.id.clone(), "/movies/hidden_person.mkv").await;
+        seed_metadata(&db.handle, item.clone(), "Hidden Movie").await;
+        let person = seed_person(&db.handle, "Hidden Actor").await;
+        credit_cast(&db.handle, item, person.id.clone()).await;
+
+        let (state, token) = standard_user_state(&db, &[], None).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/people")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 0);
+        assert!(body["people"].as_array().unwrap().is_empty());
+
+        // The person detail is hidden entirely — no existence leak.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/people/{}", person.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn list_people_scopes_credit_counts_to_granted_libraries() {
+        let db = mariner_core::test_support::test_db().await;
+        let granted = seed_named_movie_library(&db.handle, "people_granted").await;
+        let hidden = seed_named_movie_library(&db.handle, "people_scope_hidden").await;
+        let granted_item = seed_item_at(&db.handle, granted.id.clone(), "/movies/g.mkv").await;
+        let hidden_item = seed_item_at(&db.handle, hidden.id.clone(), "/movies/h.mkv").await;
+        seed_metadata(&db.handle, granted_item.clone(), "Granted Movie").await;
+        seed_metadata(&db.handle, hidden_item.clone(), "Hidden Movie").await;
+
+        let both = seed_person(&db.handle, "Granted And Hidden").await;
+        let hidden_only = seed_person(&db.handle, "Hidden Only").await;
+        credit_cast(&db.handle, granted_item, both.id.clone()).await;
+        credit_cast(&db.handle, hidden_item.clone(), both.id.clone()).await;
+        credit_cast(&db.handle, hidden_item, hidden_only.id.clone()).await;
+
+        let (state, token) =
+            standard_user_state(&db, std::slice::from_ref(&granted.id), None).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/people")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1, "only the visible credit-holder is listed");
+        let people = body["people"].as_array().unwrap();
+        assert_eq!(people.len(), 1);
+        assert_eq!(people[0]["name"], "Granted And Hidden");
+        assert_eq!(
+            people[0]["credit_count"], 1,
+            "the hidden library's title must not count"
+        );
+    }
+
+    #[tokio::test]
+    async fn list_people_counts_multiple_roles_on_one_title_once() {
+        let db = mariner_core::test_support::test_db().await;
+        let lib = seed_named_movie_library(&db.handle, "people_roles").await;
+        let item = seed_item_at(&db.handle, lib.id.clone(), "/movies/multi_role.mkv").await;
+        seed_metadata(&db.handle, item.clone(), "Multi Role").await;
+
+        let person = seed_person(&db.handle, "Actor Director Writer").await;
+        let t = now_secs();
+        credit_cast(&db.handle, item.clone(), person.id.clone()).await;
+        for job in ["Director", "Writer"] {
+            mariner_core::test_support::credit_as_crew(
+                &db.handle,
+                &NewMediaItemCrew {
+                    media_item_id: item.clone(),
+                    person_id: person.id.clone(),
+                    job: job.to_owned(),
+                    created_at: t,
+                },
+            )
+            .await
+            .expect("credit crew");
+        }
+
+        let (state, token) = standard_user_state(&db, std::slice::from_ref(&lib.id), None).await;
+        let app = router().with_state(state);
+
+        // The list count and the credits listing agree: one distinct title.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/people")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let people = body["people"].as_array().unwrap();
+        assert_eq!(people.len(), 1);
+        assert_eq!(people[0]["credit_count"], 1);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/people/{}/credits", person.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(res).await["total"],
+            1,
+            "the credits listing reports the same unique-per-title total"
+        );
     }
 }

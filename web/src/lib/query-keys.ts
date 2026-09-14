@@ -5,6 +5,8 @@
  * model every domain follows.
  */
 
+import type { FilterParams } from "@/lib/browse-model";
+
 export const authKeys = {
   me: ["auth", "me"] as const,
   /** First-run probe: true while no account exists yet. */
@@ -15,17 +17,31 @@ export const libraryKeys = {
   all: ["libraries"] as const,
   detail: (id: string) => ["libraries", id] as const,
   /** Items of one library, keyed by sort mode. */
-  items: (id: string, sort: string) => ["libraries", id, "items", sort] as const,
   /** Media folders detected for first-run/import flows. Keyed by the
    *  optional probe path (the library form passes the typed folder so
    *  suggestions follow it); the setup wizard uses the unkeyed default. */
   detectedFolders: (path?: string) => ["libraries", "detected-folders", path ?? ""] as const,
 };
 
+/** Compound browse queries — one key per scope + sort + filter combination,
+ *  so changing either is a fresh cache entry (never a stale page).
+ *
+ *  `scope`/`favoritesScope` are the *prefixes* mutations invalidate: every
+ *  listing surface reads through these keys, so a write that changes what a
+ *  grid contains must invalidate the scope, never a legacy per-endpoint key. */
+export const browseKeys = {
+  all: ["browse"] as const,
+  scope: (kind: string, id: string) => ["browse", kind, id] as const,
+  favoritesScope: () => ["browse", "favorites"] as const,
+  entries: (kind: string, id: string, sort: string, filters: FilterParams) =>
+    [...browseKeys.scope(kind, id), sort, filters] as const,
+  favorites: (sort: string, filters: FilterParams) =>
+    [...browseKeys.favoritesScope(), sort, filters] as const,
+};
+
 export const itemKeys = {
   detail: (id: string) => ["items", id] as const,
   search: (query: string) => ["search", query] as const,
-  favorites: ["favorites"] as const,
   continueWatching: ["playback", "continue-watching"] as const,
   /** Probed technical data (resolution, codecs, duration) — probe info. */
   technicalInfo: (id: string) => ["items", id, "technical-info"] as const,
@@ -45,8 +61,8 @@ export const showKeys = {
 
 export const personKeys = {
   detail: (id: string) => ["people", id] as const,
-  credits: (id: string) => ["people", id, "credits"] as const,
-  list: ["people", "list"] as const,
+  /** The people list, keyed by its sort and role filter. */
+  list: (sort: string, roles: readonly string[]) => ["people", "list", sort, roles] as const,
 };
 
 export const genreKeys = {
@@ -70,9 +86,17 @@ export const collectionKeys = {
 };
 
 export const smartPlaylistKeys = {
+  /** Invalidation root — also the prefix every detail/items key shares. */
   all: ["smart-playlists"] as const,
-  detail: (id: string) => ["smart-playlists", id] as const,
-  items: (id: string) => ["smart-playlists", id, "items"] as const,
+  /** The owner's playlist list (its own key, so the preview cannot be
+   *  invalidated with it). */
+  list: ["smart-playlists", "list"] as const,
+  detail: (id: string) => ["smart-playlists", "detail", id] as const,
+  items: (id: string) => ["smart-playlists", "detail", id, "items"] as const,
+  /** The builder's live match count, keyed by the draft filter + sorts as
+   *  values (no stringified blob). */
+  preview: (filter: unknown, sorts: readonly string[]) =>
+    ["smart-playlist-preview", filter, sorts] as const,
 };
 
 export const activityKeys = {

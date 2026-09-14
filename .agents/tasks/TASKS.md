@@ -6,7 +6,6 @@
 
 ## Active (in flight)
 
-
 ## Lane 1 — Table Stakes
 - MAR-090 — Backup/restore
 - MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory
@@ -85,3 +84,27 @@
 - MAR-131 — Consolidate SQL migrations before 0.1.0
 - MAR-146 — Clean up the comments and docs
 - MAR-147 — Final cleanup pass
+  - Split `BrowseService` (ADR-027): it now owns the listing engine *and* single-item
+    detail (`get_item`, `trailers_for_item`, `companies_for_item`,
+    `resolve_episode_poster_fallback`) *and* technical info
+    (`get_technical_info`, `get_technical_info_or_request_probe`). Move the
+    item-detail half into `ItemService` (which already owns the delete path) and
+    the probe/technical half into its own service; the browse engine keeps only
+    `query_entries`/`count_entries`/`query_favorites` + the scope adapters.
+  - Type the smart-playlist storage (`rules: Json<serde_json::Value>` +
+    `sorts: Option<String>`): store `Json<Option<FilterNode>>` and a
+    `SortKeys` newtype that decodes the `field_direction` token list, so the
+    service's `filter_from_json`/`filter_to_json`/`parse_sort_keys`-on-read
+    fallibility disappears (ADR-024).
+  - Split `web/src/hooks/use-items.ts` (12 unrelated hooks: item/show/season
+    detail, technical info, related, favorites toggle, search, home feed,
+    progress map, resume row) into per-feature hook files (ADR-033/065).
+  - Reconcile the `SearchPage` route-as-modal with the shared `Dialog`
+    primitive (ADR-049) or document why the route-driven palette is exempt.
+  - Back the new sort keys with indexes and re-benchmark (ADR-009): several
+    `ORDER BY` columns have no index, and the items ∪ shows `UNION ALL`
+    defeats `idx_media_items_browse`; per-keystroke browse requests also
+    deserve a measured look. Same pass: `CollectionService::list` counts each
+    card with its own `count_entries` call (N+1 over the user's collections) —
+    either add a grouped engine count (`GROUP BY collection_id`) or show the
+    benchmark that says it does not matter.

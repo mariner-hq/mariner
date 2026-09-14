@@ -14,7 +14,6 @@
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::parental::ContentRestriction;
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -43,21 +42,10 @@ pub async fn get_home(
     State(state): State<crate::AppState>,
     auth: AuthUser,
 ) -> Result<Json<HomeResponse>, ApiError> {
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let user_id = auth.id();
-    let is_admin = auth.is_admin();
-
-    // Compose the whole feed domain-side (one scan per library serves both the
-    // rows and the featured union; the rails are user-action lists and are
-    // never filtered).
-    let feed = state
-        .home_service
-        .compose(&user_id, is_admin, restriction.as_ref())
-        .await?;
+    // One viewer for the whole feed: every rail is scoped exactly like the
+    // browse surface it mirrors.
+    let viewer = auth.viewer(&state.library_service).await?;
+    let feed = state.home_service.compose(&viewer).await?;
 
     Ok(Json(HomeResponse::from_feed(&feed)))
 }
@@ -72,7 +60,8 @@ mod tests {
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::tv_season::NewTvSeason;
     use mariner_core::models::tv_show::NewTvShow;
-    use mariner_core::test_support::now_secs;
+    use mariner_core::services::Viewer;
+    use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
     use tower::util::ServiceExt;
 
@@ -412,7 +401,7 @@ mod tests {
             .expect("seeded admin");
         state
             .favorite_service
-            .add(admin.id, episode_id.clone(), None)
+            .add(&Viewer::admin(admin.id), episode_id.clone())
             .await
             .expect("favorite the episode");
 
@@ -425,5 +414,69 @@ mod tests {
             format!("/api/v1/shows/{show_id}/images/poster")
         );
         assert_eq!(favorites[0]["art_chain_resolved"], true);
+    }
+
+    /// The home favorites rail reads through the same viewer-scoped service as
+    /// `/favorites`: a favorite whose library was revoked must not appear on
+    /// either surface.
+    #[tokio::test]
+    async fn home_favorites_rail_is_scoped_to_granted_libraries() {
+        let db = test_db().await;
+        let granted = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Granted Movies",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
+        let hidden = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Hidden Movies",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
+        let concealed = mariner_core::test_support::seed_media_item(
+            &db.handle,
+            &hidden.id,
+            "/movies/hidden.mkv",
+        )
+        .await;
+        let visible =
+            mariner_core::test_support::seed_media_item(&db.handle, &granted.id, "/movies/ok.mkv")
+                .await;
+
+        let (state, token) =
+            crate::test_helpers::standard_user_state(&db, std::slice::from_ref(&granted.id), None)
+                .await;
+        let user_id = state
+            .auth_service
+            .validate_session(&token)
+            .await
+            .expect("session")
+            .user
+            .id;
+        for item in [&visible.id, &concealed.id] {
+            mariner_core::models::favorite::add(
+                &db.pool,
+                &db.handle,
+                user_id.clone(),
+                item.clone(),
+            )
+            .await
+            .expect("seed favorite");
+        }
+
+        let body = get_home_body(state, &token).await;
+        let favorites = body["favorites"].as_array().unwrap();
+        let ids: Vec<_> = favorites
+            .iter()
+            .map(|item| item["id"].as_str().unwrap_or_default())
+            .collect();
+        assert!(
+            !ids.contains(&concealed.id.to_string().as_str()),
+            "a revoked library's favorite must not reach the home rail: {ids:?}"
+        );
+        assert!(ids.contains(&visible.id.to_string().as_str()));
     }
 }

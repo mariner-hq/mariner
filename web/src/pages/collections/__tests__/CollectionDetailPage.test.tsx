@@ -13,6 +13,9 @@ import { makeMovieEntry, makeShow, makeTvEntry } from "@/test/factories";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { strings } from "@/lib/strings";
+import { DEFAULT_SORT } from "@/lib/browse-model";
+import { validateBrowseSearch } from "@/lib/browse-search";
+import { BROWSE_PAGE_SIZE } from "@/hooks/use-browse";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -27,14 +30,15 @@ import { CollectionDetailPage } from "../CollectionDetailPage";
 
 const mocks = createClientMocks(clientRef.current!);
 const getByIdMock = mocks("collections.getById.get");
-const itemsGetMock = mocks("collections.items.get");
+const browseListMock = mocks("browse.list.post");
+const genresListMock = mocks("genres.list.get");
 const itemsDeleteMock = mocks("collections.items.deleteById.delete");
 const deleteCollectionMock = mocks("collections.deleteById.delete");
 
-const COLLECTION = { id: "col-1", name: "Sci-Fi Favorites", item_count: 3, created_at: 1, updated_at: 1 };
+const COLLECTION = { id: "col-1", name: "Sci-Fi Favorites", item_count: 2, created_at: 1, updated_at: 1 };
 const MOVIE = makeMovieEntry({ id: "item-1", title: "Example Title" });
 const SHOW = makeTvEntry({ show: makeShow({ id: "show-1", title: "Example Title" }) });
-const PAGE_SIZE = 24;
+const PAGE_SIZE = BROWSE_PAGE_SIZE;
 
 /** Silences the harness's "no notFoundComponent" warning when a test
  *  navigates to a route that isn't in the mini route tree. */
@@ -42,11 +46,13 @@ const NotFoundStub = () => null;
 
 beforeEach(() => {
   getByIdMock.mockReset();
-  itemsGetMock.mockReset();
+  browseListMock.mockReset();
+  genresListMock.mockReset();
   itemsDeleteMock.mockReset();
   deleteCollectionMock.mockReset();
   getByIdMock.mockResolvedValue(apiOk(COLLECTION));
-  itemsGetMock.mockResolvedValue(apiOk({ items: [MOVIE, SHOW], total: 2, offset: 0, limit: PAGE_SIZE }));
+  genresListMock.mockResolvedValue(apiOk([]));
+  browseListMock.mockResolvedValue(apiOk({ items: [MOVIE, SHOW], total: 2, offset: 0, limit: PAGE_SIZE }));
 });
 
 // Mirrors the app's route nesting (router.ts): auth-guard → shell → collections/$id,
@@ -58,6 +64,7 @@ function renderCollectionDetailPage(id = "col-1") {
   const collectionRoute = createRoute({
     getParentRoute: () => shellRoute,
     path: "/collections/$id",
+    validateSearch: (search: Record<string, unknown>) => validateBrowseSearch(search, DEFAULT_SORT),
     component: CollectionDetailPage,
   });
   const router = createRouter({
@@ -73,9 +80,12 @@ describe("CollectionDetailPage", () => {
     renderCollectionDetailPage();
 
     expect(await screen.findByRole("heading", { name: "Sci-Fi Favorites" })).toBeInTheDocument();
-    expect(screen.getByText(strings.library.items(3))).toBeInTheDocument();
+    expect(screen.getByText(strings.library.items(2))).toBeInTheDocument();
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
+    expect(browseListMock).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: { kind: "collection", id: "col-1" } }),
+    );
   });
 
   it("removes a member through the API with the always-visible remove button", async () => {
@@ -109,7 +119,7 @@ describe("CollectionDetailPage", () => {
   });
 
   it("offers load more when the collection has more than a page of members", async () => {
-    itemsGetMock.mockResolvedValue(apiOk({ items: [MOVIE], total: 30, offset: 0, limit: PAGE_SIZE }));
+    browseListMock.mockResolvedValue(apiOk({ items: [MOVIE], total: 30, offset: 0, limit: PAGE_SIZE }));
     renderCollectionDetailPage();
 
     expect(await screen.findByRole("button", { name: strings.library.loadMore })).toBeInTheDocument();

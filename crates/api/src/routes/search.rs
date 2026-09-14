@@ -11,7 +11,6 @@ use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::parental::ContentRestriction;
 use serde::Deserialize;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -71,29 +70,11 @@ pub async fn global_search(
         limit: params.limit,
     });
     let media_type = params.r#type.as_deref();
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-
-    // MAR-033: scope search to the viewer's granted libraries (None = admin).
-    let allowed = state
-        .library_service
-        .accessible_library_ids(auth.is_admin(), &auth.id())
-        .await?;
+    let viewer = auth.viewer(&state.library_service).await?;
 
     let result = state
         .search_service
-        .search(
-            &params.q,
-            media_type,
-            offset,
-            limit,
-            restriction.as_ref(),
-            Some(auth.id()),
-            allowed.as_deref(),
-        )
+        .search(&params.q, media_type, offset, limit, &viewer)
         .await?;
     Ok(Json(SearchResponse::from_result(result)))
 }
@@ -102,6 +83,7 @@ pub async fn global_search(
 mod tests {
     use super::*;
     use crate::test_helpers::body_json;
+    use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use mariner_core::domain::LibraryId;
@@ -871,8 +853,32 @@ mod tests {
     async fn search_caps_people_results_at_twenty() {
         let db = test_db().await;
 
+        // Every person needs a visible credit to be a result: a creditless
+        // name is not content the viewer can open.
+        let lib = seed_movie_library(&db.handle).await;
+        let item = seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            lib.id,
+            "Neutral Movie",
+            Some(2020),
+            "/movies/cap_people.mkv",
+        )
+        .await;
         for i in 0..25 {
-            seed_person(&db.handle, &format!("Ahmed {}", i)).await;
+            let person = seed_person(&db.handle, &format!("Ahmed {i}")).await;
+            credit_as_cast(
+                &db.handle,
+                &NewMediaItemCast {
+                    media_item_id: item.id.clone(),
+                    person_id: person.id,
+                    character_name: None,
+                    billing_order: None,
+                    created_at: now_secs(),
+                },
+            )
+            .await
+            .expect("credit");
         }
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
@@ -902,7 +908,8 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["people"].as_array().unwrap().len(), 20);
-        assert_eq!(body["total"], 0);
+        // The movie itself matches through its cast credits.
+        assert_eq!(body["total"], 1);
     }
 
     #[tokio::test]
@@ -991,9 +998,23 @@ mod tests {
         .await
         .expect("credit tie two");
 
-        // Fill past the 20-person cap so the ordering test also exercises it.
+        // Fill past the 20-person cap with credited people whose names sort
+        // after the two ties, so the known ordering stays assertable. A person
+        // holding no visible credit is not a result at all.
         for i in 0..25 {
-            seed_person(&db.handle, &format!("Alpha Filler {i}")).await;
+            let filler = seed_person(&db.handle, &format!("Alpha Zulu {i}")).await;
+            credit_as_cast(
+                &db.handle,
+                &NewMediaItemCast {
+                    media_item_id: items[3].id.clone(),
+                    person_id: filler.id,
+                    character_name: None,
+                    billing_order: None,
+                    created_at: t,
+                },
+            )
+            .await
+            .expect("credit filler");
         }
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
@@ -1412,5 +1433,89 @@ mod tests {
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["show"]["title"], "Ahmed's R-rated Show");
+    }
+
+    /// Seed a credited person in a fresh library — the people-scope fixtures.
+    async fn seed_credited_person(
+        db: &mariner_core::test_support::TestDb,
+        person_name: &str,
+    ) -> LibraryId {
+        let lib = seed_movie_library(&db.handle).await;
+        let item = seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            lib.id.clone(),
+            "Example Title",
+            Some(1999),
+            "/movies/matrix_people.mkv",
+        )
+        .await;
+        let person = seed_person(&db.handle, person_name).await;
+        credit_as_cast(
+            &db.handle,
+            &NewMediaItemCast {
+                media_item_id: item.id,
+                person_id: person.id,
+                character_name: Some("Neo".to_owned()),
+                billing_order: Some(1),
+                created_at: now_secs(),
+            },
+        )
+        .await
+        .expect("credit");
+        lib.id
+    }
+
+    #[tokio::test]
+    async fn search_people_excludes_people_from_ungranted_libraries() {
+        let db = test_db().await;
+        seed_credited_person(&db, "Keanu Reeves").await;
+
+        let (state, token) = standard_user_state(&db, &[], None).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=keanu")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 0);
+        assert!(
+            body["people"].as_array().unwrap().is_empty(),
+            "a person with no credit in a granted library is not a result"
+        );
+    }
+
+    #[tokio::test]
+    async fn search_people_are_scoped_to_granted_libraries() {
+        let db = test_db().await;
+        let lib = seed_credited_person(&db, "Keanu Reeves").await;
+
+        let (state, token) = standard_user_state(&db, &[lib], None).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=keanu")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let people = body["people"].as_array().unwrap();
+        assert_eq!(people.len(), 1);
+        assert_eq!(people[0]["name"], "Keanu Reeves");
+        assert_eq!(people[0]["credit_count"], 1);
     }
 }

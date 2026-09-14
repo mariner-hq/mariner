@@ -53,3 +53,13 @@ export function entryPosterCard(entry: LibraryItemResponse): PosterCardData {
 export function tvEntryEpisodes(entry: TvEntry): ItemResponse[] {
   return entry.seasons.flatMap((season: TvSeasonEntryResponse) => season.episodes);
 }
+
+/**
+ * The route a listing card opens: a TV entry opens its show page, every other
+ * entry its item page. One place decides, so no surface re-derives it.
+ */
+export function entryRoute(entry: LibraryItemResponse): { to: "/show/$id" | "/item/$id"; id: string } {
+  return isTvEntry(entry)
+    ? { to: "/show/$id", id: entry.show.id }
+    : { to: "/item/$id", id: entry.item.id };
+}

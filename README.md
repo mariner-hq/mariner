@@ -222,7 +222,8 @@ available in this build" panel instead of fake data. Deep-dive:
 ## Web app
 
 The browser UI is a real, server-backed experience: browse libraries,
-search, item/show/season pages, collections and favorites, activity feed,
+search, item/show/season pages, collections, favorites, and saved smart
+playlists (a nested AND/OR rule builder with a live match count), activity feed,
 and a full-screen video player — it plays your files directly when the
 browser can handle them and adaptively streams (HLS with auto quality
 selection) otherwise, with subtitle track switching, a manual subtitle
@@ -231,7 +232,22 @@ resume-from-where-you-left-off, a "next up" card that rolls straight
 into the next episode, and a Skip Intro/Skip Credits pill over real
 markers (embedded chapters, cross-episode audio analysis, or manual
 admin overrides — never a guess) with a 5 s auto-dismiss countdown and
-a credits heads-up 30 s before the outro. The home screen keeps track of
+a credits heads-up 30 s before the outro. Every listing — a library, a
+genre, a person's credits, a collection, favorites, or the people index —
+shares one toolbar: multi-key sorting (title, date added, last updated,
+release date, rating, popularity, runtime, size, episode/season counts,
+next air date, and credit count on the people index, each with a
+direction and stable tiebreakers), compound filters that combine (kind,
+genre, year, rating, content rating, company, network, original language,
+country), removable filter chips plus "clear all", and a grid/list view.
+The whole query lives in the URL as one readable param per clause
+(`?genre_in=<id>&year_gte=2010&sort=rating_desc`), so any filtered listing
+is shareable and hand-editable — and the URL accepts the full engine
+vocabulary (library, person, runtime, release date, watched, added within
+days, title) even where the filter sheet does not offer a control yet. Search is a
+`Cmd/Ctrl+K` command palette over the same library. Genre cards show a
+representative poster, and a person's credit count counts distinct titles
+(actor + director + writer on one movie is one credit). The home screen keeps track of
 what you're watching: continue-watching for in-progress titles, plus an
 "up next" row offering the next episode after the furthest one you
 finished (it stays hidden until you finish something). Watch together (party mode)

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { makeLibrary, makeMovieEntry, makeShow, makeTvEntry } from "@/test/factories";
@@ -26,6 +26,7 @@ import {
   createRouter,
   Outlet,
   RouterProvider,
+  stripSearchParams,
 } from "@tanstack/react-router";
 import { LibraryPage } from "@/pages/browse/LibraryPage";
 import { renderWithProvider } from "@/test/render-page";
@@ -33,15 +34,16 @@ import { apiOk } from "@/test/api";
 import { authSession } from "@/test/mocks/auth";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { strings } from "@/lib/strings";
+import { BROWSE_PAGE_SIZE } from "@/hooks/use-browse";
+import { browseSearchDefaults, validateBrowseSearch } from "@/lib/browse-search";
+import { parseSearch, stringifySearch } from "@/lib/search-serialization";
+import { RECENT_SORT } from "@/lib/browse-model";
 
 const mocks = createClientMocks(clientRef.current!);
 
 const listGetMock = mocks("libraries.list.get");
-const getByIdMock = mocks("libraries.getById.get");
-const itemsGetMock = mocks("libraries.items.get");
-const showsGetMock = mocks("libraries.shows.get");
-
-const ITEMS_PER_PAGE = 20;
+const browseListMock = mocks("browse.list.post");
+const genresMock = mocks("genres.list.get");
 
 const LIBRARIES = [
   makeLibrary({ id: "lib-movies", name: "Movies", item_count: 2 }),
@@ -50,9 +52,9 @@ const LIBRARIES = [
 
 beforeEach(() => {
   listGetMock.mockReset();
-  getByIdMock.mockReset();
-  itemsGetMock.mockReset();
-  showsGetMock.mockReset();
+  browseListMock.mockReset();
+  genresMock.mockReset();
+  genresMock.mockResolvedValue(apiOk([]));
   listGetMock.mockResolvedValue(apiOk(LIBRARIES));
   // Default admin session for every test; the no-libraries tests override it.
   vi.mocked(useCurrentUser).mockReturnValue(authSession({ username: "alice", display_name: "Alice" }) as never);
@@ -69,23 +71,27 @@ function renderLibraryPage(initialPath = "/library") {
     path: "/library",
     validateSearch: (search: Record<string, unknown>) => ({
       library: typeof search.library === "string" ? search.library : "",
-      sort: search.sort === "recent" || search.sort === "title" || search.sort === "year" ? search.sort : "recent",
-      view: search.view === "list" ? "list" : "grid",
+      ...validateBrowseSearch(search, RECENT_SORT),
     }),
+    // Mirrors the app route: only the state in use reaches the URL.
+    search: {
+      middlewares: [stripSearchParams({ ...browseSearchDefaults(RECENT_SORT), library: "" })],
+    },
     component: LibraryPage,
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([libraryRoute])])]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
+    parseSearch,
+    stringifySearch,
   });
-  return renderWithProvider(<RouterProvider router={router} />);
+  return { ...renderWithProvider(<RouterProvider router={router} />), router };
 }
 
 describe("LibraryPage", () => {
   it("shows the loading state during initial load before items resolve", async () => {
-    getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
     // Items never resolve — query stays in loading state.
-    itemsGetMock.mockReturnValue(new Promise(() => {}));
+    browseListMock.mockReturnValue(new Promise(() => {}));
 
     renderLibraryPage();
 
@@ -119,11 +125,10 @@ describe("LibraryPage", () => {
     expect(screen.getByText(strings.home.emptyAction)).toBeInTheDocument();
   });
 
-  it("renders library name and item count from real API", async () => {
-    getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
-    itemsGetMock.mockResolvedValue(apiOk({
+  it("renders library name and item count from the browse query", async () => {
+    browseListMock.mockResolvedValue(apiOk({
       items: [makeMovieEntry({ id: "i1", title: "Test Movie" })],
-      limit: ITEMS_PER_PAGE,
+      limit: BROWSE_PAGE_SIZE,
       offset: 0,
       total: 2,
     }));
@@ -133,11 +138,13 @@ describe("LibraryPage", () => {
     expect((await screen.findAllByText("Movies")).length).toBeGreaterThan(0);
     expect(await screen.findByText("2 items")).toBeInTheDocument();
     expect((await screen.findAllByText("Test Movie")).length).toBeGreaterThan(0);
+    expect(browseListMock).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: { kind: "library", id: "lib-movies" } }),
+    );
   });
 
   it("switches to TV library and shows shows with derived episode counts", async () => {
-    getByIdMock.mockResolvedValue(apiOk(LIBRARIES[1]));
-    itemsGetMock.mockResolvedValue(apiOk({
+    browseListMock.mockResolvedValue(apiOk({
       items: [
         makeTvEntry({
           show: makeShow({ id: "show-1", title: "Example Title", library_id: "lib-tv" }),
@@ -146,21 +153,20 @@ describe("LibraryPage", () => {
       ],
       total: 1,
       offset: 0,
-      limit: 20,
+      limit: BROWSE_PAGE_SIZE,
     }));
 
     renderLibraryPage("/library?library=lib-tv");
 
-    // Wait for the library switch and items query to resolve.
-    await vi.waitFor(() => expect(itemsGetMock).toHaveBeenCalled());
+    // Wait for the library switch and browse query to resolve.
+    await vi.waitFor(() => expect(browseListMock).toHaveBeenCalled());
     const example_title = await screen.findAllByText("Example Title", {}, { timeout: 3000 });
     expect(example_title.length).toBeGreaterThan(0);
     expect(screen.getByText("6 episodes")).toBeInTheDocument();
   });
 
   it("shows empty state when library has no items", async () => {
-    getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
-    itemsGetMock.mockResolvedValue(apiOk({ items: [], limit: ITEMS_PER_PAGE, offset: 0, total: 0 }));
+    browseListMock.mockResolvedValue(apiOk({ items: [], limit: BROWSE_PAGE_SIZE, offset: 0, total: 0 }));
 
     renderLibraryPage();
 
@@ -168,9 +174,8 @@ describe("LibraryPage", () => {
   });
 
   it("shows Load more button when more items available", async () => {
-    getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
-    const items = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeMovieEntry({ id: `item-${i}` }));
-    itemsGetMock.mockResolvedValue(apiOk({ items, limit: ITEMS_PER_PAGE, offset: 0, total: 45 }));
+    const items = Array.from({ length: BROWSE_PAGE_SIZE }, (_, i) => makeMovieEntry({ id: `item-${i}` }));
+    browseListMock.mockResolvedValue(apiOk({ items, limit: BROWSE_PAGE_SIZE, offset: 0, total: 45 }));
 
     renderLibraryPage();
 
@@ -178,10 +183,9 @@ describe("LibraryPage", () => {
   });
 
   it("hides Load more on last page", async () => {
-    getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
-    itemsGetMock.mockResolvedValue(apiOk({
+    browseListMock.mockResolvedValue(apiOk({
       items: [makeMovieEntry()],
-      limit: ITEMS_PER_PAGE,
+      limit: BROWSE_PAGE_SIZE,
       offset: 0,
       total: 1,
     }));
@@ -194,8 +198,7 @@ describe("LibraryPage", () => {
   });
 
   it("shows error banner when items fetch fails", async () => {
-    getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
-    itemsGetMock.mockRejectedValue(new Error("network error"));
+    browseListMock.mockRejectedValue(new Error("network error"));
 
     renderLibraryPage();
 
@@ -203,10 +206,105 @@ describe("LibraryPage", () => {
     expect(screen.getByText("Try again")).toBeInTheDocument();
   });
 
+  it("keeps the filter popover open while the filtered grid reloads", async () => {
+    // The first page resolves; the reload after a filter change must not tear
+    // the toolbar down (that is what closed the popover after every click).
+    browseListMock.mockResolvedValue(
+      apiOk({ items: [makeMovieEntry({ id: "a" })], limit: BROWSE_PAGE_SIZE, offset: 0, total: 1 }),
+    );
+    const { router } = renderLibraryPage("/library");
+    await screen.findAllByText("Test Item");
+
+    fireEvent.click(screen.getByRole("button", { name: strings.browse.filtersTitle }));
+    const panel = await screen.findByRole("dialog", { name: strings.browse.filtersTitle });
+
+    // A filter change refetches: the request never settles, so the grid stays
+    // in its loading state and the toolbar must survive it.
+    browseListMock.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(within(panel).getByRole("button", { name: strings.libraryTypes.movie }));
+
+    await waitFor(() => {
+      expect(new URLSearchParams(router.state.location.searchStr).get("kind_in")).toBe("movie");
+    });
+    expect(screen.getByRole("dialog", { name: strings.browse.filtersTitle })).toBeInTheDocument();
+  });
+
+  it("puts a chosen filter in the URL as one readable param", async () => {
+    genresMock.mockResolvedValue(
+      apiOk([
+        {
+          id: "01a06901-c784-7570-a952-34ab9e9ae72b",
+          name: "Adventure",
+          item_count: 3,
+          image_url: null,
+          created_at: 1,
+          updated_at: 1,
+        },
+      ]),
+    );
+    browseListMock.mockResolvedValue(apiOk({ items: [], limit: BROWSE_PAGE_SIZE, offset: 0, total: 0 }));
+    const { router } = renderLibraryPage("/library");
+    await screen.findByRole("button", { name: strings.browse.filtersTitle });
+
+    fireEvent.click(screen.getByRole("button", { name: strings.browse.filtersTitle }));
+    const sheet = await screen.findByRole("dialog", { name: strings.browse.filtersTitle });
+    fireEvent.click(await within(sheet).findByRole("button", { name: "Adventure" }));
+
+    // `field_operator=value`, not a JSON blob — and the popover stays open so
+    // the next criterion can be added without reopening it.
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toBe(
+        "?genre_in=01a06901-c784-7570-a952-34ab9e9ae72b",
+      );
+    });
+    expect(screen.getByRole("dialog", { name: strings.browse.filtersTitle })).toBeInTheDocument();
+  });
+
+  it("writes only the browse state in use into the URL", async () => {
+    const { router } = renderLibraryPage("/library?library=lib-movies");
+    await screen.findByRole("button", { name: strings.library.listView });
+
+    fireEvent.click(screen.getByRole("button", { name: strings.library.listView }));
+
+    await waitFor(() => {
+      // The chosen view and the library in use only; the untouched sort stays
+      // out of the URL entirely.
+      expect(router.state.location.searchStr).toBe("?library=lib-movies&view=list");
+    });
+  });
+
+  it("writes params verbatim, without JSON quoting", async () => {
+    const { router } = renderLibraryPage("/library");
+    await screen.findByRole("button", { name: strings.library.sortBy });
+
+    // Open the sort menu and pick a non-default field.
+    fireEvent.click(screen.getByRole("button", { name: strings.library.sortBy }));
+    fireEvent.change(screen.getByLabelText(strings.browse.sortPrimary), {
+      target: { value: "year" },
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toBe("?sort=year_desc");
+    });
+  });
+
+  it("keeps a filter in the URL while in use and drops it when cleared", async () => {
+    const { router } = renderLibraryPage("/library?kind_in=movie");
+
+    // The chip text is derived from the clause (type token → label).
+    await screen.findByText(strings.browse.filterTypeChip("Movies"));
+    expect(new URLSearchParams(router.state.location.searchStr).get("kind_in")).toBe("movie");
+
+    fireEvent.click(screen.getByRole("button", { name: strings.browse.clearAll }));
+
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.searchStr).has("kind_in")).toBe(false),
+    );
+  });
+
   it("loadMore triggers next page fetch", async () => {
-    getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
-    const page1 = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeMovieEntry({ id: `item-${i}` }));
-    itemsGetMock.mockResolvedValue(apiOk({ items: page1, limit: ITEMS_PER_PAGE, offset: 0, total: 45 }));
+    const page1 = Array.from({ length: BROWSE_PAGE_SIZE }, (_, i) => makeMovieEntry({ id: `item-${i}` }));
+    browseListMock.mockResolvedValue(apiOk({ items: page1, limit: BROWSE_PAGE_SIZE, offset: 0, total: 45 }));
 
     renderLibraryPage();
 
@@ -214,14 +312,13 @@ describe("LibraryPage", () => {
 
     // Set up the second page response before clicking.
     const page2 = [makeMovieEntry({ id: "page2-item" })];
-    itemsGetMock.mockResolvedValue(apiOk({ items: page2, limit: ITEMS_PER_PAGE, offset: ITEMS_PER_PAGE, total: 45 }));
+    browseListMock.mockResolvedValue(apiOk({ items: page2, limit: BROWSE_PAGE_SIZE, offset: BROWSE_PAGE_SIZE, total: 45 }));
 
     fireEvent.click(loadMoreBtn);
 
     await vi.waitFor(() => {
-      expect(itemsGetMock).toHaveBeenCalledWith(
-        LIBRARIES[0].id,
-        expect.objectContaining({ offset: ITEMS_PER_PAGE }),
+      expect(browseListMock).toHaveBeenCalledWith(
+        expect.objectContaining({ offset: BROWSE_PAGE_SIZE }),
       );
     });
   });

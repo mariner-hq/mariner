@@ -80,6 +80,10 @@ export function createClientMockShape() {
       getById: { get: vi.fn() },
       items: { get: vi.fn() },
     },
+    browse: {
+      list: { post: vi.fn() },
+      favorites: { post: vi.fn() },
+    },
     favorites: {
       list: { get: vi.fn() },
       update: { put: vi.fn() },

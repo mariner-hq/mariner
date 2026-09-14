@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "@/lib/client";
-import { homeKeys, libraryKeys } from "@/lib/query-keys";
+import { browseKeys, homeKeys, libraryKeys } from "@/lib/query-keys";
 import { useSseEvents } from "@/hooks/use-event-source";
 import { INITIAL_SCAN_STATE, scanReducer, type ScanProgressState } from "@/hooks/scan-state";
 import { loadScanProgress, saveScanProgress } from "@/hooks/scan-persistence";
@@ -68,6 +68,11 @@ export function useScanProgress(libraryId: string): ScanProgressState | undefine
       // `all` invalidation reaches every library-scoped query — a separate
       // detail invalidation here would double-fire for nothing (N12).
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      // The library grid reads a browse query: without this a finished scan
+      // leaves the grid showing the pre-scan state.
+      void queryClient.invalidateQueries({
+        queryKey: browseKeys.scope("library", libraryId),
+      });
     }
   });
 
@@ -155,6 +160,10 @@ export function useScansProgress(
       // invalidation, not two (N12).
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
       void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
+      // The grid for this library is a browse query of its own.
+      void queryClient.invalidateQueries({
+        queryKey: browseKeys.scope("library", libraryId),
+      });
     }
     // A terminal enrichment tick (run_complete) means the run's final
     // counters just landed — heal any stale library status the same way the
@@ -162,6 +171,9 @@ export function useScansProgress(
     // relying on the item counters (which stay 0/0).
     if (payload.event === "enrichment.progress" && payload.run_complete === true) {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      void queryClient.invalidateQueries({
+        queryKey: browseKeys.scope("library", libraryId),
+      });
     }
   });
 

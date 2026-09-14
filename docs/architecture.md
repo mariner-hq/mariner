@@ -251,8 +251,8 @@ erDiagram
         TEXT id PK "UUID v7"
         TEXT owner_user_id FK
         TEXT name
-        TEXT rules "JSON: [{field, operator, value}], CHECK json_valid"
-        TEXT sort_order "bare enum string, NULL = added_desc"
+        TEXT rules "JSON: recursive FilterNode (AND/OR groups), CHECK json_valid"
+        TEXT sorts "ordered field_direction tokens, NULL = title asc"
         INTEGER created_at
         INTEGER updated_at
     }
@@ -272,7 +272,6 @@ erDiagram
         TEXT collection_id FK "ON DELETE CASCADE"
         TEXT media_item_id FK "nullable -- exactly one of media_item_id/show_id (CHECK)"
         TEXT show_id FK "nullable -- whole-show membership (20260815000001)"
-        INTEGER position "manual sort order, densely ordered"
         INTEGER created_at
     }
 
@@ -635,12 +634,22 @@ erDiagram
 - `TV_SHOWS` and `TV_SEASONS` are scaffolded by the scanner from filenames and enriched by the pipeline (MAR-024). `TV_SHOWS.title` is stored original-case; `find_by_title_and_library` uses `LOWER(title) = LOWER(?1)` for case-insensitive lookup.
 - A partial unique index on `media_items(season_id, episode_number) WHERE season_id IS NOT NULL` prevents two files claiming the same episode slot within a season.
 - `media_items.library_id` and `media_items.season_id → tv_seasons.show_id → tv_shows.library_id` are expected to be consistent (both point to the same library). This invariant is enforced by the enrichment pipeline (MAR-024) -- not by the schema itself -- since the scanner creates items with `season_id = NULL` and enrichment sets both fields in the same library context.
-- `ARTISTS` and `ALBUMS` are logical groupings populated by the enrichment pipeline (MAR-024), not by the scanner.
+- `ARTISTS` and `ALBUMS` are logical groupings populated by the enrichment pipeline (MAR-024), not by the scanner. Neither carries a `library_id`, so **their visibility is derived from their tracks**: an artist/album surfaces only when at least one track lives in a granted library and passes the parental ceiling, and a hidden one is the same 404 as a missing one (ADR-061). The `EXISTS` predicate reuses the track listings' own `push_library_filter`/`push_content_rating_*` helpers, so `/artists`, `/artists/{id}`, `/artists/{id}/albums`, `/artists/{id}/items`, and `/albums/{id}[/items]` can never disagree about what a viewer may see.
 - **Genres attach at the `media_item_id` level uniformly** (MAR-019), not at the show level for TV. The alternative (genre on `tv_shows.id` for TV + `media_item_id` for movies -- a polymorphic join) was rejected because it branches every genre query on media type. The accepted trade-off is real redundancy (a show's genre duplicated across every episode row) for one uniform join path.
 - **CASCADE on join tables:** `collection_items` (MAR-016) and `media_item_genres` (MAR-019) use `ON DELETE CASCADE` -- a deliberate exception to the RESTRICT-everywhere default. Losing a join-row when the parent or child is deleted is not meaningful data loss.
-- **Favorites/watchlist (MAR-022):** `user_favorites` is a pure (user, item) marker table backing the "+ Add to Watchlist" UI. Both FKs use `ON DELETE CASCADE` -- deliberately different from `collections.owner_user_id`'s `RESTRICT` (MAR-016). A collection has its own identity worth preserving (a name, a curated order) even if its owner is deleted, which is why MAR-016 chose RESTRICT; a favorite is not an independent entity, so cascading it away when either side disappears loses nothing worth preserving. `UNIQUE(user_id, media_item_id)` prevents duplicate entries; `idx_user_favorites_media_item_id` covers reverse item→user lookups and the FK check scan on item deletion (the UNIQUE index has `user_id` as its leftmost column).
+- **Collections are owner-private (MAR-016, enforced 2026-09-13).** `collection_items` stores a pure membership marker -- an item id or a whole-show id, no ordering (the engine owns order, ADR-070). Every by-id entry point (`get`/rename/delete/list items/add/remove) resolves the row through one `owned_collection` guard: a foreign id and a missing id are the same 404, so an id alone can never enumerate or mutate another account's collections. Targets are checked with `access::assert_item_visible`/`access::assert_show_visible`, so an ungranted library is a 404 rather than an existence oracle.
+- **Favorites/watchlist (MAR-022):** `user_favorites` is a pure (user, item) marker table backing the "+ Add to Watchlist" UI. Both FKs use `ON DELETE CASCADE` -- deliberately different from `collections.owner_user_id`'s `RESTRICT` (MAR-016). A collection has its own identity worth preserving (a name, a curated membership) even if its owner is deleted, which is why MAR-016 chose RESTRICT; a favorite is not an independent entity, so cascading it away when either side disappears loses nothing worth preserving. `UNIQUE(user_id, media_item_id)` prevents duplicate entries; `idx_user_favorites_media_item_id` covers reverse item→user lookups and the FK check scan on item deletion (the UNIQUE index has `user_id` as its leftmost column). Both the favorites page and the home rail read through the engine's viewer-gated flat path (ADR-070), so a favorite in an ungranted or over-ceiling library never appears.
 - **Playback resume state (MAR-025):** `playback_state` holds one row per (user, media_item) pair -- the "where did this user leave off" record that streaming tasks (MAR-027 onward) write to via periodic player updates (upsert, not an append log). Both FKs use `ON DELETE CASCADE` -- the same deliberate exception to ADR-011 as MAR-022's favorites: a resume position has no identity of its own. `position_seconds`/`duration_seconds` are REAL (fractional, consistent with `media_technical_info`). Business thresholds live in `PlaybackService`: position updates below 5% of duration create no row (ignore floor -- brief opens don't clutter continue-watching); updates at/above 95% flip `completed` (credits-skipping convention) and the row drops out of continue-watching (which is `completed = 0` + SQL-pushed floor, ordered `updated_at DESC`). The floor/threshold math uses the item's **probed** duration (`media_technical_info`) when one exists — a lazy HLS player reports the growing transcode window as its duration, and trusting that value would mark a 30s-in position of a 2h movie as 95% complete (the pre-2026-08-18 bug). The player-sent duration is only a fallback for unprobed items, and positions are clamped to the probed duration. "Next up" resolves the next episode after a completed one -- same season, falling back to the next season. The home feed's **up next** rail (MAR-154) aggregates that per show: anchored on the furthest finished episode by sequence position, walking forward past files the scanner marked missing, dropped when the first candidate is already on the continue-watching surface (the same 5% floor predicate) or is filtered by the session's parental restriction — which for TV means the **show's** rating, since episodes carry none — never a skip-ahead to the episode after it — ordered by the anchor's `updated_at` DESC; the repository fetches a 50-row window and the service applies the MAR-033 grant filter and the rail's 12-card cap to it, each payload carrying the show title and season number for the card's `Show · S2E5` label. Multi-user (MAR-033) landed: `user_id` is the authenticated user's id — favorites, collections, smart playlists, and playback state are per-account, and the synthetic `owner` account was removed (2026-08-14). API endpoints deferred (same pattern as MAR-016/022).
-- **Smart playlists (MAR-026):** `smart_playlists` is a saved query, not a snapshot -- `rules` (a JSON array of `{field, operator, value}` clauses, AND-combined; schema-level `CHECK (json_valid(rules))`) is evaluated against the current DB state on every read, so playlists always reflect live library state (no materialization). `owner_user_id` uses `ON DELETE RESTRICT` -- same rationale as MAR-016's collections: a playlist has identity (a name, a saved query) worth preserving; contrast favorites/playback_state which CASCADE as pure (user, item) markers. `sort_order` is result-level ordering stored as a bare enum string (`added_desc` default, `added_asc`, `rating_desc`, `rating_asc`, `year_desc`, `year_asc`, `title_asc`) applied as SQL `ORDER BY` with `NULLS FIRST/LAST` (SQLite ≥ 3.30; bundled 3.51.3). Supported rule fields: `genre` (multi-value in/not_in via `EXISTS` -- never a JOIN, so an item tagged with two matching genres appears once), `year`/`rating` (comparisons; NULL values never match), `added_within_days` (sliding window against the read-time clock), `watched` (owner-scoped `completed = 1` in `playback_state`; partial progress counts as unwatched), `library_type`, `title` (LIKE substring -- the MAR-015 reuse). Unknown rule fields/operators are rejected at create-time by serde + service validation -- invalid rules never reach the DB. Evaluation runs in `SmartPlaylistService::evaluate` → a single parameterized `QueryBuilder` query (count + page) → `enrich_items` (full API surface: CRUD + `GET /items` evaluation). AND-only combination and no FTS5 are deliberate v1 decisions; nested boolean groups, materialization, and rule sharing are deferred.
+- **One compound listing engine (ADR-070):** every media listing is
+  `crates/core/src/models/browse_query/` compiled into one items ∪ shows predicate --
+  `BrowseService::query_entries`/`count_entries` for pages and totals,
+  `list_library_entries`/`list_genre_items`/`list_person_items`/`list_items`
+  (collection) as thin scope adapters, and `query_favorites` for the flat
+  file-level favorites exception. `Viewer { user_id, is_admin, restriction,
+  allowed_libraries }` is the service-layer shape every read takes, and the
+  grant + parental filters are part of the compiler, so a hidden row never
+  reaches a count, an ordering, or a card.
+- **Smart playlists (MAR-026, rebuilt on the browse engine):** `smart_playlists` is a saved `BrowseQuery`, not a snapshot -- `rules` is a recursive `FilterNode` tree (AND/OR groups of typed clauses) and `sorts` is the ordered `field_direction` token list; both are validated on every write and evaluated against the current DB state on every read, so playlists always reflect live library state (no materialization). `owner_user_id` uses `ON DELETE RESTRICT` -- same rationale as MAR-016's collections: a playlist has identity (a name, a saved query) worth preserving; contrast favorites/playback_state which CASCADE as pure (user, item) markers. Playlists are **owner-private**: a non-owner gets the same 404 as a missing playlist, admins may manage any. Evaluation runs in `SmartPlaylistService::evaluate` → `BrowseService::query_entries`, i.e. the same predicate, ordering, and viewer gating every live listing uses, so a playlist's count can never drift from its page. The engine's `AddedWithinDays` (sliding window against a caller-supplied clock) and `Watched` (viewer-scoped completed playback) exist for exactly this. No FTS5 and no materialization are deliberate v1 decisions; rule sharing is deferred.
 - **Known simplification:** No disc-number support in v1. Multi-disc albums with colliding track numbers (two discs each with "track 1") are unhandled. No `UNIQUE(album_id, track_number)` constraint -- would incorrectly reject multi-disc albums.
 - `media_items` stays the single source of truth for files -- music tracks reuse the same table with `album_id`/`track_number` populated (MAR-018). No separate `tracks` table.
 - Compilation/various-artists albums are unhandled in v1.
@@ -1350,6 +1359,7 @@ graph LR
         AS[app_setting/<br/>model.rs + repo.rs]
         BK[backup/<br/>model.rs + repo.rs]
         SS[scan_schedule/<br/>model.rs + repo.rs]
+        BQ[browse_query/<br/>model.rs + repo.rs]
     end
 
     SCANNER[Scanner] --> MI
@@ -1359,6 +1369,9 @@ graph LR
     SERVICES --> MO
     SERVICES --> G
     SERVICES --> P
+    SERVICES --> BQ
+    BQ --> MI
+    BQ --> TS
     HANDLERS[API Handlers] --> SERVICES
 
     style L fill:#1565c0,color:#fff
@@ -1382,7 +1395,14 @@ graph LR
     style AS fill:#1565c0,color:#fff
     style BK fill:#1565c0,color:#fff
     style SS fill:#1565c0,color:#fff
+    style BQ fill:#ef6c00,color:#fff
 ```
+
+`browse_query/` is the one exception to the one-entity-per-module rule: it owns no
+table. It is the compound listing engine (ADR-070) -- the filter tree types, the
+sort vocabulary, and the single `items ∪ shows` SQL predicate every listing
+surface compiles to (see *One compound listing engine* above) -- and it lives in
+`models/` because ADR-014 keeps every SQL statement there.
 
 **Visibility rules (ADR-023):**
 - `model.rs` types are `pub` -- visible to all crates.

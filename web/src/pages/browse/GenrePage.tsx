@@ -1,27 +1,58 @@
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
-import { PosterCard } from "@/components/media/PosterCard";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
-import { useGenre, useGenreItems } from "@/hooks/use-genres";
-import { entryId, entryPosterCard, isTvEntry } from "@/lib/library-item";
+import { useGenre } from "@/hooks/use-genres";
+import { entryPosterCard, entryRoute, type LibraryItemResponse } from "@/lib/library-item";
 import { titleCase } from "@/lib/format";
+import type { ViewMode } from "@/lib/constants";
 import { strings } from "@/lib/strings";
+import { BrowseToolbar } from "@/components/browse/BrowseToolbar";
+import { useBrowseEntries } from "@/hooks/use-browse";
+import { gridIsLoading, hasFilters, mergeBrowseState } from "@/lib/browse-search";
+import { filterParams, type FilterParams } from "@/lib/browse-model";
+import { LibraryGrid } from "./components/LibraryGrid";
 
 export function GenrePage() {
   const { id } = useParams({ from: "/auth-guard/shell/genre/$id" });
+  const search = useSearch({ from: "/auth-guard/shell/genre/$id" });
+  const { sort, view } = search;
+  const filters = filterParams(search);
   const navigate = useNavigate();
   const { data: genre, isLoading: genreLoading } = useGenre(id);
-  const { items, hasMore, loadMore, isLoading, isFetching, isError, refetch } = useGenreItems(id);
+  const { items, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } =
+    useBrowseEntries({ kind: "genre", id }, sort, filters);
 
   // The ambient backdrop echoes the first tagged item with art (never blank
   // while this page has any poster-bearing entry).
   usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
-  if (genreLoading || isLoading) {
+  function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
+    const merged = mergeBrowseState({ sort, view, filters }, next);
+    void navigate({
+      to: "/genre/$id",
+      params: { id }, search: {
+        sort: merged.sort,
+        view: merged.view,
+        ...merged.filters,
+      },
+    });
+  }
+
+  function goToEntry(entry: LibraryItemResponse) {
+    const route = entryRoute(entry);
+    void navigate({ to: route.to, params: { id: route.id } });
+  }
+
+  const contentLoading = gridIsLoading(items.length, { isLoading, isFetching, total });
+
+  // Only the genre record itself replaces the page — a filtering grid reload
+  // stays inside the content area, so the toolbar (and an open filter popover)
+  // survives it.
+  if (genreLoading) {
     return (
       <div className="pb-8">
         <header className="px-4 pt-6 md:px-6">
@@ -38,15 +69,29 @@ export function GenrePage() {
   }
 
   return (
-    <div className="pb-8">
-      <header className="px-4 pt-6 md:px-6">
-        <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{titleCase(genre.name)}</h1>
-        <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.genre.items(genre.item_count)}</p>
-      </header>
+    <div className="pb-8 px-4 pt-6 md:px-6">
+      <BrowseToolbar
+        heading={
+          <div>
+            <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">
+              {titleCase(genre.name)}
+            </h1>
+            <p className="mt-2 text-numeral-data text-on-surface-variant">
+              {strings.genre.items(total > 0 ? total : items.length)}
+            </p>
+          </div>
+        }
+        sort={sort}
+        filters={filters}
+        view={view}
+        onSortChange={(next) => navigateBrowse({ sort: next })}
+        onFiltersChange={(next) => navigateBrowse({ filters: next })}
+        onViewChange={(next) => navigateBrowse({ view: next })}
+      />
 
       {isError && (
         <ErrorState
-          className="mx-4 mt-6 md:mx-6"
+          className="mt-6"
           title={strings.error.generic}
           action={
             <Button variant="outline" size="sm" onClick={() => void refetch()}>
@@ -56,33 +101,22 @@ export function GenrePage() {
         />
       )}
 
-      {!isError && items.length === 0 && (
+      {!isError &&
+        (contentLoading ? (
+          <PosterGridSkeleton count={10} className="mt-6" />
+        ) : items.length === 0 ? (
           <EmptyState
             className="mt-6"
-            title={strings.genre.noItemsTitle}
-            body={strings.genre.noItemsBody}
+            title={hasFilters(filters) ? strings.genre.noMatchesTitle : strings.genre.noItemsTitle}
+            body={hasFilters(filters) ? strings.genre.noMatchesBody : strings.genre.noItemsBody}
           />
-      )}
+        ) : (
+          <div className="mt-6">
+            <LibraryGrid entries={items} view={view} onSelect={goToEntry} />
+          </div>
+        ))}
 
-      {!isError && items.length > 0 && (
-        <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-8 px-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 md:px-6">
-          {items.map((entry) => (
-            <PosterCard
-              key={entryId(entry)}
-              item={entryPosterCard(entry)}
-              onClick={() => {
-                if (isTvEntry(entry)) {
-                  void navigate({ to: "/show/$id", params: { id: entry.show.id } });
-                } else {
-                  void navigate({ to: "/item/$id", params: { id: entry.item.id } });
-                }
-              }}
-            />
-          ))}
-        </div>
-      )}
-
-      {hasMore && (
+      {hasMore && !contentLoading && (
         <div className="mt-8 flex justify-center">
           <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
         </div>

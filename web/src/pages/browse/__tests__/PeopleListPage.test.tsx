@@ -37,7 +37,17 @@ function renderPeoplePage() {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
-  const peopleRoute = createRoute({ getParentRoute: () => shellRoute, path: "/people", component: PeopleListPage });
+  const peopleRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/people",
+    // Mirrors the real route: every search field is validated at the boundary.
+    validateSearch: (search: Record<string, unknown>) => ({
+      sort: typeof search.sort === "string" && search.sort.length > 0 ? search.sort : "credits_desc",
+      roles: typeof search.roles === "string" ? search.roles : "",
+      view: search.view === "list" ? "list" : "grid",
+    }),
+    component: PeopleListPage,
+  });
   const router = createRouter({
     routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([peopleRoute])])]),
     history: createMemoryHistory({ initialEntries: ["/people"] }),
@@ -51,9 +61,10 @@ describe("PeopleListPage", () => {
 
     renderPeoplePage();
 
-    expect(await screen.findByRole("heading", { name: strings.peopleList.title })).toBeInTheDocument();
+    // The toolbar renders while the list loads, so wait for a row.
+    expect(await screen.findByText("Ahmed Khan")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: strings.peopleList.title })).toBeInTheDocument();
     expect(screen.getByText(strings.peopleList.count(2))).toBeInTheDocument();
-    expect(screen.getByText("Ahmed Khan")).toBeInTheDocument();
     expect(screen.getByText("Jane Doe")).toBeInTheDocument();
     expect(screen.getAllByText(strings.person.credits(12)).length).toBeGreaterThan(0);
   });
@@ -111,5 +122,31 @@ describe("PeopleListPage", () => {
 
     await screen.findByRole("heading", { name: strings.peopleList.title });
     expect(screen.queryByRole("button", { name: strings.library.loadMore })).not.toBeInTheDocument();
+  });
+  it("toggles a role filter into the request", async () => {
+    peopleMock.mockResolvedValue(apiOk({ people: PEOPLE, total: PEOPLE.length, offset: 0, limit: 24 }));
+
+    renderPeoplePage();
+    await screen.findByText("Ahmed Khan");
+
+    fireEvent.click(screen.getByRole("button", { name: strings.peopleList.roleActor }));
+
+    await vi.waitFor(() => {
+      expect(peopleMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ role: "actor", offset: 0 }),
+      );
+    });
+  });
+
+  it("keeps the toolbar mounted while the list reloads", async () => {
+    peopleMock.mockResolvedValue(apiOk({ people: PEOPLE, total: PEOPLE.length, offset: 0, limit: 24 }));
+
+    renderPeoplePage();
+    await screen.findByText("Ahmed Khan");
+
+    // A reload (role change) must not tear down the toolbar's sort/view row.
+    fireEvent.click(screen.getByRole("button", { name: strings.peopleList.roleDirector }));
+    expect(screen.getByRole("button", { name: strings.library.sortBy })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: strings.library.viewMode })).toBeInTheDocument();
   });
 });

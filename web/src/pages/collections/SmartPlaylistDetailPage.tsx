@@ -1,11 +1,13 @@
+import { COLLECTIONS_DEFAULT_SEARCH } from "@/pages/collections/collection-sort";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { ChevronRight, Sparkles, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { PosterCard } from "@/components/media/PosterCard";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
+import { ViewToggle } from "@/components/browse/ViewToggle";
+import { VIEW_OPTIONS } from "@/components/browse/browse-options";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -15,77 +17,51 @@ import {
   useSmartPlaylist,
   useSmartPlaylistItems,
 } from "@/hooks/use-smart-playlists";
-import { entryId, entryPosterCard, isTvEntry } from "@/lib/library-item";
+import { entryPosterCard, entryRoute, type LibraryItemResponse } from "@/lib/library-item";
+import type { ViewMode } from "@/lib/constants";
 import { strings } from "@/lib/strings";
+import { LibraryGrid } from "@/pages/browse/components/LibraryGrid";
+import { useGenres } from "@/hooks/use-genres";
+import { summarizeFilterNode } from "./smart-playlist-rules";
 
-type StoredRule = { field?: string; operator?: string; value?: unknown };
-
-/** Operator labels keyed loosely — stored rules are untyped JSON, so the
- *  lookup must tolerate an unknown operator string at runtime. */
-const OPERATOR_LABELS: Record<string, string | undefined> = strings.collections.operatorLabels;
-
-/** One stored rule clause → its muted one-line summary. Rules arrive as
- *  untyped JSON (`SmartPlaylistResponse.rules`), so each field is parsed
- *  defensively. */
-function summarizeRule(rule: unknown): string {
-  if (typeof rule !== "object" || rule === null) return "";
-  const stored = rule as StoredRule;
-  const operator =
-    typeof stored.operator === "string" ? (OPERATOR_LABELS[stored.operator] ?? null) : null;
-  switch (stored.field) {
-    case "genre": {
-      const names = Array.isArray(stored.value) ? stored.value.filter((v): v is string => typeof v === "string") : [];
-      return strings.collections.ruleFieldSummary(
-        strings.collections.ruleFieldLabels.genre,
-        operator,
-        strings.collections.ruleValues(names),
-      );
-    }
-    case "year":
-    case "rating":
-      return strings.collections.ruleFieldSummary(
-        strings.collections.ruleFieldLabels[stored.field],
-        operator,
-        String(stored.value),
-      );
-    case "added_within_days":
-      return typeof stored.value === "number" ? strings.collections.ruleAdded(stored.value) : "";
-    case "watched":
-      return typeof stored.value === "boolean" ? strings.collections.ruleWatched(stored.value) : "";
-    case "library_type":
-      return strings.collections.ruleFieldSummary(
-        strings.collections.ruleFieldLabels.library_type,
-        operator,
-        String(stored.value),
-      );
-    case "title":
-      return typeof stored.value === "string" ? strings.collections.ruleTitle(stored.value) : "";
-    default:
-      return "";
-  }
-}
-
-function summarizeRules(rules: unknown): string {
-  if (!Array.isArray(rules)) return strings.collections.matchesEverything;
-  const parts = rules.map(summarizeRule).filter((part) => part.length > 0);
-  if (parts.length === 0) return strings.collections.matchesEverything;
-  return strings.collections.ruleSummary(parts);
-}
-
-/** Smart playlist detail — name, auto-updating badge, rule summary, and the
- *  evaluated grid (08, P8.5). */
+/** Smart playlist detail — name, auto-updating badge, filter summary, and the
+ *  evaluated listing (08, P8.5). The saved filter and sort define the result
+ *  set; the only override here is the grid/list view. */
 export function SmartPlaylistDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/smart-playlists/$id" });
+  const search = useSearch({ from: "/auth-guard/shell/smart-playlists/$id" });
+  const { view } = search;
   const navigate = useNavigate();
   const { data: playlist, isPending } = useSmartPlaylist(id);
   const { items, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } = useSmartPlaylistItems(id);
   const deletePlaylist = useDeleteSmartPlaylist();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  // Stored rules carry genre ids; the summary reads names.
+  const { data: genres = [] } = useGenres();
 
   // The ambient backdrop echoes the first matching item with art.
   usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
-  if (isPending || isLoading) {
+  function navigateView(next: ViewMode) {
+    void navigate({
+      to: "/smart-playlists/$id",
+      params: { id },
+      // A playlist's ordering comes from its saved sorts; only the view is
+      // a URL concern here.
+      search: { view: next },
+    });
+  }
+
+  function goToEntry(entry: LibraryItemResponse) {
+    const route = entryRoute(entry);
+    void navigate({ to: route.to, params: { id: route.id } });
+  }
+
+  const contentLoading = items.length === 0 && (isLoading || isFetching || total > 0);
+
+  // Only the playlist record loads as a whole page; re-evaluating after a view
+  // change stays inside the content area.
+  if (isPending || (isLoading && !playlist)) {
     return (
       <div className="py-4">
         <div className="mb-8 h-10 w-56 animate-pulse rounded bg-surface-container-high" />
@@ -101,7 +77,7 @@ export function SmartPlaylistDetailPage() {
   async function confirmDelete() {
     try {
       await deletePlaylist.mutateAsync(id);
-      void navigate({ to: "/collections" });
+      void navigate({ to: "/collections", search: COLLECTIONS_DEFAULT_SEARCH });
     } catch {
       // deletePlaylist.isPending re-enables the confirm button on failure.
     }
@@ -110,7 +86,7 @@ export function SmartPlaylistDetailPage() {
   return (
     <div className="py-4">
       <nav className="flex items-center gap-1.5 text-label-md text-on-surface-variant">
-        <Link to="/collections" className="transition-colors hover:text-on-surface">
+        <Link to="/collections" search={COLLECTIONS_DEFAULT_SEARCH} className="transition-colors hover:text-on-surface">
           {strings.collections.breadcrumb}
         </Link>
         <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -126,13 +102,20 @@ export function SmartPlaylistDetailPage() {
               {strings.collections.autoUpdating}
             </Badge>
           </h1>
-          <p className="mt-2 text-body-md text-on-surface-variant">{summarizeRules(playlist.rules)}</p>
+          <p className="mt-2 text-body-md text-on-surface-variant">
+            {summarizeFilterNode(playlist.rules, {
+              genreName: (genreId) => genres.find((genre) => genre.id === genreId)?.name,
+            })}
+          </p>
           <p className="mt-1 text-numeral-data text-on-surface-variant">{strings.library.items(total)}</p>
         </div>
-        <Button variant="outline" size="sm" className="shrink-0 gap-2" onClick={() => setDeleteOpen(true)}>
-          <Trash2 className="h-4 w-4" aria-hidden="true" />
-          {strings.collections.deletePlaylist}
-        </Button>
+        <div className="flex shrink-0 items-center gap-3">
+          <ViewToggle label={strings.library.viewMode} value={view} options={VIEW_OPTIONS} onChange={navigateView} />
+          <Button variant="outline" className="gap-2" onClick={() => setDeleteOpen(true)}>
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+            {strings.collections.deletePlaylist}
+          </Button>
+        </div>
       </div>
 
       {isError && (
@@ -146,31 +129,16 @@ export function SmartPlaylistDetailPage() {
         />
       )}
 
-      {!isError && items.length === 0 && (
-        <EmptyState title={strings.collections.noMatchesTitle} />
-      )}
+      {!isError &&
+        (contentLoading ? (
+          <PosterGridSkeleton count={10} className="mt-0" />
+        ) : items.length === 0 ? (
+          <EmptyState title={strings.collections.noMatchesTitle} />
+        ) : (
+          <LibraryGrid entries={items} view={view} onSelect={goToEntry} />
+        ))}
 
-      {!isError && items.length > 0 && (
-        <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-10 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-          {items.map((entry) => {
-            const isShow = isTvEntry(entry);
-            return (
-              <PosterCard
-                key={entryId(entry)}
-                item={entryPosterCard(entry)}
-                onClick={() =>
-                  void navigate({
-                    to: isShow ? "/show/$id" : "/item/$id",
-                    params: { id: entryId(entry) },
-                  })
-                }
-              />
-            );
-          })}
-        </div>
-      )}
-
-      {hasMore && (
+      {hasMore && !contentLoading && (
         <div className="mt-8 flex justify-center">
           <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
         </div>

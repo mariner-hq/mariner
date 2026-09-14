@@ -1,24 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeMovieEntry } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import {
   useAddToCollection,
   useCollection,
-  useCollectionItems,
   useCollections,
   useCreateCollection,
   useDeleteCollection,
   useRemoveFromCollection,
-  useReorderCollectionItems,
   useUpdateCollection,
 } from "@/hooks/use-collections";
-import { collectionKeys } from "@/lib/query-keys";
-import { entryId } from "@/lib/library-item";
+import { browseKeys, collectionKeys } from "@/lib/query-keys";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -35,10 +31,9 @@ const listPostMock = mocks("collections.list.post");
 const getByIdMock = mocks("collections.getById.get");
 const updatePutMock = mocks("collections.update.put");
 const deleteMock = mocks("collections.deleteById.delete");
-const itemsGetMock = mocks("collections.items.get");
 const itemsPostMock = mocks("collections.items.post");
 const itemsDeleteMock = mocks("collections.items.deleteById.delete");
-const orderPutMock = mocks("collections.items.order.put");
+const browseMock = mocks("browse.list.post");
 
 const PAGE_SIZE = 24;
 const COLLECTION = { id: "col-1", name: "Sci-Fi", item_count: 2, created_at: 1, updated_at: 1 };
@@ -49,10 +44,9 @@ beforeEach(() => {
   getByIdMock.mockReset();
   updatePutMock.mockReset();
   deleteMock.mockReset();
-  itemsGetMock.mockReset();
   itemsPostMock.mockReset();
   itemsDeleteMock.mockReset();
-  orderPutMock.mockReset();
+  browseMock.mockReset();
 });
 
 /** Wrapper exposing the QueryClient so cache behavior can be asserted. */
@@ -92,38 +86,6 @@ describe("useCollection", () => {
   });
 });
 
-describe("useCollectionItems", () => {
-  it("fetches the first page of items", async () => {
-    const items = [makeMovieEntry({ id: "item-1" }), makeMovieEntry({ id: "item-2" })];
-    itemsGetMock.mockResolvedValue(apiOk({ items, total: 2, offset: 0, limit: PAGE_SIZE }));
-
-    const { result } = renderHookWithProvider(() => useCollectionItems("col-1"));
-    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-
-    expect(result.current.items).toHaveLength(2);
-    expect(result.current.total).toBe(2);
-    expect(result.current.hasMore).toBe(false);
-    expect(itemsGetMock).toHaveBeenCalledWith("col-1", { limit: PAGE_SIZE, offset: 0 });
-  });
-
-  it("loadMore appends the next page", async () => {
-    const page1 = Array.from({ length: PAGE_SIZE }, (_, i) => makeMovieEntry({ id: `p1-${i}` }));
-    const page2 = [makeMovieEntry({ id: "p2-0" })];
-    itemsGetMock
-      .mockResolvedValueOnce(apiOk({ items: page1, total: PAGE_SIZE + 1, offset: 0, limit: PAGE_SIZE }))
-      .mockResolvedValueOnce(apiOk({ items: page2, total: PAGE_SIZE + 1, offset: PAGE_SIZE, limit: PAGE_SIZE }));
-
-    const { result } = renderHookWithProvider(() => useCollectionItems("col-1"));
-    await vi.waitFor(() => expect(result.current.items).toHaveLength(PAGE_SIZE));
-    expect(result.current.hasMore).toBe(true);
-
-    act(() => result.current.loadMore());
-
-    await vi.waitFor(() => expect(result.current.items).toHaveLength(PAGE_SIZE + 1));
-    expect(entryId(result.current.items[PAGE_SIZE])).toBe("p2-0");
-    expect(result.current.hasMore).toBe(false);
-  });
-});
 
 describe("collection mutations", () => {
   it("useCreateCollection posts the name and invalidates the list", async () => {
@@ -156,7 +118,12 @@ describe("collection mutations", () => {
     deleteMock.mockResolvedValue(apiOk(undefined));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(collectionKeys.detail("col-1"), COLLECTION);
-    queryClient.setQueryData(collectionKeys.items("col-1"), { items: [], total: 0, offset: 0, limit: PAGE_SIZE });
+    queryClient.setQueryData(browseKeys.scope("collection", "col-1"), {
+      items: [],
+      total: 0,
+      offset: 0,
+      limit: PAGE_SIZE,
+    });
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
     const removeSpy = vi.spyOn(queryClient, "removeQueries");
 
@@ -166,7 +133,9 @@ describe("collection mutations", () => {
     expect(deleteMock).toHaveBeenCalledWith("col-1");
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: collectionKeys.all });
     expect(removeSpy).toHaveBeenCalledWith({ queryKey: collectionKeys.detail("col-1") });
-    expect(removeSpy).toHaveBeenCalledWith({ queryKey: collectionKeys.items("col-1") });
+    expect(removeSpy).toHaveBeenCalledWith({
+      queryKey: browseKeys.scope("collection", "col-1"),
+    });
   });
 
   it("useAddToCollection posts the item and invalidates list, items, and detail", async () => {
@@ -179,7 +148,9 @@ describe("collection mutations", () => {
 
     expect(itemsPostMock).toHaveBeenCalledWith("col-1", { media_item_id: "item-1", show_id: undefined });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: collectionKeys.all });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: collectionKeys.items("col-1") });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: browseKeys.scope("collection", "col-1"),
+    });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: collectionKeys.detail("col-1") });
   });
 
@@ -193,23 +164,32 @@ describe("collection mutations", () => {
 
     expect(itemsDeleteMock).toHaveBeenCalledWith("col-1", "item-1");
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: collectionKeys.all });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: collectionKeys.items("col-1") });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: browseKeys.scope("collection", "col-1"),
+    });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: collectionKeys.detail("col-1") });
   });
 
-  it("useReorderCollectionItems puts the order and invalidates items", async () => {
-    orderPutMock.mockResolvedValue(apiOk(undefined));
+  it("useRemoveFromCollection refreshes the collection's browse grid", async () => {
+    itemsDeleteMock.mockResolvedValue(apiOk(undefined));
+    browseMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: PAGE_SIZE }));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
-    const order = [
-      { media_item_id: "item-1", position: 0 },
-      { media_item_id: "item-2", position: 1 },
-    ];
 
-    const { result } = renderHook(() => useReorderCollectionItems(), { wrapper: createWrapper(queryClient) });
-    await result.current.mutateAsync({ collectionId: "col-1", order });
+    const { result } = renderHook(
+      () => {
+        useQuery({
+          queryKey: browseKeys.entries("collection", "col-1", "title_asc", {}),
+          queryFn: () => browseMock(),
+        });
+        return useRemoveFromCollection();
+      },
+      { wrapper: createWrapper(queryClient) },
+    );
 
-    expect(orderPutMock).toHaveBeenCalledWith("col-1", { order });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: collectionKeys.items("col-1") });
+    await waitFor(() => expect(browseMock).toHaveBeenCalledTimes(1));
+
+    await result.current.mutateAsync({ collectionId: "col-1", media_item_id: "item-1" });
+
+    await waitFor(() => expect(browseMock).toHaveBeenCalledTimes(2));
   });
 });

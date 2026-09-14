@@ -39,6 +39,19 @@ export function AppShell() {
     };
   }, [easyReading]);
 
+  // Command palette shortcut: Cmd/Ctrl+K opens the search overlay from
+  // anywhere in the shell (the palette itself closes on Escape).
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      if (window.location.pathname === "/search") return;
+      void navigate({ to: "/search", search: { q: "", filter: "all" } });
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navigate]);
+
   const displayName = user?.display_name ?? user?.username ?? strings.shell.fallbackName;
   const isAdmin = user?.is_admin ?? false;
 

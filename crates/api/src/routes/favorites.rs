@@ -1,4 +1,4 @@
-//! Favorite endpoints — the default owner's watchlist.
+//! Favorite endpoints — the authenticated viewer's watchlist.
 //!
 //! Add/remove are idempotent toggles; listing is paginated and fully
 //! enriched. Every `ItemResponse` across the API also carries the
@@ -13,7 +13,6 @@ use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use mariner_core::domain::ItemId;
-use mariner_core::parental::ContentRestriction;
 use mariner_core::services::FavoriteService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -30,7 +29,7 @@ pub fn router() -> Router<crate::AppState> {
         )
 }
 
-/// List the default owner's favorites, most recently added first, paginated
+/// List the viewer's favorites, most recently added first, paginated
 /// and fully enriched.
 #[utoipa::path(
     get,
@@ -46,19 +45,13 @@ pub fn router() -> Router<crate::AppState> {
     tag = "favorites"
 )]
 pub async fn list_favorites(
-    State(service): State<FavoriteService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let result = service
-        .list(auth.id(), offset, limit, restriction.as_ref())
-        .await?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    let result = state.favorite_service.list(&viewer, offset, limit).await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
@@ -76,21 +69,14 @@ pub async fn list_favorites(
     tag = "favorites"
 )]
 pub async fn add_favorite(
-    State(service): State<FavoriteService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(item_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    service
-        .add(
-            auth.id(),
-            ItemId::parse_str(&item_id)?,
-            restriction.as_ref(),
-        )
+    let viewer = auth.viewer(&state.library_service).await?;
+    state
+        .favorite_service
+        .add(&viewer, ItemId::parse_str(&item_id)?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -112,9 +98,6 @@ pub async fn remove_favorite(
     auth: AuthUser,
     Path(item_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    service
-        .remove(auth.id(), ItemId::parse_str(&item_id)?)
-        .await?;
     service
         .remove(auth.id(), ItemId::parse_str(&item_id)?)
         .await?;
@@ -285,5 +268,105 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["total"], 0);
         assert!(body["items"].as_array().unwrap().is_empty());
+    }
+
+    /// A favorite in a library the viewer has no grant for is invisible: the
+    /// listing (and the toggle itself) must agree with `/browse/favorites`
+    /// rather than leaking a revoked library's card.
+    #[tokio::test]
+    async fn favorites_are_scoped_to_granted_libraries() {
+        let db = mariner_core::test_support::test_db().await;
+        let granted = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Granted Movies",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
+        let hidden = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Hidden Movies",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
+        let visible = mariner_core::test_support::seed_media_item(
+            &db.handle,
+            &granted.id,
+            "/movies/visible.mkv",
+        )
+        .await;
+        let concealed = mariner_core::test_support::seed_media_item(
+            &db.handle,
+            &hidden.id,
+            "/movies/hidden.mkv",
+        )
+        .await;
+
+        let (state, token) =
+            crate::test_helpers::standard_user_state(&db, std::slice::from_ref(&granted.id), None)
+                .await;
+        let user_id = state
+            .auth_service
+            .validate_session(&token)
+            .await
+            .expect("session")
+            .user
+            .id;
+        // Seed both rows below the service so the *listing* filter is what is
+        // under test.
+        for item in [&visible.id, &concealed.id] {
+            mariner_core::models::favorite::add(
+                &db.pool,
+                &db.handle,
+                user_id.clone(),
+                item.clone(),
+            )
+            .await
+            .expect("seed favorite");
+        }
+
+        let app = router().with_state(state);
+
+        // The toggle refuses an item in an ungranted library (404, no
+        // existence leak).
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/favorites/{}", concealed.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/favorites")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(
+            body["total"], 1,
+            "only the granted library's favorite: {body}"
+        );
+        let paths: Vec<_> = body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["path"].as_str().unwrap_or_default())
+            .collect();
+        assert!(paths.iter().any(|path| path.contains("visible")));
+        assert!(!paths.iter().any(|path| path.contains("hidden")));
     }
 }

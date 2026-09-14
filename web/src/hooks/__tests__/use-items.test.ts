@@ -7,10 +7,8 @@ import { makeItem, makeMovieEntry, makePerson, makeShow, makeTvEntry } from "@/t
 import { renderHookWithProvider } from "@/test/render-page";
 import { entryId } from "@/lib/library-item";
 import {
-  useFavorites,
   useHomeFeed,
   useItem,
-  useItemsForLibrary,
   useProgressMap,
   useRelatedItems,
   useRelatedShows,
@@ -23,9 +21,8 @@ import {
   useToggleFavorite,
 } from "@/hooks/use-items";
 import { apiOk } from "@/test/api";
-import { itemKeys } from "@/lib/query-keys";
+import { browseKeys, itemKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
-import type { SortMode } from "@/lib/constants";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -38,8 +35,6 @@ vi.mock("@/lib/client", () => {
 const mocks = createClientMocks(clientRef.current!);
 
 const listGetMock = mocks("libraries.list.get");
-const itemsGetMock = mocks("libraries.items.get");
-const favoritesMock = mocks("favorites.list.get");
 const homeMock = mocks("home.list.get");
 const itemGetMock = mocks("items.getById.get");
 const favoritePutMock = mocks("favorites.update.put");
@@ -68,8 +63,6 @@ const ITEMS_PER_PAGE = 20;
 
 beforeEach(() => {
   listGetMock.mockReset();
-  itemsGetMock.mockReset();
-  favoritesMock.mockReset();
   homeMock.mockReset();
   itemGetMock.mockReset();
   favoritePutMock.mockReset();
@@ -269,6 +262,22 @@ describe("useToggleFavorite", () => {
 
     expect(favoriteDeleteMock).toHaveBeenCalledWith("item-1");
     expect(favoritePutMock).not.toHaveBeenCalled();
+  });
+
+  it("invalidates the browse favorites scope so the grid cannot go stale", async () => {
+    favoritePutMock.mockResolvedValue(apiOk(undefined));
+
+    const { queryClient, wrapper } = sharedClient();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHook(() => useToggleFavorite("item-1"), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({ favorited: false });
+    });
+
+    await vi.waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: browseKeys.favoritesScope() });
+    });
   });
 
   it("optimistically flips favorited in the detail cache", async () => {
@@ -497,159 +506,8 @@ describe("useResumeRow (continue-watching launch hint source)", () => {
   });
 });
 
-describe("useItemsForLibrary (API-backed, M1)", () => {
-  const LIB_ID = "lib-1";
-
-  it("fetches items for a real library id", async () => {
-    const items = [makeMovieEntry({ id: "a" }), makeMovieEntry({ id: "b" })];
-    itemsGetMock.mockResolvedValue(apiOk({ items, limit: ITEMS_PER_PAGE, offset: 0, total: 2 }));
-
-    const { result } = renderHookWithProvider(() => useItemsForLibrary(LIB_ID, "recent"));
-    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-
-    expect(result.current.items).toHaveLength(2);
-    expect(entryId(result.current.items[0])).toBe("a");
-    expect(result.current.total).toBe(2);
-    expect(result.current.hasMore).toBe(false);
-  });
-
-  it("returns empty array when library has no items", async () => {
-    itemsGetMock.mockResolvedValue(apiOk({ items: [], limit: ITEMS_PER_PAGE, offset: 0, total: 0 }));
-
-    const { result } = renderHookWithProvider(() => useItemsForLibrary(LIB_ID, "recent"));
-    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-
-    expect(result.current.items).toEqual([]);
-    expect(result.current.total).toBe(0);
-    expect(result.current.hasMore).toBe(false);
-  });
-
-  it("is disabled when libraryId is empty string", () => {
-    const { result } = renderHookWithProvider(() => useItemsForLibrary("", "recent"));
-
-    expect(result.current.fetchStatus).toBe("idle");
-    expect(itemsGetMock).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["recent", "added"],
-    ["title", "title"],
-    ["year", "year"],
-  ] as const)("maps sort %s → %s API param", async (frontend, apiSort) => {
-    itemsGetMock.mockResolvedValue(apiOk({ items: [], limit: ITEMS_PER_PAGE, offset: 0, total: 0 }));
-
-    renderHookWithProvider(() => useItemsForLibrary(LIB_ID, frontend));
-
-    await vi.waitFor(() => {
-      expect(itemsGetMock).toHaveBeenCalledWith(LIB_ID, expect.objectContaining({ sort: apiSort }));
-    });
-  });
-
-  it("hasMore is true when more pages available", async () => {
-    const items = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeMovieEntry({ id: `item-${i}` }));
-    itemsGetMock.mockResolvedValue(apiOk({ items, limit: ITEMS_PER_PAGE, offset: 0, total: 45 }));
-
-    const { result } = renderHookWithProvider(() => useItemsForLibrary(LIB_ID, "recent"));
-    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-
-    expect(result.current.hasMore).toBe(true);
-  });
-
-  it("loadMore appends next page items", async () => {
-    const page1 = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeMovieEntry({ id: `p1-${i}` }));
-    const page2 = [makeMovieEntry({ id: "p2-0" }), makeMovieEntry({ id: "p2-1" })];
-
-    itemsGetMock
-      .mockResolvedValueOnce(apiOk({ items: page1, limit: ITEMS_PER_PAGE, offset: 0, total: ITEMS_PER_PAGE + 2 }))
-      .mockResolvedValueOnce(apiOk({ items: page2, limit: ITEMS_PER_PAGE, offset: ITEMS_PER_PAGE, total: ITEMS_PER_PAGE + 2 }));
-
-    const { result } = renderHookWithProvider(() => useItemsForLibrary(LIB_ID, "recent"));
-    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.items).toHaveLength(ITEMS_PER_PAGE);
-    expect(result.current.hasMore).toBe(true);
-
-    act(() => result.current.loadMore());
-
-    await vi.waitFor(() => expect(result.current.items).toHaveLength(ITEMS_PER_PAGE + 2));
-    expect(entryId(result.current.items[ITEMS_PER_PAGE])).toBe("p2-0");
-    expect(result.current.hasMore).toBe(false);
-  });
-
-  it("resets items when sort changes", async () => {
-    const recentItems = [makeMovieEntry({ id: "recent-1" })];
-    const titleItems = [makeMovieEntry({ id: "title-1" })];
-
-    itemsGetMock.mockResolvedValueOnce(apiOk({ items: recentItems, limit: ITEMS_PER_PAGE, offset: 0, total: 1 }));
-
-    const { result, rerender } = renderHookWithProvider(
-      ({ sort }: { sort: SortMode }) => useItemsForLibrary(LIB_ID, sort),
-      { sort: "recent" as SortMode },
-    );
-
-    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(entryId(result.current.items[0])).toBe("recent-1");
-
-    itemsGetMock.mockResolvedValueOnce(apiOk({ items: titleItems, limit: ITEMS_PER_PAGE, offset: 0, total: 1 }));
-    rerender({ sort: "title" as SortMode });
-
-    await vi.waitFor(() => expect(entryId(result.current.items[0])).toBe("title-1"));
-    expect(result.current.items).toHaveLength(1);
-  });
-
-  it("resets items when libraryId changes", async () => {
-    const lib1Items = [makeMovieEntry({ id: "lib1-item" })];
-    const lib2Items = [makeMovieEntry({ id: "lib2-item" })];
-
-    itemsGetMock.mockResolvedValueOnce(apiOk({ items: lib1Items, limit: ITEMS_PER_PAGE, offset: 0, total: 1 }));
-
-    const { result, rerender } = renderHookWithProvider(
-      ({ libId }: { libId: string }) => useItemsForLibrary(libId, "recent"),
-      { libId: "lib-1" },
-    );
-
-    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(entryId(result.current.items[0])).toBe("lib1-item");
-
-    itemsGetMock.mockResolvedValueOnce(apiOk({ items: lib2Items, limit: ITEMS_PER_PAGE, offset: 0, total: 1 }));
-    rerender({ libId: "lib-2" });
-
-    await vi.waitFor(() => expect(entryId(result.current.items[0])).toBe("lib2-item"));
-    expect(result.current.items).toHaveLength(1);
-  });
-});
 
 describe("use-item hooks (API-backed home rows)", () => {
-  it("useFavorites fetches the first page of favorites", async () => {
-    const favorites = [makeItem({ id: "i1", title: "Fav", updated_at: 2 })];
-    favoritesMock.mockResolvedValue(apiOk({ items: favorites, total: 1, offset: 0, limit: ITEMS_PER_PAGE }));
-
-    const { result } = renderHookWithProvider(() => useFavorites());
-    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.items).toEqual(favorites);
-    expect(result.current.total).toBe(1);
-    expect(result.current.hasMore).toBe(false);
-    expect(favoritesMock).toHaveBeenCalledWith({ limit: ITEMS_PER_PAGE, offset: 0 });
-  });
-
-  it("useFavorites loadMore appends the next page", async () => {
-    const page1 = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeItem({ id: `p1-${i}`, updated_at: i }));
-    const page2 = [makeItem({ id: "p2-0", updated_at: 99 })];
-    favoritesMock
-      .mockResolvedValueOnce(apiOk({ items: page1, total: ITEMS_PER_PAGE + 1, offset: 0, limit: ITEMS_PER_PAGE }))
-      .mockResolvedValueOnce(apiOk({ items: page2, total: ITEMS_PER_PAGE + 1, offset: ITEMS_PER_PAGE, limit: ITEMS_PER_PAGE }));
-
-    const { result } = renderHookWithProvider(() => useFavorites());
-    await vi.waitFor(() => expect(result.current.items).toHaveLength(ITEMS_PER_PAGE));
-    expect(result.current.hasMore).toBe(true);
-
-    act(() => result.current.loadMore());
-
-    await vi.waitFor(() => expect(result.current.items).toHaveLength(ITEMS_PER_PAGE + 1));
-    expect(result.current.items[ITEMS_PER_PAGE].id).toBe("p2-0");
-    expect(result.current.hasMore).toBe(false);
-    expect(favoritesMock).toHaveBeenLastCalledWith({ limit: ITEMS_PER_PAGE, offset: ITEMS_PER_PAGE });
-  });
-
   it("useHomeFeed fetches the whole feed in one request and mirrors continue-watching", async () => {
     const watching = [
       makeItem({ id: "i1", title: "Halfway", position_seconds: 45, duration_seconds: 100, updated_at: 3 }),
@@ -663,7 +521,7 @@ describe("use-item hooks (API-backed home rows)", () => {
 
     expect(result.current.data).toEqual(feed);
     expect(homeMock).toHaveBeenCalledTimes(1);
-    // The feed is now the only source of continue-watching — its rows are
+    // The feed is the only source of continue-watching — its rows are
     // mirrored into the shared cache so progress maps / Resume hints work.
     expect(queryClient.getQueryData(itemKeys.continueWatching)).toEqual(watching);
   });
@@ -677,24 +535,3 @@ describe("use-item hooks (API-backed home rows)", () => {
   });
 });
 
-describe("useItemsForLibrary — edge cases", () => {
-  const LIB_ID = "lib-1";
-
-  it("double loadMore click is a no-op while fetching", async () => {
-    const items = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeMovieEntry({ id: `item-${i}` }));
-    itemsGetMock.mockResolvedValue(apiOk({ items, limit: ITEMS_PER_PAGE, offset: 0, total: ITEMS_PER_PAGE + 10 }));
-
-    const { result } = renderHookWithProvider(() => useItemsForLibrary(LIB_ID, "recent"));
-    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-
-    // First click triggers fetch.
-    act(() => result.current.loadMore());
-    expect(result.current.isFetching).toBe(true);
-
-    // Second click while still fetching — should be no-op.
-    const callCount = itemsGetMock.mock.calls.length;
-    act(() => result.current.loadMore());
-    // No additional call beyond the first page + first loadMore.
-    expect(itemsGetMock.mock.calls.length).toBe(callCount);
-  });
-});

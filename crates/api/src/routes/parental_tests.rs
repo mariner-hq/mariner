@@ -17,6 +17,8 @@ use mariner_core::domain::{ItemId, LibraryId};
 use mariner_core::models::library::{Library, LibraryType};
 use mariner_core::models::media_item;
 use mariner_core::models::media_metadata::NewMediaMetadata;
+use mariner_core::parental::ContentRestriction;
+use mariner_core::services::Viewer;
 use mariner_core::test_support::{now_secs, test_db};
 use mariner_core::write_actor::WriteActorHandle;
 use serde_json::{json, Value};
@@ -309,14 +311,15 @@ async fn restricted_item_absent_from_browse_search_and_playlist_results() {
         "G-rated movie should be searchable: {g_ids:?}"
     );
 
-    // Empty rules = match-everything playlist.
+    // Empty rules = match-everything playlist, owned by the kid (playlists are
+    // private to their owner).
     let res = app
         .clone()
         .oneshot(request_json(
             "POST",
             "/api/v1/smart-playlists",
-            &admin_token,
-            json!({"name": "Everything", "rules": []}),
+            &kid_token,
+            json!({"name": "Everything", "rules": null, "sorts": []}),
         ))
         .await
         .unwrap();
@@ -824,7 +827,7 @@ async fn continue_watching_excludes_restricted_items() {
         .await
         .expect("kid");
     let allowed = allowed_item_id(
-        &media_item::find_by_library_id(&pool, library_id)
+        &media_item::find_by_library_id(&pool, library_id.clone())
             .await
             .expect("items"),
         restricted_id.clone(),
@@ -1033,6 +1036,13 @@ async fn next_up_suppresses_restricted_episode() {
 async fn collection_items_exclude_restricted_items() {
     let (state, admin_token, kid_token, restricted_id, library_id, db) = restricted_fixture().await;
     let pool = db.pool.clone();
+    let kid_id = state
+        .auth_service
+        .validate_session(&kid_token)
+        .await
+        .expect("kid session")
+        .user
+        .id;
     let admin_id = state
         .auth_service
         .validate_session(&admin_token)
@@ -1047,19 +1057,22 @@ async fn collection_items_exclude_restricted_items() {
         restricted_id.clone(),
     );
 
+    // Collections are owner-private: the collection belongs to the kid so the
+    // kid can read it, while the admin (who bypasses ownership) seeds both
+    // memberships — including the R-rated one the kid must not see.
     let collection = state
         .collection_service
-        .create(admin_id.clone(), "Test Collection")
+        .create(kid_id, "Test Collection")
         .await
         .expect("create collection");
+    let admin_viewer = mariner_core::services::Viewer::admin(admin_id);
     state
         .collection_service
         .add_item(
             collection.id.clone(),
             Some(allowed.clone()),
             None,
-            None,
-            None,
+            &admin_viewer,
         )
         .await
         .expect("add allowed");
@@ -1069,8 +1082,7 @@ async fn collection_items_exclude_restricted_items() {
             collection.id.clone(),
             Some(ItemId::parse_str(&restricted_id).unwrap()),
             None,
-            None,
-            None,
+            &admin_viewer,
         )
         .await
         .expect("add restricted");
@@ -1106,22 +1118,40 @@ async fn favorites_exclude_restricted_items() {
         .user
         .id;
     let allowed = allowed_item_id(
-        &media_item::find_by_library_id(&pool, library_id)
+        &media_item::find_by_library_id(&pool, library_id.clone())
             .await
             .expect("items"),
         restricted_id.clone(),
     );
 
+    let viewer = Viewer::standard(
+        kid_id.clone(),
+        Some(ContentRestriction::from_max_rating("PG-13")),
+        vec![library_id.clone()],
+    );
     state
         .favorite_service
-        .add(kid_id.clone(), allowed.clone(), None)
+        .add(&viewer, allowed.clone())
         .await
         .expect("favorite allowed");
-    state
-        .favorite_service
-        .add(kid_id, ItemId::parse_str(&restricted_id).unwrap(), None)
-        .await
-        .expect("favorite restricted");
+    // Favoriting an above-ceiling item is refused outright (404, no existence
+    // leak), so the listing's own filter is proved with a row seeded below it.
+    assert!(
+        state
+            .favorite_service
+            .add(&viewer, ItemId::parse_str(&restricted_id).unwrap())
+            .await
+            .is_err(),
+        "favoriting a restricted item must report it as not found"
+    );
+    mariner_core::models::favorite::add(
+        &pool,
+        &db.handle,
+        kid_id.clone(),
+        ItemId::parse_str(&restricted_id).unwrap(),
+    )
+    .await
+    .expect("seed restricted favorite");
 
     let app = app(state);
     let res = app
@@ -1189,20 +1219,21 @@ async fn pin_override_locks_after_repeated_wrong_attempts() {
 
 #[tokio::test]
 async fn membership_endpoints_cannot_enumerate_restricted_items() {
-    let (state, admin_token, kid_token, restricted_id, _library_id, _db) =
+    let (state, _admin_token, kid_token, restricted_id, _library_id, _db) =
         restricted_fixture().await;
-    let admin_id = state
+    let kid_id = state
         .auth_service
-        .validate_session(&admin_token)
+        .validate_session(&kid_token)
         .await
-        .expect("admin session")
+        .expect("kid session")
         .user
         .id;
 
-    // Create the collection before the state is moved into the router.
+    // The collection belongs to the kid, so the 404 below can only come from
+    // the restricted-item check — never from the ownership guard.
     let collection = state
         .collection_service
-        .create(admin_id, "Enum Probe")
+        .create(kid_id, "Enum Probe")
         .await
         .expect("create collection");
 

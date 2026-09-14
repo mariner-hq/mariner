@@ -1093,51 +1093,6 @@ async fn seed_parental_library(handle: &WriteActorHandle) -> crate::models::Libr
 }
 
 #[tokio::test]
-async fn restriction_filter_excludes_rated_items_from_library_listing_and_count() {
-    let db = test_support::test_db().await;
-    let lib = seed_parental_library(&db.handle).await;
-
-    let allowed =
-        seed_item_with_rating(&db.pool, &db.handle, &lib, "/movies/kid.mkv", Some("G")).await;
-    let restricted =
-        seed_item_with_rating(&db.pool, &db.handle, &lib, "/movies/scary.mkv", Some("R")).await;
-    let unrated =
-        seed_item_with_rating(&db.pool, &db.handle, &lib, "/movies/unknown.mkv", None).await;
-
-    let restriction = ContentRestriction::from_max_rating("PG-13");
-    let params = FindPaginated {
-        library_id: lib.id.clone(),
-        offset: 0,
-        limit: 20,
-        sort: Default::default(),
-    };
-    let items = find_by_library_id_paginated(&db.pool, &params, Some(&restriction))
-        .await
-        .expect("listing");
-    let ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
-    assert!(ids.contains(&allowed), "G <= PG-13 must be listed: {ids:?}");
-    assert!(
-        ids.contains(&unrated),
-        "items with no rating data pass (nothing to enforce): {ids:?}"
-    );
-    assert!(
-        !ids.contains(&restricted),
-        "R > PG-13 must be excluded at the query layer: {ids:?}"
-    );
-
-    let count = count_by_library_id(&db.pool, lib.id, Some(&restriction))
-        .await
-        .expect("count");
-    assert_eq!(count, 2, "count must mirror the filtered listing");
-
-    // Without a restriction every item is listed.
-    let all = find_by_library_id_paginated(&db.pool, &params, None)
-        .await
-        .expect("unrestricted listing");
-    assert_eq!(all.len(), 3);
-}
-
-#[tokio::test]
 /// The genre-detail browse count must restrict each branch on its OWN rating
 /// column, mirroring `genre_matches` — so it agrees with the genre-items
 /// list. A show is hidden only when the SHOW's rating is above the max, never
@@ -1259,6 +1214,7 @@ async fn genre_browse_count_restricts_shows_and_items_on_their_own_rating() {
         &db.pool,
         genre.id,
         Some(&restriction),
+        None,
     )
     .await
     .expect("count");
@@ -1463,71 +1419,6 @@ async fn find_fallback_metadata_finds_filename_title_fallback_rows() {
     let review_rows = find_needs_review(&db.pool, 50).await.expect("review rows");
     assert_eq!(review_rows.len(), 1);
     assert_eq!(review_rows[0].id, ambiguous);
-}
-
-#[tokio::test]
-async fn unknown_rating_is_treated_as_exceeding_the_max() {
-    let db = test_support::test_db().await;
-    let lib = seed_parental_library(&db.handle).await;
-
-    // Regional rating outside the curated table — conservative default:
-    // treated as exceeding any configured maximum.
-    let regional = seed_item_with_rating(
-        &db.pool,
-        &db.handle,
-        &lib,
-        "/movies/fsk16.mkv",
-        Some("FSK 16"),
-    )
-    .await;
-    let pg = seed_item_with_rating(&db.pool, &db.handle, &lib, "/movies/pg.mkv", Some("PG")).await;
-
-    let restriction = ContentRestriction::from_max_rating("PG-13");
-    let params = FindPaginated {
-        library_id: lib.id.clone(),
-        offset: 0,
-        limit: 20,
-        sort: Default::default(),
-    };
-    let items = find_by_library_id_paginated(&db.pool, &params, Some(&restriction))
-        .await
-        .expect("listing");
-    let ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
-    assert!(ids.contains(&pg));
-    assert!(
-        !ids.contains(&regional),
-        "unknown ratings must be hidden (conservative): {ids:?}"
-    );
-}
-
-#[tokio::test]
-async fn restriction_filter_is_case_insensitive_on_stored_ratings() {
-    let db = test_support::test_db().await;
-    let lib = seed_parental_library(&db.handle).await;
-
-    let lowercase = seed_item_with_rating(
-        &db.pool,
-        &db.handle,
-        &lib,
-        "/movies/pg13.mkv",
-        Some("pg-13"),
-    )
-    .await;
-
-    let restriction = ContentRestriction::from_max_rating("PG-13");
-    let params = FindPaginated {
-        library_id: lib.id,
-        offset: 0,
-        limit: 20,
-        sort: Default::default(),
-    };
-    let items = find_by_library_id_paginated(&db.pool, &params, Some(&restriction))
-        .await
-        .expect("listing");
-    assert!(
-        items.iter().any(|i| i.id == lowercase),
-        "stored rating case must not matter"
-    );
 }
 
 #[tokio::test]

@@ -1,14 +1,7 @@
 import { Grid2x2, List, type LucideIcon } from "lucide-react";
-import { SORT_MODES, VIEW_MODES, type SortMode, type ViewMode } from "@/lib/constants";
+import { VIEW_MODES, type ViewMode } from "@/lib/constants";
 import { strings } from "@/lib/strings";
-import type { SortOption } from "@/components/browse/SortMenu";
 import type { ViewOption } from "@/components/browse/ViewToggle";
-
-const SORT_LABELS: Record<SortMode, string> = {
-  recent: strings.library.recentlyAdded,
-  title: strings.library.title,
-  year: strings.library.year,
-};
 
 const VIEW_LABELS: Record<ViewMode, string> = {
   grid: strings.library.gridView,
@@ -20,14 +13,18 @@ const VIEW_ICONS: Record<ViewMode, LucideIcon> = {
   list: List,
 };
 
-/** Shared option sets for the sort menu and view toggle. */
-export const SORT_OPTIONS: readonly SortOption<SortMode>[] = SORT_MODES.map((value) => ({
-  value,
-  label: SORT_LABELS[value],
-}));
-
+/** Shared view-mode option set. Sort options are multi-key and backend-driven,
+ *  so they live with the browse model in `@/lib/browse-model`. */
 export const VIEW_OPTIONS: readonly ViewOption<ViewMode>[] = VIEW_MODES.map((value) => ({
   value,
   label: VIEW_LABELS[value],
   icon: VIEW_ICONS[value],
 }));
+
+/**
+ * One shape for every control in a browse toolbar row. The sort menu, the
+ * filter sheet trigger, the view switcher, and any page action button all
+ * render at the same height, so the row lines up instead of stepping.
+ */
+export const TOOLBAR_CONTROL_CLASSES =
+  "inline-flex h-9 items-center gap-2 rounded-lg border border-outline-variant bg-surface-container-high px-3 text-label-md text-on-surface transition-colors hover:bg-surface-container";

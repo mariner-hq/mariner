@@ -8,12 +8,16 @@ import { strings } from "@/lib/strings";
 
 const navigate = createNavigateMock();
 
-// CollectionsPage only uses useNavigate — no route tree needed in the harness.
+// The page only reads search state + navigates — no route tree needed.
 import type * as TanStackRouter from "@tanstack/react-router";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof TanStackRouter>();
-  return { ...actual, useNavigate: () => navigate };
+  return {
+    ...actual,
+    useNavigate: () => navigate,
+    useSearch: () => ({ sort: "name_asc", view: "grid" }),
+  };
 });
 
 const { clientRef } = vi.hoisted(() => ({
@@ -36,7 +40,7 @@ const COLLECTIONS = [
   { id: "col-1", name: "Sci-Fi Favorites", item_count: 5, created_at: 1, updated_at: 1 },
   { id: "col-2", name: "Neo-noir Nights", item_count: 2, created_at: 2, updated_at: 2 },
 ];
-const PLAYLISTS = [{ id: "pl-1", name: "Weekend Sci-Fi", rules: [], sort_order: null, created_at: 1, updated_at: 1 }];
+const PLAYLISTS = [{ id: "pl-1", name: "Weekend Sci-Fi", rules: null, sorts: null, created_at: 1, updated_at: 1 }];
 
 beforeEach(() => {
   navigate.mockReset();
@@ -91,6 +95,8 @@ describe("CollectionsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.collections.createCollectionAction }));
 
     await waitFor(() => expect(listPostMock).toHaveBeenCalledWith({ name: "Weekend Sci-Fi" }));
-    expect(navigate).toHaveBeenCalledWith({ to: "/collections/$id", params: { id: "col-new" } });
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "/collections/$id", params: { id: "col-new" } }),
+    );
   });
 });

@@ -1,5 +1,8 @@
+import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
 import { useNavigate } from "@tanstack/react-router";
+import { MissingArtwork } from "@/components/media/MissingArtwork";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
+import { ArtImage } from "@/components/ui/ArtImage";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Button } from "@/components/ui/Button";
@@ -7,8 +10,9 @@ import { useGenres } from "@/hooks/use-genres";
 import { titleCase } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
-/** All genres the library knows about, each with its item count — browsing by
- *  genre taxonomy (the "Genres" nav destination). */
+/** All genres the library knows about, each with its item count and a
+ *  representative poster — browsing by genre taxonomy (the "Genres" nav
+ *  destination). */
 export function GenresListPage() {
   const navigate = useNavigate();
   const {
@@ -58,13 +62,28 @@ export function GenresListPage() {
           <button
             key={genre.id}
             type="button"
-            onClick={() => void navigate({ to: "/genre/$id", params: { id: genre.id } })}
-            className="group flex flex-col justify-between rounded-xl border border-outline-variant/20 bg-surface-container p-5 text-left transition-all hover:-translate-y-0.5 hover:border-accent-sea-glass/40 hover:bg-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={titleCase(genre.name)}
+            onClick={() => void navigate({ to: "/genre/$id", params: { id: genre.id }, search: DEFAULT_BROWSE_SEARCH })}
+            className="group relative aspect-video overflow-hidden rounded-xl border border-outline-variant/20 bg-surface-container text-left transition-all hover:-translate-y-0.5 hover:border-accent-sea-glass/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <span className="text-headline-sm font-headline-sm leading-tight text-on-surface transition-colors group-hover:text-accent-sea-glass">
-              {titleCase(genre.name)}
+            <ArtImage
+              src={genre.image_url ?? null}
+              alt=""
+              fallback={<MissingArtwork className="h-full w-full" />}
+              className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+            />
+            <span
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent"
+            />
+            <span className="relative flex h-full flex-col justify-end p-4">
+              <span className="text-headline-sm font-headline-sm leading-tight text-white transition-colors group-hover:text-accent-sea-glass">
+                {titleCase(genre.name)}
+              </span>
+              <span className="mt-1 text-label-md text-white/70">
+                {strings.genresList.itemCount(genre.item_count)}
+              </span>
             </span>
-            <span className="mt-4 text-label-md text-on-surface-variant">{strings.genresList.itemCount(genre.item_count)}</span>
           </button>
         ))}
       </div>

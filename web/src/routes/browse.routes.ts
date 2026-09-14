@@ -1,4 +1,4 @@
-import { createRoute } from "@tanstack/react-router";
+import { createRoute, stripSearchParams } from "@tanstack/react-router";
 import { FavoritesPage } from "@/pages/browse/FavoritesPage";
 import { GenresListPage } from "@/pages/browse/GenresListPage";
 import { PeopleListPage } from "@/pages/browse/PeopleListPage";
@@ -11,7 +11,10 @@ import { PersonPage } from "@/pages/browse/PersonPage";
 import { GenrePage } from "@/pages/browse/GenrePage";
 import { HomePage } from "@/pages/shell/HomePage";
 import { shellRoute } from "./layout.routes";
-import { isMediaFilter, isSortMode, isViewMode, type MediaFilter, type SortMode, type ViewMode } from "@/lib/constants";
+import { isMediaFilter, isViewMode, type MediaFilter } from "@/lib/constants";
+import { browseSearchDefaults, validateBrowseSearch } from "@/lib/browse-search";
+import { RECENT_SORT, DEFAULT_SORT } from "@/lib/browse-model";
+import { PEOPLE_DEFAULT_SORT } from "@/lib/people-sort";
 
 // Browsing flows (designs areas 03-06: home, library & browse, item detail, search).
 export const homeRoute = createRoute({
@@ -23,14 +26,16 @@ export const homeRoute = createRoute({
 export const libraryRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/library",
-  validateSearch: (search: Record<string, unknown>): { library: string; sort: SortMode; view: ViewMode } => ({
+  validateSearch: (search: Record<string, unknown>) => ({
     // Empty default = "the first library" — the page resolves libraries[0]
     // (never a fixture id baked into the router, so the swap can't point at
     // a library that no longer exists).
     library: typeof search.library === "string" ? search.library : "",
-    sort: isSortMode(search.sort) ? search.sort : "recent",
-    view: isViewMode(search.view) ? search.view : "grid",
+    ...validateBrowseSearch(search, RECENT_SORT),
   }),
+  // Only the state in use reaches the URL: the first filter click must not
+  // materialize `library=&sort=added_desc&view=grid` alongside it.
+  search: { middlewares: [stripSearchParams({ ...browseSearchDefaults(RECENT_SORT), library: "" })] },
   component: LibraryPage,
 });
 
@@ -55,12 +60,16 @@ export const seasonRoute = createRoute({
 export const personRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/person/$id",
+  validateSearch: (search: Record<string, unknown>) => validateBrowseSearch(search, DEFAULT_SORT),
+  search: { middlewares: [stripSearchParams(browseSearchDefaults(DEFAULT_SORT))] },
   component: PersonPage,
 });
 
 export const genreRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/genre/$id",
+  validateSearch: (search: Record<string, unknown>) => validateBrowseSearch(search, DEFAULT_SORT),
+  search: { middlewares: [stripSearchParams(browseSearchDefaults(DEFAULT_SORT))] },
   component: GenrePage,
 });
 
@@ -77,6 +86,8 @@ export const searchRoute = createRoute({
 export const favoritesRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/favorites",
+  validateSearch: (search: Record<string, unknown>) => validateBrowseSearch(search, RECENT_SORT),
+  search: { middlewares: [stripSearchParams(browseSearchDefaults(RECENT_SORT))] },
   component: FavoritesPage,
 });
 
@@ -89,5 +100,12 @@ export const genresListRoute = createRoute({
 export const peopleListRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/people",
+  validateSearch: (search: Record<string, unknown>) => ({
+    sort:
+      typeof search.sort === "string" && search.sort.length > 0 ? search.sort : PEOPLE_DEFAULT_SORT,
+    roles: typeof search.roles === "string" ? search.roles : "",
+    view: isViewMode(search.view) ? search.view : "grid",
+  }),
+  search: { middlewares: [stripSearchParams({ sort: PEOPLE_DEFAULT_SORT, roles: "", view: "grid" })] },
   component: PeopleListPage,
 });

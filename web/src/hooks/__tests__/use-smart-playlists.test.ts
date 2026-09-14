@@ -12,7 +12,7 @@ import {
   useSmartPlaylist,
   useSmartPlaylistItems,
   useSmartPlaylists,
-  type SmartPlaylistRulePayload,
+  useSmartPlaylistPreview,
 } from "@/hooks/use-smart-playlists";
 import { smartPlaylistKeys } from "@/lib/query-keys";
 import { entryId } from "@/lib/library-item";
@@ -34,7 +34,7 @@ const itemsGetMock = mocks("smart_playlists.items.get");
 const deleteMock = mocks("smart_playlists.deleteById.delete");
 
 const PAGE_SIZE = 24;
-const PLAYLIST = { id: "pl-1", name: "Sci-Fi", rules: [], sort_order: null, created_at: 1, updated_at: 1 };
+const PLAYLIST = { id: "pl-1", name: "Sci-Fi", rules: null, sorts: null, created_at: 1, updated_at: 1 };
 
 beforeEach(() => {
   listGetMock.mockReset();
@@ -113,10 +113,10 @@ describe("useCreateSmartPlaylist", () => {
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
     const { result } = renderHook(() => useCreateSmartPlaylist(), { wrapper: createWrapper(queryClient) });
-    const payload: { name: string; rules: SmartPlaylistRulePayload[]; sort_order?: string | null } = {
+    const payload = {
       name: "Sci-Fi",
-      rules: [{ field: "genre", operator: "in", value: ["Sci-Fi"] }],
-      sort_order: "added_desc",
+      rules: { kind: "clause", field: "watched", operator: "eq", value: { type: "bool", value: false } },
+      sorts: ["added_desc"],
     };
     const created = await result.current.mutateAsync(payload);
 
@@ -142,5 +142,26 @@ describe("useDeleteSmartPlaylist", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: smartPlaylistKeys.all });
     expect(removeSpy).toHaveBeenCalledWith({ queryKey: smartPlaylistKeys.detail("pl-1") });
     expect(removeSpy).toHaveBeenCalledWith({ queryKey: smartPlaylistKeys.items("pl-1") });
+  });
+});
+
+describe("useSmartPlaylistPreview", () => {
+  it("posts the draft filter to the browse engine and returns the total", async () => {
+    const browseMock = mocks("browse.list.post");
+    browseMock.mockReset();
+    browseMock.mockResolvedValue(apiOk({ items: [], total: 7, offset: 0, limit: 1 }));
+
+    const filter = { kind: "clause", field: "watched", operator: "eq", value: { type: "bool", value: false } };
+    const { result } = renderHookWithProvider(() => useSmartPlaylistPreview(filter, ["rating_desc"]));
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.data).toBe(7);
+    expect(browseMock).toHaveBeenCalledWith({
+      scope: { kind: "all" },
+      filter,
+      sorts: ["rating_desc"],
+      offset: 0,
+      limit: 1,
+    });
   });
 });

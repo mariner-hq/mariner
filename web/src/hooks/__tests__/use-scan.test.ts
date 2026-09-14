@@ -16,7 +16,7 @@ import {
 } from "@/hooks/scan-state";
 import { loadScanProgress, saveScanProgress } from "@/hooks/scan-persistence";
 import { useScanProgress, useScansProgress, useStartScan } from "@/hooks/use-scan";
-import { libraryKeys } from "@/lib/query-keys";
+import { browseKeys, libraryKeys } from "@/lib/query-keys";
 import { apiOk } from "@/test/api";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -473,6 +473,33 @@ describe("useScanProgress (API-first ticker, Step 9)", () => {
     });
     await waitFor(() => expect(listGetMock).toHaveBeenCalledTimes(2));
     expect(result.current?.enrichDone).toBe(17);
+  });
+
+  it("refreshes the browse grid of the scanned library on a terminal event", async () => {
+    const browseMock = mocks("browse.list.post");
+    browseMock.mockReset();
+    browseMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 24 }));
+
+    renderHookWithProvider(() => {
+      // The library grid reads a browse query, not the legacy library key —
+      // this is the query a finished scan must refresh.
+      useQuery({
+        queryKey: browseKeys.entries("library", "lib-1", "added_desc", {}),
+        queryFn: () => browseMock(),
+      });
+      return useScanProgress("lib-1");
+    });
+
+    await waitFor(() => expect(browseMock).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      FakeEventSource.instances[0].emit("scan.completed", {
+        library_id: "lib-1",
+        files_found: 3,
+      });
+    });
+
+    await waitFor(() => expect(browseMock).toHaveBeenCalledTimes(2));
   });
 
   it("does not invalidate on a partial enrichment event", async () => {

@@ -1,12 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { usePaginatedQuery } from "@/hooks/use-paginated-query";
-import { collectionKeys } from "@/lib/query-keys";
-import type { LibraryItemResponse } from "@/lib/library-item";
-
-/** Page size for the collection item grid. */
-const ITEMS_PER_PAGE = 24;
+import { browseKeys, collectionKeys } from "@/lib/query-keys";
 
 export function useCollections() {
   return useQuery({
@@ -38,21 +33,6 @@ export function useCollection(id: string) {
     queryKey: collectionKeys.detail(id),
     queryFn: async () => assertOk(await client.collections.getById.get(id)),
     enabled: id.length > 0,
-  });
-}
-
-/** Items and shows of one collection — server-paginated with local offset
- *  accumulation ("Load more" appends), same driver as the library/genre
- *  grids. Episodes never appear: they collapse into their show. */
-export function useCollectionItems(id: string) {
-  return usePaginatedQuery<LibraryItemResponse>({
-    queryKey: collectionKeys.items(id),
-    enabled: id.length > 0,
-    pageSize: ITEMS_PER_PAGE,
-    queryFn: async (offset) => {
-      const page = assertOk(await client.collections.items.get(id, { limit: ITEMS_PER_PAGE, offset }));
-      return page;
-    },
   });
 }
 
@@ -89,7 +69,7 @@ export function useDeleteCollection() {
     onSuccess: (_data, id) => {
       void queryClient.invalidateQueries({ queryKey: collectionKeys.all });
       queryClient.removeQueries({ queryKey: collectionKeys.detail(id) });
-      queryClient.removeQueries({ queryKey: collectionKeys.items(id) });
+      queryClient.removeQueries({ queryKey: browseKeys.scope("collection", id) });
     },
   });
 }
@@ -112,8 +92,12 @@ export function useAddToCollection() {
     },
     onSuccess: (_data, { collectionId }) => {
       void queryClient.invalidateQueries({ queryKey: collectionKeys.all });
-      void queryClient.invalidateQueries({ queryKey: collectionKeys.items(collectionId) });
       void queryClient.invalidateQueries({ queryKey: collectionKeys.detail(collectionId) });
+      // The member grid is a browse query — without this the removed/added card
+      // stays on screen until the page remounts.
+      void queryClient.invalidateQueries({
+        queryKey: browseKeys.scope("collection", collectionId),
+      });
     },
   });
 }
@@ -137,26 +121,11 @@ export function useRemoveFromCollection() {
     },
     onSuccess: (_data, { collectionId }) => {
       void queryClient.invalidateQueries({ queryKey: collectionKeys.all });
-      void queryClient.invalidateQueries({ queryKey: collectionKeys.items(collectionId) });
+      void queryClient.invalidateQueries({
+        queryKey: browseKeys.scope("collection", collectionId),
+      });
       void queryClient.invalidateQueries({ queryKey: collectionKeys.detail(collectionId) });
     },
   });
 }
 
-export function useReorderCollectionItems() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({
-      collectionId,
-      order,
-    }: {
-      collectionId: string;
-      order: { media_item_id: string; position: number }[];
-    }) => {
-      await client.collections.items.order.put(collectionId, { order });
-    },
-    onSuccess: (_data, { collectionId }) => {
-      void queryClient.invalidateQueries({ queryKey: collectionKeys.items(collectionId) });
-    },
-  });
-}

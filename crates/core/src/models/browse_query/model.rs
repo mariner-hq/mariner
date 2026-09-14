@@ -1,0 +1,544 @@
+//! Browse query model — the compound filter + multi-key sort vocabulary.
+//!
+//! A query names a [`BrowseScope`] (which universe of entries), an optional
+//! [`FilterNode`] tree, and an ordered list of [`SortKey`]s. The repository
+//! compiles the whole thing into one items ∪ shows statement, so a listing and
+//! its total can never drift apart. Smart playlists reuse the same types as
+//! their stored rule shape.
+//!
+//! The default scope is deliberately narrow (content + library + person
+//! dimensions); richer film-metadata and viewer-state dimensions layer on
+//! without changing the wire shape.
+
+use crate::domain::{CollectionId, GenreId, LibraryId, PersonId};
+use serde::{Deserialize, Serialize};
+
+use crate::models::ModelError;
+
+pub(crate) fn expect_text_list(
+    operator: FilterOperator,
+    value: &FilterValue,
+) -> Result<&[String], ModelError> {
+    match value {
+        FilterValue::TextList(values) => Ok(values),
+        _ => Err(ModelError::InvalidModel(match operator {
+            FilterOperator::In | FilterOperator::NotIn => "this filter expects a list value",
+            _ => "this filter expects a scalar value",
+        })),
+    }
+}
+
+pub(crate) fn expect_text(value: &FilterValue) -> Result<&str, ModelError> {
+    match value {
+        FilterValue::Text(text) => Ok(text),
+        _ => Err(ModelError::InvalidModel("this filter expects a text value")),
+    }
+}
+
+pub(crate) fn expect_number(value: &FilterValue) -> Result<i64, ModelError> {
+    match value {
+        FilterValue::Number(number) => Ok(*number),
+        _ => Err(ModelError::InvalidModel(
+            "this filter expects a numeric value",
+        )),
+    }
+}
+
+pub(crate) fn expect_bool(value: &FilterValue) -> Result<bool, ModelError> {
+    match value {
+        FilterValue::Bool(flag) => Ok(*flag),
+        _ => Err(ModelError::InvalidModel(
+            "this filter expects a boolean value",
+        )),
+    }
+}
+
+/// Which universe of entries a query lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrowseScope {
+    /// Every entry in one library — items for a movie/music library, shows for
+    /// a TV library (the union yields whichever the library holds).
+    Library(LibraryId),
+    /// Entries tagged with a genre (shows roll up from their episodes).
+    Genre(GenreId),
+    /// Entries a person is credited on, cast or crew.
+    Person(PersonId),
+    /// Entries in a manual collection.
+    Collection(CollectionId),
+    /// The viewer's favorited media items — the flat, file-level list.
+    Favorites,
+    /// Every entry the viewer may see.
+    All,
+}
+
+/// Sort direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortDirection {
+    Asc,
+    Desc,
+}
+
+/// A field the result set can be ordered by. Each branch (item/show) maps the
+/// field to its own expression in the repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortField {
+    /// Effective title.
+    Title,
+    /// Date the file entered the library.
+    Added,
+    /// Date the metadata was last refreshed.
+    Updated,
+    /// Release year.
+    Year,
+    /// Release / first-air date (unix seconds).
+    ReleaseDate,
+    /// Provider rating.
+    Rating,
+    /// Provider popularity signal.
+    Popularity,
+    /// Runtime in minutes (shows: average episode runtime).
+    Runtime,
+    /// On-disk size (shows: sum of their episodes).
+    Size,
+    /// Number of episodes (shows only; items are 0).
+    EpisodeCount,
+    /// Number of seasons (shows only; items are 0).
+    SeasonCount,
+    /// Next air date (shows only).
+    NextAirDate,
+}
+
+/// One ordered sort key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SortKey {
+    pub field: SortField,
+    pub direction: SortDirection,
+}
+
+/// How a [`FilterNode::Group`]'s children combine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Conjunction {
+    And,
+    Or,
+}
+
+/// A node in the filter tree — a single clause or a nested group.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FilterNode {
+    /// One `{field, operator, value}` predicate.
+    Clause {
+        field: FilterField,
+        operator: FilterOperator,
+        value: FilterValue,
+    },
+    /// A nested AND/OR group.
+    Group {
+        conjunction: Conjunction,
+        children: Vec<FilterNode>,
+    },
+}
+
+/// A filterable field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterField {
+    /// Effective title, case-insensitive substring.
+    Title,
+    /// Library type — movie / tv / music / other.
+    Kind,
+    /// Genre membership by genre id.
+    Genre,
+    /// Release year.
+    Year,
+    /// Provider rating.
+    Rating,
+    /// Runtime in minutes.
+    Runtime,
+    /// Date added to the library (unix seconds).
+    Added,
+    /// Added within the last N days — a sliding window against the request
+    /// clock, so a saved smart playlist never goes stale.
+    AddedWithinDays,
+    /// Release / first-air date (unix seconds).
+    ReleaseDate,
+    /// Content rating string (G, PG-13, TV-MA, …).
+    ContentRating,
+    /// Library membership by library id.
+    Library,
+    /// A person credited cast or crew, by person id.
+    Person,
+    /// Watched state for the requesting viewer (completed playback).
+    Watched,
+    /// A production company name (case-insensitive substring).
+    Company,
+    /// A TV show's original network (case-insensitive substring).
+    Network,
+    /// Original language code (e.g. `en`).
+    OriginalLanguage,
+    /// Country of origin.
+    Country,
+}
+
+/// A comparison operator. Which operators a field accepts is validated at the
+/// repository boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterOperator {
+    Eq,
+    NotEq,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+    /// Any-of, for multi-valued fields.
+    In,
+    /// None-of, for multi-valued fields.
+    NotIn,
+    /// Case-insensitive substring, for text fields.
+    Contains,
+}
+
+/// A typed filter value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum FilterValue {
+    Text(String),
+    Number(i64),
+    Float(f64),
+    Bool(bool),
+    TextList(Vec<String>),
+}
+
+impl FilterNode {
+    /// A single clause node — the common case for live browsing.
+    pub fn clause(field: FilterField, operator: FilterOperator, value: FilterValue) -> Self {
+        FilterNode::Clause {
+            field,
+            operator,
+            value,
+        }
+    }
+}
+
+/// One page request against a [`BrowseScope`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrowseQuery {
+    pub scope: BrowseScope,
+    pub filter: Option<FilterNode>,
+    /// Ordered sort keys — primary first. An empty list means title ascending.
+    pub sorts: Vec<SortKey>,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+impl BrowseQuery {
+    /// Build a page request with the default (title ascending) sort.
+    pub fn new(scope: BrowseScope, offset: i64, limit: i64) -> Self {
+        Self {
+            scope,
+            filter: None,
+            sorts: Vec::new(),
+            offset,
+            limit,
+        }
+    }
+}
+
+/// Serialize an ordered sort list to the comma-separated token form.
+pub fn serialize_sort_keys(keys: &[SortKey]) -> String {
+    keys.iter()
+        .map(|key| sort_token(*key))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Parse a comma-separated sort list; `None` when any token is unknown (the
+/// caller rejects rather than silently dropping a key).
+pub fn parse_sort_keys(value: &str) -> Option<Vec<SortKey>> {
+    let mut keys = Vec::new();
+    for token in value.split(',') {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        keys.push(parse_sort_key(token)?);
+    }
+    Some(keys)
+}
+
+/// The serialized token for one sort key (`rating_desc`).
+pub fn sort_token(key: SortKey) -> String {
+    let field = match key.field {
+        SortField::Title => "title",
+        SortField::Added => "added",
+        SortField::Updated => "updated",
+        SortField::Year => "year",
+        SortField::ReleaseDate => "release_date",
+        SortField::Rating => "rating",
+        SortField::Popularity => "popularity",
+        SortField::Runtime => "runtime",
+        SortField::Size => "size",
+        SortField::EpisodeCount => "episode_count",
+        SortField::SeasonCount => "season_count",
+        SortField::NextAirDate => "next_air_date",
+    };
+    let direction = match key.direction {
+        SortDirection::Asc => "asc",
+        SortDirection::Desc => "desc",
+    };
+    format!("{field}_{direction}")
+}
+
+/// Parse a compact sort token like `rating_desc` / `title_asc` into a key.
+///
+/// Returns `None` for an unknown field or direction — the API rejects those
+/// with a 422 rather than silently falling back.
+pub fn parse_sort_key(token: &str) -> Option<SortKey> {
+    let (field, direction) = token.rsplit_once('_')?;
+    let field = match field {
+        "title" => SortField::Title,
+        "added" => SortField::Added,
+        "updated" => SortField::Updated,
+        "year" => SortField::Year,
+        "release_date" | "release" => SortField::ReleaseDate,
+        "rating" => SortField::Rating,
+        "popularity" => SortField::Popularity,
+        "runtime" => SortField::Runtime,
+        "size" => SortField::Size,
+        "episode_count" | "episodes" => SortField::EpisodeCount,
+        "season_count" | "seasons" => SortField::SeasonCount,
+        "next_air_date" | "next_air" => SortField::NextAirDate,
+        _ => return None,
+    };
+    let direction = match direction {
+        "asc" => SortDirection::Asc,
+        "desc" => SortDirection::Desc,
+        _ => return None,
+    };
+    Some(SortKey { field, direction })
+}
+
+/// Validate one clause without compiling it.
+///
+/// The vocabulary's *rules* live with the vocabulary: which operators a field
+/// accepts, which value type each field carries, and how deep a tree may nest.
+/// The compiler calls this before emitting SQL and the smart-playlist service
+/// calls it at create/update time, so a bad rule is rejected before it is ever
+/// stored (ADR-014/022 — a repository builds queries, it does not own domain
+/// invariants).
+pub fn validate_clause(
+    field: FilterField,
+    operator: FilterOperator,
+    value: &FilterValue,
+) -> Result<(), ModelError> {
+    match field {
+        FilterField::Genre | FilterField::Person => {
+            if !matches!(operator, FilterOperator::In | FilterOperator::NotIn) {
+                return Err(ModelError::InvalidModel(
+                    "this filter accepts only 'in' or 'not_in'",
+                ));
+            }
+            expect_text_list(operator, value)?;
+        }
+        FilterField::AddedWithinDays => {
+            let days = expect_number(value)?;
+            if days <= 0 {
+                return Err(ModelError::InvalidModel(
+                    "added_within_days must be a positive number of days",
+                ));
+            }
+        }
+        FilterField::Watched => {
+            expect_bool(value)?;
+        }
+        FilterField::Company | FilterField::Network => {
+            if operator != FilterOperator::Contains {
+                return Err(ModelError::InvalidModel(
+                    "this filter accepts only the 'contains' operator",
+                ));
+            }
+            let text = expect_text(value)?;
+            if text.trim().is_empty() {
+                return Err(ModelError::InvalidModel(
+                    "this filter value must not be empty",
+                ));
+            }
+        }
+        FilterField::OriginalLanguage | FilterField::Country => {
+            if !matches!(
+                operator,
+                FilterOperator::Eq | FilterOperator::In | FilterOperator::NotIn
+            ) {
+                return Err(ModelError::InvalidModel(
+                    "this filter accepts only equality or membership operators",
+                ));
+            }
+            if matches!(operator, FilterOperator::In | FilterOperator::NotIn) {
+                expect_text_list(operator, value)?;
+            } else {
+                expect_text(value)?;
+            }
+        }
+        FilterField::Title => {
+            if operator != FilterOperator::Contains {
+                return Err(ModelError::InvalidModel(
+                    "title accepts only the 'contains' operator",
+                ));
+            }
+            let text = expect_text(value)?;
+            if text.trim().is_empty() {
+                return Err(ModelError::InvalidModel(
+                    "title filter value must not be empty",
+                ));
+            }
+        }
+        FilterField::Kind | FilterField::Library | FilterField::ContentRating => {
+            if !matches!(
+                operator,
+                FilterOperator::Eq
+                    | FilterOperator::NotEq
+                    | FilterOperator::In
+                    | FilterOperator::NotIn
+            ) {
+                return Err(ModelError::InvalidModel(
+                    "this filter accepts only equality or membership operators",
+                ));
+            }
+            if matches!(operator, FilterOperator::In | FilterOperator::NotIn) {
+                expect_text_list(operator, value)?;
+            } else {
+                expect_text(value)?;
+            }
+        }
+        FilterField::Year
+        | FilterField::Rating
+        | FilterField::Runtime
+        | FilterField::Added
+        | FilterField::ReleaseDate => {
+            if matches!(
+                operator,
+                FilterOperator::In
+                    | FilterOperator::NotIn
+                    | FilterOperator::Contains
+                    | FilterOperator::Eq
+                    | FilterOperator::NotEq
+            ) {
+                return Err(ModelError::InvalidModel(
+                    "this numeric filter accepts only comparison operators",
+                ));
+            }
+            match (field, value) {
+                // A rating is a 0-10 score and keeps its fraction.
+                (FilterField::Rating, FilterValue::Float(_)) => {}
+                (FilterField::Rating, FilterValue::Number(_)) => {}
+                // Every other numeric field is a whole number.
+                (_, FilterValue::Number(_)) => {}
+                _ => {
+                    return Err(ModelError::InvalidModel(
+                        "this filter expects a numeric value",
+                    ))
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The deepest a filter tree may nest. Deep nesting is always a mistake (the
+/// live toolbar is one flat AND group; a saved playlist is two levels) and an
+/// unbounded walk over client-supplied JSON is cost the caller controls.
+pub const MAX_FILTER_DEPTH: usize = 8;
+
+/// The most children one group may hold — bounds the emitted SQL's size (and
+/// its bound-parameter count) for a hand-written body.
+pub const MAX_FILTER_CHILDREN: usize = 256;
+
+/// Validate a whole filter tree (see [`validate_clause`]).
+pub fn validate_filter_node(node: &FilterNode) -> Result<(), ModelError> {
+    validate_filter_node_at(node, 0)
+}
+
+fn validate_filter_node_at(node: &FilterNode, depth: usize) -> Result<(), ModelError> {
+    if depth > MAX_FILTER_DEPTH {
+        return Err(ModelError::InvalidModel("filter groups nest too deeply"));
+    }
+    match node {
+        FilterNode::Clause {
+            field,
+            operator,
+            value,
+        } => validate_clause(*field, *operator, value),
+        FilterNode::Group { children, .. } => {
+            if children.is_empty() {
+                return Err(ModelError::InvalidModel(
+                    "filter group requires at least one child",
+                ));
+            }
+            if children.len() > MAX_FILTER_CHILDREN {
+                return Err(ModelError::InvalidModel(
+                    "filter group has too many children",
+                ));
+            }
+            for child in children {
+                validate_filter_node_at(child, depth + 1)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_sort_key_accepts_field_and_direction() {
+        assert_eq!(
+            parse_sort_key("rating_desc"),
+            Some(SortKey {
+                field: SortField::Rating,
+                direction: SortDirection::Desc,
+            })
+        );
+        assert_eq!(
+            parse_sort_key("title_asc"),
+            Some(SortKey {
+                field: SortField::Title,
+                direction: SortDirection::Asc,
+            })
+        );
+    }
+
+    #[test]
+    fn parse_sort_key_rejects_unknown_tokens() {
+        assert_eq!(parse_sort_key("nonsense_desc"), None);
+        assert_eq!(parse_sort_key("rating_sideways"), None);
+        assert_eq!(parse_sort_key("rating"), None);
+    }
+
+    #[test]
+    fn filter_node_round_trips_through_json() {
+        let node = FilterNode::Group {
+            conjunction: Conjunction::And,
+            children: vec![
+                FilterNode::clause(
+                    FilterField::Genre,
+                    FilterOperator::In,
+                    FilterValue::TextList(vec!["action".to_owned()]),
+                ),
+                FilterNode::clause(
+                    FilterField::Year,
+                    FilterOperator::Gte,
+                    FilterValue::Number(1990),
+                ),
+            ],
+        };
+        let json = serde_json::to_value(&node).expect("serialize");
+        let parsed: FilterNode = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(parsed, node);
+    }
+}
