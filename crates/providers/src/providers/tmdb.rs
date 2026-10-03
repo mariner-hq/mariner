@@ -429,7 +429,7 @@ struct TmdbErrorResponse {
 /// # Example
 ///
 /// ```rust,ignore
-/// use mariner_core::metadata::tmdb::TmdbProvider;
+/// use mariner_providers::tmdb::TmdbProvider;
 ///
 /// let provider = TmdbProvider::new("your_access_token".into());
 /// ```

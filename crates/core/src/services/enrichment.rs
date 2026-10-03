@@ -8,10 +8,6 @@
 //! This is wired as a distinct operation — not auto-chained to scanning.
 
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
-use crate::metadata::gateway::Gateway;
-use crate::metadata::{
-    GatewayError, NfoError, ProviderError, ProviderMetadata, ProviderSearchResult,
-};
 use crate::models::media_item::{self, MediaItem};
 use crate::models::media_metadata;
 #[cfg(test)]
@@ -21,6 +17,10 @@ use crate::models::{genre, person};
 use crate::models::{tv_season, tv_show, LibraryType, ModelError};
 use crate::{ItemId, LibraryId, MediaMetadataId, ShowId};
 use mariner_naming as filename_parser;
+use mariner_providers::gateway::Gateway;
+use mariner_providers::{
+    GatewayError, NfoError, ProviderError, ProviderMetadata, ProviderSearchResult,
+};
 use mariner_types::ParsedFilename;
 // Tests reference items via `models::Foo`.
 #[cfg(test)]
@@ -1907,11 +1907,11 @@ impl EnrichmentService {
         library_type: &LibraryType,
     ) -> Result<ProviderMetadata, EnrichmentError> {
         // NFO-first check: if a co-located .nfo file exists, use it.
-        let nfo_path = crate::metadata::nfo_path_for(Path::new(path));
+        let nfo_path = mariner_providers::nfo_path_for(Path::new(path));
         if nfo_path.exists() {
             let nfo_path_clone = nfo_path.clone();
             let nfo_result =
-                tokio::task::spawn_blocking(move || crate::metadata::import(&nfo_path_clone))
+                tokio::task::spawn_blocking(move || mariner_providers::import(&nfo_path_clone))
                     .await
                     .map_err(|e| {
                         EnrichmentError::Nfo(NfoError::IoError(format!(
@@ -1976,14 +1976,14 @@ impl EnrichmentService {
 mod tests {
     use super::*;
     use crate::events::{DomainEvent, EventSubscriber};
-    use crate::metadata::gateway::Gateway;
-    use crate::metadata::{
-        MatchProvider, ProviderCastMember, ProviderCrewMember, ProviderMediaType, ProviderMetadata,
-        ProviderSearchResult, ProviderSeason, RateLimit, StubProvider,
-    };
     use crate::models::media_item;
     use crate::models::{library, PipelineStatus};
     use crate::test_support;
+    use mariner_providers::gateway::Gateway;
+    use mariner_providers::{
+        MatchProvider, ProviderCastMember, ProviderCrewMember, ProviderMediaType, ProviderMetadata,
+        ProviderSearchResult, ProviderSeason, RateLimit, StubProvider,
+    };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
     use std::time::Instant;
@@ -2066,7 +2066,7 @@ mod tests {
                 .await;
 
         // Write a co-located NFO file.
-        let nfo_path = crate::metadata::nfo_path_for(&dir.path().join("Inception (2010).mkv"));
+        let nfo_path = mariner_providers::nfo_path_for(&dir.path().join("Inception (2010).mkv"));
         let nfo_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <movie>
     <title>Inception</title>
@@ -2253,7 +2253,7 @@ mod tests {
 
         // A movie record carrying the full no-waste surface: extended columns,
         // remote ids, casts, and a trailer.
-        let movie = crate::metadata::ProviderMetadata {
+        let movie = mariner_providers::ProviderMetadata {
             provider_id: "stub-movie-nowaste".into(),
             title: "No Waste Movie".into(),
             year: Some(2022),
@@ -2266,18 +2266,18 @@ mod tests {
             vote_average: Some(7.5),
             vote_count: Some(42),
             content_rating: Some("PG-13".into()),
-            remote_ids: vec![crate::metadata::ProviderRemoteId {
+            remote_ids: vec![mariner_providers::ProviderRemoteId {
                 source: "imdb".into(),
                 id: "tt9999999".into(),
             }],
             status: Some("Released".into()),
             tagline: Some("Leave nothing behind.".into()),
-            genres: vec![crate::metadata::ProviderGenre {
+            genres: vec![mariner_providers::ProviderGenre {
                 provider_id: Some("28".into()),
                 name: "Action".into(),
                 remote_ids: vec![],
             }],
-            cast: vec![crate::metadata::ProviderCastMember {
+            cast: vec![mariner_providers::ProviderCastMember {
                 provider_id: Some("42".into()),
                 name: "Al Pacino".into(),
                 character: Some("The Lead".into()),
@@ -2286,12 +2286,12 @@ mod tests {
                 remote_ids: vec![],
             }],
             crew: vec![],
-            companies: vec![crate::metadata::ProviderCompany {
+            companies: vec![mariner_providers::ProviderCompany {
                 name: "Legendary Pictures".into(),
                 provider_id: Some("c-7".into()),
                 slug: Some("legendary".into()),
             }],
-            trailers: vec![crate::metadata::ProviderTrailer {
+            trailers: vec![mariner_providers::ProviderTrailer {
                 name: Some("Trailer".into()),
                 url: Some("https://www.youtube.com/watch?v=abc".into()),
                 kind: Some("Trailer".into()),
@@ -2601,7 +2601,7 @@ mod tests {
         movie_key: &'static str,
         person_key: &'static str,
         person_name: &'static str,
-        person_remotes: Vec<crate::metadata::ProviderRemoteId>,
+        person_remotes: Vec<mariner_providers::ProviderRemoteId>,
     }
     #[async_trait::async_trait]
     impl MatchProvider for ScriptedProvider {
@@ -2638,7 +2638,7 @@ mod tests {
                     image_url: None,
                     remote_ids: self.person_remotes.clone(),
                 }],
-                genres: vec![crate::metadata::ProviderGenre {
+                genres: vec![mariner_providers::ProviderGenre {
                     provider_id: Some("g".into()),
                     name: "Drama".into(),
                     remote_ids: vec![],
@@ -2699,7 +2699,7 @@ mod tests {
             movie_key: "movie-a",
             person_key: "pa-123",
             person_name: "Al Pacino",
-            person_remotes: vec![crate::metadata::ProviderRemoteId {
+            person_remotes: vec![mariner_providers::ProviderRemoteId {
                 source: "imdb".into(),
                 id: "tt11111".into(),
             }],
@@ -2710,7 +2710,7 @@ mod tests {
             movie_key: "movie-b",
             person_key: "pb-456",
             person_name: "Al Pacino Jr.",
-            person_remotes: vec![crate::metadata::ProviderRemoteId {
+            person_remotes: vec![mariner_providers::ProviderRemoteId {
                 source: "imdb".into(),
                 id: "tt11111".into(),
             }],
@@ -4633,7 +4633,7 @@ mod tests {
             movie_key: "tvdb-tv-101",
             person_key: "p-1",
             person_name: "Actor A",
-            person_remotes: vec![crate::metadata::ProviderRemoteId {
+            person_remotes: vec![mariner_providers::ProviderRemoteId {
                 source: "imdb".into(),
                 id: "tt0460649".into(),
             }],
@@ -4644,7 +4644,7 @@ mod tests {
             movie_key: "tmdb-tv-201",
             person_key: "p-2",
             person_name: "Actor B",
-            person_remotes: vec![crate::metadata::ProviderRemoteId {
+            person_remotes: vec![mariner_providers::ProviderRemoteId {
                 source: "imdb".into(),
                 id: "tt0460649".into(),
             }],
@@ -5091,7 +5091,7 @@ mod tests {
             overview: Some("A show whose episodes have no names.".into()),
             poster_url: Some("https://example.com/posters/unnamed.jpg".into()),
             provider: "stub".into(),
-            seasons: vec![crate::metadata::ProviderSeason {
+            seasons: vec![mariner_providers::ProviderSeason {
                 season_number: 1,
                 episode_count: Some(2),
                 provider_id: Some("stub-season-1".into()),
@@ -5099,7 +5099,7 @@ mod tests {
                 poster_url: None,
                 overview: None,
                 episodes: vec![
-                    crate::metadata::ProviderEpisode {
+                    mariner_providers::ProviderEpisode {
                         season_number: 1,
                         episode_number: 3,
                         name: None, // the TVDb-shaped gap
@@ -5108,7 +5108,7 @@ mod tests {
                         overview: Some("Still has an overview.".into()),
                         ..Default::default()
                     },
-                    crate::metadata::ProviderEpisode {
+                    mariner_providers::ProviderEpisode {
                         season_number: 1,
                         episode_number: 4,
                         name: Some("Named Episode".into()),
@@ -5236,12 +5236,12 @@ mod tests {
                 season_number: 1,
                 provider_id: Some("alpha-season-1".into()),
                 name: Some("Season 1".into()),
-                episodes: vec![crate::metadata::ProviderEpisode {
+                episodes: vec![mariner_providers::ProviderEpisode {
                     season_number: 1,
                     episode_number: 1,
                     name: Some("Alpha Pilot".into()),
                     provider_id: Some("alpha-ep-1".into()),
-                    remote_ids: vec![crate::metadata::ProviderRemoteId {
+                    remote_ids: vec![mariner_providers::ProviderRemoteId {
                         source: "imdb".into(),
                         id: "tt1111111".into(),
                     }],
@@ -5261,12 +5261,12 @@ mod tests {
                 season_number: 1,
                 provider_id: Some("beta-season-1".into()),
                 name: Some("Season 1".into()),
-                episodes: vec![crate::metadata::ProviderEpisode {
+                episodes: vec![mariner_providers::ProviderEpisode {
                     season_number: 1,
                     episode_number: 1,
                     name: Some("Beta Pilot".into()),
                     provider_id: Some("beta-ep-1".into()),
-                    remote_ids: vec![crate::metadata::ProviderRemoteId {
+                    remote_ids: vec![mariner_providers::ProviderRemoteId {
                         source: "imdb".into(),
                         id: "tt2222222".into(),
                     }],
@@ -6044,10 +6044,10 @@ mod tests {
             overview: Some("A second full test show.".into()),
             poster_url: Some("https://example.com/posters/tv-full-2.jpg".into()),
             provider: "stub".into(),
-            seasons: vec![crate::metadata::types::ProviderSeason {
+            seasons: vec![mariner_providers::types::ProviderSeason {
                 season_number: 1,
                 name: Some("Season 1".into()),
-                episodes: vec![crate::metadata::types::ProviderEpisode {
+                episodes: vec![mariner_providers::types::ProviderEpisode {
                     season_number: 1,
                     episode_number: 1,
                     name: Some("Second Pilot".into()),

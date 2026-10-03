@@ -2,12 +2,12 @@ use crate::models::error::ModelError;
 use crate::write_actor::WriteActorHandle;
 
 use super::*;
-use crate::metadata::{ProviderMediaType, ProviderMetadata};
 use crate::models::{
     media_item, metadata_override, LibraryType, NewMediaItem, NewMediaMetadata, NewMetadataOverride,
 };
 use crate::test_support;
 use crate::{ItemId, MediaMetadataId};
+use mariner_providers::{ProviderMediaType, ProviderMetadata};
 
 /// Helper: insert a library + media item and return (item_id, t).
 async fn seed_media_item(handle: &WriteActorHandle) -> (ItemId, i64) {

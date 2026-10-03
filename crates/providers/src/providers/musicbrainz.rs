@@ -171,8 +171,8 @@ struct MbTag {
 /// # Example
 ///
 /// ```rust,ignore
-/// use mariner_core::metadata::MusicBrainzProvider;
-/// use mariner_core::metadata::MetadataProvider;
+/// use mariner_providers::MusicBrainzProvider;
+/// use mariner_providers::MetadataProvider;
 ///
 /// let provider = MusicBrainzProvider::new()?;
 /// let results = provider.search("Nevermind", &LibraryType::Music).await?;

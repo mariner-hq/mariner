@@ -6,8 +6,8 @@
 //! any single repository so the mapping to HTTP responses stays centralized
 //! in the API crate.
 
-use crate::metadata::ProviderError;
 use crate::models::ModelError;
+use mariner_providers::ProviderError;
 use thiserror::Error;
 
 /// Errors that can be produced while executing a service use case.

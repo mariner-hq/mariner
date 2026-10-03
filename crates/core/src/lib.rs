@@ -7,7 +7,18 @@ pub mod events;
 pub mod external;
 pub mod hardware;
 pub mod hls;
-pub use mariner_providers as metadata;
+
+// Provider surface re-exported by name for the API and binary (ADR-073 §5):
+// explicit type-level `pub use`, never a module or crate alias.
+pub use mariner_providers::providers::{
+    ItunesProvider, MusicBrainzProvider, NotFoundProvider, StubProvider, TmdbProvider,
+    TvdbProvider, WikipediaEnricher,
+};
+pub use mariner_providers::traits::{ArtworkFetcher, FieldEnricher, MatchProvider};
+pub use mariner_providers::{
+    build_http_client, Gateway, GatewayError, HttpClient, NfoError, ProviderError,
+    ProviderSearchResult,
+};
 pub mod models;
 pub mod parental;
 pub mod preferences;

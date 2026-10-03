@@ -3300,7 +3300,7 @@ impl MetadataProvidersResponse {
 }
 
 impl MetadataCandidateResponse {
-    pub fn from_result(r: &mariner_core::metadata::ProviderSearchResult) -> Self {
+    pub fn from_result(r: &mariner_core::ProviderSearchResult) -> Self {
         MetadataCandidateResponse {
             provider_id: r.provider_id.clone(),
             title: r.title.clone(),

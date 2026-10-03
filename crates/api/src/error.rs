@@ -9,7 +9,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use mariner_core::config::ConfigError;
-use mariner_core::metadata::{GatewayError, ProviderError};
 use mariner_core::models::ModelError;
 use mariner_core::scanner::{ScanError, ScanOrchestratorError};
 use mariner_core::services::transcode::TranscodeServiceError;
@@ -19,6 +18,7 @@ use mariner_core::services::{
     StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
 };
 use mariner_core::transcode::TranscodeError;
+use mariner_core::{GatewayError, ProviderError};
 use serde::Serialize;
 use thiserror::Error;
 use utoipa::ToSchema;
@@ -977,7 +977,7 @@ mod tests {
     #[tokio::test]
     async fn enrichment_nfo_error_maps_to_422() {
         let err: ApiError = ServiceError::Enrichment(EnrichmentError::Nfo(
-            mariner_core::metadata::NfoError::MalformedXml("bad xml".into()),
+            mariner_core::NfoError::MalformedXml("bad xml".into()),
         ))
         .into();
         let (status, body) = response_for(err).await;

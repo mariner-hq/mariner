@@ -1003,10 +1003,10 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_providers_reports_defaults_for_movie_and_tv() {
-        use mariner_core::metadata::gateway::Gateway;
-        use mariner_core::metadata::providers::StubProvider;
         use mariner_core::models::LibraryType;
         use mariner_core::services::EnrichmentService;
+        use mariner_core::Gateway;
+        use mariner_core::StubProvider;
         use std::sync::Arc;
 
         let db = mariner_core::test_support::test_db().await;
@@ -1074,11 +1074,11 @@ mod tests {
 
     #[tokio::test]
     async fn show_metadata_search_and_apply_handlers_work() {
-        use mariner_core::metadata::gateway::Gateway;
-        use mariner_core::metadata::providers::StubProvider;
         use mariner_core::models::library::LibraryType;
         use mariner_core::models::tv_show::NewTvShow;
         use mariner_core::services::EnrichmentService;
+        use mariner_core::Gateway;
+        use mariner_core::StubProvider;
         use std::sync::Arc;
 
         let db = mariner_core::test_support::test_db().await;

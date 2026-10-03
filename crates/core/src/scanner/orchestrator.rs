@@ -1004,12 +1004,12 @@ mod tests {
     /// enrichment pool → workers process items asynchronously.
     #[tokio::test]
     async fn pipeline_with_enrichment_pool_enqueues_and_enriches() {
-        use crate::metadata::gateway::Gateway;
-        use crate::metadata::{
-            MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
-        };
         use crate::models::media_metadata;
         use crate::services::EnrichmentService;
+        use mariner_providers::gateway::Gateway;
+        use mariner_providers::{
+            MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
+        };
 
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
@@ -1114,11 +1114,11 @@ mod tests {
     /// once workers drain (Step 4).
     #[tokio::test]
     async fn pipeline_stamps_running_then_done_with_final_counters() {
-        use crate::metadata::gateway::Gateway;
-        use crate::metadata::{
+        use crate::services::EnrichmentService;
+        use mariner_providers::gateway::Gateway;
+        use mariner_providers::{
             MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
         };
-        use crate::services::EnrichmentService;
         use std::time::Duration;
 
         let db = test_support::test_db().await;
@@ -1243,8 +1243,8 @@ mod tests {
     /// registry still yields AlreadyScanning.
     #[tokio::test]
     async fn start_rejects_busy_background_pools() {
-        use crate::metadata::gateway::Gateway;
         use crate::services::{EnrichmentService, ProbeService};
+        use mariner_providers::gateway::Gateway;
 
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
@@ -1254,8 +1254,8 @@ mod tests {
         // --- enrichment pool active (run_active, no tasks needed) ---
         let gateway = Gateway::new().with_match_providers(
             LibraryType::Movie,
-            vec![Arc::new(crate::metadata::StubProvider::new())
-                as Arc<dyn crate::metadata::MatchProvider>],
+            vec![Arc::new(mariner_providers::StubProvider::new())
+                as Arc<dyn mariner_providers::MatchProvider>],
         );
         let svc =
             EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
@@ -1304,12 +1304,12 @@ mod tests {
     /// re-enqueues the item. First scan (never done) takes the full pass.
     #[tokio::test]
     async fn change_aware_rescan_does_not_replay_failures() {
-        use crate::metadata::gateway::Gateway;
-        use crate::metadata::{
-            MatchProvider, ProviderError, ProviderMetadata, ProviderSearchResult,
-        };
         use crate::models::PipelineStatus;
         use crate::services::EnrichmentService;
+        use mariner_providers::gateway::Gateway;
+        use mariner_providers::{
+            MatchProvider, ProviderError, ProviderMetadata, ProviderSearchResult,
+        };
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::time::Duration;
 
@@ -1444,11 +1444,11 @@ mod tests {
     /// `enrichment_total` stay at 0, and the run gates on `pending_shows` (D7).
     #[tokio::test]
     async fn tv_scan_enqueues_show_tasks_only_not_episode_items() {
-        use crate::metadata::gateway::Gateway;
-        use crate::metadata::{
+        use crate::services::EnrichmentService;
+        use mariner_providers::gateway::Gateway;
+        use mariner_providers::{
             MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
         };
-        use crate::services::EnrichmentService;
         use std::time::Duration;
 
         let db = test_support::test_db().await;
@@ -1606,14 +1606,14 @@ mod tests {
     /// counters untouched (D7).
     #[tokio::test]
     async fn tv_scan_show_tasks_write_episode_metadata_end_to_end() {
-        use crate::metadata::gateway::Gateway;
-        use crate::metadata::types::{ProviderEpisode, ProviderRemoteId, ProviderSeason};
-        use crate::metadata::{
-            MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
-        };
         use crate::models::media_metadata;
         use crate::models::provider_id::{self, ProviderIdEntity};
         use crate::services::EnrichmentService;
+        use mariner_providers::gateway::Gateway;
+        use mariner_providers::types::{ProviderEpisode, ProviderRemoteId, ProviderSeason};
+        use mariner_providers::{
+            MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
+        };
         use std::time::Duration;
 
         let db = test_support::test_db().await;

@@ -104,7 +104,7 @@ if [ "$has_rust" = "0" ] && [ "$has_web" = "0" ] && [ "$has_web_lite" = "0" ]; t
 fi
 
 total=0
-[ "$has_rust" = "1" ] && total=$((total + 6))
+[ "$has_rust" = "1" ] && total=$((total + 7))
 [ "$has_web" = "1" ] && total=$((total + 2))
 [ "$has_web_lite" = "1" ] && total=$((total + 1))
 n=0
@@ -144,6 +144,15 @@ if [ "$has_rust" = "1" ]; then
       exit 1
     fi
     echo "OK - write SQL lives only in write_actor.rs + activity_feed"
+
+    n=$((n + 1)); echo "[$n/$total] crate-alias guard (ADR-073 rule 5)..."
+    alias_hits=$(grep -rnE "pub use mariner_[a-z_]+ as " crates/ 2>/dev/null || true)
+    if [ -n "$alias_hits" ]; then
+      echo "ERROR: module/crate aliases are banned (ADR-073 rule 5); use an explicit type-level 'pub use':" >&2
+      echo "$alias_hits" >&2
+      exit 1
+    fi
+    echo "OK - no module/crate aliases"
 
     n=$((n + 1)); echo "[$n/$total] cargo test..."
     cargo test --workspace

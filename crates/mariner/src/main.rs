@@ -1078,13 +1078,13 @@ async fn build_enrichment_service(
     events: &EventBus,
     write_actor: mariner_core::write_actor::WriteActorHandle,
 ) -> Option<EnrichmentService> {
-    use mariner_core::metadata::gateway::Gateway;
-    use mariner_core::metadata::providers::{
+    use mariner_core::models::LibraryType;
+    use mariner_core::Gateway;
+    use mariner_core::ProviderError;
+    use mariner_core::{FieldEnricher, MatchProvider};
+    use mariner_core::{
         ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider, WikipediaEnricher,
     };
-    use mariner_core::metadata::traits::{FieldEnricher, MatchProvider};
-    use mariner_core::metadata::ProviderError;
-    use mariner_core::models::LibraryType;
     use std::collections::HashMap;
 
     // Resolve provider keys from the new config system.

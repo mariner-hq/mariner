@@ -443,8 +443,8 @@ struct TvdbArtworkTypeEntry {
 /// # Example
 ///
 /// ```rust,ignore
-/// use mariner_core::metadata::TvdbProvider;
-/// use mariner_core::metadata::MetadataProvider;
+/// use mariner_providers::TvdbProvider;
+/// use mariner_providers::MetadataProvider;
 ///
 /// let provider = TvdbProvider::new("your-api-key".to_string())?;
 /// let results = provider.search("Inception", &LibraryType::Movie).await?;

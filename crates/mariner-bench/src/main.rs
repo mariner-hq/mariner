@@ -21,13 +21,13 @@ use mariner_core::config::Config;
 use mariner_core::events::{
     BulkEnrichmentProgress, DomainEvent, EventBus, EventSubscriber, ProbeBatchProgress,
 };
-use mariner_core::metadata::traits::MatchProvider;
-use mariner_core::metadata::StubProvider;
 use mariner_core::models::{self, library, media_item, Library, LibraryType, NewLibrary};
 use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
 use mariner_core::services::{EnrichmentReport, EnrichmentService};
 use mariner_core::write_actor::{WriteActor, WriteActorHandle};
 use mariner_core::LibraryId;
+use mariner_core::MatchProvider;
+use mariner_core::StubProvider;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -656,7 +656,7 @@ fn build_stub_enrichment_service(
     lib_name: &str,
     wa: WriteActorHandle,
 ) -> EnrichmentService {
-    use mariner_core::metadata::Gateway;
+    use mariner_core::Gateway;
     let stub = Arc::new(StubProvider::new());
     let gateway = Gateway::new()
         .with_match_providers(LibraryType::Movie, vec![stub.clone()])
@@ -676,11 +676,9 @@ fn build_live_enrichment_service(
     lib_name: &str,
     wa: WriteActorHandle,
 ) -> EnrichmentService {
-    use mariner_core::metadata::providers::{
-        ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider,
-    };
-    use mariner_core::metadata::Gateway;
     use mariner_core::models::LibraryType;
+    use mariner_core::Gateway;
+    use mariner_core::{ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider};
     use std::collections::HashMap;
 
     fn resolve_key(config: &Config, name: &str) -> Option<String> {

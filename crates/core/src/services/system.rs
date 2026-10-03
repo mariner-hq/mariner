@@ -541,7 +541,7 @@ fn normalize_folder_name(name: &str) -> String {
     } else {
         trimmed
     };
-    crate::metadata::gateway::normalize_title(without_year)
+    mariner_providers::gateway::normalize_title(without_year)
 }
 
 #[cfg(test)]

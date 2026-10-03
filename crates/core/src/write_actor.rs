@@ -4,10 +4,6 @@
 //!
 //! See `docs/plans/archive/write-actor.md` for the full design rationale.
 
-use crate::metadata::{
-    ProviderCastMember, ProviderCompany, ProviderCrewMember, ProviderEpisode, ProviderGenre,
-    ProviderImage, ProviderMetadata, ProviderRemoteId, ProviderTrailer,
-};
 use crate::models::{
     album::{self, NewAlbum},
     artist::{self, Artist},
@@ -29,6 +25,10 @@ use crate::{
     ProviderIdRowId, SeasonId, ShowId, TrailerId, UserId,
 };
 use futures_util::FutureExt;
+use mariner_providers::{
+    ProviderCastMember, ProviderCompany, ProviderCrewMember, ProviderEpisode, ProviderGenre,
+    ProviderImage, ProviderMetadata, ProviderRemoteId, ProviderTrailer,
+};
 use mariner_types::ParsedFilename;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::ConnectOptions;
@@ -4051,8 +4051,8 @@ impl WriteActor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metadata::{ProviderMediaType, ProviderSeason};
     use crate::test_support;
+    use mariner_providers::{ProviderMediaType, ProviderSeason};
 
     #[tokio::test]
     async fn actor_single_command_succeeds() {

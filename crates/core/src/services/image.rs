@@ -7,11 +7,11 @@
 //! semaphore, reusing the shared `HttpClient`), stores it, and marks the row
 //! cached via the WriteActor (ADR-014: writes stay in `write_actor.rs`).
 
-use crate::metadata::{build_http_client, HttpClient};
 use crate::models::media_image::{self, MediaImage};
 use crate::models::{person, tv_season, tv_show};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{ImageId, ItemId, PersonId, SeasonId, ShowId};
+use mariner_providers::{build_http_client, HttpClient};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -110,7 +110,7 @@ impl ImageService {
     /// and hotlink paths without env-var surprises.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn new_for_test(pool: SqlitePool, cache_dir: PathBuf, enabled: bool) -> Self {
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = mariner_providers::http_client::build_test_http_client();
         Self {
             pool,
             cache_dir,
