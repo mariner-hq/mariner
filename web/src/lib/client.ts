@@ -332,6 +332,40 @@ export const client = {
         api.PUT("/api/v1/libraries/{id}", { params: { path: { id } }, body, ...init }),
     },
   },
+  me: {
+    password: {
+      put: (body: components["schemas"]["ChangePasswordRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.PUT("/api/v1/me/password", { body, ...init }),
+    },
+    preferences: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/me/preferences", { ...init }),
+      deleteById: {
+        delete: (key: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.DELETE("/api/v1/me/preferences/{key}", { params: { path: { key } }, ...init }),
+      },
+      update: {
+        put: (key: string, body: components["schemas"]["UpdatePreferenceRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.PUT("/api/v1/me/preferences/{key}", { params: { path: { key } }, body, ...init }),
+      },
+    },
+    profile: {
+      put: (body: components["schemas"]["UpdateProfileRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.PUT("/api/v1/me/profile", { body, ...init }),
+    },
+    sessions: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/me/sessions", { ...init }),
+      deleteById: {
+        delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.DELETE("/api/v1/me/sessions/{id}", { params: { path: { id } }, ...init }),
+      },
+    },
+    stats: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/me/stats", { ...init }),
+    },
+  },
   metadata: {
     items: {
       metadata: {

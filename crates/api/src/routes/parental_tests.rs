@@ -553,7 +553,7 @@ async fn admin_can_set_restriction_via_users_endpoint() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     let user = body_json(res).await;
-    assert_eq!(user["max_content_rating"], "PG");
+    assert_eq!(user["profile"]["max_content_rating"], "PG");
     assert_eq!(user["display_name"], "Little One");
 
     // Unknown ratings and malformed PINs are rejected with 422.

@@ -120,7 +120,7 @@ export function AdminUsersPage() {
                     </Badge>
                   </TableCell>
                   <TableCell className="text-on-surface-variant">
-                    {user.max_content_rating ?? strings.admin.users.unrestricted}
+                    {user.profile.max_content_rating ?? strings.admin.users.unrestricted}
                   </TableCell>
                   <TableCell className="text-on-surface-variant">
                     {lastActive !== undefined ? formatRelativeTime(lastActive) : strings.admin.users.neverActive}
