@@ -2572,8 +2572,9 @@ export interface paths {
         get: operations["get_user"];
         /**
          * Update a user's profile and parental-control settings.
-         *     Admin only. Full-replace semantics: every field is set to the provided
-         *     value; `null` clears it. The PIN is stored as an Argon2id hash.
+         *     Admin only. `display_name`/`is_admin`/`max_content_rating`/`pin` are
+         *     full-replace; `kind`/`avatar_key` preserve the current value when omitted.
+         *     The PIN is stored as an Argon2id hash.
          */
         put: operations["update_user"];
         post?: never;
@@ -2889,7 +2890,7 @@ export interface components {
             current_password: string;
             new_password: string;
         };
-        /** @description Result of a successful password change. */
+        /** @description Result of a successful self-service password change. */
         ChangePasswordResponse: {
             /** @description Always `"password_changed"`. */
             status: string;
@@ -4668,9 +4669,11 @@ export interface components {
             value: unknown;
         };
         /**
-         * @description Full-replace body for `PUT /users/{id}`: every field is set to the
-         *     provided value; `null` clears it. The PIN is hashed before storage.
-         *     No `Debug`: carries a plaintext PIN.
+         * @description Body for `PUT /users/{id}`. `display_name`, `is_admin`, `max_content_rating`
+         *     and `pin` are full-replace (`null` clears); `kind` and `avatar_key`
+         *     **preserve** the current value when omitted (the owner clears an avatar from
+         *     `/me/profile`). The PIN is hashed before storage. No `Debug`: carries a
+         *     plaintext PIN.
          */
         UpdateUserRequest: {
             /** @description New built-in avatar key. Omitted leaves the current avatar unchanged. */

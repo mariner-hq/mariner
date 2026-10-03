@@ -2,10 +2,12 @@ import { strings } from "@/lib/strings";
 import { cssVars } from "@/lib/utils";
 import { useMyStats } from "@/features/profile/hooks/use-profile";
 
+const HOURS_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+
 function formatHours(seconds: number): string {
   const hours = seconds / 3600;
   if (hours < 1) return `${Math.round(seconds / 60)}m`;
-  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(hours)}h`;
+  return `${HOURS_FORMAT.format(hours)}h`;
 }
 
 /** Personal, non-gamified watch summary — totals plus a gentle six-month bar. */

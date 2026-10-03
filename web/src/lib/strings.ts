@@ -156,12 +156,40 @@ export const strings = {
         "subtitles.preferred_language": "Used to pick a subtitle track when one is available.",
         "subtitles.prefer_forced": "Prefer forced tracks for foreign-language dialogue.",
       },
+      /** Friendly labels for `oneof` tokens; unknown tokens fall back to raw. */
+      tokenLabels: {
+        ask: "Ask every time",
+        resume: "Resume automatically",
+        restart: "Restart from the beginning",
+        off: "Off",
+        always: "Always on",
+        foreign_audio: "For foreign audio only",
+      },
       /** Section headers for the preference cards, keyed by registry section. */
       sections: {
         playback: "Playback",
         subtitles: "Subtitles",
         accessibility: "Accessibility",
       },
+    },
+    /** Preferred-subtitle-language option labels, keyed by ISO 639-1 code. */
+    languages: {
+      none: "No preference",
+      en: "English",
+      es: "Spanish",
+      fr: "French",
+      de: "German",
+      it: "Italian",
+      pt: "Portuguese",
+      nl: "Dutch",
+      pl: "Polish",
+      sv: "Swedish",
+      ru: "Russian",
+      ar: "Arabic",
+      hi: "Hindi",
+      ja: "Japanese",
+      ko: "Korean",
+      zh: "Chinese",
     },
     easyReading: {
       label: "Easy Reading",

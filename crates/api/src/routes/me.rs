@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use utoipa::ToSchema;
 
 /// Routes for `/api/v1/me/*`.
@@ -46,13 +46,6 @@ pub(crate) struct UpdateProfileRequest {
 pub(crate) struct ChangePasswordRequest {
     current_password: String,
     new_password: String,
-}
-
-/// Result of a successful password change.
-#[derive(Debug, Serialize, ToSchema)]
-pub(crate) struct ChangePasswordResponse {
-    /// Always `"password_changed"`.
-    status: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -98,7 +91,7 @@ async fn update_profile(
     path = "/api/v1/me/password",
     request_body = ChangePasswordRequest,
     responses(
-        (status = 200, description = "Password changed", body = ChangePasswordResponse),
+        (status = 200, description = "Password changed", body = dto::ChangePasswordResponse),
         (status = 401, description = "Current password is incorrect"),
         (status = 422, description = "New password too short", body = ErrorBody),
         (status = 429, description = "Too many attempts — retry later"),
@@ -110,25 +103,23 @@ async fn change_password(
     auth: AuthUser,
     client_ip: crate::middleware::ClientIpExtractor,
     Json(req): Json<ChangePasswordRequest>,
-) -> Result<Json<ChangePasswordResponse>, ApiError> {
+) -> Result<Json<dto::ChangePasswordResponse>, ApiError> {
     check_rate_limit(&state, &client_ip, &auth.user.username)?;
 
-    state
-        .user_service
-        .change_password(auth.id(), &req.current_password, &req.new_password)
-        .await?;
-
-    // A password change is the owner evicting anyone else — revoke every other
-    // session, keeping the current one so the caller stays signed in.
+    // One service-owned use case: verify + re-hash the password and revoke
+    // this account's other sessions, keeping the caller signed in.
     let revoked = state
-        .auth_service
-        .revoke_all_sessions_except(&auth.session_token)
+        .user_service
+        .change_password_and_revoke_sessions(
+            auth.id(),
+            &req.current_password,
+            &req.new_password,
+            &auth.session_token,
+        )
         .await?;
     tracing::info!(user_id = %auth.id(), revoked, "password changed");
 
-    Ok(Json(ChangePasswordResponse {
-        status: "password_changed".to_owned(),
-    }))
+    Ok(Json(dto::ChangePasswordResponse::changed()))
 }
 
 /// Every registered preference for the caller's profile, with its effective
@@ -448,20 +439,28 @@ mod tests {
 
     #[tokio::test]
     async fn password_change_verifies_current_and_revokes_other_sessions() {
-        let (state, token, _db) = authenticated_test_state().await;
+        let (state, token, db) = authenticated_test_state().await;
         let app = test_app(state.clone());
 
-        // A second live session for the same account (another device).
+        // A second live session for the same account (another device)…
         let admin = state
             .user_service
             .find_by_username("admin")
             .await
             .expect("admin exists");
-        let other_token = state
+        let admin_other_token = state
             .auth_service
             .create_session(admin.id)
             .await
-            .expect("second session");
+            .expect("second admin session");
+        // …and a session belonging to a *different* account, which must be
+        // untouched.
+        let other = seed_user(&db.handle, "other", false).await;
+        let other_token = state
+            .auth_service
+            .create_session(other.id)
+            .await
+            .expect("other account session");
 
         let (status, _) = call(
             &app,
@@ -506,11 +505,25 @@ mod tests {
             .await
             .is_err());
 
-        // The caller's own session survives; the other device is revoked.
+        // The caller's own session survives, the account's other device is
+        // revoked, and a *different account's* session is untouched.
         let (status, _) = call(&app, "GET", "/api/v1/auth/me", Some(&token), None).await;
         assert_eq!(status, StatusCode::OK);
-        let (status, _) = call(&app, "GET", "/api/v1/auth/me", Some(&other_token), None).await;
+        let (status, _) = call(
+            &app,
+            "GET",
+            "/api/v1/auth/me",
+            Some(&admin_other_token),
+            None,
+        )
+        .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let (status, _) = call(&app, "GET", "/api/v1/auth/me", Some(&other_token), None).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "another account's session must survive a password change"
+        );
     }
 
     #[tokio::test]

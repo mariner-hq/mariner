@@ -13,7 +13,7 @@ export interface ChangePasswordDialogProps {
 }
 
 /** Self-service password change. The current password is required and the
- *  change leaves other sessions intact. */
+ *  change revokes the account's other sessions (keeping this one). */
 export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialogProps) {
   const change = useChangePassword();
   const [current, setCurrent] = useState("");

@@ -63,11 +63,6 @@ impl ProfileService {
         Ok(profile::find_by_user_id(&self.pool, user_id).await?)
     }
 
-    /// Every profile (admin listings).
-    pub async fn all(&self) -> Result<Vec<profile::Profile>, ServiceError> {
-        Ok(profile::find_all(&self.pool).await?)
-    }
-
     /// A profile by id, scoped to its owner.
     pub async fn find_by_id_for_user(
         &self,

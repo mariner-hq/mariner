@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from "react";
-import { Select } from "@/components/ui/Select";
+import { useEffect, useRef, useState } from "react";import { Select } from "@/components/ui/Select";
 import { Slider } from "@/components/ui/Slider";
 import { Switch } from "@/components/ui/Switch";
 import {
@@ -44,9 +43,8 @@ function PercentSlider({
   onCommit: (value: number) => void;
 }) {
   const [local, setLocal] = useState(value);
-  // Keep in step with the server value (e.g. after a rollback), but the local
-  // value wins while the user is dragging.
-  useEffect(() => setLocal(value), [value]);
+  // The row is keyed by its value, so a server/optimistic change remounts this
+  // control and re-seeds `local` — no prop→state sync effect (ADR-041/042).
 
   const commitRef = useRef(onCommit);
   commitRef.current = onCommit;

@@ -686,6 +686,22 @@ pub struct PreferenceAppliedResponse {
     pub applied: bool,
 }
 
+/// Result of a successful self-service password change.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ChangePasswordResponse {
+    /// Always `"password_changed"`.
+    pub status: String,
+}
+
+impl ChangePasswordResponse {
+    /// The single success shape — keeps the status literal out of call sites.
+    pub fn changed() -> Self {
+        ChangePasswordResponse {
+            status: "password_changed".to_owned(),
+        }
+    }
+}
+
 impl PreferenceValueResponse {
     /// Build from a service preference value.
     pub fn from_value(v: &mariner_core::services::PreferenceValue) -> Self {

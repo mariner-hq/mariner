@@ -267,6 +267,26 @@ pub async fn delete_all_except(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Revoke one user's sessions except the one bearing `keep_token` — scoped to
+/// that account, so a self-service password change never touches anyone else.
+pub async fn delete_for_user_except(
+    write_actor: &WriteActorHandle,
+    user_id: UserId,
+    keep_token: &str,
+) -> Result<u64, ModelError> {
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::DeleteUserSessionsExcept {
+            user_id,
+            keep_token: keep_token.to_owned(),
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Delete all sessions for a given user (e.g. on password change or account
 /// deletion). Returns the number of rows removed.
 pub async fn delete_by_user(

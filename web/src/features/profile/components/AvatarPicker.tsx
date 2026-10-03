@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
-import { AVATAR_KEYS, avatarUrl } from "@/features/profile/lib/avatar-art";
+import { AVATAR_KEYS, avatarSrc } from "@/features/profile/lib/avatar-art";
 
 export interface AvatarPickerProps {
   /** The selected built-in key; `null` = initials fallback. */
@@ -67,7 +67,7 @@ export function AvatarPicker({ value, displayName, onSelect, disabled }: AvatarP
       role="radiogroup"
       aria-label={strings.profile.avatar.title}
       onKeyDown={onKeyDown}
-      className="grid max-h-64 grid-cols-6 gap-2 overflow-y-auto pr-1 sm:grid-cols-8"
+      className="grid max-h-64 grid-cols-6 gap-2 overflow-y-auto pr-1"
     >
       <button
         type="button"
@@ -106,7 +106,7 @@ export function AvatarPicker({ value, displayName, onSelect, disabled }: AvatarP
           )}
         >
           <img
-            src={avatarUrl(key) ?? ""}
+            src={avatarSrc(key)}
             alt=""
             loading="lazy"
             decoding="async"

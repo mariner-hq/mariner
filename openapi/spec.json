@@ -8333,7 +8333,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Update a user's profile and parental-control settings.\nAdmin only. Full-replace semantics: every field is set to the provided\nvalue; `null` clears it. The PIN is stored as an Argon2id hash.",
+        "summary": "Update a user's profile and parental-control settings.\nAdmin only. `display_name`/`is_admin`/`max_content_rating`/`pin` are\nfull-replace; `kind`/`avatar_key` preserve the current value when omitted.\nThe PIN is stored as an Argon2id hash.",
         "operationId": "update_user",
         "parameters": [
           {
@@ -9403,7 +9403,7 @@
       },
       "ChangePasswordResponse": {
         "type": "object",
-        "description": "Result of a successful password change.",
+        "description": "Result of a successful self-service password change.",
         "required": [
           "status"
         ],
@@ -13605,7 +13605,7 @@
       },
       "UpdateUserRequest": {
         "type": "object",
-        "description": "Full-replace body for `PUT /users/{id}`: every field is set to the\nprovided value; `null` clears it. The PIN is hashed before storage.\nNo `Debug`: carries a plaintext PIN.",
+        "description": "Body for `PUT /users/{id}`. `display_name`, `is_admin`, `max_content_rating`\nand `pin` are full-replace (`null` clears); `kind` and `avatar_key`\n**preserve** the current value when omitted (the owner clears an avatar from\n`/me/profile`). The PIN is hashed before storage. No `Debug`: carries a\nplaintext PIN.",
         "required": [
           "is_admin"
         ],

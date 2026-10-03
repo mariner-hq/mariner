@@ -63,3 +63,8 @@ export function isAvatarKey(key: string | null | undefined): key is AvatarKey {
 export function avatarUrl(key: string | null | undefined): string | null {
   return isAvatarKey(key) ? `/avatars/${key}.webp` : null;
 }
+
+/** The route for a known manifest key (never null). */
+export function avatarSrc(key: AvatarKey): string {
+  return `/avatars/${key}.webp`;
+}
