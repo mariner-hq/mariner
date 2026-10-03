@@ -727,7 +727,7 @@ probe/enrich; it now also shows honest per-phase elapsed (Part 3).
 
 > **Update (2026-08-24):** the separate Enrich action/`useEnrichShow` hook was **removed**. `missing_metadata`/`needs_review`/`fallback` show rows now render through the same shared `ResolveMetadataDialog` ("Fix metadata") as media items, `kind: "show"`; the `POST /shows/{id}/enrich` batch endpoint remains for the programmatic/scan path.
 
-- **Profiles (MAR-155, 2026-09-..):** `profiles` (1:1 with `users`, `UNIQUE(user_id)`) and `profile_preferences` (composite PK `(profile_id, key)`, JSON value) are described in the ERD above and in ADR-072. The migration drops `users.max_content_rating` — the content ceiling moved to the profile and is enforced by the existing parental pushdown (nothing else about enforcement changed). The owner edits only name/avatar; `kind` and the ceiling are admin-only. **ERD drift note:** the diagram above predates `media_item_images`, `tv_show_images`, `tv_season_images`, `people_images`, `media_markers`, and `marker_analysis` — all shipped tables documented in the bullets above and §10; the ERD is a projection of the core auth/media graph, and those tables join it when the diagram is next regenerated.
+- **Profiles (MAR-155, 2026-10-03):** `profiles` (1:1 with `users`, `UNIQUE(user_id)`) and `profile_preferences` (composite PK `(profile_id, key)`, JSON value) are described in the ERD above and in ADR-072. The migration drops `users.max_content_rating` — the content ceiling moved to the profile and is enforced by the existing parental pushdown (nothing else about enforcement changed). The owner edits only name/avatar; `kind` and the ceiling are admin-only. **ERD drift note:** the diagram above predates `media_item_images`, `tv_show_images`, `tv_season_images`, `people_images`, `media_markers`, and `marker_analysis` — all shipped tables documented in the bullets above and §10; the ERD is a projection of the core auth/media graph, and those tables join it when the diagram is next regenerated.
 
 ---
 
@@ -1290,6 +1290,9 @@ graph TD
 | `WebhookError::InvalidEventTypes` (MAR-048) | 422 | `unprocessable_entity` |
 | `DuplicateLibrary` (MAR-101) | 409 | `conflict` |
 | `DuplicateUser` | 409 | `conflict` |
+| `ModelError::ProfileNotFound` (MAR-155 -- profile lookup / user-list composition) | 404 | `not_found` |
+| `ModelError::DuplicateProfile` (MAR-155 -- a second profile for one account) | 409 | `conflict` |
+| `ServiceError::Profile` / `ServiceError::Preference` (MAR-155 -- persona, avatar, display-name, preference validation) | 422 | `unprocessable_entity` |
 | `LibraryPathInvalid` (MAR-101) | 422 | `unprocessable_entity` |
 | `LibraryPathLocked` (MAR-101 -- path change on a library with content) | 409 | `conflict` |
 | `ScanOrchestratorError::AlreadyScanning` / `NotScanning` (MAR-101) | 409 | `conflict` |
@@ -1354,7 +1357,7 @@ crates/core/src/models/<name>/
 
 ```mermaid
 graph LR
-    subgraph "crates/core/src/models/ -- 29 entity modules"
+    subgraph "crates/core/src/models/ -- 31 entity modules"
         L[library/<br/>model.rs + repo.rs]
         MI[media_item/<br/>model.rs + repo.rs]
         MM[media_metadata/<br/>model.rs + repo.rs]

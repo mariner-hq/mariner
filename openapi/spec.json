@@ -5283,7 +5283,7 @@
         "tags": [
           "me"
         ],
-        "summary": "Change the caller's password. Proving the current password is required;\nthe change leaves other sessions intact.",
+        "summary": "Change the caller's password. Proving the current password is required;\nthe change revokes every other session (the owner evicting anyone else)\nwhile keeping the current one signed in.",
         "operationId": "change_password",
         "requestBody": {
           "content": {
@@ -5300,7 +5300,9 @@
             "description": "Password changed",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ChangePasswordResponse"
+                }
               }
             }
           },
@@ -9385,6 +9387,7 @@
       },
       "ChangePasswordRequest": {
         "type": "object",
+        "description": "No `Debug`: the fields are plaintext credentials and must never be\nrendered into a log line or panic dump by accident.",
         "required": [
           "current_password",
           "new_password"
@@ -9395,6 +9398,19 @@
           },
           "new_password": {
             "type": "string"
+          }
+        }
+      },
+      "ChangePasswordResponse": {
+        "type": "object",
+        "description": "Result of a successful password change.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Always `\"password_changed\"`."
           }
         }
       },
@@ -9623,6 +9639,7 @@
       },
       "CreateUserRequest": {
         "type": "object",
+        "description": "No `Debug`: carries a plaintext credential.",
         "required": [
           "username",
           "password"
@@ -10907,6 +10924,7 @@
       },
       "LoginRequest": {
         "type": "object",
+        "description": "No `Debug`: carries a plaintext credential.",
         "required": [
           "username",
           "password"
@@ -11778,6 +11796,7 @@
       },
       "PinOverrideRequest": {
         "type": "object",
+        "description": "No `Debug`: carries a plaintext credential.",
         "required": [
           "pin"
         ],
@@ -11869,7 +11888,8 @@
           "value",
           "source",
           "kind",
-          "section"
+          "section",
+          "options"
         ],
         "properties": {
           "key": {
@@ -11878,6 +11898,13 @@
           "kind": {
             "type": "string",
             "description": "\"bool\" | \"percent\" | \"language\" | \"oneof\"."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Allowed tokens for a `oneof` preference (empty otherwise) — sourced\nfrom the registry so the client never hardcodes the option list."
           },
           "section": {
             "type": "string",
@@ -12112,6 +12139,7 @@
       },
       "RegisterRequest": {
         "type": "object",
+        "description": "No `Debug`: carries a plaintext credential.",
         "required": [
           "username",
           "password"
@@ -13577,7 +13605,7 @@
       },
       "UpdateUserRequest": {
         "type": "object",
-        "description": "Full-replace body for `PUT /users/{id}`: every field is set to the\nprovided value; `null` clears it.",
+        "description": "Full-replace body for `PUT /users/{id}`: every field is set to the\nprovided value; `null` clears it. The PIN is hashed before storage.\nNo `Debug`: carries a plaintext PIN.",
         "required": [
           "is_admin"
         ],

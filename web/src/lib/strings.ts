@@ -95,14 +95,10 @@ export const strings = {
     atUsername: (username: string) => `@${username}`,
   },
   profile: {
-    title: "Your profile",
-    subtitle: "Your name, look, playback preferences, and security.",
     loading: "Loading your profile…",
     sections: {
       profile: "Profile",
       activity: "Activity",
-      playback: "Playback",
-      subtitles: "Subtitles",
       accessibility: "Accessibility",
       security: "Security",
     },
@@ -121,6 +117,7 @@ export const strings = {
       title: "Avatar",
       hint: "Pick a look, or use your initials.",
       initials: "Use initials",
+      option: (n: number) => `Avatar ${n}`,
     },
     managed: {
       kind: "Persona",
@@ -132,17 +129,39 @@ export const strings = {
       title: "Your activity",
       empty: "Nothing watched yet — your viewing summary will appear here.",
       watched: "watched",
-      hoursWatched: (hours: string) => `${hours} watched`,
       completed: (count: number) => `${count} titles finished`,
       lastSixMonths: "Last six months",
+      loadError: "Couldn't load your activity.",
     },
     preferences: {
-      title: "Preferences",
       reset: "Reset to default",
       sourceDefault: "Default",
       sourceProfile: "Your choice",
       loadError: "Couldn't load your preferences.",
       saveError: "Couldn't save that preference.",
+      /** Per-key copy; a key with no entry renders its raw key. */
+      labels: {
+        "playback.autoplay_next": "Autoplay next episode",
+        "playback.resume_behaviour": "When resuming",
+        "playback.default_volume": "Default volume",
+        "subtitles.default_mode": "Subtitle mode",
+        "subtitles.preferred_language": "Preferred subtitle language",
+        "subtitles.prefer_forced": "Prefer forced subtitles",
+      },
+      hints: {
+        "playback.autoplay_next": "Start the next episode when one finishes.",
+        "playback.resume_behaviour": "What to do when you open something you've already started.",
+        "playback.default_volume": "The volume the player starts at.",
+        "subtitles.default_mode": "When subtitles turn on automatically.",
+        "subtitles.preferred_language": "Used to pick a subtitle track when one is available.",
+        "subtitles.prefer_forced": "Prefer forced tracks for foreign-language dialogue.",
+      },
+      /** Section headers for the preference cards, keyed by registry section. */
+      sections: {
+        playback: "Playback",
+        subtitles: "Subtitles",
+        accessibility: "Accessibility",
+      },
     },
     easyReading: {
       label: "Easy Reading",

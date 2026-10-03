@@ -11,16 +11,23 @@ import { useCurrentUser, useLogout } from "@/hooks/use-auth";
 import { useRailCollapsed } from "@/hooks/use-rail-collapsed";
 import { usePartyPresenceSync } from "@/features/party/hooks/use-party-presence";
 import { useCurrentProfile } from "@/features/profile/hooks/use-profile";
-import { useEasyReading } from "@/features/profile/hooks/use-easy-reading";
+import { useEasyReading, EasyReadingProvider } from "@/features/profile/hooks/use-easy-reading";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 /** App shell — glass top bar + full-height collapsible left rail + mobile
- *  bottom nav. The rail-dock collapse state lives here: the rail width, the
- *  top bar offset, and the content column's left padding all derive from it
- *  and must animate in sync (§11). */
+ *  bottom nav. Owns the Easy Reading provider so the shell toggle and the
+ *  profile page share one value. */
 export function AppShell() {
+  return (
+    <EasyReadingProvider>
+      <AppShellChrome />
+    </EasyReadingProvider>
+  );
+}
+
+function AppShellChrome() {
   const navigate = useNavigate();
   const { data: user } = useCurrentUser();
   const profile = useCurrentProfile();
@@ -34,14 +41,6 @@ export function AppShell() {
   const { entries: feed, markAllRead } = useActivityEntries();
   const easyReading = useEasyReading();
   const [railCollapsed, toggleRail] = useRailCollapsed();
-
-  // Easy reading scales all rem text globally (16).
-  useEffect(() => {
-    document.documentElement.dataset.reading = easyReading.enabled ? "on" : "off";
-    return () => {
-      delete document.documentElement.dataset.reading;
-    };
-  }, [easyReading.enabled]);
 
   // Command palette shortcut: Cmd/Ctrl+K opens the search overlay from
   // anywhere in the shell (the palette itself closes on Escape).

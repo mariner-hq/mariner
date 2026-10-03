@@ -116,6 +116,7 @@ impl ProfileService {
         display_name: &str,
         avatar_key: Option<&str>,
     ) -> Result<profile::Profile, ServiceError> {
+        crate::profile::validate_display_name(display_name)?;
         if let Some(key) = avatar_key {
             validate_avatar_key(key)?;
         }
@@ -143,6 +144,7 @@ impl ProfileService {
         avatar_key: Option<&str>,
         max_content_rating: Option<&str>,
     ) -> Result<profile::Profile, ServiceError> {
+        crate::profile::validate_display_name(display_name)?;
         if let Some(key) = avatar_key {
             validate_avatar_key(key)?;
         }

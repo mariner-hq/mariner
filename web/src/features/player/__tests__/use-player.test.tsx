@@ -1193,7 +1193,7 @@ describe("PlayerProvider", () => {
     await waitFor(() => expect(scrim().className).toContain("opacity-100"));
   });
 
-  /* ---- Profile preference wiring (MAR-155) ---- */
+  /* ---- Profile preference wiring ---- */
 
   function seedPreferences(api: ReturnType<typeof setupApi>, preferences: unknown[]) {
     api("me.preferences.get").mockResolvedValue(apiOk({ preferences }));

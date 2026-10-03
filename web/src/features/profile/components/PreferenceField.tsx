@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { Select } from "@/components/ui/Select";
 import { Slider } from "@/components/ui/Slider";
 import { Switch } from "@/components/ui/Switch";
@@ -27,6 +28,69 @@ function asString(value: unknown): string {
   return typeof value === "string" ? value : String(value ?? "");
 }
 
+const SLIDER_DEBOUNCE_MS = 400;
+
+/** Percent slider that reports changes only after the user stops dragging
+ *  (and on unmount), so a drag writes one preference, not one per step. */
+function PercentSlider({
+  value,
+  label,
+  disabled,
+  onCommit,
+}: {
+  value: number;
+  label: string;
+  disabled?: boolean;
+  onCommit: (value: number) => void;
+}) {
+  const [local, setLocal] = useState(value);
+  // Keep in step with the server value (e.g. after a rollback), but the local
+  // value wins while the user is dragging.
+  useEffect(() => setLocal(value), [value]);
+
+  const commitRef = useRef(onCommit);
+  commitRef.current = onCommit;
+  const timerRef = useRef<number | null>(null);
+  const pendingRef = useRef<number | null>(null);
+
+  // Flush a pending value if the row unmounts mid-drag (navigation).
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (pendingRef.current !== null) commitRef.current(pendingRef.current);
+    },
+    [],
+  );
+
+  function handle(next: number) {
+    setLocal(next);
+    pendingRef.current = next;
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      if (pendingRef.current !== null) {
+        commitRef.current(pendingRef.current);
+        pendingRef.current = null;
+      }
+    }, SLIDER_DEBOUNCE_MS);
+  }
+
+  return (
+    <div className="flex items-center gap-3">
+      <Slider
+        value={local}
+        onValueChange={handle}
+        label={label}
+        disabled={disabled}
+        className="max-w-xs"
+      />
+      <span className="w-10 text-right text-sm tabular-nums text-on-surface-variant">
+        {local}%
+      </span>
+    </div>
+  );
+}
+
 /** Renders the control a preference's kind calls for. Unknown kinds fall back
  *  to a read-only value so a new backend preference is never silently lost. */
 export function PreferenceField({ preference, onChange, disabled }: PreferenceFieldProps) {
@@ -45,16 +109,12 @@ export function PreferenceField({ preference, onChange, disabled }: PreferenceFi
     case "slider": {
       const value = asNumber(preference.value);
       return (
-        <div className="flex items-center gap-3">
-          <Slider
-            value={value}
-            onValueChange={(next) => onChange(preference.key, next)}
-            label={label}
-            disabled={disabled}
-            className="max-w-xs"
-          />
-          <span className="w-10 text-right text-sm tabular-nums text-on-surface-variant">{value}%</span>
-        </div>
+        <PercentSlider
+          value={value}
+          label={label}
+          disabled={disabled}
+          onCommit={(next) => onChange(preference.key, next)}
+        />
       );
     }
     case "language":
@@ -70,10 +130,10 @@ export function PreferenceField({ preference, onChange, disabled }: PreferenceFi
       );
     case "select": {
       const value = asString(preference.value);
-      const options = oneOfOptions(preference.key);
-      // Unknown oneof key: keep the current value selectable rather than
-      // dropping it from a control with no options.
-      const effective = options.length > 0 ? options : [{ value, label: value }];
+      // The registry ships the allowed tokens on the DTO; fall back to the
+      // current value so an unknown key still renders something selectable.
+      const options = oneOfOptions(preference.options);
+      const effective = options.length > 0 ? options : value ? [{ value, label: value }] : [];
       return (
         <Select
           aria-label={label}

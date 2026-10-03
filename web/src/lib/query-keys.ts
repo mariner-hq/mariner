@@ -190,7 +190,7 @@ export const userStatsKeys = {
   detail: (id: string) => ["users", id, "stats"] as const,
 };
 
-/** The caller's own profile data (MAR-155): preferences, devices, and stats.
+/** The caller's own profile data: preferences, devices, and stats.
  *  The profile record itself rides `authKeys.me`. */
 export const profileKeys = {
   all: ["profile"] as const,

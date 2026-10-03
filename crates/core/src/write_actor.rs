@@ -8,7 +8,7 @@ use crate::domain::{
     AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
     MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
     MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId, PersonId, ProfileId,
-    ProviderIdRowId, SeasonId, ShowId, TrailerId,
+    ProviderIdRowId, SeasonId, ShowId, TrailerId, UserId,
 };
 use crate::filename_parser::ParsedFilename;
 use crate::metadata::{
@@ -27,6 +27,7 @@ use crate::models::{
     LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker,
 };
 use crate::probe::ProbedTechnicalInfo;
+use crate::profile::ProfileKind;
 use crate::util::normalize_genre_name;
 use futures_util::FutureExt;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -385,6 +386,21 @@ pub enum WriteCommand {
         user: NewUser,
         profile: NewProfile,
         profile_id: ProfileId,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Update an account and its profile together. Both UPDATEs share one
+    /// savepoint, so a failure in either rolls back both — the admin
+    /// user+profile edit is a single atomic write.
+    UpdateUserWithProfile {
+        user_id: UserId,
+        display_name: Option<String>,
+        is_admin: bool,
+        pin_hash: Option<String>,
+        profile_id: ProfileId,
+        profile_display_name: String,
+        profile_kind: ProfileKind,
+        profile_avatar_key: Option<String>,
+        profile_max_content_rating: Option<String>,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
@@ -986,6 +1002,31 @@ impl WriteActor {
                 ..
             } => self
                 .execute_create_user_with_profile(user, profile, profile_id)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::UpdateUserWithProfile {
+                user_id,
+                display_name,
+                is_admin,
+                pin_hash,
+                profile_id,
+                profile_display_name,
+                profile_kind,
+                profile_avatar_key,
+                profile_max_content_rating,
+                ..
+            } => self
+                .execute_update_user_with_profile(
+                    user_id,
+                    display_name.as_deref(),
+                    *is_admin,
+                    pin_hash.as_deref(),
+                    profile_id,
+                    profile_display_name,
+                    *profile_kind,
+                    profile_avatar_key.as_deref(),
+                    profile_max_content_rating.as_deref(),
+                )
                 .await
                 .map(CommandOutcome::Rows),
             WriteCommand::GenericInsert {
@@ -2690,6 +2731,51 @@ impl WriteActor {
         Ok(2)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_update_user_with_profile(
+        &mut self,
+        user_id: &UserId,
+        display_name: Option<&str>,
+        is_admin: bool,
+        pin_hash: Option<&str>,
+        profile_id: &ProfileId,
+        profile_display_name: &str,
+        profile_kind: ProfileKind,
+        profile_avatar_key: Option<&str>,
+        profile_max_content_rating: Option<&str>,
+    ) -> Result<u64, WriteError> {
+        let is_admin: i64 = if is_admin { 1 } else { 0 };
+        let now = crate::util::now_secs()?;
+
+        sqlx::query(
+            "UPDATE users SET display_name = ?1, is_admin = ?2, pin_hash = ?3, updated_at = ?4 \
+             WHERE id = ?5",
+        )
+        .bind(display_name)
+        .bind(is_admin)
+        .bind(pin_hash)
+        .bind(now)
+        .bind(user_id)
+        .execute(&mut self.conn)
+        .await?;
+
+        sqlx::query(
+            "UPDATE profiles SET display_name = ?1, kind = ?2, avatar_key = ?3, \
+                 max_content_rating = ?4, updated_at = ?5 \
+             WHERE id = ?6",
+        )
+        .bind(profile_display_name)
+        .bind(profile_kind.as_str())
+        .bind(profile_avatar_key)
+        .bind(profile_max_content_rating)
+        .bind(now)
+        .bind(profile_id)
+        .execute(&mut self.conn)
+        .await?;
+
+        Ok(2)
+    }
+
     // ── Generic single-table commands ─────────────────────────────────────
 
     /// Push a `SqlValue` as a bind parameter on a `QueryBuilder`.
@@ -3895,6 +3981,7 @@ impl WriteActor {
             | WriteCommand::DeleteLibrary { reply, .. }
             | WriteCommand::DeleteItem { reply, .. }
             | WriteCommand::CreateUserWithProfile { reply, .. }
+            | WriteCommand::UpdateUserWithProfile { reply, .. }
             | WriteCommand::GenericInsert { reply, .. }
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }

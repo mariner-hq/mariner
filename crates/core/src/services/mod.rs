@@ -128,6 +128,6 @@ pub use trickplay::{
     TrickplayGenerateReport, TrickplayPoolStatus, TrickplayService, TrickplayServiceError,
     TrickplayTask, TrickplayWorkerPool,
 };
-pub use user::{PinCheck, UserService};
+pub use user::{CreateUserParams, PinCheck, UpdateUserParams, UserService};
 pub use viewer::Viewer;
 pub use webhook::{WebhookError, WebhookService};

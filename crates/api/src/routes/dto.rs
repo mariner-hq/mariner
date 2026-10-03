@@ -666,6 +666,9 @@ pub struct PreferenceValueResponse {
     pub kind: String,
     /// "playback" | "subtitles" | "accessibility".
     pub section: String,
+    /// Allowed tokens for a `oneof` preference (empty otherwise) — sourced
+    /// from the registry so the client never hardcodes the option list.
+    pub options: Vec<String>,
 }
 
 /// Every registered preference for the caller's profile.
@@ -696,6 +699,13 @@ impl PreferenceValueResponse {
             .to_owned(),
             kind: v.def.kind.as_str().to_owned(),
             section: v.def.section.as_str().to_owned(),
+            options: v
+                .def
+                .kind
+                .options()
+                .iter()
+                .map(|token| (*token).to_owned())
+                .collect(),
         }
     }
 }

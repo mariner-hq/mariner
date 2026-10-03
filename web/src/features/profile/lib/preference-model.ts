@@ -1,11 +1,12 @@
 /**
- * Preference presentation model (MAR-155): maps a registry preference's
+ * Preference presentation model: maps a registry preference's
  * `kind` to a control, and a key to its label/hint/options. The server is the
  * source of truth for what a preference accepts — this module only decides how
  * to draw it. An unknown key still renders (falling back to the raw key) so a
  * new backend preference can never disappear from the page.
  */
 
+import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
 export type PreferenceValueResponse = components["schemas"]["PreferenceValueResponse"];
@@ -32,27 +33,23 @@ export interface PreferenceOption {
   label: string;
 }
 
-const RESUME_BEHAVIOUR: PreferenceOption[] = [
-  { value: "ask", label: "Ask every time" },
-  { value: "resume", label: "Resume automatically" },
-  { value: "restart", label: "Restart from the beginning" },
-];
-
-const SUBTITLE_MODE: PreferenceOption[] = [
-  { value: "off", label: "Off" },
-  { value: "always", label: "Always on" },
-  { value: "foreign_audio", label: "For foreign audio only" },
-];
-
-/** Allowed tokens for `oneof` preferences. The registry is the authority;
- *  this mirrors the two shipped keys. */
-const ONE_OF_OPTIONS: Record<string, PreferenceOption[]> = {
-  "playback.resume_behaviour": RESUME_BEHAVIOUR,
-  "subtitles.default_mode": SUBTITLE_MODE,
+/** Friendly labels for known `oneof` tokens. The allowed tokens themselves
+ *  come from the server (`PreferenceValueResponse.options`); this only maps
+ *  them to copy, falling back to the raw token when unknown. */
+const TOKEN_LABELS: Record<string, string> = {
+  ask: "Ask every time",
+  resume: "Resume automatically",
+  restart: "Restart from the beginning",
+  off: "Off",
+  always: "Always on",
+  foreign_audio: "For foreign audio only",
 };
 
-export function oneOfOptions(key: string): PreferenceOption[] {
-  return ONE_OF_OPTIONS[key] ?? [];
+/** Build the select options for a `oneof` preference from the server's
+ *  registry-sourced token list. An unknown token still renders (raw label);
+ *  a missing list (older snapshot) yields no options. */
+export function oneOfOptions(tokens: readonly string[] | undefined): PreferenceOption[] {
+  return (tokens ?? []).map((token) => ({ value: token, label: TOKEN_LABELS[token] ?? token }));
 }
 
 /** Common ISO 639-1 codes for the preferred-subtitle-language select. */
@@ -76,21 +73,15 @@ export const LANGUAGE_OPTIONS: PreferenceOption[] = [
 ];
 
 const LABELS: Record<string, string> = {
-  "playback.autoplay_next": "Autoplay next episode",
-  "playback.resume_behaviour": "When resuming",
-  "playback.default_volume": "Default volume",
-  "subtitles.default_mode": "Subtitle mode",
-  "subtitles.preferred_language": "Preferred subtitle language",
-  "subtitles.prefer_forced": "Prefer forced subtitles",
+  ...strings.profile.preferences.labels,
 };
 
 const HINTS: Record<string, string> = {
-  "playback.autoplay_next": "Start the next episode when one finishes.",
-  "playback.resume_behaviour": "What to do when you open something you've already started.",
-  "playback.default_volume": "The volume the player starts at.",
-  "subtitles.default_mode": "When subtitles turn on automatically.",
-  "subtitles.preferred_language": "Used to pick a subtitle track when one is available.",
-  "subtitles.prefer_forced": "Prefer forced tracks for foreign-language dialogue.",
+  ...strings.profile.preferences.hints,
+};
+
+const SECTION_LABELS: Record<string, string> = {
+  ...strings.profile.preferences.sections,
 };
 
 /** Human label for a preference key; falls back to the raw key (a new
@@ -106,19 +97,12 @@ export function preferenceHint(key: string): string | undefined {
 
 /** Human label for a preference section; falls back to the raw value. */
 export function sectionLabel(section: string): string {
-  switch (section) {
-    case "playback":
-      return "Playback";
-    case "subtitles":
-      return "Subtitles";
-    case "accessibility":
-      return "Accessibility";
-    default:
-      return section;
-  }
+  return SECTION_LABELS[section] ?? section;
 }
 
 /** A preference value's effective source label. */
 export function sourceLabel(source: string): string {
-  return source === "profile" ? "Your choice" : "Default";
+  return source === "profile"
+    ? strings.profile.preferences.sourceProfile
+    : strings.profile.preferences.sourceDefault;
 }

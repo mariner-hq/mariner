@@ -1,5 +1,5 @@
 /**
- * Built-in avatar art manifest (MAR-155).
+ * Built-in avatar art manifest.
  *
  * The keys are the file stems of the optimized WebP assets under
  * `web/public/avatars/`. The list is the single source of truth for the

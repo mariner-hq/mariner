@@ -119,65 +119,45 @@ pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelErro
     .ok_or_else(|| ModelError::UserNotFound(id.to_string()))
 }
 
-/// Fields for updating an existing user.
-///
-/// `pin_hash` follows the same full-replace convention as `display_name` —
-/// `Some(value)` sets the column, `None` clears it to NULL. The service hashes
-/// the plaintext PIN before building `pin_hash`; it never appears in cleartext
-/// here. The content ceiling lives on the profile, not the account.
+/// The concrete column values for an atomic account+profile update.
 #[derive(Debug, Clone)]
-pub struct UpdateUser {
-    pub id: UserId,
+pub struct UpdateUserWithProfile {
+    pub user_id: UserId,
     pub display_name: Option<String>,
     pub is_admin: bool,
-    /// New PIN hash (`None` = clear the PIN).
     pub pin_hash: Option<String>,
+    pub profile_id: ProfileId,
+    pub profile_display_name: String,
+    pub profile_kind: ProfileKind,
+    pub profile_avatar_key: Option<String>,
+    pub profile_max_content_rating: Option<String>,
 }
 
-/// Update a user's mutable fields by id.
-/// Returns `UserNotFound` if no user with the given id exists.
-pub async fn update(
-    pool: &SqlitePool,
+/// Update an account and its profile in one atomic write: both UPDATEs run
+/// inside one write-actor savepoint, so a failure in either rolls back both.
+pub async fn update_with_profile(
     write_actor: &WriteActorHandle,
-    params: &UpdateUser,
-) -> Result<User, ModelError> {
-    let is_admin_int: i64 = if params.is_admin { 1 } else { 0 };
-    let now = crate::util::now_secs()?;
-
+    params: &UpdateUserWithProfile,
+) -> Result<(), ModelError> {
     let (tx, rx) = oneshot::channel();
     write_actor
-        .send_high(WriteCommand::GenericUpdate {
-            table: TableName::Users,
-            set_columns: vec!["display_name", "is_admin", "pin_hash", "updated_at"],
-            set_values: vec![
-                match &params.display_name {
-                    Some(d) => SqlValue::text(d),
-                    None => SqlValue::null(),
-                },
-                SqlValue::integer(is_admin_int),
-                match &params.pin_hash {
-                    Some(h) => SqlValue::text(h),
-                    None => SqlValue::null(),
-                },
-                SqlValue::integer(now),
-            ],
-            filter_columns: vec!["id"],
-            filter_values: vec![SqlValue::text(params.id.to_string())],
+        .send_high(WriteCommand::UpdateUserWithProfile {
+            user_id: params.user_id.clone(),
+            display_name: params.display_name.clone(),
+            is_admin: params.is_admin,
+            pin_hash: params.pin_hash.clone(),
+            profile_id: params.profile_id.clone(),
+            profile_display_name: params.profile_display_name.clone(),
+            profile_kind: params.profile_kind,
+            profile_avatar_key: params.profile_avatar_key.clone(),
+            profile_max_content_rating: params.profile_max_content_rating.clone(),
             reply: tx,
         })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    let rows = rx
-        .await
+    rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    if rows == 0 {
-        return Err(ModelError::UserNotFound(params.id.to_string()));
-    }
-
-    // Read back the updated row to get accurate timestamps and server-set fields.
-    // The actor returns rows_affected, not the row itself.
-    find_by_id(pool, params.id.clone()).await
+    Ok(())
 }
 
 /// Update only a user's password hash. Used by the self-service password

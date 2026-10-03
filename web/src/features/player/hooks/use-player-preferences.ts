@@ -1,11 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { usePreferences, useSetPreference } from "@/features/profile/hooks/use-preferences";
-import type { Preference } from "@/features/profile/lib/preference-model";
 import type { SubtitlePreferenceMode } from "@/features/player/lib/subtitle-preference";
-
-function valueOf(preferences: Preference[] | undefined, key: string): unknown {
-  return preferences?.find((preference) => preference.key === key)?.value;
-}
 
 function asBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
@@ -51,17 +46,19 @@ export function usePlayerPreferences(): PlayerPreferences {
   );
 
   return useMemo(() => {
-    const resume = asString(valueOf(data, "playback.resume_behaviour"), "ask");
-    const mode = asString(valueOf(data, "subtitles.default_mode"), "always");
-    const volume = asNumber(valueOf(data, "playback.default_volume"), 70);
+    const byKey = new Map((data ?? []).map((preference) => [preference.key, preference.value]));
+    const value = (key: string) => byKey.get(key);
+    const resume = asString(value("playback.resume_behaviour"), "ask");
+    const mode = asString(value("subtitles.default_mode"), "always");
+    const volume = asNumber(value("playback.default_volume"), 70);
 
     return {
       defaultVolume: Math.max(0, Math.min(100, volume)),
-      autoplayNext: asBoolean(valueOf(data, "playback.autoplay_next"), true),
+      autoplayNext: asBoolean(value("playback.autoplay_next"), true),
       resumeBehaviour: resume === "resume" || resume === "restart" ? resume : "ask",
       subtitleMode: mode === "off" || mode === "foreign_audio" ? mode : "always",
-      preferredLanguage: asString(valueOf(data, "subtitles.preferred_language"), ""),
-      preferForced: asBoolean(valueOf(data, "subtitles.prefer_forced"), false),
+      preferredLanguage: asString(value("subtitles.preferred_language"), ""),
+      preferForced: asBoolean(value("subtitles.prefer_forced"), false),
       setAutoplayNext,
       setDefaultVolume,
     };

@@ -22,8 +22,22 @@ use crate::middleware::ClientIp;
 pub struct RateLimiter {
     window: Duration,
     max_attempts: u32,
-    hits: Mutex<HashMap<String, VecDeque<Instant>>>,
+    state: Mutex<State>,
 }
+
+#[derive(Debug)]
+struct State {
+    hits: HashMap<String, VecDeque<Instant>>,
+    /// When the stale-key sweep last ran — bounded to once per window.
+    last_evict: Instant,
+}
+
+/// Hard cap on tracked keys. Reached only under a deliberate key-flood; the
+/// map is then cleared (bounding memory) rather than growing without limit.
+const MAX_KEYS: usize = 100_000;
+
+/// How many keys may accumulate before an out-of-cycle sweep runs.
+const EVICT_THRESHOLD: usize = 1_024;
 
 impl RateLimiter {
     /// A limiter allowing up to `max_attempts` hits per `window` per key.
@@ -31,7 +45,10 @@ impl RateLimiter {
         Self {
             window,
             max_attempts,
-            hits: Mutex::new(HashMap::new()),
+            state: Mutex::new(State {
+                hits: HashMap::new(),
+                last_evict: Instant::now(),
+            }),
         }
     }
 
@@ -39,8 +56,35 @@ impl RateLimiter {
     /// with the seconds until the window opens when exceeded.
     pub fn check(&self, key: &str) -> Result<(), u64> {
         let now = Instant::now();
-        let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let cutoff = now - self.window;
+
+        // Evict keys with no live hits: at most once per window, or sooner if
+        // the map has grown enough to warrant it. This bounds memory against a
+        // key-flood (a fresh username/IP per request) instead of leaking a
+        // permanent entry per unseen key.
+        let due = now.duration_since(state.last_evict) >= self.window
+            || state.hits.len() > EVICT_THRESHOLD;
+        if due {
+            state.hits.retain(|_, queue| {
+                while queue.front().is_some_and(|t| *t < cutoff) {
+                    queue.pop_front();
+                }
+                queue.back().is_some_and(|t| *t >= cutoff)
+            });
+            state.last_evict = now;
+        }
+        // Emergency bound: a sustained flood that outruns the sweep cannot grow
+        // memory without limit.
+        if state.hits.len() > MAX_KEYS {
+            tracing::warn!(
+                keys = state.hits.len(),
+                "rate-limiter key cap hit; resetting"
+            );
+            state.hits.clear();
+        }
+
+        let State { hits, .. } = &mut *state;
         let queue = hits.entry(key.to_owned()).or_default();
         while queue.front().is_some_and(|t| *t < cutoff) {
             queue.pop_front();
@@ -58,13 +102,25 @@ impl RateLimiter {
     /// "unlock" path.
     #[cfg(test)]
     fn reset(&self) {
-        self.hits.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.hits.clear();
+    }
+
+    /// Number of tracked keys — test-only visibility for the eviction bound.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hits
+            .len()
     }
 }
 
-/// Extracts the resolved client IP (set by the forwarded-headers middleware)
-/// so auth handlers can key the rate limiter on it. `None` when the request
-/// did not carry a resolved IP (e.g. direct connections without the layer).
+/// Extracts the resolved client IP (set by the forwarded-headers middleware:
+/// the trusted-proxy client IP when available, otherwise the direct peer) so
+/// auth handlers can key the rate limiter on it. `None` only when the
+/// connection carried no resolved IP at all.
 pub struct ClientIpExtractor(pub Option<std::net::IpAddr>);
 
 #[async_trait::async_trait]
@@ -122,5 +178,19 @@ mod tests {
         assert!(limiter.check("a").is_err());
         limiter.reset();
         assert!(limiter.check("a").is_ok());
+    }
+
+    #[test]
+    fn stale_keys_do_not_accumulate_forever() {
+        // A distinct key per request must not leak a permanent map entry.
+        let limiter = RateLimiter::new(Duration::from_millis(30), 3);
+        for i in 0..1_500 {
+            assert!(limiter.check(&format!("k{i}")).is_ok());
+        }
+        assert!(limiter.len() > EVICT_THRESHOLD);
+        std::thread::sleep(Duration::from_millis(40));
+        // The next check is past the window, so the sweep drops the stale keys.
+        assert!(limiter.check("fresh").is_ok());
+        assert_eq!(limiter.len(), 1, "only the fresh key survives");
     }
 }

@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use mariner_core::domain::{LibraryId, UserId};
 use mariner_core::models::ModelError;
 use mariner_core::profile::ProfileKind;
-use mariner_core::services::ServiceError;
+use mariner_core::services::{CreateUserParams, ServiceError, UpdateUserParams};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -40,7 +40,8 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/users/:id/stats", get(get_user_stats))
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// No `Debug`: carries a plaintext credential.
+#[derive(Deserialize, ToSchema)]
 pub(crate) struct CreateUserRequest {
     username: String,
     password: String,
@@ -58,8 +59,9 @@ pub(crate) struct CreateUserRequest {
 }
 
 /// Full-replace body for `PUT /users/{id}`: every field is set to the
-/// provided value; `null` clears it.
-#[derive(Debug, Deserialize, ToSchema)]
+/// provided value; `null` clears it. The PIN is hashed before storage.
+/// No `Debug`: carries a plaintext PIN.
+#[derive(Deserialize, ToSchema)]
 pub(crate) struct UpdateUserRequest {
     /// New display name (`null` clears it).
     display_name: Option<String>,
@@ -103,21 +105,12 @@ async fn list_users(
 ) -> Result<Json<Vec<dto::UserResponse>>, ApiError> {
     require_admin(&auth)?;
 
-    let users = state.user_service.list_users().await?;
-    let profiles = state.profile_service.all().await?;
-    let by_user: std::collections::HashMap<_, _> = profiles
-        .into_iter()
-        .map(|p| (p.user_id.clone(), p))
-        .collect();
+    // One composition call: the service joins accounts and profiles.
+    let users = state.user_service.list_users_with_profiles().await?;
     let dtos: Vec<dto::UserResponse> = users
         .iter()
-        .map(|user| {
-            let profile = by_user
-                .get(&user.id)
-                .ok_or_else(|| ApiError::Internal("account is missing its profile".to_string()))?;
-            Ok(dto::UserResponse::from_user_and_profile(user, profile))
-        })
-        .collect::<Result<_, ApiError>>()?;
+        .map(|(user, profile)| dto::UserResponse::from_user_and_profile(user, profile))
+        .collect();
     Ok(Json(dtos))
 }
 
@@ -140,34 +133,23 @@ async fn create_user(
 ) -> Result<(axum::http::StatusCode, Json<dto::UserResponse>), ApiError> {
     require_admin(&auth)?;
 
-    let user = state
+    // Validate the persona kind before any write, so a bad token cannot leave
+    // a half-created account behind.
+    let kind = match req.kind.as_deref() {
+        Some(raw) => parse_kind(raw)?,
+        None => ProfileKind::Standard,
+    };
+    let (user, profile) = state
         .user_service
-        .create_user(
-            &req.username,
-            &req.password,
-            req.display_name.as_deref(),
-            req.is_admin,
-        )
+        .create_user_with_profile(CreateUserParams {
+            username: req.username,
+            password: req.password,
+            display_name: req.display_name,
+            is_admin: req.is_admin,
+            kind,
+            avatar_key: req.avatar_key,
+        })
         .await?;
-
-    let mut profile = state.profile_service.find_for_user(user.id.clone()).await?;
-    if req.kind.is_some() || req.avatar_key.is_some() {
-        let kind = match req.kind.as_deref() {
-            Some(raw) => parse_kind(raw)?,
-            None => profile.kind,
-        };
-        let display_name = profile.display_name.clone();
-        profile = state
-            .profile_service
-            .update_admin(
-                profile.id,
-                &display_name,
-                kind,
-                req.avatar_key.as_deref(),
-                None,
-            )
-            .await?;
-    }
 
     Ok((
         axum::http::StatusCode::CREATED,
@@ -201,8 +183,10 @@ async fn get_user(
         return Err(ApiError::Model(ModelError::InsufficientPermissions));
     }
 
-    let user = state.user_service.find_by_id(target_id).await?;
-    let profile = state.profile_service.find_for_user(user.id.clone()).await?;
+    let (user, profile) = state
+        .user_service
+        .find_by_id_with_profile(target_id)
+        .await?;
     Ok(Json(dto::UserResponse::from_user_and_profile(
         &user, &profile,
     )))
@@ -234,14 +218,20 @@ async fn update_user(
     require_admin(&auth)?;
 
     let target_id = UserId::parse_str(&id)?;
-    let user = state
+    // Validate the persona kind before the write.
+    let kind = req.kind.as_deref().map(parse_kind).transpose()?;
+    let (user, profile) = state
         .user_service
-        .update_user(
+        .update_user_with_profile(
             target_id.clone(),
-            req.display_name.as_deref(),
-            req.is_admin,
-            req.max_content_rating.as_deref(),
-            req.pin.as_deref(),
+            UpdateUserParams {
+                display_name: req.display_name,
+                is_admin: req.is_admin,
+                max_content_rating: req.max_content_rating,
+                pin: req.pin,
+                kind,
+                avatar_key: req.avatar_key,
+            },
         )
         .await?;
 
@@ -250,26 +240,6 @@ async fn update_user(
         updated_user = %target_id,
         "user account updated"
     );
-
-    let mut profile = state.profile_service.find_for_user(user.id.clone()).await?;
-    if req.kind.is_some() || req.avatar_key.is_some() {
-        let kind = match req.kind.as_deref() {
-            Some(raw) => parse_kind(raw)?,
-            None => profile.kind,
-        };
-        let display_name = profile.display_name.clone();
-        let ceiling = profile.max_content_rating.clone();
-        profile = state
-            .profile_service
-            .update_admin(
-                profile.id,
-                &display_name,
-                kind,
-                req.avatar_key.as_deref(),
-                ceiling.as_deref(),
-            )
-            .await?;
-    }
 
     Ok(Json(dto::UserResponse::from_user_and_profile(
         &user, &profile,
@@ -867,5 +837,99 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn admin_create_with_unknown_persona_persists_nothing() {
+        let (state, token, _db) = test_state_with_admin().await;
+        let app = test_app(state.clone());
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/users")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "username": "ghost",
+                            "password": "ghostpass1",
+                            "is_admin": false,
+                            "kind": "wizard"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        // The kind was rejected before any write — no half-created account.
+        assert!(state.user_service.find_by_username("ghost").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn admin_update_preserves_avatar_when_omitted() {
+        let (state, token, db) = test_state_with_admin().await;
+        let target = mariner_core::test_support::seed_user(&db.handle, "kid", false).await;
+        let target_id = target.id.to_string();
+        let app = test_app(state);
+
+        // Set persona + avatar.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/users/{target_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "is_admin": false,
+                            "display_name": "Kiddo",
+                            "max_content_rating": null,
+                            "pin": null,
+                            "kind": "kid",
+                            "avatar_key": "12"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::OK);
+
+        // A later edit that omits kind/avatar must not wipe them.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/users/{target_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "is_admin": false,
+                            "display_name": "Kiddo",
+                            "max_content_rating": "PG",
+                            "pin": null
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::OK);
+
+        let profile = mariner_core::models::profile::find_by_user_id(&db.pool, target.id)
+            .await
+            .expect("profile");
+        assert_eq!(profile.kind, mariner_core::profile::ProfileKind::Kid);
+        assert_eq!(profile.avatar_key.as_deref(), Some("12"));
+        assert_eq!(profile.max_content_rating.as_deref(), Some("PG"));
     }
 }
