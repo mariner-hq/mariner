@@ -11527,6 +11527,12 @@
           "body"
         ],
         "properties": {
+          "avatar_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "body": {
             "type": "string"
           },
@@ -11619,6 +11625,12 @@
           "display_name"
         ],
         "properties": {
+          "avatar_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "display_name": {
             "type": "string"
           },
@@ -11637,6 +11649,12 @@
           "connected"
         ],
         "properties": {
+          "avatar_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "connected": {
             "type": "boolean",
             "description": "Whether at least one of the user's party-SSE connections is live."
@@ -11690,6 +11708,12 @@
           "created_by_name"
         ],
         "properties": {
+          "created_by_avatar_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_by_name": {
             "type": "string"
           },
