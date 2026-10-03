@@ -3,14 +3,22 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
+import { Select } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
+import { AvatarPicker } from "@/features/profile/components/AvatarPicker";
 import { useCreateUser } from "@/hooks/use-admin-users";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 
-/** Create-user dialog (MAR-033): username, password, display name, role.
- *  The form state is fresh on every open — a dismissed draft must not stick
- *  (the page resets it in the open handler). */
+const KIND_OPTIONS = [
+  { value: "standard", label: strings.profile.kinds.standard },
+  { value: "kid", label: strings.profile.kinds.kid },
+  { value: "grandparent", label: strings.profile.kinds.grandparent },
+];
+
+/** Create-user dialog (MAR-033): username, password, display name, role, and
+ *  persona/avatar (MAR-155). The form state is fresh on every open — a
+ *  dismissed draft must not stick (the page resets it in the open handler). */
 export function AddUserDialog({
   open,
   onOpenChange,
@@ -23,6 +31,8 @@ export function AddUserDialog({
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
+  const [kind, setKind] = useState("standard");
+  const [avatarKey, setAvatarKey] = useState<string | null>(null);
 
   async function addUser() {
     try {
@@ -31,6 +41,8 @@ export function AddUserDialog({
         password,
         display_name: displayName.trim() || null,
         is_admin: isAdmin,
+        kind,
+        ...(avatarKey ? { avatar_key: avatarKey } : {}),
       });
       onOpenChange(false);
     } catch {
@@ -69,6 +81,24 @@ export function AddUserDialog({
         <div className="flex items-center justify-between">
           <span className="text-sm font-medium text-on-surface">{strings.admin.users.isAdmin}</span>
           <Switch checked={isAdmin} onCheckedChange={setIsAdmin} label={strings.admin.users.isAdmin} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="new-kind">{strings.admin.users.persona}</Label>
+          <Select
+            id="new-kind"
+            value={kind}
+            onChange={(event) => setKind(event.target.value)}
+            options={KIND_OPTIONS}
+            className="w-full"
+          />
+        </div>
+        <div className="space-y-2">
+          <span className="text-sm font-medium text-on-surface">{strings.admin.users.avatar}</span>
+          <AvatarPicker
+            value={avatarKey}
+            displayName={displayName.trim() || username.trim() || "?"}
+            onSelect={setAvatarKey}
+          />
         </div>
         {createUser.isError && (
           <p role="alert" className="text-sm text-error">

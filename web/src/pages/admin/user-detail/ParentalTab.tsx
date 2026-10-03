@@ -7,9 +7,16 @@ import { isApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { useUpdateUser } from "@/hooks/use-admin-users";
+import { AvatarPicker } from "@/features/profile/components/AvatarPicker";
 import type { components } from "@/types/api";
 
 type UserResponse = components["schemas"]["UserResponse"];
+
+const KIND_OPTIONS = [
+  { value: "standard", label: strings.profile.kinds.standard },
+  { value: "kid", label: strings.profile.kinds.kid },
+  { value: "grandparent", label: strings.profile.kinds.grandparent },
+];
 
 export interface ParentalTabProps {
   /** The user being edited — identity + admin flag for the full-replace PUT. */
@@ -17,13 +24,16 @@ export interface ParentalTabProps {
   user: UserResponse;
 }
 
-/** Parental-controls tab — maximum content rating + session PIN, saved through
- *  `PUT /api/v1/users/{id}` with a real error surface (strings.admin.users.errorSaving). */
+/** Parental-controls tab — persona/avatar, maximum content rating, and session
+ *  PIN, saved through `PUT /api/v1/users/{id}` with a real error surface
+ *  (strings.admin.users.errorSaving). */
 export function ParentalTab({ userId, user }: ParentalTabProps) {
   const updateUser = useUpdateUser();
   // Seeded from the server row at mount; the tab remounts per user (the page
   // keys it by id), so no cross-user stale drafts.
   const [maxRating, setMaxRating] = useState(user.profile.max_content_rating ?? "");
+  const [kind, setKind] = useState(user.profile.kind);
+  const [avatarKey, setAvatarKey] = useState<string | null>(user.profile.avatar_key ?? null);
   // The API never exposes the PIN hash — the field starts empty and only a
   // fresh value is sent; an empty field sends `null` (clears it).
   const [pin, setPin] = useState("");
@@ -40,6 +50,10 @@ export function ParentalTab({ userId, user }: ParentalTabProps) {
           is_admin: user.is_admin,
           max_content_rating: maxRating || null,
           pin: pin || null,
+          kind,
+          // Omitted when unset so the backend preserves the current avatar
+          // (clearing it is the owner's job on /profile).
+          ...(avatarKey ? { avatar_key: avatarKey } : {}),
         },
       });
       setSaved(true);
@@ -50,6 +64,34 @@ export function ParentalTab({ userId, user }: ParentalTabProps) {
 
   return (
     <section className="space-y-5" aria-label={strings.admin.users.parental}>
+      <div className="space-y-2">
+        <label htmlFor="user-kind" className="block text-label-md uppercase tracking-wider text-on-surface-variant">
+          {strings.admin.users.persona}
+        </label>
+        <Select
+          id="user-kind"
+          value={kind}
+          onChange={(event) => {
+            setKind(event.target.value);
+            setSaved(false);
+          }}
+          options={KIND_OPTIONS}
+          className="w-full"
+        />
+      </div>
+      <div className="space-y-2">
+        <span className="block text-label-md uppercase tracking-wider text-on-surface-variant">
+          {strings.admin.users.avatar}
+        </span>
+        <AvatarPicker
+          value={avatarKey}
+          displayName={user.profile.display_name}
+          onSelect={(key) => {
+            setAvatarKey(key);
+            setSaved(false);
+          }}
+        />
+      </div>
       <div className="space-y-2">
         <label htmlFor="max-rating" className="block text-label-md uppercase tracking-wider text-on-surface-variant">
           {strings.admin.users.maxRating}
