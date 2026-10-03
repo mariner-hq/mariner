@@ -9,7 +9,6 @@
 ## Lane 1 — Table Stakes
 - MAR-090 — Backup/restore
 - MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory (subtitle half ships in MAR-155; audio + per-show memory remain)
-- MAR-155 — User profiles, personas & preferences (1:1 account↔profile, kind standard/kid/grandparent, built-in avatars, /profile surface, preference registry, persona shells; plan: docs/plans/user-profiles.md)
 - MAR-067 — Scheduled jobs (trickplay, scans, image actions, markers)
 - MAR-088 — Multi-language UI + auto locale detection
 - MAR-077 — One-click setup wizard, auto-detected folders

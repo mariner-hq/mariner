@@ -1,0 +1,84 @@
+# User Profiles, Personas & Preferences (MAR-155)
+
+An account is a credential + an admin flag; a **profile** is the viewer who
+renders. This doc describes the behaviour; the API surface lives in the
+OpenAPI spec and the ADR is ADR-072.
+
+## The split
+
+| Concept | Owns |
+|---|---|
+| Account (`users`) | username, password/PIN hash, admin flag, sessions |
+| Profile (`profiles`) | display name, persona `kind`, avatar, content ceiling, preferences |
+| Device (session) | an active login; revocable per device |
+
+The relationship is **strict 1:1, with no switching**. Every account is born
+with its profile in one atomic write, so an account without a profile cannot
+exist. Content rows (favorites, playback state, collections, smart
+playlists, downloads, sessions) stay keyed by `user_id` because 1:1 makes a
+re-key pointless. The middleware resolves the profile in the same session
+JOIN it already needed.
+
+## Personas (`kind`)
+
+`kind` is **admin-set** and only changes rendering:
+
+- `standard` — the full collapsible rail.
+- `kid` — a simplified tile nav (Home, Libraries, Favorites), hidden rating
+  text, larger tap targets.
+- `grandparent` — a short prominent nav, deep-navy high-contrast palette,
+  ~200% type scale, no small tap targets, Easy Reading forced on.
+
+It is **never an authorization input** — access is the library grants plus
+the content ceiling, exactly as before. Over-limit items stay hidden by the
+existing parental pushdown; the PIN gate for lifting a limit is separate.
+
+## Avatars
+
+Built-in art only (no upload). The 81 WebP assets live under
+`web/public/avatars/`; `web/src/features/profile/lib/avatar-art.ts` holds the
+canonical `AVATAR_KEYS` manifest and a drift test reads the directory so the
+two cannot diverge. The backend validates only the key *shape*
+(`^[0-9]{1,2}(-[0-9]{1,2})?$`), so an unknown-but-well-formed key reaches the
+web, which falls back to initials. `null`/missing renders initials.
+
+## Preferences
+
+`crates/core/src/preferences.rs` declares every key a profile may store —
+type, default, and section. The same table drives validation (an unknown key
+or bad value is a 422 before any write), the defaults returned when a
+profile has no override, and the UI grouping. The registry is the contract,
+mirroring `EDITABLE_SETTINGS`.
+
+Wave 1 (six keys, sections Playback / Subtitles / Accessibility):
+
+| Key | Kind | Default |
+|---|---|---|
+| `playback.autoplay_next` | bool | `true` |
+| `playback.resume_behaviour` | oneof `ask`/`resume`/`restart` | `"ask"` |
+| `playback.default_volume` | percent 0–100 | `70` |
+| `subtitles.default_mode` | oneof `off`/`always`/`foreign_audio` | `"always"` |
+| `subtitles.preferred_language` | ISO 639-1 or `""` | `""` |
+| `subtitles.prefer_forced` | bool | `false` |
+
+Preferences are presentation/UX state and are **never an authorization
+input**. The player reads them from the shared query cache: volume seeds from
+the preference and writes back debounced, autoplay-next is an optimistic
+switch, `resume_behaviour` gates the resume dialog, and subtitles resolve
+through a pure client-side `selectSubtitleTrack` (ADR-056) until burn-in
+(MAR-111) needs the same rule server-side.
+
+## Self-service surface (`me` tag)
+
+`/auth/me` embeds the profile. The caller's own profile, password,
+preferences, watch stats, and sessions live under `/api/v1/me/*`; nothing
+takes a target id from the path, so there is no id to abuse. A foreign
+session id is a 404, never a 403 (ADR-071).
+
+## What is not here
+
+- **Switching / multiple profiles** — needs a content re-key; out of scope.
+- **Avatar upload** — needs an upload + sanitization pipeline.
+- **Metadata language** — a per-library attribute (MAR-156), not a viewer
+  preference.
+- **Over-limit PIN gate** — MAR-081, security-sensitive.

@@ -165,8 +165,10 @@ Once the server is running:
 | `GET /api/v1/openapi.json` | OpenAPI 3.1.0 spec (auto-generated from route annotations) |
 | `GET /api/v1/docs` | Interactive API browser (Scalar UI) |
 
-Resource families (full route list in the OpenAPI spec): auth / users
-(registration, login, parental controls, OIDC), libraries / items,
+Resource families (full route list in the OpenAPI spec): auth / me
+(self-service profile, preferences, password, watch stats, own devices) /
+users (registration, login, profiles + personas, parental controls, OIDC),
+libraries / items,
 genres / people, search, collections, favorites, smart-playlists,
 shows / seasons, artists / albums, metadata overrides, technical-info,
 playback (resume, continue-watching), enrichment, guest sharing
@@ -224,7 +226,8 @@ available in this build" panel instead of fake data. Deep-dive:
 The browser UI is a real, server-backed experience: browse libraries,
 search, item/show/season pages, collections, favorites, and saved smart
 playlists (a nested AND/OR rule builder with a live match count), activity feed,
-and a full-screen video player — it plays your files directly when the
+a self-service profile (name, built-in avatar, playback/subtitle preferences,
+password, and your own device list), and a full-screen video player — it plays your files directly when the
 browser can handle them and adaptively streams (HLS with auto quality
 selection) otherwise, with subtitle track switching, a manual subtitle
 sync offset, seek-bar previews drawn from trickplay thumbnails,
