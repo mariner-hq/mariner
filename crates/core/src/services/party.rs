@@ -176,6 +176,8 @@ pub struct PartyChatMessage {
     /// Seat-snapshot display name at send time (same snapshot rule as every
     /// other room event).
     pub display_name: String,
+    /// Seat-snapshot avatar key at send time (same snapshot rule).
+    pub avatar_key: Option<String>,
     /// The text body, or the reaction emoji (whitelisted).
     pub body: String,
 }
@@ -186,6 +188,8 @@ pub struct Seat {
     /// Snapshot at join (a rename mid-party shows stale in room events until
     /// the next detail fetch — accepted, display-only).
     pub display_name: String,
+    /// The viewer profile's avatar key, snapshot at join (ADR-072).
+    pub avatar_key: Option<String>,
     pub ready: bool,
     /// Live party-SSE connections for this user; Connected while > 0. The SSE
     /// route owns this counter (plan §7.6).
@@ -254,6 +258,7 @@ pub struct Party {
     pub duration_seconds: f64,
     pub created_by: UserId,
     pub created_by_name: String,
+    pub created_by_avatar_key: Option<String>,
     pub state: PartyState,
     /// Join order — display order for the seat stack.
     pub seats: Vec<Seat>,
@@ -297,12 +302,14 @@ pub struct Party {
 pub struct PartyMemberView {
     pub user_id: UserId,
     pub display_name: String,
+    pub avatar_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PartySeatView {
     pub user_id: UserId,
     pub display_name: String,
+    pub avatar_key: Option<String>,
     pub ready: bool,
     pub connected: bool,
 }
@@ -345,6 +352,7 @@ pub struct PartySummary {
     pub state: PartyState,
     pub seat_count: usize,
     pub created_by_name: String,
+    pub created_by_avatar_key: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -571,8 +579,10 @@ impl PartySessionOps for HlsService {
 pub struct PartyActor {
     pub user_id: UserId,
     pub is_admin: bool,
-    /// Username/display-name snapshot for the seat label.
+    /// The viewer profile's display name — the party identity source (ADR-072).
     pub display_name: String,
+    /// The viewer profile's avatar key — carried into the seat snapshot.
+    pub avatar_key: Option<String>,
     pub restriction: Option<ContentRestriction>,
 }
 
@@ -675,6 +685,7 @@ impl PartyService {
                     .map(|s| PartyMemberView {
                         user_id: s.user_id.clone(),
                         display_name: s.display_name.clone(),
+                        avatar_key: s.avatar_key.clone(),
                     })
             }),
             session: Some(PartySessionView {
@@ -695,6 +706,7 @@ impl PartyService {
             .map(|s| PartySeatView {
                 user_id: s.user_id.clone(),
                 display_name: s.display_name.clone(),
+                avatar_key: s.avatar_key.clone(),
                 ready: s.ready,
                 connected: s.connected(),
             })
@@ -710,6 +722,7 @@ impl PartyService {
             created_by: PartyMemberView {
                 user_id: party.created_by.clone(),
                 display_name: party.created_by_name.clone(),
+                avatar_key: party.created_by_avatar_key.clone(),
             },
             seats: Self::seat_views(party),
             transport: Self::transport_view(party, now),
@@ -731,6 +744,7 @@ impl PartyService {
             // inflates the number.
             seat_count: party.seats.iter().filter(|s| s.connected()).count(),
             created_by_name: party.created_by_name.clone(),
+            created_by_avatar_key: party.created_by_avatar_key.clone(),
         }
     }
 
@@ -1217,10 +1231,12 @@ impl PartyService {
             duration_seconds: 0.0,
             created_by: actor.user_id.clone(),
             created_by_name: actor.display_name.clone(),
+            created_by_avatar_key: actor.avatar_key.clone(),
             state: PartyState::Lobby,
             seats: vec![Seat {
                 user_id: actor.user_id.clone(),
                 display_name: actor.display_name.clone(),
+                avatar_key: actor.avatar_key.clone(),
                 ready: false,
                 connections: 0,
                 // Grace from creation: a creator whose room SSE never opens
@@ -1451,6 +1467,7 @@ impl PartyService {
         party.seats.push(Seat {
             user_id: actor.user_id.clone(),
             display_name: actor.display_name.clone(),
+            avatar_key: actor.avatar_key.clone(),
             ready: false,
             connections: 0,
             // Grace from join, cleared when the joiner's room SSE opens.
@@ -1935,6 +1952,7 @@ impl PartyService {
             kind,
             user_id: actor.user_id.clone(),
             display_name: seat.display_name.clone(),
+            avatar_key: seat.avatar_key.clone(),
             body,
         };
         party.chat_seq += 1;
@@ -2483,6 +2501,7 @@ mod tests {
                     .display_name
                     .clone()
                     .unwrap_or_else(|| user.username.clone()),
+                avatar_key: None,
                 restriction: None,
             }
         }
@@ -2505,6 +2524,7 @@ mod tests {
             user_id: uid.clone(),
             is_admin: true,
             display_name: "Admin".into(),
+            avatar_key: None,
             restriction: None,
         }
     }
@@ -3210,6 +3230,7 @@ mod tests {
                     kind: PartyChatKind::Text,
                     user_id: mom.id.clone(),
                     display_name: "mom".into(),
+                    avatar_key: None,
                     body: format!("m{i}"),
                 });
             }

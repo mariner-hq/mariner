@@ -59,11 +59,11 @@ fn actor_for(auth: &AuthUser) -> PartyActor {
     PartyActor {
         user_id: auth.id(),
         is_admin: auth.is_admin(),
-        display_name: auth
-            .user
-            .display_name
-            .clone()
-            .unwrap_or_else(|| auth.user.username.clone()),
+        // The party's identity source is the viewer profile, not the account
+        // credential (ADR-072): a renamed profile or chosen avatar must show
+        // in the lobby/seat stack/chat.
+        display_name: auth.profile.display_name.clone(),
+        avatar_key: auth.profile.avatar_key.clone(),
         restriction: ContentRestriction::for_session(
             auth.is_admin(),
             auth.profile.max_content_rating.as_deref(),
@@ -778,6 +778,42 @@ mod tests {
         let list = body_json(res).await;
         assert_eq!(list.as_array().unwrap().len(), 1);
         assert_eq!(list[0]["item_title"], "Party Movie");
+    }
+
+    #[tokio::test]
+    async fn party_identity_comes_from_the_profile_not_the_account() {
+        let ctx = ctx().await;
+        let item = seed_party_item(&ctx).await;
+        let (alice, alice_tok) = seed_user_token(&ctx, "alice", true).await;
+
+        // Rename the profile and give it an avatar — the account credential
+        // row is deliberately left as-is.
+        let profile = ctx
+            .state
+            .profile_service
+            .find_for_user(alice.clone())
+            .await
+            .expect("profile");
+        ctx.state
+            .profile_service
+            .update_own_profile(profile.id.clone(), alice.clone(), "Noura", Some("7"))
+            .await
+            .expect("update profile");
+
+        let res = post(
+            &ctx.state,
+            "/api/v1/parties",
+            &alice_tok,
+            serde_json::json!({ "item_id": item }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        // The seat stack and the creator label carry the PROFILE identity.
+        assert_eq!(body["created_by"]["display_name"], "Noura");
+        assert_eq!(body["created_by"]["avatar_key"], "7");
+        assert_eq!(body["seats"][0]["display_name"], "Noura");
+        assert_eq!(body["seats"][0]["avatar_key"], "7");
     }
 
     #[tokio::test]

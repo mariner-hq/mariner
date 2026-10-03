@@ -106,6 +106,27 @@ describe("PartyLobbyPage", () => {
     expect(await screen.findByText(strings.party.seatsReady(1, 2))).toBeInTheDocument();
   });
 
+  it("shows each member's profile avatar from the seat's avatar_key", async () => {
+    const api = setupApi();
+    api("party.parties.getById.get").mockResolvedValue(
+      apiOk(
+        partyDetail({
+          created_by: { user_id: "u-2", display_name: "Bob", avatar_key: "3" },
+          seats: [
+            { ...seat("u-1", "Alice", false), avatar_key: "7" },
+            seat("u-2", "Bob", false),
+          ],
+        }),
+      ),
+    );
+    renderLobby();
+
+    await screen.findByText("Alice");
+    // The chosen profile avatar renders as an image, not initials.
+    expect(document.querySelector('img[src="/avatars/7.webp"]')).not.toBeNull();
+    expect(document.querySelector('img[src="/avatars/3.webp"]')).not.toBeNull();
+  });
+
   it("requires every seat ready before starting", async () => {
     const api = setupApi();
     renderLobby();
