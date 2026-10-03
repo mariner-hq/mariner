@@ -10,14 +10,19 @@ use thiserror::Error;
 pub mod content_restriction;
 mod domain;
 mod enums;
+pub mod naming;
 mod normalize;
+pub mod probe;
+pub mod providers;
 
 pub use content_restriction::ContentRestriction;
 pub use domain::*;
 pub use enums::{
     DetectionMethod, LibraryType, MarkerKind, MarkerSource, ProfileError, ProfileKind,
 };
+pub use naming::ParsedFilename;
 pub use normalize::normalize_name;
+pub use probe::{ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo};
 
 /// Errors raised while parsing or validating shared data types.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

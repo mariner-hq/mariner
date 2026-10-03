@@ -20,7 +20,7 @@ use crate::models::{
     user::NewUser,
     LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker,
 };
-use crate::probe::ProbedTechnicalInfo;
+use crate::probe::{ProbedChapterExt, ProbedTechnicalInfo};
 use crate::profile::ProfileKind;
 use crate::util::normalize_genre_name;
 use crate::{
