@@ -19,7 +19,7 @@
 - MAR-060 — Duplicate-file detection with merge prompts
 - MAR-054 — Smart unconfigured home screen ordering
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
-- MAR-089 — Grandparent mode (accessible shell chrome ships in MAR-155; remaining = follow-on polish)
+- MAR-089 — Grandparent mode (MAR-155 only declares the profile `kind`; accessible shell/rendering deferred here)
 - MAR-063 — "Add via URL/barcode" media request
 - MAR-099 — Custom home screen row builder
 - MAR-070 — Chapter marker browsing/jump-to-chapter
@@ -43,7 +43,7 @@
 - MAR-082 — Zero-setup guest share landing page
 - MAR-093 — One-button "share my server" invite flow
 - MAR-058 — Household activity presence
-- MAR-081 — Kid-safe simplified home screen (simplified kid shell ships in MAR-155; remaining = over-limit content PIN gate, security-sensitive; overlaps MAR-109)
+- MAR-081 — Kid-safe simplified home screen (MAR-155 only declares the profile `kind`; kid shell/rendering deferred here; over-limit content PIN gate, security-sensitive; overlaps MAR-109)
 - MAR-066 — Parental screen-time limits (separate from content rating; overlaps MAR-109)
 - MAR-052 — QR-code device pairing
 - MAR-057 — Send-to-TV handoff

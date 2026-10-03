@@ -22,13 +22,11 @@ import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton
 import { RelatedItems } from "./components/RelatedItems";
 import { extractYear } from "@/lib/format";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
-import { usePersona } from "@/features/personas/hooks/use-persona";
 import { strings } from "@/lib/strings";
 
 export function ItemDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/item/$id" });
   const navigate = useNavigate();
-  const persona = usePersona();
   const { data: item, isLoading } = useItem(id);
   const progressMap = useProgressMap();
   const { data: technical } = useTechnicalInfo(id);
@@ -100,10 +98,7 @@ export function ItemDetailPage() {
         title={itemDisplayTitle(item) ?? item.id}
         tagline={item.tagline}
         meta={[
-          strings.detail.yearAndRating(
-            effectiveYear,
-            persona === "kid" ? null : item.content_rating,
-          ),
+          strings.detail.yearAndRating(effectiveYear, item.content_rating),
           runtimeMinutes ? strings.detail.runtime(runtimeMinutes) : null,
         ]
           .filter(Boolean)

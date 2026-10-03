@@ -138,33 +138,4 @@ describe("AppShell", () => {
 
     expect(await screen.findByTestId("search-query")).toHaveTextContent("dune");
   });
-
-  it("renders the kid tile nav and keeps admin absent for a kid", async () => {
-    vi.mocked(useCurrentUser).mockReturnValue(
-      authSession({ username: "kid", display_name: "Kid", is_admin: false, kind: "kid" }) as never,
-    );
-    renderAppShell();
-
-    expect(
-      await screen.findByRole("navigation", { name: strings.persona.kidNav }),
-    ).toBeInTheDocument();
-    expect(document.querySelector('[data-persona="kid"]')).not.toBeNull();
-    expect(screen.getAllByRole("link", { name: strings.shell.nav.libraries }).length).toBeGreaterThan(0);
-    // The simplified nav drops Downloads entirely.
-    expect(screen.queryByText(strings.downloads.title)).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: strings.shell.nav.admin })).not.toBeInTheDocument();
-  });
-
-  it("renders the grandparent nav and forces the accessible treatment", async () => {
-    vi.mocked(useCurrentUser).mockReturnValue(
-      authSession({ username: "gp", display_name: "Grandpa", kind: "grandparent" }) as never,
-    );
-    renderAppShell();
-
-    expect(
-      await screen.findByRole("navigation", { name: strings.persona.grandparentNav }),
-    ).toBeInTheDocument();
-    expect(document.querySelector('[data-persona="grandparent"]')).not.toBeNull();
-    expect(document.documentElement.dataset.reading).toBe("on");
-  });
 });

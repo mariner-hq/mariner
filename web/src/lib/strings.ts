@@ -94,10 +94,6 @@ export const strings = {
     fallbackName: "there",
     atUsername: (username: string) => `@${username}`,
   },
-  persona: {
-    kidNav: "Kids navigation",
-    grandparentNav: "Main navigation",
-  },
   profile: {
     title: "Your profile",
     subtitle: "Your name, look, playback preferences, and security.",
@@ -118,7 +114,6 @@ export const strings = {
     name: {
       label: "Display name",
       placeholder: "Your name",
-      save: "Save",
       saving: "Saving…",
       saved: "Saved",
     },
@@ -152,7 +147,6 @@ export const strings = {
     easyReading: {
       label: "Easy Reading",
       hint: "Larger text and higher contrast.",
-      forcedNote: "This profile uses Easy Reading.",
     },
     password: {
       title: "Change password",

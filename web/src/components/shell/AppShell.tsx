@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { Suspense } from "react";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { ShellBottomNav } from "@/components/shell/ShellBottomNav";
+import { ShellRail } from "@/components/shell/ShellRail";
 import { ShellTopBar } from "@/components/shell/ShellTopBar";
 import { RouteFallback } from "@/components/ui/RouteFallback";
 import { PosterHoverProvider } from "@/components/media/PosterHoverProvider";
@@ -11,16 +12,14 @@ import { useRailCollapsed } from "@/hooks/use-rail-collapsed";
 import { usePartyPresenceSync } from "@/features/party/hooks/use-party-presence";
 import { useCurrentProfile } from "@/features/profile/hooks/use-profile";
 import { useEasyReading } from "@/features/profile/hooks/use-easy-reading";
-import { asPersonaKind } from "@/features/personas/lib/persona";
-import { PersonaShell } from "@/features/personas/PersonaShell";
+import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 /** App shell — glass top bar + full-height collapsible left rail + mobile
  *  bottom nav. The rail-dock collapse state lives here: the rail width, the
  *  top bar offset, and the content column's left padding all derive from it
- *  and must animate in sync (§11). The profile's persona picks the navigation
- *  shell and the [data-persona] token overrides (MAR-155). */
+ *  and must animate in sync (§11). */
 export function AppShell() {
   const navigate = useNavigate();
   const { data: user } = useCurrentUser();
@@ -36,20 +35,13 @@ export function AppShell() {
   const easyReading = useEasyReading();
   const [railCollapsed, toggleRail] = useRailCollapsed();
 
-  const persona = asPersonaKind(profile?.kind);
-  // Persona rails are always expanded — the dock toggle is a standard-only
-  // affordance, so the content padding must not follow `railCollapsed` there.
-  const effectiveCollapsed = persona === "standard" ? railCollapsed : false;
-  // Grandparent mode forces the larger type/contrast treatment on.
-  const readingOn = easyReading.enabled || persona === "grandparent";
-
-  // Grandparent / easy-reading mode: scales all rem text globally (16).
+  // Easy reading scales all rem text globally (16).
   useEffect(() => {
-    document.documentElement.dataset.reading = readingOn ? "on" : "off";
+    document.documentElement.dataset.reading = easyReading.enabled ? "on" : "off";
     return () => {
       delete document.documentElement.dataset.reading;
     };
-  }, [readingOn]);
+  }, [easyReading.enabled]);
 
   // Command palette shortcut: Cmd/Ctrl+K opens the search overlay from
   // anywhere in the shell (the palette itself closes on Escape).
@@ -64,7 +56,11 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [navigate]);
 
-  const displayName = user?.display_name ?? user?.username ?? strings.shell.fallbackName;
+  // The account capsule reflects the viewer profile (name + avatar), so a
+  // profile-page edit shows up immediately.
+  const displayName =
+    profile?.display_name ?? user?.display_name ?? user?.username ?? strings.shell.fallbackName;
+  const avatarSrc = avatarUrl(profile?.avatar_key ?? null);
   const isAdmin = user?.is_admin ?? false;
 
   const onSearch = useCallback(
@@ -97,7 +93,7 @@ export function AppShell() {
 
   return (
     <PosterHoverProvider>
-      <div data-persona={persona} className="min-h-screen">
+      <div className="min-h-screen">
         <a
           href="#main-content"
           className="sr-only z-50 rounded-md bg-surface-container-high px-4 py-2 text-sm text-on-surface focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
@@ -111,6 +107,7 @@ export function AppShell() {
           onSignOut={onSignOut}
           onOpenProfile={onOpenProfile}
           displayName={displayName}
+          avatarUrl={avatarSrc}
           username={user?.username ?? ""}
           easyReading={easyReading.enabled}
           onToggleEasyReading={onToggleEasyReading}
@@ -118,12 +115,12 @@ export function AppShell() {
           railCollapsed={railCollapsed}
           onToggleRail={toggleRail}
         />
-        <PersonaShell kind={persona} isAdmin={isAdmin} collapsed={railCollapsed} />
+        <ShellRail isAdmin={isAdmin} collapsed={railCollapsed} />
         <main
           id="main-content"
           className={cn(
             "pb-24 pt-24 transition-padding duration-300 ease-out",
-            effectiveCollapsed ? "lg:pl-28" : "lg:pl-72",
+            railCollapsed ? "lg:pl-28" : "lg:pl-72",
           )}
         >
           <div className="content-main px-gutter-mobile md:px-gutter-desktop">

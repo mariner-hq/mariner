@@ -397,25 +397,6 @@ Same language, different rooms:
 - **Grandparent / easy reading:** oversized typography (200%),
   high-contrast foam-on-navy, simplified tile-based navigation.
 
-### Implemented persona tokens (MAR-155)
-
-The persona is applied as `[data-persona="…"]` on the app-shell root and
-selects the navigation shell in `web/src/features/personas/`. Tokens are
-reproduced in `web/src/index.css` from the shipped screen exports:
-
-- **Grandparent** (`designs/screens/02 - app shell and navigation/grandparent_mode_shell_accessibility/code.html`):
-  `--color-surface` / `-dim` `#0b1220`; `--color-surface-container*` `#151b2a`;
-  `--color-on-surface` `#ffffff`; root font-size `20px` (the export's
-  body-md 20/28, label-md 18/24, headline-lg 48/56 scale); 3rem minimum tap
-  targets; 4px sea-glass focus ring at 4px offset. Its nav keeps a short
-  prominent list (Home, Libraries, Favorites, Genres).
-- **Kid** (`designs/screens/02 - app shell and navigation/kid_safe_app_shell/code.html`):
-  the export reuses the standard dark tokens, so no kid-specific palette is
-  introduced; the persona is expressed through the simplified tile nav
-  (Home, Libraries, Favorites), 2.75rem minimum tap targets, rounder tiles,
-  and hidden rating text (`[data-persona="kid"] .content-rating`).
-- **Standard:** the existing collapsible rail, unchanged.
-
 ---
 
 ## 13. Accessibility
