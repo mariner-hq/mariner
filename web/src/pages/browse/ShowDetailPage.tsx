@@ -12,6 +12,7 @@ import { CreditsSection } from "./components/CreditsSection";
 import { GenreChips } from "./components/GenreChips";
 import { TrailersSection } from "./components/TrailersSection";
 import { capitalizeName } from "@/lib/format";
+import { usePersona } from "@/features/personas/hooks/use-persona";
 import { strings } from "@/lib/strings";
 import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
 import type { components } from "@/types/api";
@@ -21,6 +22,7 @@ type SeasonResponse = components["schemas"]["SeasonResponse"];
 export function ShowDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/show/$id" });
   const navigate = useNavigate();
+  const persona = usePersona();
   const { data, isLoading } = useShow(id);
   const { related } = useRelatedShows(data?.show.library_id ?? "", data?.show.id ?? "");
   const pinPoster = usePosterPin();
@@ -46,7 +48,7 @@ export function ShowDetailPage() {
         posterUrl={show.poster_url}
         backdropUrl={show.backdrop_url}
         title={show.title}
-        meta={[show.year, show.content_rating, strings.show.seasonsCount(seasons.length)]
+        meta={[show.year, persona === "kid" ? null : show.content_rating, strings.show.seasonsCount(seasons.length)]
           .filter(Boolean)
           .join(" · ")}
         overview={show.overview}

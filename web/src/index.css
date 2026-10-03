@@ -394,6 +394,49 @@ html[data-reading="on"] body {
   --muted-foreground: #d8dee9;
 }
 
+/* ---------------------------------------------------------------------------
+   Persona shells (MAR-155). The persona is selected by the profile kind and
+   applied as [data-persona] on the shell root. Tokens ported from the shipped
+   screen exports (design-system.md §14): grandparent mode uses the deep-navy
+   high-contrast palette and a ~200% type scale; kid mode enlarges touch
+   targets and rounds tiles. Admin surfaces stay gated in JS (isAdmin).
+   --------------------------------------------------------------------------- */
+
+/* Grandparent: deep navy, high-contrast white text, larger type + targets.
+   The palette values come from
+   designs/screens/02 - app shell and navigation/grandparent_mode_shell_accessibility. */
+[data-persona="grandparent"] {
+  --color-surface: #0b1220;
+  --color-surface-dim: #0b1220;
+  --color-surface-container-lowest: #0b1220;
+  --color-surface-container-low: #151b2a;
+  --color-surface-container: #151b2a;
+  --color-surface-container-high: #151b2a;
+  --color-surface-container-highest: #151b2a;
+  --color-on-surface: #ffffff;
+  --color-on-surface-variant: #e5e2e3;
+  --color-outline-variant: #45474c;
+  font-size: 20px;
+}
+[data-persona="grandparent"] :focus-visible {
+  outline: 4px solid #14b8a6;
+  outline-offset: 4px;
+}
+/* No small tap targets in the persona nav. */
+[data-persona="grandparent"] a,
+[data-persona="grandparent"] button {
+  min-height: 3rem;
+}
+
+/* Kid: larger touch targets and rounder tiles. */
+[data-persona="kid"] a,
+[data-persona="kid"] button {
+  min-height: 2.75rem;
+}
+[data-persona="kid"] .content-rating {
+  display: none;
+}
+
 /* design-system.md §8/§13: respect reduced-motion globally — no exceptions. */
 @media (prefers-reduced-motion: reduce) {
   *,
