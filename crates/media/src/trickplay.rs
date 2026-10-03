@@ -1477,10 +1477,12 @@ esac
             hwaccel_behavior = hwaccel_behavior
         );
         let path = dir.join("ffmpeg-stub.sh");
-        std::fs::write(&path, script).unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        let tmp = dir.join(format!("ffmpeg-stub.{}.tmp", std::process::id()));
+        std::fs::write(&tmp, script).unwrap();
+        let mut permissions = std::fs::metadata(&tmp).unwrap().permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-        std::fs::set_permissions(&path, permissions).unwrap();
+        std::fs::set_permissions(&tmp, permissions).unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
         path.to_string_lossy().into_owned()
     }
 
@@ -1513,10 +1515,12 @@ esac
             log = log.display()
         );
         let path = dir.join("ffmpeg-stub.sh");
-        std::fs::write(&path, script).unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        let tmp = dir.join(format!("ffmpeg-stub.{}.tmp", std::process::id()));
+        std::fs::write(&tmp, script).unwrap();
+        let mut permissions = std::fs::metadata(&tmp).unwrap().permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-        std::fs::set_permissions(&path, permissions).unwrap();
+        std::fs::set_permissions(&tmp, permissions).unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
         path.to_string_lossy().into_owned()
     }
 

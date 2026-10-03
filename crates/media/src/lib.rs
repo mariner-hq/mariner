@@ -10,6 +10,7 @@ pub mod config;
 pub mod hardware;
 pub mod hls;
 pub mod probe;
+pub mod remux;
 pub mod subtitles;
 pub mod transcode;
 pub mod trickplay;

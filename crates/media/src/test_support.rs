@@ -11,12 +11,18 @@ use std::path::{Path, PathBuf};
 pub fn write_fake_ffprobe(dir: &Path, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
 
+    // Write to a private name, make it executable, then rename into place.
+    // Rename is atomic, so the path handed to `exec` is never open for
+    // writing — a just-written executable can otherwise race its own exec and
+    // fail with ETXTBSY under load.
     let path = dir.join("fake-ffprobe");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write fake ffprobe");
-    let mut perms = std::fs::metadata(&path)
+    let tmp = dir.join(format!("fake-ffprobe.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, format!("#!/bin/sh\n{body}\n")).expect("write fake ffprobe");
+    let mut perms = std::fs::metadata(&tmp)
         .expect("stat fake ffprobe")
         .permissions();
     perms.set_mode(0o755);
-    std::fs::set_permissions(&path, perms).expect("chmod fake ffprobe");
+    std::fs::set_permissions(&tmp, perms).expect("chmod fake ffprobe");
+    std::fs::rename(&tmp, &path).expect("install fake ffprobe");
     path
 }
