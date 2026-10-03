@@ -112,65 +112,47 @@ async fn find_by_id_nonexistent_returns_not_found() {
 }
 
 #[tokio::test]
-async fn update_happy_path() {
+async fn update_with_profile_writes_account_and_profile_atomically() {
     let db = test_support::test_db().await;
-
     let user = test_support::seed_user(&db.handle, "carol", false).await;
+    let profile = crate::models::profile::find_by_user_id(&db.pool, user.id.clone())
+        .await
+        .expect("seeded profile");
 
     // Wait a full second so the seconds-precision updated_at advances.
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-    let updated = update(
-        &db.pool,
+    update_with_profile(
         &db.handle,
-        &UpdateUser {
-            id: user.id.clone(),
+        &UpdateUserWithProfile {
+            user_id: user.id.clone(),
             display_name: Some("Carol Davies".to_owned()),
             is_admin: true,
-            max_content_rating: None,
             pin_hash: None,
+            profile_id: profile.id.clone(),
+            profile_display_name: "Carol Davies".to_owned(),
+            profile_kind: crate::profile::ProfileKind::Kid,
+            profile_avatar_key: Some("12".to_owned()),
+            profile_max_content_rating: Some("PG".to_owned()),
         },
     )
     .await
     .expect("update should succeed");
 
-    assert_eq!(updated.id, user.id);
-    assert_eq!(updated.username, "carol");
-    assert_eq!(
-        updated.display_name,
-        Some("Carol Davies".to_owned()),
-        "display_name should be updated"
-    );
-    assert!(updated.is_admin, "is_admin should be updated to true");
-    // updated_at should advance.
-    assert!(
-        updated.updated_at > user.updated_at,
-        "updated_at should be bumped"
-    );
-    // created_at should remain unchanged.
+    let updated = find_by_id(&db.pool, user.id.clone())
+        .await
+        .expect("user still exists");
+    assert_eq!(updated.display_name, Some("Carol Davies".to_owned()));
+    assert!(updated.is_admin);
+    assert!(updated.updated_at > user.updated_at);
     assert_eq!(updated.created_at, user.created_at);
-}
 
-#[tokio::test]
-async fn update_nonexistent_returns_not_found() {
-    let db = test_support::test_db().await;
-    let missing = UserId::new();
-
-    let err = update(
-        &db.pool,
-        &db.handle,
-        &UpdateUser {
-            id: missing.clone(),
-            display_name: None,
-            is_admin: false,
-            max_content_rating: None,
-            pin_hash: None,
-        },
-    )
-    .await
-    .expect_err("expected UserNotFound");
-
-    assert_eq!(err, ModelError::UserNotFound(missing.to_string()));
+    let updated_profile = crate::models::profile::find_by_id(&db.pool, profile.id)
+        .await
+        .expect("profile still exists");
+    assert_eq!(updated_profile.kind, crate::profile::ProfileKind::Kid);
+    assert_eq!(updated_profile.avatar_key.as_deref(), Some("12"));
+    assert_eq!(updated_profile.max_content_rating.as_deref(), Some("PG"));
 }
 
 #[tokio::test]

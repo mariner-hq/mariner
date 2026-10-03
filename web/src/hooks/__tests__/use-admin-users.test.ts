@@ -38,8 +38,8 @@ const librariesPutMock = mocks("users.libraries.put");
 type UserResponse = components["schemas"]["UserResponse"];
 
 const USERS: UserResponse[] = [
-  { id: "u-1", username: "alice", display_name: "Alice", is_admin: true, max_content_rating: null, created_at: 0, updated_at: 0 },
-  { id: "u-2", username: "bob", display_name: null, is_admin: false, max_content_rating: "PG-13", created_at: 1, updated_at: 1 },
+  { id: "u-1", username: "alice", display_name: "Alice", is_admin: true, profile: { id: "p-1", display_name: "Alice", kind: "standard", avatar_key: null, max_content_rating: null, created_at: 0, updated_at: 0 }, created_at: 0, updated_at: 0 },
+  { id: "u-2", username: "bob", display_name: null, is_admin: false, profile: { id: "p-2", display_name: "bob", kind: "kid", avatar_key: "12", max_content_rating: "PG-13", created_at: 1, updated_at: 1 }, created_at: 1, updated_at: 1 },
 ];
 
 /** Wrapper exposing the QueryClient so invalidation can be asserted. */

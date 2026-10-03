@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-router";
 import { describe, expect, it, vi, afterEach, beforeEach, type MockInstance } from "vitest";
 import { renderWithProvider } from "@/test/render-page";
+import { apiOk } from "@/test/api";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
 import { PlayerProvider } from "@/features/player/PlayerProvider";
 import { strings } from "@/lib/strings";
@@ -1190,5 +1191,87 @@ describe("PlayerProvider", () => {
     if (!stage) throw new Error("no player stage rendered");
     fireEvent.mouseMove(stage);
     await waitFor(() => expect(scrim().className).toContain("opacity-100"));
+  });
+
+  /* ---- Profile preference wiring ---- */
+
+  function seedPreferences(api: ReturnType<typeof setupApi>, preferences: unknown[]) {
+    api("me.preferences.get").mockResolvedValue(apiOk({ preferences }));
+  }
+
+  it("seeds the initial volume from the profile preference", async () => {
+    const api = setupApi();
+    seedPreferences(api, [
+      { key: "playback.default_volume", value: 25, source: "profile", kind: "percent", section: "playback" },
+    ]);
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    await waitFor(() => expect(resultRef.current?.state.volume).toBe(25));
+  });
+
+  it("writes the autoplay preference when the next-up switch changes", async () => {
+    const api = setupApi();
+    seedPreferences(api, [
+      { key: "playback.autoplay_next", value: false, source: "profile", kind: "bool", section: "playback" },
+    ]);
+    const update = api("me.preferences.update.put").mockResolvedValue(
+      apiOk({ key: "playback.autoplay_next", value: true, source: "profile", applied: true }),
+    );
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.autoplayNext).toBe(false));
+
+    act(() => {
+      resultRef.current?.actions.setAutoplayNext(true);
+    });
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith("playback.autoplay_next", { value: true }),
+    );
+  });
+
+  it("reads the next-episode wait preference into player state", async () => {
+    const api = setupApi();
+    seedPreferences(api, [
+      { key: "playback.next_up_wait", value: 25, source: "profile", kind: "int", section: "playback", min: 0, max: 30 },
+    ]);
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    await waitFor(() => expect(resultRef.current?.state.nextUpWait).toBe(25));
+  });
+
+  it("resumes directly when resume_behaviour is 'resume'", async () => {
+    const api = setupApi();
+    seedPreferences(api, [
+      { key: "playback.resume_behaviour", value: "resume", source: "profile", kind: "oneof", section: "playback" },
+    ]);
+    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() =>
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+        "item-1",
+        expect.objectContaining({ start_seconds: 754 }),
+      ),
+    );
+    expect(resultRef.current?.state.resumeOpen).toBe(false);
+  });
+
+  it("restarts when resume_behaviour is 'restart'", async () => {
+    const api = setupApi();
+    seedPreferences(api, [
+      { key: "playback.resume_behaviour", value: "restart", source: "profile", kind: "oneof", section: "playback" },
+    ]);
+    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() =>
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+        "item-1",
+        expect.objectContaining({ start_seconds: 0 }),
+      ),
+    );
+    expect(resultRef.current?.state.resumeOpen).toBe(false);
   });
 });

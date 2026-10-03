@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
-import { adminUserKeys } from "@/lib/query-keys";
+import { adminUserKeys, authKeys } from "@/lib/query-keys";
 import { useSessions } from "@/hooks/use-sessions";
 import type { components } from "@/types/api";
 
@@ -55,6 +55,8 @@ export function useUpdateUser() {
     onSuccess: (_data, { id }) => {
       void queryClient.invalidateQueries({ queryKey: adminUserKeys.all });
       void queryClient.invalidateQueries({ queryKey: adminUserKeys.detail(id) });
+      // An admin editing their own account changes the shell capsule.
+      void queryClient.invalidateQueries({ queryKey: authKeys.me });
     },
   });
 }

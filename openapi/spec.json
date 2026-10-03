@@ -5278,6 +5278,308 @@
         }
       }
     },
+    "/api/v1/me/password": {
+      "put": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Change the caller's password. Proving the current password is required;\nthe change revokes every other session (the owner evicting anyone else)\nwhile keeping the current one signed in.",
+        "operationId": "change_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Password changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangePasswordResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Current password is incorrect"
+          },
+          "422": {
+            "description": "New password too short",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts — retry later"
+          }
+        }
+      }
+    },
+    "/api/v1/me/preferences": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Every registered preference for the caller's profile, with its effective\nvalue and where it came from.",
+        "operationId": "get_preferences",
+        "responses": {
+          "200": {
+            "description": "Preference snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/api/v1/me/preferences/{key}": {
+      "put": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Persist one preference on the caller's profile. Unknown keys and invalid\nvalues are rejected before anything is written.",
+        "operationId": "set_preference",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "Dotted preference key, e.g. playback.default_volume",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePreferenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Preference applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceAppliedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "422": {
+            "description": "Unknown key or invalid value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Reset one preference to its registry default. Idempotent.",
+        "operationId": "reset_preference",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "Dotted preference key, e.g. playback.default_volume",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preference reset to its default",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceAppliedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "422": {
+            "description": "Unknown key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/profile": {
+      "put": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Update the caller's own profile (name and avatar). The persona kind and\nthe content ceiling are admin-controlled and cannot be changed here.",
+        "operationId": "update_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Profile updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "422": {
+            "description": "Invalid avatar key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/sessions": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "summary": "The caller's own sessions, newest first. The raw bearer token is never\nserialized; the opaque id is the revocation key.",
+        "operationId": "list_own_sessions",
+        "responses": {
+          "200": {
+            "description": "The caller's sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SessionResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/api/v1/me/sessions/{id}": {
+      "delete": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Revoke one of the caller's own sessions by its opaque id. A foreign id is\na 404 — the caller cannot probe which session ids exist (ADR-071).",
+        "operationId": "revoke_own_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Opaque session id from the caller's device list",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session revoked"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/stats": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Aggregate watch stats for the caller. The existing per-user stats route is\nadmin-only; this is a thin self-scoped door onto the same service call.",
+        "operationId": "get_stats",
+        "responses": {
+          "200": {
+            "description": "Watch stats for the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserStatsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
     "/api/v1/parties": {
       "get": {
         "tags": [
@@ -8031,7 +8333,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Update a user's profile and parental-control settings.\nAdmin only. Full-replace semantics: every field is set to the provided\nvalue; `null` clears it. The PIN is stored as an Argon2id hash.",
+        "summary": "Update a user's profile and parental-control settings.\nAdmin only. `display_name`/`is_admin`/`max_content_rating`/`pin` are\nfull-replace; `kind`/`avatar_key` preserve the current value when omitted.\nThe PIN is stored as an Argon2id hash.",
         "operationId": "update_user",
         "parameters": [
           {
@@ -9083,6 +9385,35 @@
           }
         }
       },
+      "ChangePasswordRequest": {
+        "type": "object",
+        "description": "No `Debug`: the fields are plaintext credentials and must never be\nrendered into a log line or panic dump by accident.",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string"
+          },
+          "new_password": {
+            "type": "string"
+          }
+        }
+      },
+      "ChangePasswordResponse": {
+        "type": "object",
+        "description": "Result of a successful self-service password change.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Always `\"password_changed\"`."
+          }
+        }
+      },
       "ChatKindDto": {
         "type": "string",
         "description": "Chat kind — a text message or a reaction emoji.",
@@ -9308,11 +9639,19 @@
       },
       "CreateUserRequest": {
         "type": "object",
+        "description": "No `Debug`: carries a plaintext credential.",
         "required": [
           "username",
           "password"
         ],
         "properties": {
+          "avatar_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Built-in avatar key; omitted/null renders initials."
+          },
           "display_name": {
             "type": [
               "string",
@@ -9321,6 +9660,13 @@
           },
           "is_admin": {
             "type": "boolean"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Persona kind: \"standard\" | \"kid\" | \"grandparent\". Defaults to\n\"standard\"."
           },
           "password": {
             "type": "string"
@@ -9656,8 +10002,7 @@
             "type": [
               "string",
               "null"
-            ],
-            "description": "Ready-to-use poster URL for the genre card, or `null` when no visible\nentry carries artwork. Points at the subject's cached image route."
+            ]
           },
           "item_count": {
             "type": "integer",
@@ -10579,6 +10924,7 @@
       },
       "LoginRequest": {
         "type": "object",
+        "description": "No `Debug`: carries a plaintext credential.",
         "required": [
           "username",
           "password"
@@ -11450,6 +11796,7 @@
       },
       "PinOverrideRequest": {
         "type": "object",
+        "description": "No `Debug`: carries a plaintext credential.",
         "required": [
           "pin"
         ],
@@ -11508,6 +11855,141 @@
             "type": "number",
             "format": "double",
             "description": "Resume position in seconds, fractional."
+          }
+        }
+      },
+      "PreferenceAppliedResponse": {
+        "type": "object",
+        "description": "Result of setting or resetting a preference.",
+        "required": [
+          "key",
+          "value",
+          "source",
+          "applied"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "value": {}
+        }
+      },
+      "PreferenceValueResponse": {
+        "type": "object",
+        "description": "One profile preference with its effective value and provenance.",
+        "required": [
+          "key",
+          "value",
+          "source",
+          "kind",
+          "section",
+          "options"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "\"bool\" | \"percent\" | \"int\" | \"language\" | \"oneof\"."
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Inclusive upper bound for an `int` preference (`null` otherwise)."
+          },
+          "min": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Inclusive lower bound for an `int` preference (`null` otherwise) —\nsourced from the registry so a range control never hardcodes the limit."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Allowed tokens for a `oneof` preference (empty otherwise) — sourced\nfrom the registry so the client never hardcodes the option list."
+          },
+          "section": {
+            "type": "string",
+            "description": "\"playback\" | \"subtitles\" | \"accessibility\"."
+          },
+          "source": {
+            "type": "string",
+            "description": "\"default\" | \"profile\"."
+          },
+          "value": {}
+        }
+      },
+      "PreferencesResponse": {
+        "type": "object",
+        "description": "Every registered preference for the caller's profile.",
+        "required": [
+          "preferences"
+        ],
+        "properties": {
+          "preferences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreferenceValueResponse"
+            }
+          }
+        }
+      },
+      "ProfileResponse": {
+        "type": "object",
+        "description": "A viewer profile as exposed via the API.",
+        "required": [
+          "id",
+          "display_name",
+          "kind",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "avatar_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Built-in avatar key; null renders initials."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "\"standard\" | \"kid\" | \"grandparent\"."
+          },
+          "max_content_rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Admin-set content ceiling; null = unrestricted. Read-only for the\nprofile owner."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -11673,6 +12155,7 @@
       },
       "RegisterRequest": {
         "type": "object",
+        "description": "No `Debug`: carries a plaintext credential.",
         "required": [
           "username",
           "password"
@@ -13099,6 +13582,33 @@
           }
         }
       },
+      "UpdatePreferenceRequest": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {}
+        }
+      },
+      "UpdateProfileRequest": {
+        "type": "object",
+        "required": [
+          "display_name"
+        ],
+        "properties": {
+          "avatar_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Built-in avatar key; `null` clears the avatar (renders initials)."
+          },
+          "display_name": {
+            "type": "string"
+          }
+        }
+      },
       "UpdateSettingRequest": {
         "type": "object",
         "description": "The body for `PUT /api/v1/settings/{key}`.",
@@ -13111,11 +13621,18 @@
       },
       "UpdateUserRequest": {
         "type": "object",
-        "description": "Full-replace body for `PUT /users/{id}`: every field is set to the\nprovided value; `null` clears it.",
+        "description": "Body for `PUT /users/{id}`. `display_name`, `is_admin`, `max_content_rating`\nand `pin` are full-replace (`null` clears); `kind` and `avatar_key`\n**preserve** the current value when omitted (the owner clears an avatar from\n`/me/profile`). The PIN is hashed before storage. No `Debug`: carries a\nplaintext PIN.",
         "required": [
           "is_admin"
         ],
         "properties": {
+          "avatar_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New built-in avatar key. Omitted leaves the current avatar unchanged."
+          },
           "display_name": {
             "type": [
               "string",
@@ -13126,6 +13643,13 @@
           "is_admin": {
             "type": "boolean",
             "description": "New admin flag."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New persona kind. Omitted leaves the current kind unchanged."
           },
           "max_content_rating": {
             "type": [
@@ -13150,6 +13674,7 @@
           "id",
           "username",
           "is_admin",
+          "profile",
           "created_at",
           "updated_at"
         ],
@@ -13172,12 +13697,9 @@
             "type": "boolean",
             "description": "Whether this account has admin privileges."
           },
-          "max_content_rating": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Admin-set maximum content rating this account may view;\nnull = unrestricted."
+          "profile": {
+            "$ref": "#/components/schemas/ProfileResponse",
+            "description": "The account's viewer profile — persona, avatar, and content ceiling."
           },
           "updated_at": {
             "type": "integer",
@@ -13293,6 +13815,10 @@
     {
       "name": "auth",
       "description": "Authentication — login, logout, session management, OIDC"
+    },
+    {
+      "name": "me",
+      "description": "Self-service — the caller's own profile, preferences, password, stats, and sessions"
     },
     {
       "name": "sessions",

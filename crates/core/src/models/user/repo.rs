@@ -1,43 +1,56 @@
 use super::model::{NewUser, User};
-use crate::domain::UserId;
+use crate::domain::{ProfileId, UserId};
 use crate::models::error::ModelError;
+use crate::models::profile::{NewProfile, Profile};
+use crate::profile::ProfileKind;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-/// Insert a new user and return the full row with its generated id.
+/// Insert a new account together with its default profile.
 ///
-/// New accounts start unrestricted — the parental-control columns are not
-/// part of the insert and default to NULL.
+/// Every account has exactly one profile, so this creates both; the profile
+/// starts as `standard` with no avatar or content ceiling.
 pub async fn insert(write_actor: &WriteActorHandle, new: &NewUser) -> Result<User, ModelError> {
-    let is_admin_int: i64 = if new.is_admin { 1 } else { 0 };
-    let id = UserId::new();
+    let display_name = new
+        .display_name
+        .clone()
+        .unwrap_or_else(|| new.username.clone());
+    let (user, _profile) =
+        insert_with_profile(write_actor, new, &display_name, ProfileKind::Standard, None).await?;
+    Ok(user)
+}
+
+/// Create an account and its profile in one transaction, returning both.
+///
+/// The pair is created together so an account can never exist without a
+/// profile. `profile_display_name` is the viewer name (the caller falls back
+/// to the username when the account has no display name).
+pub async fn insert_with_profile(
+    write_actor: &WriteActorHandle,
+    new: &NewUser,
+    profile_display_name: &str,
+    kind: ProfileKind,
+    avatar_key: Option<String>,
+) -> Result<(User, Profile), ModelError> {
+    let user_id = UserId::new();
+    let profile_id = ProfileId::new();
+    let profile = NewProfile {
+        user_id: user_id.clone(),
+        display_name: profile_display_name.to_owned(),
+        kind,
+        avatar_key,
+        max_content_rating: None,
+        created_at: new.created_at,
+        updated_at: new.updated_at,
+    };
 
     let (tx, rx) = oneshot::channel();
     write_actor
-        .send_high(WriteCommand::GenericInsert {
-            table: TableName::Users,
-            columns: vec![
-                "id",
-                "username",
-                "password_hash",
-                "display_name",
-                "is_admin",
-                "created_at",
-                "updated_at",
-            ],
-            values: vec![
-                SqlValue::text(id.to_string()),
-                SqlValue::text(&new.username),
-                SqlValue::text(&new.password_hash),
-                match &new.display_name {
-                    Some(d) => SqlValue::text(d),
-                    None => SqlValue::null(),
-                },
-                SqlValue::integer(is_admin_int),
-                SqlValue::integer(new.created_at),
-                SqlValue::integer(new.updated_at),
-            ],
+        .send_high(WriteCommand::CreateUserWithProfile {
+            user: new.clone(),
+            profile: profile.clone(),
+            profile_id: profile_id.clone(),
             reply: tx,
         })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -51,26 +64,36 @@ pub async fn insert(write_actor: &WriteActorHandle, new: &NewUser) -> Result<Use
             }
         })?;
 
-    Ok(User {
-        id,
+    let user = User {
+        id: user_id,
         username: new.username.clone(),
         password_hash: new.password_hash.clone(),
         display_name: new.display_name.clone(),
         is_admin: new.is_admin,
-        max_content_rating: None,
         pin_hash: None,
         pin_failed_attempts: 0,
         pin_locked_until: None,
         created_at: new.created_at,
         updated_at: new.updated_at,
-    })
+    };
+    let profile = Profile {
+        id: profile_id,
+        user_id: user.id.clone(),
+        display_name: profile.display_name,
+        kind,
+        avatar_key: profile.avatar_key,
+        max_content_rating: None,
+        created_at: new.created_at,
+        updated_at: new.updated_at,
+    };
+    Ok((user, profile))
 }
 
 /// Find a user by username.
 pub async fn find_by_username(pool: &SqlitePool, username: &str) -> Result<User, ModelError> {
     sqlx::query_as::<_, User>(
         "SELECT id, username, password_hash, display_name, is_admin, \
-                    max_content_rating, pin_hash, pin_failed_attempts, pin_locked_until, \
+                    pin_hash, pin_failed_attempts, pin_locked_until, \
                     created_at, updated_at \
              FROM users WHERE username = ?1",
     )
@@ -85,7 +108,7 @@ pub async fn find_by_username(pool: &SqlitePool, username: &str) -> Result<User,
 pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelError> {
     sqlx::query_as::<_, User>(
         "SELECT id, username, password_hash, display_name, is_admin, \
-                    max_content_rating, pin_hash, pin_failed_attempts, pin_locked_until, \
+                    pin_hash, pin_failed_attempts, pin_locked_until, \
                     created_at, updated_at \
              FROM users WHERE id = ?1",
     )
@@ -96,62 +119,63 @@ pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelErro
     .ok_or_else(|| ModelError::UserNotFound(id.to_string()))
 }
 
-/// Fields for updating an existing user.
-///
-/// `max_content_rating`/`pin_hash` follow the same full-replace
-/// convention as `display_name` — `Some(value)` sets the column, `None`
-/// clears it to NULL. The service hashes the plaintext PIN before building
-/// `pin_hash`; it never appears in cleartext here.
+/// The concrete column values for an atomic account+profile update.
 #[derive(Debug, Clone)]
-pub struct UpdateUser {
-    pub id: UserId,
+pub struct UpdateUserWithProfile {
+    pub user_id: UserId,
     pub display_name: Option<String>,
     pub is_admin: bool,
-    /// New max content rating (`None` = clear the restriction).
-    pub max_content_rating: Option<String>,
-    /// New PIN hash (`None` = clear the PIN).
     pub pin_hash: Option<String>,
+    pub profile_id: ProfileId,
+    pub profile_display_name: String,
+    pub profile_kind: ProfileKind,
+    pub profile_avatar_key: Option<String>,
+    pub profile_max_content_rating: Option<String>,
 }
 
-/// Update a user's mutable fields by id.
-/// Returns `UserNotFound` if no user with the given id exists.
-pub async fn update(
-    pool: &SqlitePool,
+/// Update an account and its profile in one atomic write: both UPDATEs run
+/// inside one write-actor savepoint, so a failure in either rolls back both.
+pub async fn update_with_profile(
     write_actor: &WriteActorHandle,
-    params: &UpdateUser,
-) -> Result<User, ModelError> {
-    let is_admin_int: i64 = if params.is_admin { 1 } else { 0 };
-    let now = crate::util::now_secs()?;
+    params: &UpdateUserWithProfile,
+) -> Result<(), ModelError> {
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::UpdateUserWithProfile {
+            user_id: params.user_id.clone(),
+            display_name: params.display_name.clone(),
+            is_admin: params.is_admin,
+            pin_hash: params.pin_hash.clone(),
+            profile_id: params.profile_id.clone(),
+            profile_display_name: params.profile_display_name.clone(),
+            profile_kind: params.profile_kind,
+            profile_avatar_key: params.profile_avatar_key.clone(),
+            profile_max_content_rating: params.profile_max_content_rating.clone(),
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
 
+/// Update only a user's password hash. Used by the self-service password
+/// change, which must not touch the account's other fields.
+pub async fn update_password(
+    write_actor: &WriteActorHandle,
+    id: UserId,
+    password_hash: &str,
+) -> Result<(), ModelError> {
+    let now = crate::util::now_secs()?;
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_high(WriteCommand::GenericUpdate {
             table: TableName::Users,
-            set_columns: vec![
-                "display_name",
-                "is_admin",
-                "max_content_rating",
-                "pin_hash",
-                "updated_at",
-            ],
-            set_values: vec![
-                match &params.display_name {
-                    Some(d) => SqlValue::text(d),
-                    None => SqlValue::null(),
-                },
-                SqlValue::integer(is_admin_int),
-                match &params.max_content_rating {
-                    Some(r) => SqlValue::text(r),
-                    None => SqlValue::null(),
-                },
-                match &params.pin_hash {
-                    Some(h) => SqlValue::text(h),
-                    None => SqlValue::null(),
-                },
-                SqlValue::integer(now),
-            ],
+            set_columns: vec!["password_hash", "updated_at"],
+            set_values: vec![SqlValue::text(password_hash), SqlValue::integer(now)],
             filter_columns: vec!["id"],
-            filter_values: vec![SqlValue::text(params.id.to_string())],
+            filter_values: vec![SqlValue::text(id.to_string())],
             reply: tx,
         })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -159,14 +183,10 @@ pub async fn update(
         .await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
     if rows == 0 {
-        return Err(ModelError::UserNotFound(params.id.to_string()));
+        return Err(ModelError::UserNotFound(id.to_string()));
     }
-
-    // Read back the updated row to get accurate timestamps and server-set fields.
-    // The actor returns rows_affected, not the row itself.
-    find_by_id(pool, params.id.clone()).await
+    Ok(())
 }
 
 /// Count the total number of users. Used by the first-run registration check:
@@ -193,7 +213,7 @@ pub async fn count_admins(pool: &SqlitePool) -> Result<i64, ModelError> {
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<User>, ModelError> {
     sqlx::query_as::<_, User>(
         "SELECT id, username, password_hash, display_name, is_admin, \
-                    max_content_rating, pin_hash, pin_failed_attempts, pin_locked_until, \
+                    pin_hash, pin_failed_attempts, pin_locked_until, \
                     created_at, updated_at \
          FROM users ORDER BY username",
     )
@@ -228,7 +248,7 @@ pub async fn find_by_oidc(
 ) -> Result<User, ModelError> {
     sqlx::query_as::<_, User>(
         "SELECT id, username, password_hash, display_name, is_admin, \
-                    max_content_rating, pin_hash, pin_failed_attempts, pin_locked_until, \
+                    pin_hash, pin_failed_attempts, pin_locked_until, \
                     created_at, updated_at \
          FROM users WHERE oidc_issuer = ?1 AND oidc_subject = ?2",
     )

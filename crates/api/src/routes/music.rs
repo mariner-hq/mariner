@@ -48,7 +48,7 @@ pub async fn list_artists(
 ) -> Result<Json<Vec<ArtistResponse>>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     // MAR-033: scope the artist listing to the viewer's granted libraries.
@@ -87,7 +87,7 @@ pub async fn get_artist(
 ) -> Result<Json<ArtistDetailResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     // MAR-033: an artist with no track in a granted library is not found.
@@ -130,7 +130,7 @@ pub async fn get_artist_albums(
 ) -> Result<Json<Vec<AlbumResponse>>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     // MAR-033: an artist with no track in a granted library is not found.
@@ -177,7 +177,7 @@ pub async fn get_artist_items(
     let (offset, limit) = clamp_pagination(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     // MAR-033: scope the track listing to the viewer's granted libraries.
@@ -219,7 +219,7 @@ pub async fn get_album(
 ) -> Result<Json<AlbumDetailResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     // MAR-033: an album with no track in a granted library is not found.
@@ -267,7 +267,7 @@ pub async fn get_album_items(
     let (offset, limit) = clamp_pagination(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     // MAR-033: scope the track listing to the viewer's granted libraries.

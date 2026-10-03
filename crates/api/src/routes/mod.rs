@@ -43,6 +43,7 @@ pub mod technical_info;
 pub mod trickplay;
 
 pub mod auth;
+pub mod me;
 pub mod users;
 
 pub mod activity_feed;
@@ -93,6 +94,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(images::router())
         .merge(downloads::router())
         .merge(auth::router())
+        .merge(me::router())
         .merge(users::router())
         .merge(sessions::router())
         .merge(settings::router())

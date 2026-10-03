@@ -53,7 +53,7 @@ pub async fn enrich_item(
     })?;
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     service

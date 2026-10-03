@@ -7,8 +7,8 @@
 use crate::domain::{
     AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
     MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
-    MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId, PersonId, ProviderIdRowId,
-    SeasonId, ShowId, TrailerId,
+    MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId, PersonId, ProfileId,
+    ProviderIdRowId, SeasonId, ShowId, TrailerId, UserId,
 };
 use crate::filename_parser::ParsedFilename;
 use crate::metadata::{
@@ -20,11 +20,14 @@ use crate::models::{
     artist::{self, Artist},
     marker_analysis::{AnalysisStatus, AttemptCountOp},
     media_item::NewMediaItem,
+    profile::NewProfile,
     tv_season::{self, TvSeason},
     tv_show::{self, TvShow},
+    user::NewUser,
     LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker,
 };
 use crate::probe::ProbedTechnicalInfo;
+use crate::profile::ProfileKind;
 use crate::util::normalize_genre_name;
 use futures_util::FutureExt;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -361,6 +364,14 @@ pub enum WriteCommand {
         keep_token: String,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+    /// Revoke every session of one user except the one bearing `keep_token` —
+    /// a self-service password change evicting the caller's other devices,
+    /// scoped to that account only.
+    DeleteUserSessionsExcept {
+        user_id: UserId,
+        keep_token: String,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
     DeleteLibrary {
         library_id: LibraryId,
         reply: oneshot::Sender<Result<u64, WriteError>>,
@@ -375,6 +386,30 @@ pub enum WriteCommand {
         entries: Vec<(String, i64, String)>,
         /// Typed reply: the `(normalized_title, season_number) → SeasonId` map.
         reply: oneshot::Sender<Result<ScaffoldMap, WriteError>>,
+    },
+    /// Create an account and its profile together. Both inserts share one
+    /// savepoint, so a failure in either rolls back both — the "every account
+    /// has exactly one profile" invariant cannot be left half-applied.
+    CreateUserWithProfile {
+        user: NewUser,
+        profile: NewProfile,
+        profile_id: ProfileId,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Update an account and its profile together. Both UPDATEs share one
+    /// savepoint, so a failure in either rolls back both — the admin
+    /// user+profile edit is a single atomic write.
+    UpdateUserWithProfile {
+        user_id: UserId,
+        display_name: Option<String>,
+        is_admin: bool,
+        pin_hash: Option<String>,
+        profile_id: ProfileId,
+        profile_display_name: String,
+        profile_kind: ProfileKind,
+        profile_avatar_key: Option<String>,
+        profile_max_content_rating: Option<String>,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
     // ── Generic single-table commands (for repo migration) ────────────────
@@ -441,6 +476,8 @@ pub enum TableName {
     MediaItemCrew,
     UserLibraries,
     People,
+    Profiles,
+    ProfilePreferences,
     Genres,
     Artists,
     Albums,
@@ -487,6 +524,8 @@ impl TableName {
             TableName::MediaItemCrew => "media_item_crew",
             TableName::UserLibraries => "user_libraries",
             TableName::People => "people",
+            TableName::Profiles => "profiles",
+            TableName::ProfilePreferences => "profile_preferences",
             TableName::Genres => "genres",
             TableName::Artists => "artists",
             TableName::Albums => "albums",
@@ -948,6 +987,14 @@ impl WriteActor {
                 .execute_delete_all_sessions_except(keep_token)
                 .await
                 .map(CommandOutcome::Rows),
+            WriteCommand::DeleteUserSessionsExcept {
+                user_id,
+                keep_token,
+                ..
+            } => self
+                .execute_delete_user_sessions_except(user_id, keep_token)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::DeleteLibrary { library_id, .. } => self
                 .execute_delete_library(library_id)
                 .await
@@ -964,6 +1011,40 @@ impl WriteActor {
                 .execute_scaffold_tv_hierarchy(library_id, entries)
                 .await
                 .map(CommandOutcome::Scaffold),
+            WriteCommand::CreateUserWithProfile {
+                user,
+                profile,
+                profile_id,
+                ..
+            } => self
+                .execute_create_user_with_profile(user, profile, profile_id)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::UpdateUserWithProfile {
+                user_id,
+                display_name,
+                is_admin,
+                pin_hash,
+                profile_id,
+                profile_display_name,
+                profile_kind,
+                profile_avatar_key,
+                profile_max_content_rating,
+                ..
+            } => self
+                .execute_update_user_with_profile(
+                    user_id,
+                    display_name.as_deref(),
+                    *is_admin,
+                    pin_hash.as_deref(),
+                    profile_id,
+                    profile_display_name,
+                    *profile_kind,
+                    profile_avatar_key.as_deref(),
+                    profile_max_content_rating.as_deref(),
+                )
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::GenericInsert {
                 table,
                 columns,
@@ -2465,6 +2546,22 @@ impl WriteActor {
         Ok(r.rows_affected())
     }
 
+    /// Revoke every session of one user except `keep_token` — the self-service
+    /// password change. Scoped by `user_id`, so it never touches another
+    /// account's sessions.
+    async fn execute_delete_user_sessions_except(
+        &mut self,
+        user_id: &UserId,
+        keep_token: &str,
+    ) -> Result<u64, WriteError> {
+        let r = sqlx::query("DELETE FROM sessions WHERE user_id = ?1 AND token != ?2")
+            .bind(user_id)
+            .bind(keep_token)
+            .execute(&mut self.conn)
+            .await?;
+        Ok(r.rows_affected())
+    }
+
     /// Delete a library and every database row that references it or its
     /// media items, in FK order. Mirrors `library::delete_cascade`.
     async fn execute_delete_library(&mut self, library_id: &LibraryId) -> Result<(), WriteError> {
@@ -2623,6 +2720,102 @@ impl WriteActor {
         }
 
         Ok(map)
+    }
+
+    async fn execute_create_user_with_profile(
+        &mut self,
+        user: &NewUser,
+        profile: &NewProfile,
+        profile_id: &ProfileId,
+    ) -> Result<u64, WriteError> {
+        let is_admin: i64 = if user.is_admin { 1 } else { 0 };
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, display_name, is_admin, \
+                 created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )
+        .bind(&profile.user_id)
+        .bind(&user.username)
+        .bind(&user.password_hash)
+        .bind(user.display_name.as_deref())
+        .bind(is_admin)
+        .bind(user.created_at)
+        .bind(user.updated_at)
+        .execute(&mut self.conn)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO profiles (id, user_id, display_name, kind, avatar_key, \
+                 max_content_rating, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )
+        .bind(profile_id)
+        .bind(&profile.user_id)
+        .bind(&profile.display_name)
+        .bind(profile.kind.as_str())
+        .bind(profile.avatar_key.as_deref())
+        .bind(profile.max_content_rating.as_deref())
+        .bind(profile.created_at)
+        .bind(profile.updated_at)
+        .execute(&mut self.conn)
+        .await?;
+
+        Ok(2)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_update_user_with_profile(
+        &mut self,
+        user_id: &UserId,
+        display_name: Option<&str>,
+        is_admin: bool,
+        pin_hash: Option<&str>,
+        profile_id: &ProfileId,
+        profile_display_name: &str,
+        profile_kind: ProfileKind,
+        profile_avatar_key: Option<&str>,
+        profile_max_content_rating: Option<&str>,
+    ) -> Result<u64, WriteError> {
+        let is_admin: i64 = if is_admin { 1 } else { 0 };
+        let now = crate::util::now_secs()?;
+
+        let users = sqlx::query(
+            "UPDATE users SET display_name = ?1, is_admin = ?2, pin_hash = ?3, updated_at = ?4 \
+             WHERE id = ?5",
+        )
+        .bind(display_name)
+        .bind(is_admin)
+        .bind(pin_hash)
+        .bind(now)
+        .bind(user_id)
+        .execute(&mut self.conn)
+        .await?;
+        if users.rows_affected() == 0 {
+            return Err(WriteError::Repository(ModelError::UserNotFound(
+                user_id.to_string(),
+            )));
+        }
+
+        let profiles = sqlx::query(
+            "UPDATE profiles SET display_name = ?1, kind = ?2, avatar_key = ?3, \
+                 max_content_rating = ?4, updated_at = ?5 \
+             WHERE id = ?6",
+        )
+        .bind(profile_display_name)
+        .bind(profile_kind.as_str())
+        .bind(profile_avatar_key)
+        .bind(profile_max_content_rating)
+        .bind(now)
+        .bind(profile_id)
+        .execute(&mut self.conn)
+        .await?;
+        if profiles.rows_affected() == 0 {
+            return Err(WriteError::Repository(ModelError::ProfileNotFound(
+                profile_id.to_string(),
+            )));
+        }
+
+        Ok(2)
     }
 
     // ── Generic single-table commands ─────────────────────────────────────
@@ -3827,8 +4020,11 @@ impl WriteActor {
             | WriteCommand::ActivatePinOverride { reply, .. }
             | WriteCommand::DeleteExpiredSessions { reply, .. }
             | WriteCommand::DeleteAllSessionsExcept { reply, .. }
+            | WriteCommand::DeleteUserSessionsExcept { reply, .. }
             | WriteCommand::DeleteLibrary { reply, .. }
             | WriteCommand::DeleteItem { reply, .. }
+            | WriteCommand::CreateUserWithProfile { reply, .. }
+            | WriteCommand::UpdateUserWithProfile { reply, .. }
             | WriteCommand::GenericInsert { reply, .. }
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }
@@ -3986,6 +4182,64 @@ mod tests {
         assert!(
             format!("{r2:?}").contains("UNIQUE"),
             "error should mention UNIQUE constraint, got: {r2:?}"
+        );
+    }
+
+    /// The account and its profile are written inside one per-command
+    /// savepoint, so a profile failure must undo the account insert. This
+    /// pins the "no account without a profile" invariant against a future
+    /// refactor that splits the two INSERTs out of the savepoint.
+    #[tokio::test]
+    async fn create_user_with_profile_is_atomic() {
+        let db = test_support::test_db().await;
+        let existing = test_support::seed_user(&db.handle, "existing", false).await;
+        let existing_profile =
+            crate::models::profile::find_by_user_id(&db.pool, existing.id.clone())
+                .await
+                .expect("seeded account has a profile");
+
+        let now = test_support::now_secs();
+        let (tx, rx) = oneshot::channel();
+        db.handle
+            .send_high(WriteCommand::CreateUserWithProfile {
+                user: NewUser {
+                    username: "ghost".to_owned(),
+                    password_hash: "hash".to_owned(),
+                    display_name: Some("Ghost".to_owned()),
+                    is_admin: false,
+                    created_at: now,
+                    updated_at: now,
+                },
+                // Reusing the existing profile id forces the profile INSERT to
+                // fail after the account INSERT has already run.
+                profile: NewProfile {
+                    user_id: crate::domain::UserId::new(),
+                    display_name: "Ghost".to_owned(),
+                    kind: crate::profile::ProfileKind::Standard,
+                    avatar_key: None,
+                    max_content_rating: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+                profile_id: existing_profile.id.clone(),
+                reply: tx,
+            })
+            .expect("actor running");
+
+        let result = rx.await.expect("reply");
+        assert!(
+            result.is_err(),
+            "conflicting profile id must fail the command"
+        );
+
+        let accounts: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE username = 'ghost'")
+                .fetch_one(&db.pool)
+                .await
+                .expect("count accounts");
+        assert_eq!(
+            accounts, 0,
+            "the account insert must roll back with the failed profile insert"
         );
     }
 

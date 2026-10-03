@@ -586,6 +586,37 @@ impl HealthResponse {
     }
 }
 
+/// A viewer profile as exposed via the API.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ProfileResponse {
+    pub id: String,
+    pub display_name: String,
+    /// "standard" | "kid" | "grandparent".
+    pub kind: String,
+    /// Built-in avatar key; null renders initials.
+    pub avatar_key: Option<String>,
+    /// Admin-set content ceiling; null = unrestricted. Read-only for the
+    /// profile owner.
+    pub max_content_rating: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl ProfileResponse {
+    /// Build from a domain profile.
+    pub fn from_profile(profile: &mariner_core::models::Profile) -> Self {
+        ProfileResponse {
+            id: profile.id.to_string(),
+            display_name: profile.display_name.clone(),
+            kind: profile.kind.as_str().to_owned(),
+            avatar_key: profile.avatar_key.clone(),
+            max_content_rating: profile.max_content_rating.clone(),
+            created_at: profile.created_at,
+            updated_at: profile.updated_at,
+        }
+    }
+}
+
 /// A user account as exposed via the API. Password hashes and the PIN hash
 /// are never included.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -596,24 +627,124 @@ pub struct UserResponse {
     pub display_name: Option<String>,
     /// Whether this account has admin privileges.
     pub is_admin: bool,
-    /// Admin-set maximum content rating this account may view;
-    /// null = unrestricted.
-    pub max_content_rating: Option<String>,
+    /// The account's viewer profile — persona, avatar, and content ceiling.
+    pub profile: ProfileResponse,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
 impl UserResponse {
-    /// Build a UserResponse from a domain User.
-    pub fn from_user(user: &mariner_core::models::User) -> Self {
+    /// Build a UserResponse from a user and its profile. The content ceiling
+    /// is a profile property; the account carries only credential-context
+    /// fields.
+    pub fn from_user_and_profile(
+        user: &mariner_core::models::User,
+        profile: &mariner_core::models::Profile,
+    ) -> Self {
         UserResponse {
             id: user.id.to_string(),
             username: user.username.clone(),
             display_name: user.display_name.clone(),
             is_admin: user.is_admin,
-            max_content_rating: user.max_content_rating.clone(),
+            profile: ProfileResponse::from_profile(profile),
             created_at: user.created_at,
             updated_at: user.updated_at,
+        }
+    }
+}
+
+// ── Me: profile preferences ─────────────────────────────────────────────────
+
+/// One profile preference with its effective value and provenance.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PreferenceValueResponse {
+    pub key: String,
+    pub value: serde_json::Value,
+    /// "default" | "profile".
+    pub source: String,
+    /// "bool" | "percent" | "int" | "language" | "oneof".
+    pub kind: String,
+    /// "playback" | "subtitles" | "accessibility".
+    pub section: String,
+    /// Allowed tokens for a `oneof` preference (empty otherwise) — sourced
+    /// from the registry so the client never hardcodes the option list.
+    pub options: Vec<String>,
+    /// Inclusive lower bound for an `int` preference (`null` otherwise) —
+    /// sourced from the registry so a range control never hardcodes the limit.
+    pub min: Option<i64>,
+    /// Inclusive upper bound for an `int` preference (`null` otherwise).
+    pub max: Option<i64>,
+}
+
+/// Every registered preference for the caller's profile.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PreferencesResponse {
+    pub preferences: Vec<PreferenceValueResponse>,
+}
+
+/// Result of setting or resetting a preference.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PreferenceAppliedResponse {
+    pub key: String,
+    pub value: serde_json::Value,
+    pub source: String,
+    pub applied: bool,
+}
+
+/// Result of a successful self-service password change.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ChangePasswordResponse {
+    /// Always `"password_changed"`.
+    pub status: String,
+}
+
+impl ChangePasswordResponse {
+    /// The single success shape — keeps the status literal out of call sites.
+    pub fn changed() -> Self {
+        ChangePasswordResponse {
+            status: "password_changed".to_owned(),
+        }
+    }
+}
+
+impl PreferenceValueResponse {
+    /// Build from a service preference value.
+    pub fn from_value(v: &mariner_core::services::PreferenceValue) -> Self {
+        PreferenceValueResponse {
+            key: v.def.key.to_owned(),
+            value: v.value.clone(),
+            source: match v.source {
+                mariner_core::preferences::PreferenceSource::Default => "default",
+                mariner_core::preferences::PreferenceSource::Profile => "profile",
+            }
+            .to_owned(),
+            kind: v.def.kind.as_str().to_owned(),
+            section: v.def.section.as_str().to_owned(),
+            options: v
+                .def
+                .kind
+                .options()
+                .iter()
+                .map(|token| (*token).to_owned())
+                .collect(),
+            min: v.def.kind.bounds().map(|(min, _)| min),
+            max: v.def.kind.bounds().map(|(_, max)| max),
+        }
+    }
+}
+
+impl PreferenceAppliedResponse {
+    /// Build from a service applied value; `applied` is always true on success.
+    pub fn from_applied(a: mariner_core::services::profile::PreferenceApplied) -> Self {
+        PreferenceAppliedResponse {
+            key: a.key,
+            value: a.value,
+            source: match a.source {
+                mariner_core::preferences::PreferenceSource::Default => "default",
+                mariner_core::preferences::PreferenceSource::Profile => "profile",
+            }
+            .to_owned(),
+            applied: true,
         }
     }
 }

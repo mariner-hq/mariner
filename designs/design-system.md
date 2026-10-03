@@ -306,6 +306,7 @@ properties in components. Adding or changing one updates this file **and**
 | `volume-slider` | Vertical volume slider (player controls popup) — `writing-mode: vertical-lr` + `direction: rtl` turns the range axis vertical with min at the bottom (dragging up = louder) |
 | `h-form-control` | Create-collection button height (42px) matching the input's natural height (`py-2.5` + `text-sm` line-height + border) so the row reads as one control |
 | `max-h-dialog` | Dialog scroll-region cap (roadmap list, tall pickers) — 60vh |
+| `activity-bar-height` | Profile activity-chart bar height — the component sets only `--activity-bar-height` (via `cssVars`), never `height:` inline |
 | `min-h-viewport-remaining` | Full-surface loading state — viewport height minus page chrome (`calc(100vh - 12rem)`) so the centered spinner sits inside the content area |
 | `min-h-party` | Party page's content-centered column — keeps the hero above the fold (70vh) |
 | `.progress-indeterminate` | Indeterminate progress sweep (scan file-walk — no denominator yet); the global `prefers-reduced-motion` rule collapses the animation |
@@ -333,6 +334,7 @@ screen is built from. Anatomy notes here; exact visuals in the screens.
 | Skeleton | poster-shaped shimmer for all grids |
 | Input / field | dark surface, visible sea-glass focus ring; labels above, errors inline |
 | Toggle / radio / checkbox | used for grants, autoplay, schedules, permissions |
+| Slider | range input for percentage preferences (default volume) and any continuous value; sea-glass accent, `label` required |
 | Tabs | seasons, quality, settings sections |
 | Table | admin lists (users, webhooks, tokens, health) — cards on mobile |
 | PIN entry | large centered dots, error + lockout states |

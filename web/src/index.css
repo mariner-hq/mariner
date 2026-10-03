@@ -142,6 +142,13 @@
   height: 42px;
 }
 
+/* Activity-chart bar height (profile page) — the component sets only the
+   `--activity-bar-height` custom property via cssVars, never inline layout
+   (ADR-050). */
+@utility activity-bar-height {
+  height: var(--activity-bar-height);
+}
+
 /* Dialog scroll region cap (roadmap list, tall pickers). */
 @utility max-h-dialog {
   max-height: 60vh;

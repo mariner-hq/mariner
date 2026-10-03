@@ -98,4 +98,40 @@ describe("NextUpCard", () => {
     });
     expect(onCountdownEnd).toHaveBeenCalledTimes(1);
   });
+
+  it("counts down from the configured wait, and hides it when autoplay is off", () => {
+    const { rerender } = render(
+      <NextUpCard
+        title={nextUp.title}
+        episodeLabel={nextUp.episodeLabel}
+        episodeName={nextUp.episodeName}
+        durationMinutes={nextUp.durationMinutes}
+        backdropUrl={mockBackdrop(nextUp.backdropSeed)}
+        autoplay
+        countdownSeconds={25}
+        onAutoplayChange={vi.fn()}
+        onPlay={vi.fn()}
+        onClose={vi.fn()}
+        onCountdownEnd={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(strings.player.startingIn(25))).toBeInTheDocument();
+
+    rerender(
+      <NextUpCard
+        title={nextUp.title}
+        episodeLabel={nextUp.episodeLabel}
+        episodeName={nextUp.episodeName}
+        durationMinutes={nextUp.durationMinutes}
+        backdropUrl={mockBackdrop(nextUp.backdropSeed)}
+        autoplay={false}
+        countdownSeconds={25}
+        onAutoplayChange={vi.fn()}
+        onPlay={vi.fn()}
+        onClose={vi.fn()}
+        onCountdownEnd={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(strings.player.startingIn(25))).not.toBeInTheDocument();
+  });
 });

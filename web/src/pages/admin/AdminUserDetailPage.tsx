@@ -12,6 +12,8 @@ import { AccessTab } from "@/pages/admin/user-detail/AccessTab";
 import { ParentalTab } from "@/pages/admin/user-detail/ParentalTab";
 import { ScreenTimeTab } from "@/pages/admin/user-detail/ScreenTimeTab";
 import { StatsTab } from "@/pages/admin/user-detail/StatsTab";
+import { avatarUrl } from "@/features/profile/lib/avatar-art";
+import { asPersonaKind } from "@/features/personas/lib/persona";
 
 type TabId = "parental" | "access" | "screen-time" | "stats";
 
@@ -54,13 +56,21 @@ function UserDetail({ id }: { id: string }) {
     { id: "stats", label: strings.admin.users.watchStats },
   ];
 
+  const persona = asPersonaKind(user.profile.kind);
+
   return (
     <div className="py-4">
       <div className="mb-8 flex flex-wrap items-center gap-4 border-b border-outline-variant/30 pb-4">
-        <Avatar name={user.display_name ?? user.username} size="lg" />
+        <Avatar
+          name={user.display_name ?? user.username}
+          src={avatarUrl(user.profile.avatar_key)}
+          size="lg"
+        />
         <div>
           <h1 className="text-headline-lg font-headline-lg text-on-surface">{user.display_name ?? user.username}</h1>
-          <p className="text-body-md text-on-surface-variant">{strings.shell.atUsername(user.username)}</p>
+          <p className="text-body-md text-on-surface-variant">
+            {strings.shell.atUsername(user.username)} · {strings.profile.kinds[persona]}
+          </p>
         </div>
       </div>
       <AdminNav className="lg:hidden" />

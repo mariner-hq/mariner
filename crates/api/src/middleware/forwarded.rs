@@ -7,8 +7,9 @@
 //! Resolved values are stored in request extensions so downstream
 //! middleware (trace logging) and handlers can access them:
 //!
-//! - [`ClientIp`] — the real client IP (innermost `X-Forwarded-For` value
-//!   before the trusted proxy).
+//! - [`ClientIp`] — the real client IP: the trusted proxy's forwarded chain
+//!   when the peer is a trusted proxy (rightmost non-trusted hop), otherwise
+//!   the direct peer address.
 //! - [`ClientScheme`] — `"http"` or `"https"` from `X-Forwarded-Proto`.
 //! - [`ClientHost`] — the original `Host` header value from
 //!   `X-Forwarded-Host`.
@@ -25,7 +26,7 @@ use axum::http::{HeaderMap, Request, Response};
 use tower::{Layer, Service};
 
 /// The real client IP, resolved from `X-Forwarded-For` when the request
-/// arrived via a trusted proxy.
+/// arrived via a trusted proxy, otherwise the direct peer address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientIp(pub IpAddr);
 
@@ -108,8 +109,14 @@ where
             .map(|ci| ci.0.ip());
 
         if let Some(peer) = peer_ip {
+            // Always expose the direct peer so downstream consumers (the auth
+            // rate limiter) have a real key even without a trusted proxy; a
+            // trusted proxy's `X-Forwarded-For` overrides it below.
+            req.extensions_mut().insert(ClientIp(peer));
             if self.trusted_proxies.contains(&peer) {
-                if let Some(forwarded) = parse_forwarded_headers(req.headers()) {
+                if let Some(forwarded) =
+                    parse_forwarded_headers(req.headers(), &self.trusted_proxies, peer)
+                {
                     req.extensions_mut().insert(ClientIp(forwarded.client_ip));
                     req.extensions_mut().insert(ClientScheme(forwarded.scheme));
                     if let Some(host) = forwarded.host {
@@ -134,15 +141,21 @@ struct ResolvedForwarded {
 ///
 /// Returns `None` when `X-Forwarded-For` is absent or unparseable
 /// (the caller should fall back to the direct peer address).
-fn parse_forwarded_headers(headers: &HeaderMap) -> Option<ResolvedForwarded> {
+fn parse_forwarded_headers(
+    headers: &HeaderMap,
+    trusted_proxies: &[IpAddr],
+    peer: IpAddr,
+) -> Option<ResolvedForwarded> {
     // X-Forwarded-For: client, proxy1, proxy2, ...
-    // The leftmost entry is the original client. Each subsequent proxy
-    // appends the IP it received the request from to the right.
-    // We take the leftmost entry.
+    //
+    // A client can prepend anything, so the LEFTMOST entry is attacker-
+    // controlled. Walk from the RIGHT and take the first address that is not a
+    // trusted proxy (and not the direct peer): that is the furthest hop the
+    // trusted chain actually observed. A spoofed prefix in the middle/left is
+    // never reached.
     //
     // Use get_all() to handle multiple X-Forwarded-For headers
-    // (spec-legal per RFC 7230 §3.2.2), joining them with commas
-    // before parsing.
+    // (spec-legal per RFC 7230 §3.2.2), joining them with commas.
     let forwarded_for = headers
         .get_all("x-forwarded-for")
         .iter()
@@ -152,12 +165,7 @@ fn parse_forwarded_headers(headers: &HeaderMap) -> Option<ResolvedForwarded> {
     if forwarded_for.is_empty() {
         return None;
     }
-    let client_ip = forwarded_for
-        .split(',')
-        .next()?
-        .trim()
-        .parse::<IpAddr>()
-        .ok()?;
+    let client_ip = resolve_client_ip(&forwarded_for, trusted_proxies, peer)?;
 
     let scheme = headers
         .get("x-forwarded-proto")
@@ -175,6 +183,26 @@ fn parse_forwarded_headers(headers: &HeaderMap) -> Option<ResolvedForwarded> {
         scheme,
         host,
     })
+}
+
+/// The rightmost `X-Forwarded-For` address that is neither a trusted proxy nor
+/// the direct peer — i.e. the real client the trusted chain last saw. `None`
+/// when every hop is trusted (the caller then uses the peer address).
+fn resolve_client_ip(
+    forwarded_for: &str,
+    trusted_proxies: &[IpAddr],
+    peer: IpAddr,
+) -> Option<IpAddr> {
+    for part in forwarded_for.split(',').rev() {
+        let Ok(ip) = part.trim().parse::<IpAddr>() else {
+            continue;
+        };
+        if trusted_proxies.contains(&ip) || ip == peer {
+            continue;
+        }
+        return Some(ip);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -266,6 +294,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_leftmost_entry_is_not_trusted() {
+        let app = test_app(vec![trusted_proxy_ip()]);
+        // The attacker prepends a fake client; the trusted proxy appended the
+        // real client to its right. The rightmost non-trusted hop wins.
+        let req = make_request(
+            "/ip",
+            SocketAddr::new(trusted_proxy_ip(), 443),
+            Some(&format!(
+                "203.0.113.9, {}, {}",
+                client_ip(),
+                trusted_proxy_ip()
+            )),
+            None,
+            None,
+        );
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert_eq!(body.as_ref(), client_ip().to_string().as_bytes());
+    }
+
+    #[tokio::test]
     async fn test_untrusted_proxy_ignores_forwarded_headers() {
         let app = test_app(vec![trusted_proxy_ip()]);
         let untrusted = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(99, 99, 99, 99)), 443);
@@ -273,7 +323,8 @@ mod tests {
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
-        assert_eq!(body.as_ref(), b"0.0.0.0");
+        // The forged header is ignored; the resolved IP falls back to the peer.
+        assert_eq!(body.as_ref(), b"99.99.99.99");
     }
 
     #[tokio::test]
@@ -288,7 +339,8 @@ mod tests {
         );
         let resp = app.oneshot(req).await.unwrap();
         let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
-        assert_eq!(body.as_ref(), b"0.0.0.0");
+        // No trusted proxy: the peer address is used, never the header.
+        assert_eq!(body.as_ref(), b"10.0.0.1");
     }
 
     #[tokio::test]

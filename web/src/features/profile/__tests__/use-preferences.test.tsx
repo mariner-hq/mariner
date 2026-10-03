@@ -1,0 +1,110 @@
+import { act, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
+import { renderHookWithProvider } from "@/test/render-page";
+import { apiOk } from "@/test/api";
+import {
+  usePreferences,
+  useResetPreference,
+  useSetPreference,
+} from "@/features/profile/hooks/use-preferences";
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+const mocks = createClientMocksFromRef(clientRef);
+const prefsGet = mocks("me.preferences.get");
+const prefPut = mocks("me.preferences.update.put");
+const prefDelete = mocks("me.preferences.deleteById.delete");
+
+const KEY = "playback.default_volume";
+
+function snapshot(value: unknown) {
+  return {
+    preferences: [{ key: KEY, value, source: "default", kind: "percent", section: "playback" }],
+  };
+}
+
+function useHarness() {
+  return {
+    prefs: usePreferences(),
+    set: useSetPreference(),
+    reset: useResetPreference(),
+  };
+}
+
+beforeEach(() => {
+  prefsGet.mockReset();
+  prefPut.mockReset();
+  prefDelete.mockReset();
+});
+
+describe("usePreferences", () => {
+  it("optimistically writes the value and keeps it on success", async () => {
+    prefsGet.mockResolvedValue(apiOk(snapshot(70)));
+    let resolvePut!: (value: unknown) => void;
+    prefPut.mockReturnValue(new Promise((resolve) => (resolvePut = resolve)));
+
+    const { result } = renderHookWithProvider(() => useHarness());
+    await waitFor(() => expect(result.current.prefs.isSuccess).toBe(true));
+
+    act(() => {
+      result.current.set.mutate({ key: KEY, value: 33 });
+    });
+
+    await waitFor(() => {
+      const pref = result.current.prefs.data?.find((p) => p.key === KEY);
+      expect(pref?.value).toBe(33);
+      expect(pref?.source).toBe("profile");
+    });
+
+    resolvePut(apiOk({ key: KEY, value: 33, source: "profile", applied: true }));
+    await waitFor(() => expect(result.current.set.isSuccess).toBe(true));
+  });
+
+  it("rolls the cache back when the write fails", async () => {
+    prefsGet.mockResolvedValue(apiOk(snapshot(70)));
+    prefPut.mockRejectedValue({ code: "unprocessable_entity", message: "bad" });
+
+    const { result } = renderHookWithProvider(() => useHarness());
+    await waitFor(() => expect(result.current.prefs.isSuccess).toBe(true));
+
+    act(() => {
+      result.current.set.mutate({ key: KEY, value: 999 });
+    });
+
+    await waitFor(() => expect(result.current.set.isError).toBe(true));
+    const pref = result.current.prefs.data?.find((p) => p.key === KEY);
+    expect(pref?.value).toBe(70);
+    expect(pref?.source).toBe("default");
+  });
+
+  it("writes the default back on reset", async () => {
+    prefsGet.mockResolvedValue(
+      apiOk({
+        preferences: [
+          { key: KEY, value: 33, source: "profile", kind: "percent", section: "playback" },
+        ],
+      }),
+    );
+    prefDelete.mockResolvedValue(apiOk({ key: KEY, value: 70, source: "default", applied: true }));
+
+    const { result } = renderHookWithProvider(() => useHarness());
+    await waitFor(() => expect(result.current.prefs.isSuccess).toBe(true));
+
+    act(() => {
+      result.current.reset.mutate(KEY);
+    });
+
+    await waitFor(() => {
+      const pref = result.current.prefs.data?.find((p) => p.key === KEY);
+      expect(pref?.value).toBe(70);
+      expect(pref?.source).toBe("default");
+    });
+  });
+});
