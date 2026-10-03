@@ -41,7 +41,7 @@ breaking changes require a version bump.
 | [CONTRIBUTING](../CONTRIBUTING.md) | Licensing, the ADR process, mandatory tests, doc-sync rules |
 
 Task history lives in `.agents/context.md` (current state) and
-`.agents/decisions.md` (ADRs). Working plans (gitignored, local only) live in
+`.agents/decisions/` (ADRs). Working plans (gitignored, local only) live in
 [`plans/`](plans/); plans of shipped tasks are in
 [`plans/archive/`](plans/archive/).
 

@@ -35,7 +35,7 @@ single finding.
 ## Phase 0: Read the references (light touch)
 
 The four sub-agents each do their own deep reference reads (`context.md`,
-`decisions.md`, `architecture.md`, `benchmarks.md`). You only need enough to
+`.agents/decisions/`, `architecture.md`, `benchmarks.md`). You only need enough to
 determine the target and understand the reports:
 
 1. `.agents/context.md` — current state and known issues, so you can spot stale

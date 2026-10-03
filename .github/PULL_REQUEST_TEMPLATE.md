@@ -14,12 +14,12 @@ Closes MAR-
 
 <!-- A short description of the change and why it's done this way. If this PR
 touches a design decision, it should be linked to an ADR entry in
-.agents/decisions.md or a proposal in this PR's description. -->
+.agents/decisions/README.md or a proposal in this PR's description. -->
 
 ## Checklist
 
 - [ ] I read `CONTRIBUTING.md` and the conventions it links to (ADRs in
-      `.agents/decisions.md`).
+      `.agents/decisions/README.md`).
 - [ ] I read the relevant sections of `docs/architecture.md` before changing
       code it describes.
 - [ ] Tests cover the new behavior and edge cases (ADR-013 -- mandatory; ask

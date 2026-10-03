@@ -10,8 +10,8 @@ state), and **every line of code is judged on code quality and architecture
 above all** — the "we can't, it would break prod" hedge does not exist here.
 When a clean architecture and a compatibility hack disagree, the clean
 architecture wins. The repo IS the artifact. See the founding premise (the
-first, unnumbered ADR) in `.agents/decisions.md` — it governs every ADR
-below.
+first, unnumbered ADR) in `.agents/decisions/founding-premise.md` — it
+governs every ADR below.
 
 ## Repo structure
 ```
@@ -41,7 +41,9 @@ docs/
   plans/           -- active plans; shipped plans go to plans/archive/
 .agents/
   context.md    -- living codebase state, updated after every task
-  decisions.md  -- architecture decisions (ADRs), read before every task
+  decisions/    -- one architecture decision (ADR) per file; index in
+                   decisions/README.md, founding premise in
+                   decisions/founding-premise.md
   tasks/        -- task queue: ROADMAP.md (vision), TASKS.md (active + backlog,
                    the queue you update day-to-day), COMPLETED.md (shipped work)
   skills/       -- reusable agent skills (e.g. eagle-eye)
@@ -75,7 +77,8 @@ client files. `--all` runs the full gate.
 
 ## Before writing any code
 1. Read `.agents/context.md` -- current codebase state
-2. Read `.agents/decisions.md` -- architecture decisions, follow without exception
+2. Read `.agents/decisions/README.md` (index) then the ADRs whose **Area**
+   matches the task -- architecture decisions, follow without exception
 3. Read `.agents/tasks/TASKS.md` -- identify the first pending task under
    `## Active (in flight)`; classify its scope (backend / frontend / mixed /
    infra) from what the task touches — it decides which verification gates

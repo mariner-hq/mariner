@@ -12,7 +12,7 @@ Two things to know before you start:
   maintained for decades. Reviews will ask "will this still make sense
   in three years?" as often as "does this compile?"
 - **Every convention here is real.** This file references existing ADRs
-  in [`.agents/decisions.md`](.agents/decisions.md) by name -- it does not
+  in [`.agents/decisions/README.md`](.agents/decisions/README.md) by name -- it does not
   restate them. If a rule below links to an ADR, the ADR is the source of
   truth and the rule's intent comes from there.
 
@@ -40,7 +40,7 @@ Two things to know before you start:
    task, say so in the PR; if it doesn't, that's fine -- just describe the
    problem you're solving.
 3. **Read the architecture decision records** --
-   [`.agents/decisions.md`](.agents/decisions.md). These are binding.
+   [`.agents/decisions/README.md`](.agents/decisions/README.md). These are binding.
    A PR that contradicts an ADR will be sent back.
 4. **Read the living codebase state** -- `.agents/context.md`
    describes what currently exists, what is deferred, and known gotchas.
@@ -93,7 +93,7 @@ with a migration, a new distribution path, a change to the streaming
 pipeline), it needs a written decision **before** the code:
 
 1. **Draft a proposal.** Follow the format of the existing records in
-   [`.agents/decisions.md`](.agents/decisions.md) (number, title, one or
+   [`.agents/decisions/README.md`](.agents/decisions/README.md) (number, title, one or
    two sentences of rationale, key consequences). Propose it in the
    issue or PR before writing the implementation.
 2. **Wait for agreement.** A single-maintainer project keeps decision
@@ -102,7 +102,7 @@ pipeline), it needs a written decision **before** the code:
    `.agents/tasks/COMPLETED.md`). The maintainer will either accept,
    counter-propose, or reject.
 3. **Land the ADR with the code.** Once agreed, the ADR entry is added
-   to `.agents/decisions.md` and the implementation must follow it. The
+   to `.agents/decisions/README.md` and the implementation must follow it. The
    ADR is then binding for everyone, including the maintainer.
 
 ## Code conventions

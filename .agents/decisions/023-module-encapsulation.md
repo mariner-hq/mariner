@@ -1,0 +1,25 @@
+# ADR-023: Module encapsulation
+Every module exposes a minimal public API.
+
+A module should have one obvious entry point, while implementation details remain private.
+
+Example:
+
+```text
+scanner/
+├── mod.rs
+├── service.rs
+├── hashing.rs
+├── metadata.rs
+└── walker.rs
+```
+
+External modules import only:
+
+```rust
+scanner::ScannerService
+```
+
+Implementation modules should not become part of the project's public API.
+
+This reduces coupling and makes future refactoring significantly easier.

@@ -47,7 +47,7 @@ Read, in full:
    (scanner, enrichment pipeline, stream/HLS, trickplay, admin endpoints), the
    known index discipline, and the known multi-call executor exceptions. This is
    your map.
-2. `.agents/decisions.md` — every ADR. You need them as *constraints*, not
+2. `.agents/decisions/` — every ADR. You need them as *constraints*, not
    checklist items: ADR-003 (SQLite/sqlx), ADR-009 (benchmark north star),
    ADR-014 (repo pattern — DB optimisations live inside repo modules, never raw
    SQL in services), ADR-016 (`spawn_blocking`), ADR-021 (dependency direction),
