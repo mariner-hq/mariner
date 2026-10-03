@@ -279,9 +279,13 @@ mod tests {
         let user = test_support::seed_user(&db.handle, "orphan", false).await;
 
         // Simulate the repair path: an account that lost its profile.
-        sqlx::query("DELETE FROM profiles WHERE user_id = ?1")
-            .bind(user.id.to_string())
-            .execute(&db.pool)
+        db.handle
+            .delete(
+                crate::write_actor::WritePriority::High,
+                crate::write_actor::TableName::Profiles,
+                vec!["user_id"],
+                vec![crate::write_actor::SqlValue::text(user.id.to_string())],
+            )
             .await
             .expect("delete profile");
 
