@@ -8,11 +8,17 @@ license.workspace = true
 # Enable this feature when depending on mariner-core from test code in another
 # crate (e.g. the API crate's dev-dependencies). Makes `test_support` available
 # and pulls in the sqlx features needed for in-memory migration setup.
-test-utils = ["dep:tempfile", "sqlx/migrate", "sqlx/macros"]
+test-utils = [
+    "dep:tempfile",
+    "sqlx/migrate",
+    "sqlx/macros",
+    "mariner-providers/test-utils",
+]
 
 [dependencies]
 mariner-types = { path = "../types", features = ["sqlx"] }
 mariner-naming = { path = "../naming" }
+mariner-providers = { path = "../providers" }
 argon2 = { version = "0.5", features = ["std"] }
 async-trait = "0.1"
 http = "1"

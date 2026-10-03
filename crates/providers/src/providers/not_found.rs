@@ -6,10 +6,10 @@
 
 use async_trait::async_trait;
 
-use crate::metadata::error::ProviderError;
-use crate::metadata::traits::MatchProvider;
-use crate::metadata::types::{ProviderMetadata, ProviderSearchResult};
-use crate::models::LibraryType;
+use crate::error::ProviderError;
+use crate::traits::MatchProvider;
+use crate::types::{ProviderMetadata, ProviderSearchResult};
+use mariner_types::LibraryType;
 
 /// A metadata provider that always returns [`ProviderError::NotFound`].
 ///

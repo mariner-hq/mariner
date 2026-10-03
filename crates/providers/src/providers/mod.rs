@@ -1,7 +1,7 @@
 //! Provider implementations for the gateway.
 //!
 //! Each provider in this directory implements one of the traits defined in
-//! [`crate::metadata::traits`]: [`MatchProvider`], [`FieldEnricher`], or
+//! [`crate::traits`]: [`MatchProvider`], [`FieldEnricher`], or
 //! [`ArtworkFetcher`].
 
 mod itunes;

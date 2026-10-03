@@ -40,13 +40,13 @@ use serde::Deserialize;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
-use crate::metadata::error::ProviderError;
-use crate::metadata::http_client::{build_http_client, HttpClient};
-use crate::metadata::traits::{MatchProvider, RateLimit};
-use crate::metadata::types::{
+use crate::error::ProviderError;
+use crate::http_client::{build_http_client, HttpClient};
+use crate::traits::{MatchProvider, RateLimit};
+use crate::types::{
     ProviderArtistCredit, ProviderGenre, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
 };
-use crate::models::LibraryType;
+use mariner_types::LibraryType;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -603,7 +603,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -628,7 +628,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -699,7 +699,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -724,7 +724,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -749,7 +749,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -819,7 +819,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -875,7 +875,7 @@ mod tests {
             .mount_as_scoped(&mock_server)
             .await;
 
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 

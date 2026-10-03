@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use crate::metadata::ProviderError;
+use crate::ProviderError;
 
 /// A type alias for the shared HTTP client used by all metadata providers.
 ///

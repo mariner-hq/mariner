@@ -1449,6 +1449,7 @@ dependencies = [
  "http",
  "libc",
  "mariner-naming",
+ "mariner-providers",
  "mariner-types",
  "openidconnect",
  "password-hash",
@@ -1474,6 +1475,24 @@ name = "mariner-naming"
 version = "0.1.0"
 dependencies = [
  "mariner-types",
+]
+
+[[package]]
+name = "mariner-providers"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "mariner-types",
+ "quick-xml",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "wiremock",
 ]
 
 [[package]]

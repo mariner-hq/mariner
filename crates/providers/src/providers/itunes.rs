@@ -24,11 +24,11 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use std::time::Duration;
 
-use crate::metadata::error::ProviderError;
-use crate::metadata::http_client::{build_http_client, HttpClient};
-use crate::metadata::traits::{MatchProvider, RateLimit};
-use crate::metadata::types::{ProviderMediaType, ProviderMetadata, ProviderSearchResult};
-use crate::models::LibraryType;
+use crate::error::ProviderError;
+use crate::http_client::{build_http_client, HttpClient};
+use crate::traits::{MatchProvider, RateLimit};
+use crate::types::{ProviderMediaType, ProviderMetadata, ProviderSearchResult};
+use mariner_types::LibraryType;
 
 const ITUNES_API_BASE: &str = "https://itunes.apple.com";
 
@@ -213,12 +213,12 @@ impl MatchProvider for ItunesProvider {
         // Square cover art only — no landscape variant exists (ADR-068).
         let images = poster_url
             .as_deref()
-            .map(|p| vec![crate::metadata::ProviderImage::new(p, "poster")])
+            .map(|p| vec![crate::ProviderImage::new(p, "poster")])
             .unwrap_or_default();
 
-        let genres: Vec<crate::metadata::types::ProviderGenre> = result
+        let genres: Vec<crate::types::ProviderGenre> = result
             .genre_name
-            .map(|name| crate::metadata::types::ProviderGenre {
+            .map(|name| crate::types::ProviderGenre {
                 provider_id: None,
                 name,
                 remote_ids: vec![],
@@ -226,9 +226,9 @@ impl MatchProvider for ItunesProvider {
             .into_iter()
             .collect();
 
-        let artist_credits: Vec<crate::metadata::types::ProviderArtistCredit> = result
+        let artist_credits: Vec<crate::types::ProviderArtistCredit> = result
             .artist_name
-            .map(|name| crate::metadata::types::ProviderArtistCredit {
+            .map(|name| crate::types::ProviderArtistCredit {
                 provider_id: None,
                 name,
                 sort_name: None,
@@ -327,7 +327,7 @@ mod tests {
 
     async fn mock_setup() -> (MockServer, ItunesProvider) {
         let server = MockServer::start().await;
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
         let provider = ItunesProvider::with_mock_base(client, server.uri());
         (server, provider)
     }
@@ -355,7 +355,7 @@ mod tests {
             .mount(&server)
             .await;
         let results = provider
-            .search("Test Album", &crate::models::LibraryType::Music)
+            .search("Test Album", &mariner_types::LibraryType::Music)
             .await
             .unwrap();
         assert_eq!(results.len(), 1);
@@ -372,7 +372,7 @@ mod tests {
             .mount(&server)
             .await;
         let err = provider
-            .search("NoSuchAlbum", &crate::models::LibraryType::Music)
+            .search("NoSuchAlbum", &mariner_types::LibraryType::Music)
             .await
             .unwrap_err();
         assert!(matches!(err, ProviderError::NotFound(_)));
@@ -387,7 +387,7 @@ mod tests {
             .mount(&server)
             .await;
         let err = provider
-            .search("Test Album", &crate::models::LibraryType::Music)
+            .search("Test Album", &mariner_types::LibraryType::Music)
             .await
             .unwrap_err();
         assert!(matches!(err, ProviderError::RateLimited(_)));

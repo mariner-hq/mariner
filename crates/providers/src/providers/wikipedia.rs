@@ -34,11 +34,11 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use std::time::Duration;
 
-use crate::metadata::error::ProviderError;
-use crate::metadata::http_client::{build_http_client, HttpClient};
-use crate::metadata::traits::{FieldEnricher, RateLimit};
-use crate::metadata::types::ProviderMetadata;
-use crate::models::LibraryType;
+use crate::error::ProviderError;
+use crate::http_client::{build_http_client, HttpClient};
+use crate::traits::{FieldEnricher, RateLimit};
+use crate::types::ProviderMetadata;
+use mariner_types::LibraryType;
 
 // ── Response types ──────────────────────────────────────────────────────────
 
@@ -285,7 +285,7 @@ mod tests {
             provider_id: "test".into(),
             title: "Test Movie".into(),
             year: Some(2020),
-            media_type: crate::metadata::types::ProviderMediaType::Movie,
+            media_type: crate::types::ProviderMediaType::Movie,
             runtime: None,
             overview: Some("Already has overview".into()),
             poster_url: None,
@@ -343,7 +343,7 @@ mod tests {
 
     async fn mock_setup() -> (MockServer, WikipediaEnricher) {
         let server = MockServer::start().await;
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
         let enricher = WikipediaEnricher::with_mock_base(client, server.uri());
         (server, enricher)
     }
@@ -377,7 +377,7 @@ mod tests {
             provider_id: "test".into(),
             title: "Test Movie".into(),
             year: Some(2020),
-            media_type: crate::metadata::types::ProviderMediaType::Movie,
+            media_type: crate::types::ProviderMediaType::Movie,
             runtime: None,
             overview: None,
             poster_url: None,
@@ -412,7 +412,7 @@ mod tests {
             provider_id: "test".into(),
             title: "Test Movie".into(),
             year: Some(2020),
-            media_type: crate::metadata::types::ProviderMediaType::Movie,
+            media_type: crate::types::ProviderMediaType::Movie,
             runtime: None,
             overview: Some("Already present".into()),
             poster_url: None,
@@ -450,7 +450,7 @@ mod tests {
             provider_id: "test".into(),
             title: "Test Movie".into(),
             year: Some(2020),
-            media_type: crate::metadata::types::ProviderMediaType::Movie,
+            media_type: crate::types::ProviderMediaType::Movie,
             runtime: None,
             overview: None,
             poster_url: None,

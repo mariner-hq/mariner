@@ -31,7 +31,7 @@ pub enum ProviderError {
 pub enum GatewayError {
     /// No match provider is configured for this library type.
     #[error("no match provider configured for library type {0:?}")]
-    NoMatchProvider(crate::models::LibraryType),
+    NoMatchProvider(mariner_types::LibraryType),
 
     /// All match providers were tried and none returned a result.
     #[error("all match providers exhausted for query")]

@@ -21,11 +21,11 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::metadata::error::{GatewayError, ProviderError};
-use crate::metadata::pacing::RateLimiter;
-use crate::metadata::traits::{FieldEnricher, MatchProvider, RateLimit};
-use crate::metadata::types::{ProviderMetadata, ProviderSearchResult};
-use crate::models::LibraryType;
+use crate::error::{GatewayError, ProviderError};
+use crate::pacing::RateLimiter;
+use crate::traits::{FieldEnricher, MatchProvider, RateLimit};
+use crate::types::{ProviderMetadata, ProviderSearchResult};
+use mariner_types::LibraryType;
 use mariner_types::ParsedFilename;
 
 // ── Gateway ─────────────────────────────────────────────────────────────────
@@ -116,7 +116,7 @@ impl Gateway {
             .walk_match_providers(match_providers, parsed, library_type, &query)
             .await?
             .ok_or_else(|| {
-                let log_query = crate::util::truncate_chars(&query, 200);
+                let log_query = mariner_types::truncate_chars(&query, 200);
                 tracing::info!(
                     query = %log_query,
                     "no match — all metadata providers exhausted"
@@ -250,7 +250,7 @@ impl Gateway {
             // The field is truncated so a hostile/typo'd query can't balloon
             // the log line (M14). `yearless` flags that the query is the bare
             // title by design — the parsed year is applied client-side.
-            let log_query = crate::util::truncate_chars(query, 200);
+            let log_query = mariner_types::truncate_chars(query, 200);
             tracing::info!(
                 query = %log_query,
                 provider = mp.name(),
@@ -445,7 +445,7 @@ fn select_best(
 /// collapse whitespace, trim ("The.Matrix: Reloaded" → "the matrix
 /// reloaded"). Shared by the cross-provider consensus pass and the health
 /// page's extras folder matcher.
-pub(crate) fn normalize_title(title: &str) -> String {
+pub fn normalize_title(title: &str) -> String {
     title
         .to_lowercase()
         .chars()
@@ -547,8 +547,8 @@ fn consensus_match(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metadata::providers::{NotFoundProvider, StubProvider};
-    use crate::metadata::types::ProviderMediaType;
+    use crate::providers::{NotFoundProvider, StubProvider};
+    use crate::types::ProviderMediaType;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
 

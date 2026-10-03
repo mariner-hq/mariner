@@ -7,7 +7,7 @@ pub mod events;
 pub mod external;
 pub mod hardware;
 pub mod hls;
-pub mod metadata;
+pub use mariner_providers as metadata;
 pub mod models;
 pub mod parental;
 pub mod preferences;

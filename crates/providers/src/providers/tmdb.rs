@@ -36,16 +36,16 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use std::time::Duration;
 
-use crate::metadata::error::ProviderError;
-use crate::metadata::http_client::{build_http_client, HttpClient};
-use crate::metadata::pacing::RateLimiter;
-use crate::metadata::traits::{MatchProvider, RateLimit};
-use crate::metadata::types::{
+use crate::error::ProviderError;
+use crate::http_client::{build_http_client, HttpClient};
+use crate::pacing::RateLimiter;
+use crate::traits::{MatchProvider, RateLimit};
+use crate::types::{
     ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderCrewMember,
     ProviderEpisode, ProviderGenre, ProviderImage, ProviderMediaType, ProviderMetadata,
     ProviderRemoteId, ProviderSearchResult, ProviderSeason, ProviderTrailer,
 };
-use crate::models::LibraryType;
+use mariner_types::LibraryType;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -516,7 +516,7 @@ fn trailer_from_video(vid: &TmdbVideo) -> Option<ProviderTrailer> {
         is_official: vid.official,
         provider_id: vid.id.clone(),
         site: vid.site.clone(),
-        published_at: crate::util::iso_date_to_epoch(vid.published_at.as_deref()),
+        published_at: mariner_types::iso_date_to_epoch(vid.published_at.as_deref()),
     })
 }
 
@@ -1643,7 +1643,7 @@ mod tests {
     /// produces a path of `/3/search/movie`, matching wiremock's path matchers.
     async fn mock_setup() -> (MockServer, TmdbProvider) {
         let server = MockServer::start().await;
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
         let base = format!("{}/3", server.uri());
         let provider = TmdbProvider::with_mock_base(MockBaseConfig {
             access_token: "test-token".into(),
@@ -1970,11 +1970,11 @@ mod tests {
         assert_eq!(
             meta.images,
             vec![
-                crate::metadata::ProviderImage::new(
+                crate::ProviderImage::new(
                     format!("{TMDB_IMAGE_BASE}/oYuLEt3zVCKq57qu2F8dT7NIa6f.jpg"),
                     "poster"
                 ),
-                crate::metadata::ProviderImage::new(
+                crate::ProviderImage::new(
                     format!("{TMDB_IMAGE_BASE}/8ZTVqvKDQ8emSGUEMjsS4yHAwrp.jpg"),
                     "backdrop"
                 ),
@@ -1985,11 +1985,11 @@ mod tests {
         assert_eq!(
             meta.remote_ids,
             vec![
-                crate::metadata::ProviderRemoteId {
+                crate::ProviderRemoteId {
                     source: "imdb".to_owned(),
                     id: "tt1375666".to_owned(),
                 },
-                crate::metadata::ProviderRemoteId {
+                crate::ProviderRemoteId {
                     source: "wikidata".to_owned(),
                     id: "Q25188".to_owned(),
                 },
@@ -2063,11 +2063,11 @@ mod tests {
         assert_eq!(
             meta.images,
             vec![
-                crate::metadata::ProviderImage::new(
+                crate::ProviderImage::new(
                     format!("{TMDB_IMAGE_BASE}/ggFHVNu6YYI5L9pCfOacjizRGt.jpg"),
                     "poster"
                 ),
-                crate::metadata::ProviderImage::new(
+                crate::ProviderImage::new(
                     format!("{TMDB_IMAGE_BASE}/bsNm9z2TJfe0WO3RedPGWQ8mG1X.jpg"),
                     "backdrop"
                 ),
@@ -2366,7 +2366,7 @@ mod tests {
         assert_eq!(meta.cast.len(), 3);
         assert_eq!(
             meta.cast[0].remote_ids,
-            vec![crate::metadata::ProviderRemoteId {
+            vec![crate::ProviderRemoteId {
                 source: "imdb".to_owned(),
                 id: "tt0000111".to_owned(),
             }]
@@ -2378,7 +2378,7 @@ mod tests {
         assert_eq!(meta.crew.len(), 1);
         assert_eq!(
             meta.crew[0].remote_ids,
-            vec![crate::metadata::ProviderRemoteId {
+            vec![crate::ProviderRemoteId {
                 source: "imdb".to_owned(),
                 id: "tt0000333".to_owned(),
             }]

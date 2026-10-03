@@ -6,9 +6,9 @@
 use async_trait::async_trait;
 use std::time::Duration;
 
-use crate::metadata::error::ProviderError;
-use crate::metadata::types::{ArtworkResult, ProviderMetadata, ProviderSearchResult};
-use crate::models::LibraryType;
+use crate::error::ProviderError;
+use crate::types::{ArtworkResult, ProviderMetadata, ProviderSearchResult};
+use mariner_types::LibraryType;
 
 /// Per-provider rate limit configuration.
 #[derive(Debug, Clone)]

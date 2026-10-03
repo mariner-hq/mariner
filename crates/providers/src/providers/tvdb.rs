@@ -36,15 +36,15 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use std::sync::Mutex;
 
-use crate::metadata::error::ProviderError;
-use crate::metadata::http_client::{build_http_client, HttpClient};
-use crate::metadata::traits::{MatchProvider, RateLimit};
-use crate::metadata::types::{
+use crate::error::ProviderError;
+use crate::http_client::{build_http_client, HttpClient};
+use crate::traits::{MatchProvider, RateLimit};
+use crate::types::{
     ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderEpisode, ProviderGenre,
     ProviderImage, ProviderMediaType, ProviderMetadata, ProviderRemoteId, ProviderSearchResult,
     ProviderSeason, ProviderTrailer,
 };
-use crate::models::LibraryType;
+use mariner_types::LibraryType;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -1528,7 +1528,7 @@ mod tests {
     /// lazy-login step does not issue a real HTTP request.
     async fn mock_setup() -> (MockServer, TvdbProvider) {
         let server = MockServer::start().await;
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
         let base = format!("{}/v4", server.uri());
         let provider = TvdbProvider::with_mock_base(TvdbMockBaseConfig {
             api_key: "test-api-key".into(),
@@ -1543,7 +1543,7 @@ mod tests {
     /// login (no pre-set token) — used for login-related tests.
     async fn mock_setup_unauthenticated() -> (MockServer, TvdbProvider) {
         let server = MockServer::start().await;
-        let client = crate::metadata::http_client::build_test_http_client();
+        let client = crate::http_client::build_test_http_client();
         let base = format!("{}/v4", server.uri());
         // Use a provider with no token to trigger lazy login.
         let provider = TvdbProvider {
@@ -1990,11 +1990,11 @@ mod tests {
         assert_eq!(
             meta.remote_ids,
             vec![
-                crate::metadata::ProviderRemoteId {
+                crate::ProviderRemoteId {
                     source: "IMDB".to_owned(),
                     id: "tt0903747".to_owned(),
                 },
-                crate::metadata::ProviderRemoteId {
+                crate::ProviderRemoteId {
                     source: "TheMovieDB.com".to_owned(),
                     id: "1396".to_owned(),
                 },
@@ -2070,7 +2070,7 @@ mod tests {
         assert_eq!(meta.images.len(), 2);
         assert_eq!(
             meta.images[0],
-            crate::metadata::ProviderImage {
+            crate::ProviderImage {
                 url: "https://artworks.thetvdb.com/poster.jpg".to_owned(),
                 image_type: Some("poster".to_owned()),
                 width: Some(500),
@@ -2081,7 +2081,7 @@ mod tests {
         );
         assert_eq!(
             meta.images[1],
-            crate::metadata::ProviderImage {
+            crate::ProviderImage {
                 url: "https://artworks.thetvdb.com/backdrop.jpg".to_owned(),
                 image_type: Some("backdrop".to_owned()),
                 width: Some(1920),
@@ -2159,7 +2159,7 @@ mod tests {
         assert_eq!(meta.images.len(), 2);
         assert_eq!(
             meta.images[0],
-            crate::metadata::ProviderImage {
+            crate::ProviderImage {
                 url: "https://artworks.thetvdb.com/poster.jpg".to_owned(),
                 image_type: Some("poster".to_owned()),
                 width: Some(500),
@@ -2170,7 +2170,7 @@ mod tests {
         );
         assert_eq!(
             meta.images[1],
-            crate::metadata::ProviderImage {
+            crate::ProviderImage {
                 url: "https://artworks.thetvdb.com/backdrop.jpg".to_owned(),
                 image_type: Some("backdrop".to_owned()),
                 width: Some(1920),
@@ -2274,7 +2274,7 @@ mod tests {
         assert_eq!(meta.cast.len(), 3);
         assert_eq!(
             meta.cast[0].remote_ids,
-            vec![crate::metadata::ProviderRemoteId {
+            vec![crate::ProviderRemoteId {
                 source: "IMDB".to_owned(),
                 id: "tt0903747".to_owned(),
             }]

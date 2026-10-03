@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
-use crate::metadata::traits::RateLimit;
+use crate::traits::RateLimit;
 
 /// A token-bucket rate limiter that enforces a per-provider request rate.
 ///

@@ -6,10 +6,10 @@
 
 use async_trait::async_trait;
 
-use crate::metadata::error::ProviderError;
-use crate::metadata::traits::MatchProvider;
-use crate::metadata::types::{ProviderMediaType, ProviderMetadata, ProviderSearchResult};
-use crate::models::LibraryType;
+use crate::error::ProviderError;
+use crate::traits::MatchProvider;
+use crate::types::{ProviderMediaType, ProviderMetadata, ProviderSearchResult};
+use mariner_types::LibraryType;
 
 /// A stub metadata provider that returns fixed, in-memory data.
 ///
@@ -120,18 +120,18 @@ impl StubProvider {
                     content_rating: Some("PG".into()),
                     provider: "stub".into(),
                     genres: vec![
-                        crate::metadata::ProviderGenre {
+                        crate::ProviderGenre {
                             provider_id: Some("28".into()),
                             name: "Action".into(),
                             remote_ids: vec![],
                         },
-                        crate::metadata::ProviderGenre {
+                        crate::ProviderGenre {
                             provider_id: Some("12".into()),
                             name: "Adventure".into(),
                             remote_ids: vec![],
                         },
                     ],
-                    cast: vec![crate::metadata::ProviderCastMember {
+                    cast: vec![crate::ProviderCastMember {
                         provider_id: Some("101".into()),
                         name: "Jane Doe".into(),
                         character: Some("Hero".into()),
@@ -139,7 +139,7 @@ impl StubProvider {
                         image_url: None,
                         remote_ids: vec![],
                     }],
-                    crew: vec![crate::metadata::ProviderCrewMember {
+                    crew: vec![crate::ProviderCrewMember {
                         provider_id: Some("201".into()),
                         name: "John Director".into(),
                         job: "Director".into(),
@@ -164,12 +164,12 @@ impl StubProvider {
                     vote_count: Some(5000),
                     content_rating: Some("TV-14".into()),
                     provider: "stub".into(),
-                    genres: vec![crate::metadata::ProviderGenre {
+                    genres: vec![crate::ProviderGenre {
                         provider_id: Some("18".into()),
                         name: "Drama".into(),
                         remote_ids: vec![],
                     }],
-                    companies: vec![crate::metadata::ProviderCompany {
+                    companies: vec![crate::ProviderCompany {
                         name: "Test Studios".into(),
                         provider_id: Some("999".into()),
                         slug: Some("test-studios".into()),
@@ -177,7 +177,7 @@ impl StubProvider {
                     cast: vec![],
                     crew: vec![],
                     seasons: vec![
-                        crate::metadata::ProviderSeason {
+                        crate::ProviderSeason {
                             season_number: 1,
                             episode_count: Some(10),
                             provider_id: Some("stub-season-1".into()),
@@ -185,7 +185,7 @@ impl StubProvider {
                             poster_url: None,
                             overview: None,
                             episodes: vec![
-                                crate::metadata::ProviderEpisode {
+                                crate::ProviderEpisode {
                                     season_number: 1,
                                     episode_number: 1,
                                     name: Some("Pilot".into()),
@@ -195,14 +195,14 @@ impl StubProvider {
                                     provider_id: Some("stub-ep-101".into()),
                                     ..Default::default()
                                 },
-                                crate::metadata::ProviderEpisode {
+                                crate::ProviderEpisode {
                                     season_number: 1,
                                     episode_number: 2,
                                     name: Some("The Sequel".into()),
                                     provider_id: Some("stub-ep-102".into()),
                                     ..Default::default()
                                 },
-                                crate::metadata::ProviderEpisode {
+                                crate::ProviderEpisode {
                                     season_number: 1,
                                     episode_number: 3,
                                     name: Some("Payoff".into()),
@@ -210,7 +210,7 @@ impl StubProvider {
                                     ..Default::default()
                                 },
                             ],
-                            trailers: vec![crate::metadata::ProviderTrailer {
+                            trailers: vec![crate::ProviderTrailer {
                                 name: Some("Season 1 Trailer".into()),
                                 url: Some("https://www.youtube.com/watch?v=season1".into()),
                                 kind: Some("Trailer".into()),
@@ -220,7 +220,7 @@ impl StubProvider {
                             }],
                             ..Default::default()
                         },
-                        crate::metadata::ProviderSeason {
+                        crate::ProviderSeason {
                             season_number: 2,
                             episode_count: Some(8),
                             provider_id: Some("stub-season-2".into()),
@@ -228,14 +228,14 @@ impl StubProvider {
                             poster_url: None,
                             overview: None,
                             episodes: vec![
-                                crate::metadata::ProviderEpisode {
+                                crate::ProviderEpisode {
                                     season_number: 2,
                                     episode_number: 1,
                                     name: Some("Arcade".into()),
                                     provider_id: Some("stub-ep-201".into()),
                                     ..Default::default()
                                 },
-                                crate::metadata::ProviderEpisode {
+                                crate::ProviderEpisode {
                                     season_number: 2,
                                     episode_number: 2,
                                     name: Some("Boss Fight".into()),
@@ -247,7 +247,7 @@ impl StubProvider {
                         },
                     ],
                     artist_credits: vec![],
-                    trailers: vec![crate::metadata::ProviderTrailer {
+                    trailers: vec![crate::ProviderTrailer {
                         name: Some("Official Trailer".into()),
                         url: Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ".into()),
                         kind: Some("Trailer".into()),
@@ -344,7 +344,7 @@ impl MatchProvider for StubProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metadata::ProviderMediaType;
+    use crate::ProviderMediaType;
 
     fn stub() -> StubProvider {
         StubProvider::new()

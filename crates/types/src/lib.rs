@@ -10,6 +10,7 @@ use thiserror::Error;
 pub mod content_restriction;
 mod domain;
 mod enums;
+pub mod helpers;
 pub mod naming;
 mod normalize;
 pub mod probe;
@@ -20,6 +21,7 @@ pub use domain::*;
 pub use enums::{
     DetectionMethod, LibraryType, MarkerKind, MarkerSource, ProfileError, ProfileKind,
 };
+pub use helpers::{iso_date_to_epoch, truncate_chars};
 pub use naming::ParsedFilename;
 pub use normalize::normalize_name;
 pub use probe::{ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo};
