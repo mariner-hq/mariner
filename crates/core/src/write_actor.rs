@@ -4055,6 +4055,64 @@ mod tests {
         );
     }
 
+    /// The account and its profile are written inside one per-command
+    /// savepoint, so a profile failure must undo the account insert. This
+    /// pins the "no account without a profile" invariant against a future
+    /// refactor that splits the two INSERTs out of the savepoint.
+    #[tokio::test]
+    async fn create_user_with_profile_is_atomic() {
+        let db = test_support::test_db().await;
+        let existing = test_support::seed_user(&db.handle, "existing", false).await;
+        let existing_profile =
+            crate::models::profile::find_by_user_id(&db.pool, existing.id.clone())
+                .await
+                .expect("seeded account has a profile");
+
+        let now = test_support::now_secs();
+        let (tx, rx) = oneshot::channel();
+        db.handle
+            .send_high(WriteCommand::CreateUserWithProfile {
+                user: NewUser {
+                    username: "ghost".to_owned(),
+                    password_hash: "hash".to_owned(),
+                    display_name: Some("Ghost".to_owned()),
+                    is_admin: false,
+                    created_at: now,
+                    updated_at: now,
+                },
+                // Reusing the existing profile id forces the profile INSERT to
+                // fail after the account INSERT has already run.
+                profile: NewProfile {
+                    user_id: crate::domain::UserId::new(),
+                    display_name: "Ghost".to_owned(),
+                    kind: crate::profile::ProfileKind::Standard,
+                    avatar_key: None,
+                    max_content_rating: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+                profile_id: existing_profile.id.clone(),
+                reply: tx,
+            })
+            .expect("actor running");
+
+        let result = rx.await.expect("reply");
+        assert!(
+            result.is_err(),
+            "conflicting profile id must fail the command"
+        );
+
+        let accounts: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE username = 'ghost'")
+                .fetch_one(&db.pool)
+                .await
+                .expect("count accounts");
+        assert_eq!(
+            accounts, 0,
+            "the account insert must roll back with the failed profile insert"
+        );
+    }
+
     /// D1: high-priority command executes before low-priority in the same
     /// tick. Uses a shared unique key: both commands insert the same id —
     /// whichever executes first succeeds, the second hits a UNIQUE conflict.

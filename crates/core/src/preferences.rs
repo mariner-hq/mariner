@@ -177,6 +177,12 @@ mod tests {
                 "duplicate preference key: {}",
                 def.key
             );
+            assert_eq!(
+                find_preference_def(def.key).map(|d| d.key),
+                Some(def.key),
+                "{} must resolve through the registry lookup",
+                def.key
+            );
         }
     }
 
