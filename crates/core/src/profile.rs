@@ -40,6 +40,35 @@ impl std::fmt::Display for ProfileKind {
     }
 }
 
+/// Maximum display-name length (characters). Bounds the value embedded in
+/// every account listing (`/auth/me`, admin user list) and the shell capsule.
+pub const MAX_DISPLAY_NAME_LENGTH: usize = 64;
+
+/// Parse a stored kind token, logging when the stored value is unrecognised
+/// and falling back to `standard`. Stored tokens are written only through
+/// [`ProfileKind::as_str`], so an unknown value is corruption that should be
+/// surfaced rather than silently swallowed.
+pub fn parse_stored_kind(value: &str) -> ProfileKind {
+    match ProfileKind::parse(value) {
+        Ok(kind) => kind,
+        Err(_) => {
+            tracing::warn!(kind = %value, "unrecognised stored profile kind; defaulting to standard");
+            ProfileKind::Standard
+        }
+    }
+}
+
+/// Validate a viewer display name — length-bounded so an unbounded value can
+/// never amplify every listing it appears in.
+pub fn validate_display_name(name: &str) -> Result<(), ProfileError> {
+    if name.chars().count() > MAX_DISPLAY_NAME_LENGTH {
+        return Err(ProfileError::InvalidDisplayName(format!(
+            "display name must be at most {MAX_DISPLAY_NAME_LENGTH} characters"
+        )));
+    }
+    Ok(())
+}
+
 /// Validate a built-in avatar key: the file stem of an asset served under
 /// `web/public/avatars/` (`12`, `12-1`). The shape guard rejects anything that
 /// could escape the avatar directory, so an unknown-but-well-formed key is the
@@ -73,4 +102,8 @@ pub enum ProfileError {
     /// The avatar key is not a well-formed built-in key.
     #[error("invalid avatar key: {0}")]
     InvalidAvatarKey(String),
+
+    /// The display name exceeds [`MAX_DISPLAY_NAME_LENGTH`].
+    #[error("invalid display name: {0}")]
+    InvalidDisplayName(String),
 }

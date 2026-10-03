@@ -28,6 +28,15 @@ impl PreferenceKind {
             PreferenceKind::OneOf(_) => "oneof",
         }
     }
+
+    /// The allowed tokens for a `OneOf` preference, exposed to clients so the
+    /// option list can never drift from the registry. Empty for other kinds.
+    pub fn options(self) -> &'static [&'static str] {
+        match self {
+            PreferenceKind::OneOf(tokens) => tokens,
+            _ => &[],
+        }
+    }
 }
 
 /// Which card a preference is rendered under.

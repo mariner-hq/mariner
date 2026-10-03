@@ -317,6 +317,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::PreferenceAppliedResponse,
             routes::me::UpdateProfileRequest,
             routes::me::ChangePasswordRequest,
+            routes::me::ChangePasswordResponse,
             routes::me::UpdatePreferenceRequest,
             routes::dto::ShareTokenResponse,
             routes::dto::GuestShareResponse,

@@ -12,10 +12,12 @@ export interface PreferenceRowProps {
   onChange: (key: string, value: unknown) => void;
   onReset: (key: string) => void;
   disabled?: boolean;
+  /** Save/reset failure for this row (surfaced under the controls). */
+  error?: string | null;
 }
 
 /** One preference: label, hint, source, control, and reset. */
-export function PreferenceRow({ preference, onChange, onReset, disabled }: PreferenceRowProps) {
+export function PreferenceRow({ preference, onChange, onReset, disabled, error }: PreferenceRowProps) {
   const label = preferenceLabel(preference.key);
   const hint = preferenceHint(preference.key);
   return (
@@ -24,6 +26,11 @@ export function PreferenceRow({ preference, onChange, onReset, disabled }: Prefe
         <p className="text-sm font-medium text-on-surface">{label}</p>
         {hint && <p className="text-xs text-on-surface-variant">{hint}</p>}
         <p className="mt-0.5 text-xs text-on-surface-variant/80">{sourceLabel(preference.source)}</p>
+        {error && (
+          <p role="alert" className="mt-0.5 text-xs text-error">
+            {error}
+          </p>
+        )}
       </div>
       <div className="flex items-center gap-2">
         <PreferenceField preference={preference} onChange={onChange} disabled={disabled} />

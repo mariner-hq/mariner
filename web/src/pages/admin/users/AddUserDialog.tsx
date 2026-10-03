@@ -17,7 +17,7 @@ const KIND_OPTIONS = [
 ];
 
 /** Create-user dialog (MAR-033): username, password, display name, role, and
- *  persona/avatar (MAR-155). The form state is fresh on every open — a
+ *  persona/avatar. The form state is fresh on every open — a
  *  dismissed draft must not stick (the page resets it in the open handler). */
 export function AddUserDialog({
   open,

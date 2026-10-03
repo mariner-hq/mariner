@@ -26,10 +26,10 @@ const sessionsGet = mocks("me.sessions.get");
 const PREFS = {
   preferences: [
     { key: "playback.autoplay_next", value: true, source: "default", kind: "bool", section: "playback" },
-    { key: "playback.resume_behaviour", value: "ask", source: "default", kind: "oneof", section: "playback" },
+    { key: "playback.resume_behaviour", value: "ask", source: "default", kind: "oneof", section: "playback", options: ["ask", "resume", "restart"] },
     { key: "playback.default_volume", value: 70, source: "default", kind: "percent", section: "playback" },
     { key: "playback.future_key", value: "x", source: "default", kind: "mystery", section: "playback" },
-    { key: "subtitles.default_mode", value: "always", source: "default", kind: "oneof", section: "subtitles" },
+    { key: "subtitles.default_mode", value: "always", source: "default", kind: "oneof", section: "subtitles", options: ["off", "always", "foreign_audio"] },
     { key: "subtitles.preferred_language", value: "", source: "default", kind: "language", section: "subtitles" },
     { key: "subtitles.prefer_forced", value: false, source: "default", kind: "bool", section: "subtitles" },
   ],

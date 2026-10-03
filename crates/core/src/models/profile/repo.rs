@@ -1,7 +1,6 @@
 use super::model::{NewProfile, Profile, UpdateAdminProfile, UpdateProfile};
 use crate::domain::{ProfileId, UserId};
 use crate::models::error::ModelError;
-use crate::profile::ProfileKind;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
@@ -221,8 +220,8 @@ impl From<ProfileRow> for Profile {
             user_id: r.user_id,
             display_name: r.display_name,
             // Stored tokens are written only through `ProfileKind::as_str`, so
-            // an unrecognised value is a schema corruption, not user input.
-            kind: ProfileKind::parse(&r.kind).unwrap_or_default(),
+            // an unrecognised value is schema corruption — logged, not guessed.
+            kind: crate::profile::parse_stored_kind(&r.kind),
             avatar_key: r.avatar_key,
             max_content_rating: r.max_content_rating,
             created_at: r.created_at,

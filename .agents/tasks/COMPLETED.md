@@ -33,7 +33,7 @@
 - MAR-046 — Offline downloads / mobile sync
 - MAR-119 — mkv→fMP4 remux
 - MAR-129 — AV1 playback verified on NAS
-- MAR-155 — User profiles, personas & preferences (ADR-072): 1:1 account↔profile, profile-owned content ceiling + avatar + preference registry, the self-service `me` tag, `/profile` page, kid/grandparent persona shells, player wiring; feature doc `docs/features/user-profiles.md`
+- MAR-155 — User profiles, personas & preferences (ADR-072): 1:1 account↔profile, profile-owned content ceiling + avatar + preference registry, the self-service `me` tag, `/profile` page, player preference wiring, and the persona `kind` declaration (rendering deferred to MAR-081/MAR-089); feature doc `docs/features/user-profiles.md`
 - MAR-154 — Home "up next" rail (next episode per show, after the furthest finished one)
 
 ## Lane 2 — Trust & Transparency

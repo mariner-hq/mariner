@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
@@ -13,6 +13,7 @@ import {
   useSetPreference,
 } from "@/features/profile/hooks/use-preferences";
 import { useEasyReading } from "@/features/profile/hooks/use-easy-reading";
+import { asPersonaKind } from "@/features/personas/lib/persona";
 import {
   sectionLabel,
   type Preference,
@@ -46,7 +47,7 @@ export function ProfilePage() {
   const [name, setName] = useState<string | null>(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
 
-  const groups = useMemo(() => groupBySection(preferences ?? []), [preferences]);
+  const groups = groupBySection(preferences ?? []);
   const updateProfileMutate = updateProfile.mutate;
 
   /* Auto-save the display name, debounced — the same "edit and it saves"
@@ -124,7 +125,8 @@ export function ProfilePage() {
           <div>
             <dt className="text-xs text-on-surface-variant">{strings.profile.managed.kind}</dt>
             <dd className="text-on-surface">
-              {profile.kind} · <span className="text-xs">{strings.profile.managed.kindNote}</span>
+              {strings.profile.kinds[asPersonaKind(profile.kind)]} ·{" "}
+              <span className="text-xs">{strings.profile.managed.kindNote}</span>
             </dd>
           </div>
           <div>
@@ -148,15 +150,27 @@ export function ProfilePage() {
           .filter(([section]) => section !== "accessibility")
           .map(([section, sectionPreferences]) => (
             <ProfileSection key={section} title={sectionLabel(section)}>
-              {sectionPreferences.map((preference) => (
-                <PreferenceRow
-                  key={preference.key}
-                  preference={preference}
-                  onChange={(key, value) => setPreference.mutate({ key, value })}
-                  onReset={(key) => resetPreference.mutate(key)}
-                  disabled={setPreference.isPending || resetPreference.isPending}
-                />
-              ))}
+              {sectionPreferences.map((preference) => {
+                const saving =
+                  setPreference.isPending && setPreference.variables.key === preference.key;
+                const resetting =
+                  resetPreference.isPending && resetPreference.variables === preference.key;
+                const error =
+                  (setPreference.isError && setPreference.variables.key === preference.key) ||
+                  (resetPreference.isError && resetPreference.variables === preference.key)
+                    ? strings.profile.preferences.saveError
+                    : null;
+                return (
+                  <PreferenceRow
+                    key={preference.key}
+                    preference={preference}
+                    onChange={(key, value) => setPreference.mutate({ key, value })}
+                    onReset={(key) => resetPreference.mutate(key)}
+                    disabled={saving || resetting}
+                    error={error}
+                  />
+                );
+              })}
             </ProfileSection>
           ))}
 

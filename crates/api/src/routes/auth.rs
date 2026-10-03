@@ -39,13 +39,15 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/auth/oidc/callback", get(oidc_callback))
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// No `Debug`: carries a plaintext credential.
+#[derive(Deserialize, ToSchema)]
 pub(crate) struct LoginRequest {
     username: String,
     password: String,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// No `Debug`: carries a plaintext credential.
+#[derive(Deserialize, ToSchema)]
 pub(crate) struct RegisterRequest {
     username: String,
     password: String,
@@ -53,7 +55,8 @@ pub(crate) struct RegisterRequest {
     display_name: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// No `Debug`: carries a plaintext credential.
+#[derive(Deserialize, ToSchema)]
 pub(crate) struct PinOverrideRequest {
     /// The short numeric PIN set by the admin on this account.
     pin: String,

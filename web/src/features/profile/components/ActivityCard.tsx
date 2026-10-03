@@ -1,10 +1,11 @@
 import { strings } from "@/lib/strings";
+import { cssVars } from "@/lib/utils";
 import { useMyStats } from "@/features/profile/hooks/use-profile";
 
 function formatHours(seconds: number): string {
   const hours = seconds / 3600;
   if (hours < 1) return `${Math.round(seconds / 60)}m`;
-  return `${Math.round(hours * 10) / 10}h`;
+  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(hours)}h`;
 }
 
 /** Personal, non-gamified watch summary — totals plus a gentle six-month bar. */
@@ -15,7 +16,7 @@ export function ActivityCard() {
     return <p className="text-sm text-on-surface-variant">{strings.profile.loading}</p>;
   }
   if (isError || !data) {
-    return <p className="text-sm text-error">{strings.profile.preferences.loadError}</p>;
+    return <p className="text-sm text-error">{strings.profile.activity.loadError}</p>;
   }
   if (data.total_completed_items === 0 && data.total_watched_seconds === 0) {
     return <p className="text-sm text-on-surface-variant">{strings.profile.activity.empty}</p>;
@@ -45,16 +46,26 @@ export function ActivityCard() {
         <p className="mb-2 text-xs uppercase tracking-wider text-on-surface-variant">
           {strings.profile.activity.lastSixMonths}
         </p>
-        <div className="flex h-20 items-end gap-2">
+        <div className="flex h-20 items-end gap-2" aria-hidden="true">
           {data.monthly.map((month) => (
             <div
               key={month.month}
               title={`${month.month}: ${formatHours(month.watched_seconds)}`}
-              className="flex-1 rounded-t bg-accent-sea-glass/40"
-              style={{ height: `${Math.max(4, (month.watched_seconds / maxWatched) * 100)}%` }}
+              className="activity-bar-height flex-1 rounded-t bg-accent-sea-glass/40"
+              style={cssVars({
+                "--activity-bar-height": `${Math.max(4, (month.watched_seconds / maxWatched) * 100)}%`,
+              })}
             />
           ))}
         </div>
+        {/* Text equivalent so the chart's data is not colour/height-only. */}
+        <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-on-surface-variant">
+          {data.monthly.map((month) => (
+            <li key={month.month}>
+              {month.month}: {formatHours(month.watched_seconds)}
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   );

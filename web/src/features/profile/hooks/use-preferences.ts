@@ -47,8 +47,16 @@ export function useSetPreference() {
         queryClient.setQueryData(profileKeys.preferences, context.previous);
       }
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: profileKeys.preferences });
+    // The PUT response is authoritative — write it into the cache instead of
+    // invalidating (which would trigger a redundant GET).
+    onSuccess: (applied) => {
+      queryClient.setQueryData<Preference[]>(profileKeys.preferences, (old) =>
+        old?.map((pref) =>
+          pref.key === applied.key
+            ? { ...pref, value: applied.value, source: applied.source }
+            : pref,
+        ),
+      );
     },
   });
 }

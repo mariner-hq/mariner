@@ -14,14 +14,17 @@ describe("preference model", () => {
     expect(controlForKind("oneof")).toBe("select");
   });
 
-  it("provides options for the shipped oneof preferences", () => {
-    expect(oneOfOptions("playback.resume_behaviour").map((o) => o.value)).toEqual([
+  it("builds oneof options from the server tokens (raw fallback)", () => {
+    expect(oneOfOptions(["ask", "resume", "restart"]).map((o) => o.value)).toEqual([
       "ask",
       "resume",
       "restart",
     ]);
-    expect(oneOfOptions("subtitles.default_mode").length).toBe(3);
-    expect(oneOfOptions("unknown.key")).toEqual([]);
+    expect(oneOfOptions(["off", "always", "foreign_audio"]).length).toBe(3);
+    expect(oneOfOptions([])).toEqual([]);
+    expect(oneOfOptions(["ask"])[0].label).toBe("Ask every time");
+    // An unknown token still renders, with the raw value as its label.
+    expect(oneOfOptions(["mystery"])[0]).toEqual({ value: "mystery", label: "mystery" });
   });
 
   it("falls back to the raw key for an unlabelled preference", () => {

@@ -156,7 +156,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const recoveriesRef = useRef(0);
   const volumeRef = useRef(70);
   const mutedRef = useRef(false);
-  /* Profile-backed preferences (MAR-155). Read from the shared preferences
+  /* Profile-backed preferences. Read from the shared preferences
      query; defaults mirror the registry so the player is correct before the
      query resolves. */
   const playerPrefs = usePlayerPreferences();
@@ -317,6 +317,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       mode: playerPrefs.subtitleMode,
       preferredLanguage: playerPrefs.preferredLanguage,
       preferForced: playerPrefs.preferForced,
+      // The primary audio track's language drives `foreign_audio` mode.
+      audioLanguage: technicalInfo?.audio_tracks[0]?.language?.toLowerCase() ?? null,
     });
 
   /* ---- End the server-side session when the player is closed. The server

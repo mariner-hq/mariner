@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// Routes for `/api/v1/me/*`.
@@ -40,10 +40,19 @@ pub(crate) struct UpdateProfileRequest {
     avatar_key: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// No `Debug`: the fields are plaintext credentials and must never be
+/// rendered into a log line or panic dump by accident.
+#[derive(Deserialize, ToSchema)]
 pub(crate) struct ChangePasswordRequest {
     current_password: String,
     new_password: String,
+}
+
+/// Result of a successful password change.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct ChangePasswordResponse {
+    /// Always `"password_changed"`.
+    status: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -82,13 +91,14 @@ async fn update_profile(
 }
 
 /// Change the caller's password. Proving the current password is required;
-/// the change leaves other sessions intact.
+/// the change revokes every other session (the owner evicting anyone else)
+/// while keeping the current one signed in.
 #[utoipa::path(
     put,
     path = "/api/v1/me/password",
     request_body = ChangePasswordRequest,
     responses(
-        (status = 200, description = "Password changed", body = serde_json::Value),
+        (status = 200, description = "Password changed", body = ChangePasswordResponse),
         (status = 401, description = "Current password is incorrect"),
         (status = 422, description = "New password too short", body = ErrorBody),
         (status = 429, description = "Too many attempts — retry later"),
@@ -100,7 +110,7 @@ async fn change_password(
     auth: AuthUser,
     client_ip: crate::middleware::ClientIpExtractor,
     Json(req): Json<ChangePasswordRequest>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<ChangePasswordResponse>, ApiError> {
     check_rate_limit(&state, &client_ip, &auth.user.username)?;
 
     state
@@ -108,7 +118,17 @@ async fn change_password(
         .change_password(auth.id(), &req.current_password, &req.new_password)
         .await?;
 
-    Ok(Json(serde_json::json!({"status": "password_changed"})))
+    // A password change is the owner evicting anyone else — revoke every other
+    // session, keeping the current one so the caller stays signed in.
+    let revoked = state
+        .auth_service
+        .revoke_all_sessions_except(&auth.session_token)
+        .await?;
+    tracing::info!(user_id = %auth.id(), revoked, "password changed");
+
+    Ok(Json(ChangePasswordResponse {
+        status: "password_changed".to_owned(),
+    }))
 }
 
 /// Every registered preference for the caller's profile, with its effective
@@ -427,9 +447,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn password_change_verifies_current_and_keeps_sessions() {
+    async fn password_change_verifies_current_and_revokes_other_sessions() {
         let (state, token, _db) = authenticated_test_state().await;
         let app = test_app(state.clone());
+
+        // A second live session for the same account (another device).
+        let admin = state
+            .user_service
+            .find_by_username("admin")
+            .await
+            .expect("admin exists");
+        let other_token = state
+            .auth_service
+            .create_session(admin.id)
+            .await
+            .expect("second session");
 
         let (status, _) = call(
             &app,
@@ -474,9 +506,11 @@ mod tests {
             .await
             .is_err());
 
-        // The session was not revoked.
+        // The caller's own session survives; the other device is revoked.
         let (status, _) = call(&app, "GET", "/api/v1/auth/me", Some(&token), None).await;
         assert_eq!(status, StatusCode::OK);
+        let (status, _) = call(&app, "GET", "/api/v1/auth/me", Some(&other_token), None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

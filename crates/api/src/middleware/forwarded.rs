@@ -108,6 +108,10 @@ where
             .map(|ci| ci.0.ip());
 
         if let Some(peer) = peer_ip {
+            // Always expose the direct peer so downstream consumers (the auth
+            // rate limiter) have a real key even without a trusted proxy; a
+            // trusted proxy's `X-Forwarded-For` overrides it below.
+            req.extensions_mut().insert(ClientIp(peer));
             if self.trusted_proxies.contains(&peer) {
                 if let Some(forwarded) = parse_forwarded_headers(req.headers()) {
                     req.extensions_mut().insert(ClientIp(forwarded.client_ip));
@@ -273,7 +277,8 @@ mod tests {
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
-        assert_eq!(body.as_ref(), b"0.0.0.0");
+        // The forged header is ignored; the resolved IP falls back to the peer.
+        assert_eq!(body.as_ref(), b"99.99.99.99");
     }
 
     #[tokio::test]
@@ -288,7 +293,8 @@ mod tests {
         );
         let resp = app.oneshot(req).await.unwrap();
         let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
-        assert_eq!(body.as_ref(), b"0.0.0.0");
+        // No trusted proxy: the peer address is used, never the header.
+        assert_eq!(body.as_ref(), b"10.0.0.1");
     }
 
     #[tokio::test]

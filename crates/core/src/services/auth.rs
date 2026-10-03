@@ -10,7 +10,6 @@ use crate::models::error::ModelError;
 use crate::models::profile::Profile;
 use crate::models::session::{self, NewSession, SessionWithUser, ValidatedSessionRow};
 use crate::models::User;
-use crate::profile::ProfileKind;
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
@@ -266,7 +265,7 @@ impl From<ValidatedSessionRow> for ValidatedSession {
                 user_id: r.id,
                 display_name: r.profile_display_name,
                 // Stored tokens are written only through `ProfileKind::as_str`.
-                kind: ProfileKind::parse(&r.profile_kind).unwrap_or_default(),
+                kind: crate::profile::parse_stored_kind(&r.profile_kind),
                 avatar_key: r.profile_avatar_key,
                 max_content_rating: r.max_content_rating,
                 created_at: r.profile_created_at,

@@ -1600,7 +1600,8 @@ export interface paths {
         get?: never;
         /**
          * Change the caller's password. Proving the current password is required;
-         *     the change leaves other sessions intact.
+         *     the change revokes every other session (the owner evicting anyone else)
+         *     while keeping the current one signed in.
          */
         put: operations["change_password"];
         post?: never;
@@ -2880,9 +2881,18 @@ export interface components {
             name: string;
             person_id: string;
         };
+        /**
+         * @description No `Debug`: the fields are plaintext credentials and must never be
+         *     rendered into a log line or panic dump by accident.
+         */
         ChangePasswordRequest: {
             current_password: string;
             new_password: string;
+        };
+        /** @description Result of a successful password change. */
+        ChangePasswordResponse: {
+            /** @description Always `"password_changed"`. */
+            status: string;
         };
         /**
          * @description Chat kind — a text message or a reaction emoji.
@@ -2971,6 +2981,7 @@ export interface components {
             /** @description `"library"` or `"item"` — what the token grants access to. */
             scope_type: string;
         };
+        /** @description No `Debug`: carries a plaintext credential. */
         CreateUserRequest: {
             /** @description Built-in avatar key; omitted/null renders initials. */
             avatar_key?: string | null;
@@ -3510,6 +3521,7 @@ export interface components {
             /** Format: int64 */
             present_bytes: number;
         };
+        /** @description No `Debug`: carries a plaintext credential. */
         LoginRequest: {
             password: string;
             username: string;
@@ -3913,6 +3925,7 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
+        /** @description No `Debug`: carries a plaintext credential. */
         PinOverrideRequest: {
             /** @description The short numeric PIN set by the admin on this account. */
             pin: string;
@@ -3953,6 +3966,11 @@ export interface components {
             key: string;
             /** @description "bool" | "percent" | "language" | "oneof". */
             kind: string;
+            /**
+             * @description Allowed tokens for a `oneof` preference (empty otherwise) — sourced
+             *     from the registry so the client never hardcodes the option list.
+             */
+            options: string[];
             /** @description "playback" | "subtitles" | "accessibility". */
             section: string;
             /** @description "default" | "profile". */
@@ -4036,6 +4054,7 @@ export interface components {
         ReadyRequest: {
             ready: boolean;
         };
+        /** @description No `Debug`: carries a plaintext credential. */
         RegisterRequest: {
             display_name?: string | null;
             password: string;
@@ -4650,7 +4669,8 @@ export interface components {
         };
         /**
          * @description Full-replace body for `PUT /users/{id}`: every field is set to the
-         *     provided value; `null` clears it.
+         *     provided value; `null` clears it. The PIN is hashed before storage.
+         *     No `Debug`: carries a plaintext PIN.
          */
         UpdateUserRequest: {
             /** @description New built-in avatar key. Omitted leaves the current avatar unchanged. */
@@ -9269,7 +9289,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ChangePasswordResponse"];
                 };
             };
             /** @description Current password is incorrect */

@@ -333,6 +333,7 @@ screen is built from. Anatomy notes here; exact visuals in the screens.
 | Skeleton | poster-shaped shimmer for all grids |
 | Input / field | dark surface, visible sea-glass focus ring; labels above, errors inline |
 | Toggle / radio / checkbox | used for grants, autoplay, schedules, permissions |
+| Slider | range input for percentage preferences (default volume) and any continuous value; sea-glass accent, `label` required |
 | Tabs | seasons, quality, settings sections |
 | Table | admin lists (users, webhooks, tokens, health) — cards on mobile |
 | PIN entry | large centered dots, error + lockout states |

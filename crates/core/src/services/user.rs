@@ -7,9 +7,10 @@
 use crate::domain::{LibraryId, UserId};
 use crate::models::download;
 use crate::models::error::ModelError;
-use crate::models::profile::{self, UpdateAdminProfile};
-use crate::models::user::{self, NewUser, UpdateUser, User};
+use crate::models::profile::{self, Profile};
+use crate::models::user::{self, NewUser, User};
 use crate::models::user_library;
+use crate::profile::{validate_avatar_key, ProfileKind};
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
@@ -48,6 +49,32 @@ pub enum PinCheck {
     /// The PIN is locked after too many failed attempts. Carries the seconds
     /// the client should wait before retrying.
     Locked { retry_after_seconds: i64 },
+}
+
+/// Inputs for creating an account together with its profile.
+#[derive(Debug, Clone)]
+pub struct CreateUserParams {
+    pub username: String,
+    pub password: String,
+    pub display_name: Option<String>,
+    pub is_admin: bool,
+    pub kind: ProfileKind,
+    pub avatar_key: Option<String>,
+}
+
+/// Inputs for editing an account and its profile (admin).
+///
+/// `display_name`, `is_admin`, `max_content_rating`, and `pin` are full-replace.
+/// `kind` and `avatar_key` **preserve** the current value when `None`; the owner
+/// clears an avatar from `/profile`, not here.
+#[derive(Debug, Clone)]
+pub struct UpdateUserParams {
+    pub display_name: Option<String>,
+    pub is_admin: bool,
+    pub max_content_rating: Option<String>,
+    pub pin: Option<String>,
+    pub kind: Option<ProfileKind>,
+    pub avatar_key: Option<String>,
 }
 
 impl UserService {
@@ -90,29 +117,52 @@ impl UserService {
     // ------------------------------------------------------------------
 
     /// Hash a plaintext password with Argon2id, returning a PHC-format string.
-    fn hash_password(password: &str) -> Result<String, ServiceError> {
-        let salt = SaltString::generate(&mut OsRng);
-        let argon2 = Argon2::default();
-        let hash = argon2
-            .hash_password(password.as_bytes(), &salt)
-            .map_err(|e| {
-                ServiceError::Repository(ModelError::DatabaseError(format!(
-                    "password hashing failed: {e}"
-                )))
-            })?;
-        Ok(hash.to_string())
+    ///
+    /// Argon2 is deliberately CPU-heavy (>1 ms, 64 MiB), so it runs on the
+    /// blocking pool rather than pinning an async worker (ADR-016).
+    async fn hash_password(password: &str) -> Result<String, ServiceError> {
+        let password = password.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let salt = SaltString::generate(&mut OsRng);
+            Argon2::default()
+                .hash_password(password.as_bytes(), &salt)
+                .map(|hash| hash.to_string())
+                .map_err(|e| {
+                    ServiceError::Repository(ModelError::DatabaseError(format!(
+                        "password hashing failed: {e}"
+                    )))
+                })
+        })
+        .await
+        .map_err(|e| {
+            ServiceError::Repository(ModelError::DatabaseError(format!(
+                "password hashing task failed: {e}"
+            )))
+        })?
     }
 
     /// Verify a plaintext password against a PHC-format Argon2id hash.
-    fn verify_password(password: &str, hash: &str) -> Result<bool, ServiceError> {
-        let parsed = PasswordHash::new(hash).map_err(|e| {
+    ///
+    /// Runs on the blocking pool (ADR-016).
+    async fn verify_password(password: &str, hash: &str) -> Result<bool, ServiceError> {
+        let password = password.to_owned();
+        let hash = hash.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let parsed = PasswordHash::new(&hash).map_err(|e| {
+                ServiceError::Repository(ModelError::DatabaseError(format!(
+                    "invalid password hash: {e}"
+                )))
+            })?;
+            Ok(Argon2::default()
+                .verify_password(password.as_bytes(), &parsed)
+                .is_ok())
+        })
+        .await
+        .map_err(|e| {
             ServiceError::Repository(ModelError::DatabaseError(format!(
-                "invalid password hash: {e}"
+                "password verification task failed: {e}"
             )))
-        })?;
-        Ok(Argon2::default()
-            .verify_password(password.as_bytes(), &parsed)
-            .is_ok())
+        })?
     }
 
     /// Reject passwords shorter than [`MIN_PASSWORD_LENGTH`].
@@ -162,7 +212,7 @@ impl UserService {
         Self::validate_password(password)?;
 
         let now = util::now_secs()?;
-        let password_hash = Self::hash_password(password)?;
+        let password_hash = Self::hash_password(password).await?;
 
         let user = user::insert(
             self.wa()?,
@@ -228,7 +278,7 @@ impl UserService {
             None => DUMMY_HASH,
         };
 
-        let valid = Self::verify_password(password, hash)?;
+        let valid = Self::verify_password(password, hash).await?;
         match user {
             Some(u) if valid => Ok(u),
             _ => Err(ServiceError::Repository(ModelError::InvalidCredentials)),
@@ -239,8 +289,8 @@ impl UserService {
     // Admin-invite user creation
     // ------------------------------------------------------------------
 
-    /// Create a new user account. The caller must be an admin (verified by
-    /// the handler before calling this).
+    /// Create a new user account with its default profile. The caller must be
+    /// an admin (verified by the handler before calling this).
     pub async fn create_user(
         &self,
         username: &str,
@@ -248,32 +298,67 @@ impl UserService {
         display_name: Option<&str>,
         is_admin: bool,
     ) -> Result<User, ServiceError> {
-        Self::validate_password(password)?;
+        let (user, _profile) = self
+            .create_user_with_profile(CreateUserParams {
+                username: username.to_owned(),
+                password: password.to_owned(),
+                display_name: display_name.map(str::to_owned),
+                is_admin,
+                kind: ProfileKind::Standard,
+                avatar_key: None,
+            })
+            .await?;
+        Ok(user)
+    }
+
+    /// Create an account together with its profile in one atomic write,
+    /// validating the persona kind and avatar shape **before** any row is
+    /// written. Returns both rows so the caller builds its response without a
+    /// second read.
+    pub async fn create_user_with_profile(
+        &self,
+        params: CreateUserParams,
+    ) -> Result<(User, Profile), ServiceError> {
+        Self::validate_password(&params.password)?;
+        if let Some(name) = params.display_name.as_deref() {
+            crate::profile::validate_display_name(name)?;
+        }
+        if let Some(key) = params.avatar_key.as_deref() {
+            validate_avatar_key(key)?;
+        }
 
         let now = util::now_secs()?;
-        let password_hash = Self::hash_password(password)?;
+        let password_hash = Self::hash_password(&params.password).await?;
+        let profile_display_name = params
+            .display_name
+            .clone()
+            .unwrap_or_else(|| params.username.clone());
 
-        let user = user::insert(
+        let (user, profile) = user::insert_with_profile(
             self.wa()?,
             &NewUser {
-                username: username.to_owned(),
+                username: params.username.clone(),
                 password_hash,
-                display_name: display_name.map(|s| s.to_owned()),
-                is_admin,
+                display_name: params.display_name.clone(),
+                is_admin: params.is_admin,
                 created_at: now,
                 updated_at: now,
             },
+            &profile_display_name,
+            params.kind,
+            params.avatar_key.clone(),
         )
         .await?;
 
         tracing::info!(
             user_id = %user.id,
             username = %user.username,
-            is_admin = is_admin,
+            is_admin = params.is_admin,
+            kind = %params.kind,
             "user account created"
         );
 
-        Ok(user)
+        Ok((user, profile))
     }
 
     /// Change an account's password. The caller proves possession of the
@@ -290,13 +375,13 @@ impl UserService {
 
         // OIDC-only accounts have no password to change with.
         if user.password_hash.is_empty()
-            || !Self::verify_password(current_password, &user.password_hash)?
+            || !Self::verify_password(current_password, &user.password_hash).await?
         {
             return Err(ServiceError::Repository(ModelError::InvalidCredentials));
         }
 
         Self::validate_password(new_password)?;
-        let password_hash = Self::hash_password(new_password)?;
+        let password_hash = Self::hash_password(new_password).await?;
         user::update_password(self.wa()?, id.clone(), &password_hash).await?;
 
         tracing::info!(user_id = %id, "password changed");
@@ -320,6 +405,37 @@ impl UserService {
     /// List all users.
     pub async fn list_users(&self) -> Result<Vec<User>, ServiceError> {
         Ok(user::find_all(&self.pool).await?)
+    }
+
+    /// Every account with its profile, in one composition — the admin user
+    /// list. Accounts and profiles are read in two scans and joined here, so
+    /// the handler makes one service call and never touches a repository.
+    pub async fn list_users_with_profiles(&self) -> Result<Vec<(User, Profile)>, ServiceError> {
+        let users = user::find_all(&self.pool).await?;
+        let profiles = profile::find_all(&self.pool).await?;
+        let mut by_user: std::collections::HashMap<UserId, Profile> = profiles
+            .into_iter()
+            .map(|p| (p.user_id.clone(), p))
+            .collect();
+        users
+            .into_iter()
+            .map(|user| {
+                let profile = by_user.remove(&user.id).ok_or_else(|| {
+                    ServiceError::Repository(ModelError::ProfileNotFound(user.id.to_string()))
+                })?;
+                Ok((user, profile))
+            })
+            .collect()
+    }
+
+    /// An account with its profile — the admin/self detail read.
+    pub async fn find_by_id_with_profile(
+        &self,
+        id: UserId,
+    ) -> Result<(User, Profile), ServiceError> {
+        let user = user::find_by_id(&self.pool, id.clone()).await?;
+        let profile = profile::find_by_user_id(&self.pool, id).await?;
+        Ok((user, profile))
     }
 
     /// Aggregate watch stats for one user — the admin user-detail Stats tab.
@@ -377,16 +493,8 @@ impl UserService {
     // Profile + parental controls
     // ------------------------------------------------------------------
 
-    /// Update a user's mutable profile fields and parental-control settings
-    /// (admin-only — the handler verifies the caller's role). Full-replace
-    /// semantics: `None` clears the field, `Some` sets it.
-    ///
-    /// Validation:
-    /// - `max_content_rating` must be a known rating string (from the curated
-    ///   table in [`crate::parental`]) — unknown strings are rejected at write
-    ///   time rather than silently disabling/enabling enforcement.
-    /// - `pin` must be 4–8 ASCII digits; it is hashed with Argon2id exactly
-    ///   like a password and stored in `pin_hash` (never in cleartext).
+    /// Update a user's account fields and parental controls (admin-only).
+    /// `kind`/`avatar_key` are handled by [`Self::update_user_with_profile`].
     pub async fn update_user(
         &self,
         id: UserId,
@@ -395,20 +503,43 @@ impl UserService {
         max_content_rating: Option<&str>,
         pin: Option<&str>,
     ) -> Result<User, ServiceError> {
-        // Verify the user exists before writing (UserNotFound is a better
-        // error than an UPDATE affecting zero rows).
+        let (user, _profile) = self
+            .update_user_with_profile(
+                id,
+                UpdateUserParams {
+                    display_name: display_name.map(str::to_owned),
+                    is_admin,
+                    max_content_rating: max_content_rating.map(str::to_owned),
+                    pin: pin.map(str::to_owned),
+                    kind: None,
+                    avatar_key: None,
+                },
+            )
+            .await?;
+        Ok(user)
+    }
+
+    /// Edit an account and its profile in **one atomic write**. Validation runs
+    /// before any row is written; the ceiling and PIN follow the curated
+    /// tables; `kind`/`avatar_key` preserve the current value when `None`.
+    /// Returns both rows so the caller builds its response without a re-read.
+    pub async fn update_user_with_profile(
+        &self,
+        id: UserId,
+        params: UpdateUserParams,
+    ) -> Result<(User, Profile), ServiceError> {
         let existing = user::find_by_id(&self.pool, id.clone()).await?;
 
         // Never demote the last remaining admin — that bricks the server with
         // no recovery path (first-run registration is closed once any user
         // exists). Enforced here so every caller is covered, not just HTTP.
-        if existing.is_admin && !is_admin && self.admin_count().await? <= 1 {
+        if existing.is_admin && !params.is_admin && self.admin_count().await? <= 1 {
             return Err(ServiceError::Repository(ModelError::LastAdminLocked(
                 "cannot demote the last admin account".into(),
             )));
         }
 
-        let max_content_rating = match max_content_rating {
+        let max_content_rating = match params.max_content_rating.as_deref() {
             Some(raw) => Some(crate::parental::validate_max_content_rating(raw).map_err(
                 |message| {
                     ServiceError::Repository(ModelError::InvalidFieldValue {
@@ -420,47 +551,54 @@ impl UserService {
             None => None,
         };
 
-        if let Some(pin) = pin {
+        if let Some(name) = params.display_name.as_deref() {
+            crate::profile::validate_display_name(name)?;
+        }
+        if let Some(pin) = params.pin.as_deref() {
             Self::validate_pin(pin)?;
         }
-        let pin_hash = match pin {
-            Some(pin) => Some(Self::hash_password(pin)?),
+        let pin_hash = match params.pin.as_deref() {
+            Some(pin) => Some(Self::hash_password(pin).await?),
             None => None,
         };
 
-        // The content ceiling lives on the profile; preserve its kind and
-        // avatar, and mirror the admin-provided name onto the viewer name.
         let existing_profile = profile::find_by_user_id(&self.pool, id.clone()).await?;
-        let profile_display_name = display_name
-            .map(str::to_owned)
+        if let Some(key) = params.avatar_key.as_deref() {
+            validate_avatar_key(key)?;
+        }
+        // Mirror the admin-provided name onto the viewer name; preserve the
+        // kind/avatar unless the request sets them.
+        let profile_display_name = params
+            .display_name
+            .clone()
             .unwrap_or_else(|| existing.username.clone());
-        profile::update_admin(
-            &self.pool,
+        let kind = params.kind.unwrap_or(existing_profile.kind);
+        let avatar_key = params
+            .avatar_key
+            .clone()
+            .or_else(|| existing_profile.avatar_key.clone());
+
+        user::update_with_profile(
             self.wa()?,
-            existing_profile.id,
-            &UpdateAdminProfile {
-                display_name: profile_display_name,
-                kind: existing_profile.kind,
-                avatar_key: existing_profile.avatar_key,
-                max_content_rating,
+            &crate::models::user::UpdateUserWithProfile {
+                user_id: id.clone(),
+                display_name: params.display_name.clone(),
+                is_admin: params.is_admin,
+                pin_hash,
+                profile_id: existing_profile.id.clone(),
+                profile_display_name,
+                profile_kind: kind,
+                profile_avatar_key: avatar_key,
+                profile_max_content_rating: max_content_rating,
             },
         )
         .await?;
 
-        let user = user::update(
-            &self.pool,
-            self.wa()?,
-            &UpdateUser {
-                id: id.clone(),
-                display_name: display_name.map(str::to_owned),
-                is_admin,
-                pin_hash,
-            },
-        )
-        .await?;
+        let user = user::find_by_id(&self.pool, id.clone()).await?;
+        let profile = profile::find_by_id(&self.pool, existing_profile.id).await?;
 
         tracing::info!(user_id = %id, "user profile updated");
-        Ok(user)
+        Ok((user, profile))
     }
 
     /// Verify a PIN against the account's stored hash, enforcing the
@@ -490,7 +628,7 @@ impl UserService {
             return Ok(PinCheck::Invalid);
         };
 
-        if Self::verify_password(pin, hash)? {
+        if Self::verify_password(pin, hash).await? {
             user::clear_pin_failures(self.wa()?, fresh.id.clone()).await?;
             return Ok(PinCheck::Valid);
         }
@@ -810,6 +948,31 @@ mod tests {
         assert!(svc.verify_credentials("admin", "newpass12").await.is_ok());
         assert!(svc.verify_credentials("admin", "password").await.is_err());
     }
+
+    /// ADR-016: Argon2 runs on the blocking pool, so concurrent verifications
+    /// cannot starve the async workers.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_password_verifications_do_not_starve_the_runtime() {
+        let db = test_support::test_db().await;
+        let svc = std::sync::Arc::new(
+            UserService::new(db.pool.clone()).with_write_actor(db.handle.clone()),
+        );
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let svc = svc.clone();
+            handles.push(tokio::spawn(async move {
+                svc.verify_credentials("admin", "password").await
+            }));
+        }
+        for handle in handles {
+            assert!(handle.await.expect("task joins").is_ok());
+        }
+    }
+
     #[tokio::test]
     async fn duplicate_username_rejected() {
         let db = test_support::test_db().await;

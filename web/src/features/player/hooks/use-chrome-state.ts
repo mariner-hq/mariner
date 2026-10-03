@@ -9,7 +9,7 @@ import type { SettingsTab } from "@/features/player/hooks/use-player";
  *
  * Autoplay-next is profile-backed: the provider passes the preference value
  * and a write callback; without them the hook falls back to local state (the
- * pre-MAR-155 behaviour the unit test pins).
+ * local-state fallback the unit test pins).
  */
 export interface ChromeStateOptions {
   autoplayNext?: boolean;
