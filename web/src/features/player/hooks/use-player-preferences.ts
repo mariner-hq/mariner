@@ -17,6 +17,8 @@ function asString(value: unknown, fallback: string): string {
 export interface PlayerPreferences {
   defaultVolume: number;
   autoplayNext: boolean;
+  /** Seconds to wait before the next episode auto-plays; 0 = immediately. */
+  nextUpWait: number;
   resumeBehaviour: "ask" | "resume" | "restart";
   subtitleMode: SubtitlePreferenceMode;
   preferredLanguage: string;
@@ -51,10 +53,12 @@ export function usePlayerPreferences(): PlayerPreferences {
     const resume = asString(value("playback.resume_behaviour"), "ask");
     const mode = asString(value("subtitles.default_mode"), "always");
     const volume = asNumber(value("playback.default_volume"), 70);
+    const wait = asNumber(value("playback.next_up_wait"), 10);
 
     return {
       defaultVolume: Math.max(0, Math.min(100, volume)),
       autoplayNext: asBoolean(value("playback.autoplay_next"), true),
+      nextUpWait: Math.max(0, Math.min(30, wait)),
       resumeBehaviour: resume === "resume" || resume === "restart" ? resume : "ask",
       subtitleMode: mode === "off" || mode === "foreign_audio" ? mode : "always",
       preferredLanguage: asString(value("subtitles.preferred_language"), ""),

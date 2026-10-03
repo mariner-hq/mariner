@@ -3965,8 +3965,19 @@ export interface components {
         /** @description One profile preference with its effective value and provenance. */
         PreferenceValueResponse: {
             key: string;
-            /** @description "bool" | "percent" | "language" | "oneof". */
+            /** @description "bool" | "percent" | "int" | "language" | "oneof". */
             kind: string;
+            /**
+             * Format: int64
+             * @description Inclusive upper bound for an `int` preference (`null` otherwise).
+             */
+            max?: number | null;
+            /**
+             * Format: int64
+             * @description Inclusive lower bound for an `int` preference (`null` otherwise) —
+             *     sourced from the registry so a range control never hardcodes the limit.
+             */
+            min?: number | null;
             /**
              * @description Allowed tokens for a `oneof` preference (empty otherwise) — sourced
              *     from the registry so the client never hardcodes the option list.
