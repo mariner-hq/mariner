@@ -1230,6 +1230,17 @@ describe("PlayerProvider", () => {
     );
   });
 
+  it("reads the next-episode wait preference into player state", async () => {
+    const api = setupApi();
+    seedPreferences(api, [
+      { key: "playback.next_up_wait", value: 25, source: "profile", kind: "int", section: "playback", min: 0, max: 30 },
+    ]);
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    await waitFor(() => expect(resultRef.current?.state.nextUpWait).toBe(25));
+  });
+
   it("resumes directly when resume_behaviour is 'resume'", async () => {
     const api = setupApi();
     seedPreferences(api, [

@@ -53,6 +53,7 @@ Wave 1 (six keys, sections Playback / Subtitles / Accessibility):
 | Key | Kind | Default |
 |---|---|---|
 | `playback.autoplay_next` | bool | `true` |
+| `playback.next_up_wait` | int 0–30 (seconds) | `10` |
 | `playback.resume_behaviour` | oneof `ask`/`resume`/`restart` | `"ask"` |
 | `playback.default_volume` | percent 0–100 | `70` |
 | `subtitles.default_mode` | oneof `off`/`always`/`foreign_audio` | `"always"` |
@@ -62,9 +63,12 @@ Wave 1 (six keys, sections Playback / Subtitles / Accessibility):
 Preferences are presentation/UX state and are **never an authorization
 input**. The player reads them from the shared query cache: volume seeds from
 the preference and writes back debounced, autoplay-next is an optimistic
-switch, `resume_behaviour` gates the resume dialog, and subtitles resolve
-through a pure client-side `selectSubtitleTrack` (ADR-056) until burn-in
-(MAR-111) needs the same rule server-side.
+switch, `next_up_wait` is the seconds the next-up card counts down before the
+next episode starts (0 runs it straight away with no card; only meaningful
+while autoplay is on, so its control is disabled when autoplay is off — the
+stored value is untouched). `resume_behaviour` gates the resume dialog, and
+subtitles resolve through a pure client-side `selectSubtitleTrack` (ADR-056)
+until burn-in (MAR-111) needs the same rule server-side.
 
 ## Self-service surface (`me` tag)
 

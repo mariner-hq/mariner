@@ -12,6 +12,11 @@ pub enum PreferenceKind {
     Bool,
     /// Integer 0–100.
     Percent,
+    /// Integer within an inclusive range (e.g. a duration in seconds).
+    IntRange {
+        min: i64,
+        max: i64,
+    },
     /// Lowercase ISO 639 primary subtag, or `""` for no preference.
     Language,
     /// One of a fixed token set.
@@ -24,6 +29,7 @@ impl PreferenceKind {
         match self {
             PreferenceKind::Bool => "bool",
             PreferenceKind::Percent => "percent",
+            PreferenceKind::IntRange { .. } => "int",
             PreferenceKind::Language => "language",
             PreferenceKind::OneOf(_) => "oneof",
         }
@@ -35,6 +41,16 @@ impl PreferenceKind {
         match self {
             PreferenceKind::OneOf(tokens) => tokens,
             _ => &[],
+        }
+    }
+
+    /// The inclusive bounds for an [`PreferenceKind::IntRange`] preference,
+    /// exposed to clients so a range control never hardcodes the limits.
+    /// `None` for other kinds.
+    pub fn bounds(self) -> Option<(i64, i64)> {
+        match self {
+            PreferenceKind::IntRange { min, max } => Some((min, max)),
+            _ => None,
         }
     }
 }
@@ -81,6 +97,12 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
         key: "playback.autoplay_next",
         kind: PreferenceKind::Bool,
         default_json: "true",
+        section: PreferenceSection::Playback,
+    },
+    PreferenceDef {
+        key: "playback.next_up_wait",
+        kind: PreferenceKind::IntRange { min: 0, max: 30 },
+        default_json: "10",
         section: PreferenceSection::Playback,
     },
     PreferenceDef {
@@ -143,6 +165,12 @@ pub fn validate_preference(def: &PreferenceDef, value: &Value) -> Result<(), Pre
         PreferenceKind::Percent => match value.as_i64() {
             Some(n) if (0..=100).contains(&n) => Ok(()),
             _ => Err(invalid("expected an integer between 0 and 100")),
+        },
+        PreferenceKind::IntRange { min, max } => match value.as_i64() {
+            Some(n) if (min..=max).contains(&n) => Ok(()),
+            _ => Err(invalid(&format!(
+                "expected an integer between {min} and {max}"
+            ))),
         },
         PreferenceKind::Language => {
             let s = value
@@ -230,6 +258,15 @@ mod tests {
         assert!(validate_preference(percent, &json!(101)).is_err());
         assert!(validate_preference(percent, &json!(-1)).is_err());
         assert!(validate_preference(percent, &json!(70.5)).is_err());
+
+        let int_range = find_preference_def("playback.next_up_wait").unwrap();
+        assert!(validate_preference(int_range, &json!(0)).is_ok());
+        assert!(validate_preference(int_range, &json!(30)).is_ok());
+        assert!(validate_preference(int_range, &json!(10)).is_ok());
+        assert!(validate_preference(int_range, &json!(31)).is_err());
+        assert!(validate_preference(int_range, &json!(-1)).is_err());
+        assert!(validate_preference(int_range, &json!(1.5)).is_err());
+        assert_eq!(int_range.kind.bounds(), Some((0, 30)));
 
         let language = find_preference_def("subtitles.preferred_language").unwrap();
         assert!(validate_preference(language, &json!("")).is_ok());

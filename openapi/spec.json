@@ -11897,7 +11897,23 @@
           },
           "kind": {
             "type": "string",
-            "description": "\"bool\" | \"percent\" | \"language\" | \"oneof\"."
+            "description": "\"bool\" | \"percent\" | \"int\" | \"language\" | \"oneof\"."
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Inclusive upper bound for an `int` preference (`null` otherwise)."
+          },
+          "min": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Inclusive lower bound for an `int` preference (`null` otherwise) —\nsourced from the registry so a range control never hardcodes the limit."
           },
           "options": {
             "type": "array",

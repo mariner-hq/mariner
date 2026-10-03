@@ -662,13 +662,18 @@ pub struct PreferenceValueResponse {
     pub value: serde_json::Value,
     /// "default" | "profile".
     pub source: String,
-    /// "bool" | "percent" | "language" | "oneof".
+    /// "bool" | "percent" | "int" | "language" | "oneof".
     pub kind: String,
     /// "playback" | "subtitles" | "accessibility".
     pub section: String,
     /// Allowed tokens for a `oneof` preference (empty otherwise) — sourced
     /// from the registry so the client never hardcodes the option list.
     pub options: Vec<String>,
+    /// Inclusive lower bound for an `int` preference (`null` otherwise) —
+    /// sourced from the registry so a range control never hardcodes the limit.
+    pub min: Option<i64>,
+    /// Inclusive upper bound for an `int` preference (`null` otherwise).
+    pub max: Option<i64>,
 }
 
 /// Every registered preference for the caller's profile.
@@ -722,6 +727,8 @@ impl PreferenceValueResponse {
                 .iter()
                 .map(|token| (*token).to_owned())
                 .collect(),
+            min: v.def.kind.bounds().map(|(min, _)| min),
+            max: v.def.kind.bounds().map(|(_, max)| max),
         }
     }
 }

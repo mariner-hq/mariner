@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";import { Select } from "@/components/ui/Select";
+import { useEffect, useRef, useState } from "react";
+import { Select } from "@/components/ui/Select";
 import { Slider } from "@/components/ui/Slider";
 import { Switch } from "@/components/ui/Switch";
 import {
@@ -6,6 +7,7 @@ import {
   LANGUAGE_OPTIONS,
   oneOfOptions,
   preferenceLabel,
+  preferenceSuffix,
   type Preference,
 } from "@/features/profile/lib/preference-model";
 
@@ -29,17 +31,25 @@ function asString(value: unknown): string {
 
 const SLIDER_DEBOUNCE_MS = 400;
 
-/** Percent slider that reports changes only after the user stops dragging
- *  (and on unmount), so a drag writes one preference, not one per step. */
-function PercentSlider({
+/** Range slider that reports changes only after the user stops dragging
+ *  (and on unmount), so a drag writes one preference, not one per step.
+ *  Bounds and the display suffix come from the caller — the registry owns
+ *  the limits, this control only draws them. */
+function DebouncedSlider({
   value,
   label,
   disabled,
+  min,
+  max,
+  suffix,
   onCommit,
 }: {
   value: number;
   label: string;
   disabled?: boolean;
+  min: number;
+  max: number;
+  suffix: string;
   onCommit: (value: number) => void;
 }) {
   const [local, setLocal] = useState(value);
@@ -80,10 +90,13 @@ function PercentSlider({
         onValueChange={handle}
         label={label}
         disabled={disabled}
+        min={min}
+        max={max}
         className="max-w-xs"
       />
       <span className="w-10 text-right text-sm tabular-nums text-on-surface-variant">
-        {local}%
+        {local}
+        {suffix}
       </span>
     </div>
   );
@@ -107,10 +120,27 @@ export function PreferenceField({ preference, onChange, disabled }: PreferenceFi
     case "slider": {
       const value = asNumber(preference.value);
       return (
-        <PercentSlider
+        <DebouncedSlider
           value={value}
           label={label}
           disabled={disabled}
+          min={0}
+          max={100}
+          suffix="%"
+          onCommit={(next) => onChange(preference.key, next)}
+        />
+      );
+    }
+    case "range": {
+      const value = asNumber(preference.value);
+      return (
+        <DebouncedSlider
+          value={value}
+          label={label}
+          disabled={disabled}
+          min={preference.min ?? 0}
+          max={preference.max ?? 100}
+          suffix={preferenceSuffix(preference.key)}
           onCommit={(next) => onChange(preference.key, next)}
         />
       );

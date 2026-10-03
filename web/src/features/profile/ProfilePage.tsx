@@ -50,6 +50,11 @@ export function ProfilePage() {
   const groups = groupBySection(preferences ?? []);
   const updateProfileMutate = updateProfile.mutate;
 
+  /* The wait-before-next-episode control only means something when autoplay is
+     on — disable it (without touching its stored value) while autoplay is off. */
+  const autoplayOff =
+    preferences?.find((preference) => preference.key === "playback.autoplay_next")?.value === false;
+
   /* Auto-save the display name, debounced — the same "edit and it saves"
      model as the preferences. Skips the initial/unchanged value and an empty
      name. */
@@ -166,7 +171,11 @@ export function ProfilePage() {
                     preference={preference}
                     onChange={(key, value) => setPreference.mutate({ key, value })}
                     onReset={(key) => resetPreference.mutate(key)}
-                    disabled={saving || resetting}
+                    disabled={
+                      saving ||
+                      resetting ||
+                      (preference.key === "playback.next_up_wait" && autoplayOff)
+                    }
                     error={error}
                   />
                 );

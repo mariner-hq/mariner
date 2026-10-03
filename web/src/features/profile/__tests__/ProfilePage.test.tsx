@@ -26,6 +26,7 @@ const sessionsGet = mocks("me.sessions.get");
 const PREFS = {
   preferences: [
     { key: "playback.autoplay_next", value: true, source: "default", kind: "bool", section: "playback" },
+    { key: "playback.next_up_wait", value: 10, source: "default", kind: "int", section: "playback", min: 0, max: 30 },
     { key: "playback.resume_behaviour", value: "ask", source: "default", kind: "oneof", section: "playback", options: ["ask", "resume", "restart"] },
     { key: "playback.default_volume", value: 70, source: "default", kind: "percent", section: "playback" },
     { key: "playback.future_key", value: "x", source: "default", kind: "mystery", section: "playback" },
@@ -58,6 +59,32 @@ describe("ProfilePage", () => {
     expect(screen.getByText("Prefer forced subtitles")).toBeInTheDocument();
     // A new backend key is shown raw — never dropped.
     expect(screen.getByText("playback.future_key")).toBeInTheDocument();
+  });
+
+  it("disables the next-episode wait control while autoplay is off", async () => {
+    prefsGet.mockResolvedValue(
+      apiOk({
+        preferences: [
+          { key: "playback.autoplay_next", value: false, source: "profile", kind: "bool", section: "playback" },
+          { key: "playback.next_up_wait", value: 10, source: "profile", kind: "int", section: "playback", min: 0, max: 30 },
+        ],
+      }),
+    );
+    renderWithProvider(<ProfilePage />);
+
+    const wait = await screen.findByRole("slider", {
+      name: strings.profile.preferences.labels["playback.next_up_wait"],
+    });
+    expect(wait).toBeDisabled();
+  });
+
+  it("leaves the next-episode wait control enabled while autoplay is on", async () => {
+    renderWithProvider(<ProfilePage />);
+
+    const wait = await screen.findByRole("slider", {
+      name: strings.profile.preferences.labels["playback.next_up_wait"],
+    });
+    expect(wait).toBeEnabled();
   });
 
   it("shows the persona and the admin-managed note", async () => {

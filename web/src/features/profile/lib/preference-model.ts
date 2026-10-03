@@ -13,7 +13,7 @@ export type PreferenceValueResponse = components["schemas"]["PreferenceValueResp
 export type Preference = PreferenceValueResponse;
 
 /** The UI control a preference kind renders as. */
-export type PreferenceControl = "switch" | "slider" | "select" | "language";
+export type PreferenceControl = "switch" | "slider" | "range" | "select" | "language";
 
 export function controlForKind(kind: string): PreferenceControl {
   switch (kind) {
@@ -21,6 +21,8 @@ export function controlForKind(kind: string): PreferenceControl {
       return "switch";
     case "percent":
       return "slider";
+    case "int":
+      return "range";
     case "language":
       return "language";
     default:
@@ -66,6 +68,10 @@ const HINTS: Record<string, string> = {
   ...strings.profile.preferences.hints,
 };
 
+const UNITS: Record<string, string> = {
+  ...strings.profile.preferences.units,
+};
+
 const SECTION_LABELS: Record<string, string> = {
   ...strings.profile.preferences.sections,
 };
@@ -79,6 +85,11 @@ export function preferenceLabel(key: string): string {
 /** Optional helper text for a preference key. */
 export function preferenceHint(key: string): string | undefined {
   return HINTS[key];
+}
+
+/** Display suffix for an integer preference's value (e.g. seconds). */
+export function preferenceSuffix(key: string): string {
+  return UNITS[key] ?? "";
 }
 
 /** Human label for a preference section; falls back to the raw value. */

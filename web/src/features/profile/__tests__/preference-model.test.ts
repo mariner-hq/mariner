@@ -3,6 +3,7 @@ import {
   controlForKind,
   oneOfOptions,
   preferenceLabel,
+  preferenceSuffix,
   sectionLabel,
 } from "@/features/profile/lib/preference-model";
 
@@ -10,8 +11,15 @@ describe("preference model", () => {
   it("maps each kind to its control", () => {
     expect(controlForKind("bool")).toBe("switch");
     expect(controlForKind("percent")).toBe("slider");
+    expect(controlForKind("int")).toBe("range");
     expect(controlForKind("language")).toBe("language");
     expect(controlForKind("oneof")).toBe("select");
+  });
+
+  it("suffixes integer values from copy, falling back to none", () => {
+    expect(preferenceSuffix("playback.next_up_wait")).toBe("s");
+    expect(preferenceSuffix("playback.default_volume")).toBe("");
+    expect(preferenceSuffix("playback.future_key")).toBe("");
   });
 
   it("builds oneof options from the server tokens (raw fallback)", () => {

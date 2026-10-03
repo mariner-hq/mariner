@@ -142,6 +142,7 @@ export const strings = {
       /** Per-key copy; a key with no entry renders its raw key. */
       labels: {
         "playback.autoplay_next": "Autoplay next episode",
+        "playback.next_up_wait": "Wait before next episode",
         "playback.resume_behaviour": "When resuming",
         "playback.default_volume": "Default volume",
         "subtitles.default_mode": "Subtitle mode",
@@ -150,11 +151,16 @@ export const strings = {
       },
       hints: {
         "playback.autoplay_next": "Start the next episode when one finishes.",
+        "playback.next_up_wait": "Seconds before the next episode starts. At 0 it plays right away.",
         "playback.resume_behaviour": "What to do when you open something you've already started.",
         "playback.default_volume": "The volume the player starts at.",
         "subtitles.default_mode": "When subtitles turn on automatically.",
         "subtitles.preferred_language": "Used to pick a subtitle track when one is available.",
         "subtitles.prefer_forced": "Prefer forced tracks for foreign-language dialogue.",
+      },
+      /** Value suffixes for integer preferences, keyed by registry key. */
+      units: {
+        "playback.next_up_wait": "s",
       },
       /** Friendly labels for `oneof` tokens; unknown tokens fall back to raw. */
       tokenLabels: {
