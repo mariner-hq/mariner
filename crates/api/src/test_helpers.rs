@@ -9,9 +9,9 @@
 
 use crate::AppState;
 use http_body_util::BodyExt;
-use mariner_core::domain::LibraryId;
 use mariner_core::test_support;
 use mariner_core::test_support::TestDb;
+use mariner_core::LibraryId;
 
 /// Create an `AppState` backed by a file-backed SQLite pool with a spawned
 /// WriteActor, inject handles into all migrated services, register the first

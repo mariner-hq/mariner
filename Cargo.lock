@@ -1448,6 +1448,7 @@ dependencies = [
  "futures-util",
  "http",
  "libc",
+ "mariner-types",
  "openidconnect",
  "password-hash",
  "quick-xml",
@@ -1465,6 +1466,16 @@ dependencies = [
  "tracing",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "mariner-types"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sqlx",
+ "thiserror 2.0.19",
+ "uuid",
 ]
 
 [[package]]

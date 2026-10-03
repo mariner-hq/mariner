@@ -1,4 +1,4 @@
-use crate::domain::ImageId;
+use crate::ImageId;
 
 /// A cached-image row for the maintenance sweep — subject + kind are needed to
 /// reconstruct the deterministic cache path, so this read-only projection

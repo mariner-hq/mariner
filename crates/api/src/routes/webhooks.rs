@@ -13,8 +13,8 @@ use crate::middleware::AuthUser;
 use crate::routes::dto::{WebhookConfigResponse, WebhookConfigsResponse, WebhookTestResponse};
 use axum::extract::{Path, State};
 use axum::{Json, Router};
-use mariner_core::domain::WebhookConfigId;
 use mariner_core::services::WebhookService;
+use mariner_core::WebhookConfigId;
 use serde::Deserialize;
 use utoipa::ToSchema;
 

@@ -4,13 +4,13 @@
 //! favorite. Add/remove are idempotent toggles; listing is paginated and
 //! fully enriched (same batch path as every item-returning surface).
 
-use crate::domain::{ItemId, UserId};
 use crate::models::favorite;
 use crate::models::media_item;
 use crate::services::access::assert_item_visible;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::{ServiceError, Viewer};
 use crate::write_actor::WriteActorHandle;
+use crate::{ItemId, UserId};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 

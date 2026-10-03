@@ -1,5 +1,5 @@
-use crate::domain::{AlbumId, ArtistId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId};
 use crate::models::error::ModelError;
+use crate::{AlbumId, ArtistId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId};
 
 /// An individual media file discovered during a scan.
 /// Links to a library via `library_id`.

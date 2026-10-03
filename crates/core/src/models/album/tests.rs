@@ -2,10 +2,10 @@ use crate::models::error::ModelError;
 use uuid::Uuid;
 
 use super::*;
-use crate::domain::{AlbumId, ArtistId, LibraryId};
 use crate::models::LibraryType;
 use crate::parental::ContentRestriction;
 use crate::test_support;
+use crate::{AlbumId, ArtistId, LibraryId};
 
 fn now() -> i64 {
     test_support::now_secs()

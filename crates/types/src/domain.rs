@@ -27,7 +27,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::models::ModelError;
+use crate::TypeError;
 
 /// Truncate a string to `max_len` characters, appending "…" if shortened.
 ///
@@ -80,15 +80,15 @@ macro_rules! id_type {
             /// body field can never silently become a (never-matching) id.
             /// The error value is truncated to 100 characters to bound
             /// error messages from oversized inputs.
-            pub fn parse_str(value: &str) -> Result<Self, ModelError> {
+            pub fn parse_str(value: &str) -> Result<Self, TypeError> {
                 let uuid = Uuid::parse_str(value)
-                    .map_err(|_| ModelError::InvalidId(truncate_str(value)))?;
+                    .map_err(|_| TypeError::InvalidId(truncate_str(value)))?;
                 Ok($name(uuid.to_string()))
             }
         }
 
         impl FromStr for $name {
-            type Err = ModelError;
+            type Err = TypeError;
 
             fn from_str(s: &str) -> Result<Self, Self::Err> {
                 Self::parse_str(s)
@@ -102,12 +102,14 @@ macro_rules! id_type {
         }
 
         // SQLite TEXT <-> newtype delegation for sqlx.
+        #[cfg(feature = "sqlx")]
         impl sqlx::Type<sqlx::Sqlite> for $name {
             fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
                 <String as sqlx::Type<sqlx::Sqlite>>::type_info()
             }
         }
 
+        #[cfg(feature = "sqlx")]
         impl<'q> sqlx::Encode<'q, sqlx::Sqlite> for $name {
             fn encode(
                 self,
@@ -131,6 +133,7 @@ macro_rules! id_type {
         // in release we skip the per-row cost because the write paths
         // already enforce correctness. If corruption is suspected, enable
         // debug assertions or run a one-off validation migration.
+        #[cfg(feature = "sqlx")]
         impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for $name {
             fn decode(
                 value: <sqlx::Sqlite as sqlx::Database>::ValueRef<'r>,

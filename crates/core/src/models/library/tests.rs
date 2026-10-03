@@ -1,6 +1,6 @@
-use crate::domain::LibraryId;
 use crate::models::error::ModelError;
 use crate::models::{NewMediaItem, PipelineStatus, ScanStatus};
+use crate::LibraryId;
 
 use super::*;
 use crate::test_support;
@@ -544,7 +544,7 @@ async fn delete_library_removes_items_and_dependents() {
                 "updated_at",
             ],
             vec![
-                crate::write_actor::SqlValue::text(crate::domain::TrailerId::new().to_string()),
+                crate::write_actor::SqlValue::text(crate::TrailerId::new().to_string()),
                 crate::write_actor::SqlValue::text(item_id.to_string()),
                 crate::write_actor::SqlValue::text("tmdb"),
                 crate::write_actor::SqlValue::text("vid-1"),

@@ -1,4 +1,4 @@
-use crate::domain::{ItemId, UserId};
+use crate::{ItemId, UserId};
 use sqlx::SqlitePool;
 use uuid::Uuid;
 

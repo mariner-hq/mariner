@@ -1,7 +1,7 @@
 //! Data types for TV shows; the repository lives in the sibling [`repo`]
 //! module.
 
-use crate::domain::{LibraryId, ShowId};
+use crate::{LibraryId, ShowId};
 
 /// A logical TV show (series), distinct from any single episode file.
 /// Scaffolded by the scanner from filenames; enriched later by the pipeline.

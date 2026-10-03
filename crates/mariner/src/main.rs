@@ -718,11 +718,9 @@ async fn main() {
     // never by scans, so this never delays scan or probe work.
     if let Some(ref mp) = marker_pool {
         let hls = state.hls_service.clone();
-        mp.set_politeness(Arc::new(
-            move |item_ids: &[mariner_core::domain::ItemId]| {
-                hls.active_sessions() > 0 && !item_ids.iter().any(|id| hls.is_item_active(id))
-            },
-        ));
+        mp.set_politeness(Arc::new(move |item_ids: &[mariner_core::ItemId]| {
+            hls.active_sessions() > 0 && !item_ids.iter().any(|id| hls.is_item_active(id))
+        }));
     }
 
     // Wire the shared webhook + activity-feed services into app state so the

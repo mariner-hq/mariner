@@ -4,7 +4,7 @@
 //! TV. This means a TV show's genre is duplicated across every one of its
 //! episode rows, in exchange for a single uniform join path.
 
-use crate::domain::{GenreId, ItemId, MediaItemGenreId};
+use crate::{GenreId, ItemId, MediaItemGenreId};
 
 /// A single genre in the flat taxonomy.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -24,9 +24,9 @@ pub struct Genre {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GenreArtwork {
     /// A non-episode media item's poster.
-    Item(crate::domain::ItemId),
+    Item(crate::ItemId),
     /// A TV show's poster (its own route serves it).
-    Show(crate::domain::ShowId),
+    Show(crate::ShowId),
 }
 
 impl GenreArtwork {

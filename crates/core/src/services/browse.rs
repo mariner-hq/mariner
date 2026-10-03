@@ -4,7 +4,6 @@
 //! (effective metadata, genres, cast, crew) that previously lived, duplicated,
 //! in every item-returning HTTP handler.
 
-use crate::domain::{GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId};
 use crate::models::browse_query::{self, BrowseParams, BrowseQuery, BrowseScope, SortKey};
 use crate::models::error::ModelError;
 use crate::models::favorite;
@@ -25,6 +24,7 @@ use crate::services::parental::assert_item_viewable;
 use crate::services::probe::{ProbeTask, ProbeWorkerPool};
 use crate::services::viewer::Viewer;
 use crate::services::ServiceError;
+use crate::{GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 

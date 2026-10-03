@@ -27,7 +27,6 @@
 
 use std::collections::HashMap;
 
-use crate::domain::ItemId;
 use crate::models::browse_query::{SortDirection, SortField, SortKey};
 use crate::models::PlaybackState;
 use crate::services::browse::{BrowseService, EnrichedItem, EpisodeArtSource, LibraryItem};
@@ -36,6 +35,7 @@ use crate::services::favorite::FavoriteService;
 use crate::services::library::{LibraryService, LibraryWithCount};
 use crate::services::playback::PlaybackService;
 use crate::services::viewer::Viewer;
+use crate::ItemId;
 
 /// Entries fetched per library before the artwork filter — the rows want ≤
 /// [`ROW_LIMIT`] with art and the featured union needs backdrops on top, so

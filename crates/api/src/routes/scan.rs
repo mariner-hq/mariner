@@ -14,9 +14,9 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
-use mariner_core::domain::LibraryId;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::LibraryService;
+use mariner_core::LibraryId;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -132,7 +132,7 @@ mod tests {
         pool: &SqlitePool,
         handle: &WriteActorHandle,
         file_count: usize,
-    ) -> (mariner_core::domain::LibraryId, tempfile::TempDir) {
+    ) -> (mariner_core::LibraryId, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("temp dir");
         for i in 0..file_count {
             fs::write(dir.path().join(format!("movie_{i:04}.mkv")), b"x").expect("write");

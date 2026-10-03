@@ -7,8 +7,8 @@
 //! read (never materialized) through the same engine every live listing uses,
 //! so a playlist can express everything a live browse can.
 
-use crate::domain::{SmartPlaylistId, UserId};
 use crate::models::error::ModelError;
+use crate::{SmartPlaylistId, UserId};
 use sqlx::types::Json;
 use sqlx::FromRow;
 

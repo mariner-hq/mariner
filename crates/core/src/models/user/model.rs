@@ -1,6 +1,6 @@
 //! Data types for users; the repository lives in the sibling [`repo`] module.
 
-use crate::domain::UserId;
+use crate::UserId;
 
 /// An authentication-ready user model.
 /// Password hashing (Argon2id, PHC format) — this struct stores the hash as

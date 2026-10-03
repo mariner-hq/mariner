@@ -14,8 +14,8 @@ use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::domain::{AlbumId, ArtistId};
 use mariner_core::parental::ContentRestriction;
+use mariner_core::{AlbumId, ArtistId};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -297,12 +297,12 @@ mod tests {
     use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::domain::ItemId;
     use mariner_core::models::album::NewAlbum;
     use mariner_core::models::artist::NewArtist;
     use mariner_core::models::library::LibraryType;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::ItemId;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 

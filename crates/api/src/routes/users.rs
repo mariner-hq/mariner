@@ -12,10 +12,10 @@ use crate::routes::dto;
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::domain::{LibraryId, UserId};
 use mariner_core::models::ModelError;
 use mariner_core::profile::ProfileKind;
 use mariner_core::services::{CreateUserParams, ServiceError, UpdateUserParams};
+use mariner_core::{LibraryId, UserId};
 use serde::Deserialize;
 use utoipa::ToSchema;
 

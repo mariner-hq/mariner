@@ -7,11 +7,11 @@
 //! semaphore, reusing the shared `HttpClient`), stores it, and marks the row
 //! cached via the WriteActor (ADR-014: writes stay in `write_actor.rs`).
 
-use crate::domain::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use crate::metadata::{build_http_client, HttpClient};
 use crate::models::media_image::{self, MediaImage};
 use crate::models::{person, tv_season, tv_show};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -336,7 +336,7 @@ impl ImageService {
     pub async fn resolve_variant(
         &self,
         item_id: &ItemId,
-        image_id: &crate::domain::ImageId,
+        image_id: &crate::ImageId,
     ) -> Result<ImageResolution, ImageServiceError> {
         let row =
             media_image::find_by_id_and_item(&self.pool, image_id.clone(), item_id.clone()).await?;
@@ -364,7 +364,7 @@ impl ImageService {
     pub async fn variant(
         &self,
         item_id: &ItemId,
-        image_id: &crate::domain::ImageId,
+        image_id: &crate::ImageId,
     ) -> Result<Option<MediaImage>, ImageServiceError> {
         Ok(media_image::find_by_id_and_item(&self.pool, image_id.clone(), item_id.clone()).await?)
     }
@@ -657,7 +657,7 @@ impl ImageService {
     async fn fresh_content_type(
         &self,
         table: TableName,
-        image_id: &crate::domain::ImageId,
+        image_id: &crate::ImageId,
     ) -> Result<Option<String>, ImageServiceError> {
         Ok(media_image::find_content_type(&self.pool, table, image_id.clone()).await?)
     }
@@ -678,7 +678,6 @@ fn origin_for_kind(urls: Option<(Option<&str>, Option<&str>)>, kind: &str) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ImageId;
     use crate::models::library::LibraryType;
     use crate::models::media_metadata::NewMediaMetadata;
     use crate::test_support::{
@@ -687,6 +686,7 @@ mod tests {
         seed_metadata_override, seed_person, seed_person_image, seed_person_with_headshot,
         seed_tv_show, test_db, TestDb,
     };
+    use crate::ImageId;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

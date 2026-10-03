@@ -1,7 +1,7 @@
 use super::model::{TrickplayData, TrickplaySpriteResult};
-use crate::domain::{ItemId, TrickplayId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{ItemId, TrickplayId};
 use sqlx::SqlitePool;
 
 /// Store trickplay sprite data for a media item.

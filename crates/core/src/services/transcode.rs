@@ -549,8 +549,8 @@ mod tests {
 
     fn probe(container: &str, video: &str, audio: &str) -> MediaTechnicalInfo {
         MediaTechnicalInfo {
-            id: crate::domain::MediaTechnicalInfoId::new(),
-            media_item_id: crate::domain::ItemId::new(),
+            id: crate::MediaTechnicalInfoId::new(),
+            media_item_id: crate::ItemId::new(),
             container: Some(container.to_owned()),
             video_codec: Some(video.to_owned()),
             video_profile: None,

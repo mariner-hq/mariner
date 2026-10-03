@@ -39,7 +39,6 @@ use sqlx::SqlitePool;
 use thiserror::Error;
 use tokio::sync::{broadcast, Mutex, RwLock};
 
-use crate::domain::{ItemId, LibraryId, PartyId, UserId};
 use crate::events::EventBus;
 use crate::models::error::ModelError;
 use crate::models::media_item::{self, MediaItem};
@@ -53,6 +52,7 @@ use crate::services::hls::{
 };
 use crate::services::parental::assert_item_viewable;
 use crate::services::{PlaybackService, StreamService};
+use crate::{ItemId, LibraryId, PartyId, UserId};
 
 // ---------------------------------------------------------------------------
 // Constants

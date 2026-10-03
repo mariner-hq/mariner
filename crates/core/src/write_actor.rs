@@ -4,12 +4,6 @@
 //!
 //! See `docs/plans/archive/write-actor.md` for the full design rationale.
 
-use crate::domain::{
-    AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
-    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
-    MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId, PersonId, ProfileId,
-    ProviderIdRowId, SeasonId, ShowId, TrailerId, UserId,
-};
 use crate::filename_parser::ParsedFilename;
 use crate::metadata::{
     ProviderCastMember, ProviderCompany, ProviderCrewMember, ProviderEpisode, ProviderGenre,
@@ -29,6 +23,12 @@ use crate::models::{
 use crate::probe::ProbedTechnicalInfo;
 use crate::profile::ProfileKind;
 use crate::util::normalize_genre_name;
+use crate::{
+    AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
+    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
+    MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId, PersonId, ProfileId,
+    ProviderIdRowId, SeasonId, ShowId, TrailerId, UserId,
+};
 use futures_util::FutureExt;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::ConnectOptions;
@@ -75,6 +75,12 @@ pub enum WriteError {
     /// A command was malformed (e.g., column/value length mismatch).
     #[error("invalid write command: {0}")]
     InvalidCommand(String),
+}
+
+impl From<mariner_types::TypeError> for WriteError {
+    fn from(err: mariner_types::TypeError) -> Self {
+        WriteError::Repository(ModelError::from(err))
+    }
 }
 
 impl WriteError {
@@ -1484,7 +1490,7 @@ impl WriteActor {
         .await?
         .into_iter()
         .map(|(s, e, id): (i64, i64, String)| {
-            let item_id = ItemId::parse_str(&id).map_err(WriteError::Repository)?;
+            let item_id = ItemId::parse_str(&id)?;
             Ok::<_, WriteError>(((s, e), item_id))
         })
         .collect::<Result<_, WriteError>>()?;
@@ -3027,7 +3033,7 @@ impl WriteActor {
         library_id: LibraryId,
         parsed: &ParsedFilename,
     ) -> Result<(), WriteError> {
-        let show_name = crate::services::enrichment::normalize_name(&parsed.title);
+        let show_name = mariner_types::normalize_name(&parsed.title);
 
         let show = match tv_show::find_by_title_and_library(
             &mut self.conn,
@@ -3155,12 +3161,12 @@ impl WriteActor {
         let artist_name: Option<String> = metadata
             .artist_credits
             .first()
-            .map(|a| crate::services::enrichment::normalize_name(&a.name))
+            .map(|a| mariner_types::normalize_name(&a.name))
             .or_else(|| {
                 parsed
                     .artist_hint
                     .as_ref()
-                    .map(|n| crate::services::enrichment::normalize_name(n))
+                    .map(|n| mariner_types::normalize_name(n))
             });
 
         let Some(artist_name) = artist_name else {
@@ -3204,7 +3210,7 @@ impl WriteActor {
         };
 
         let album_title = match &parsed.album_hint {
-            Some(hint) => crate::services::enrichment::normalize_name(hint),
+            Some(hint) => mariner_types::normalize_name(hint),
             None => return Ok(()),
         };
 
@@ -4213,7 +4219,7 @@ mod tests {
                 // Reusing the existing profile id forces the profile INSERT to
                 // fail after the account INSERT has already run.
                 profile: NewProfile {
-                    user_id: crate::domain::UserId::new(),
+                    user_id: crate::UserId::new(),
                     display_name: "Ghost".to_owned(),
                     kind: crate::profile::ProfileKind::Standard,
                     avatar_key: None,

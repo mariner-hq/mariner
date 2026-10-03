@@ -1,9 +1,9 @@
 //! Session repository — typed database access for the sessions table.
 
 use super::model::{NewSession, Session, SessionWithUser};
-use crate::domain::{ProfileId, SessionId, UserId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{ProfileId, SessionId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

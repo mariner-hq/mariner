@@ -4,11 +4,11 @@
 //! (spawned in the binary crate) fires due schedules through the scan
 //! orchestrator; a busy library is skipped silently and its window stays put.
 
-use crate::domain::LibraryId;
 use crate::models::error::ModelError;
 use crate::models::scan_schedule::{self, ScanSchedule, UpsertScanSchedule};
 use crate::scanner::ScanOrchestratorService;
 use crate::write_actor::WriteActorHandle;
+use crate::LibraryId;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use thiserror::Error;

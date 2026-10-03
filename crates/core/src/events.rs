@@ -11,8 +11,8 @@
 //! responsible for containing its own error — a logging subscriber must not
 //! break the scan that published the event.
 
-use crate::domain::{ItemId, LibraryId, UserId};
 use crate::scanner::ScanReport;
+use crate::{ItemId, LibraryId, UserId};
 use async_trait::async_trait;
 use std::any::Any;
 use std::fmt::Debug;
@@ -528,8 +528,8 @@ impl DomainEvent for TrickplayBatchProgress {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ItemId;
     use crate::scanner::ScanReport;
+    use crate::ItemId;
 
     /// Test subscriber that records the names of events it was interested in.
     #[derive(Clone)]

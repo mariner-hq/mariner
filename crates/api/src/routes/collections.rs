@@ -12,9 +12,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get};
 use axum::{Json, Router};
-use mariner_core::domain::{CollectionId, ItemId, ShowId};
 use mariner_core::services::collection::CollectionMembershipTarget;
 use mariner_core::services::CollectionService;
+use mariner_core::{CollectionId, ItemId, ShowId};
 use serde::Deserialize;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.

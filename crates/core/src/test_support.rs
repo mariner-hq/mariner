@@ -149,11 +149,6 @@ pub fn now_secs() -> i64 {
 // Entity factories — canonical test-data constructors
 // ---------------------------------------------------------------------------
 
-use crate::domain::{
-    ActivityFeedId, AlbumId, ArtistId, CompanyId, DownloadId, GenreId, ImageId, ItemId, LibraryId,
-    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId,
-    PersonId, SeasonId, ShowId, UserId, WebhookConfigId,
-};
 use crate::models::activity_feed::NewActivityFeedEntry;
 use crate::models::download::NewDownload;
 use crate::models::media_metadata::UpsertMetadata;
@@ -173,6 +168,11 @@ use crate::models::{
     UserFavorite, WebhookConfig,
 };
 use crate::write_actor::{SqlValue, TableName, WritePriority};
+use crate::{
+    ActivityFeedId, AlbumId, ArtistId, CompanyId, DownloadId, GenreId, ImageId, ItemId, LibraryId,
+    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId,
+    PersonId, SeasonId, ShowId, UserId, WebhookConfigId,
+};
 
 /// Seed a library with defaults for every non-essential field.
 ///
@@ -1033,7 +1033,7 @@ pub async fn seed_session(
     session::insert(
         handle,
         &NewSession {
-            id: crate::domain::SessionId::new(),
+            id: crate::SessionId::new(),
             token,
             user_id: user_id.clone(),
             created_at: now,

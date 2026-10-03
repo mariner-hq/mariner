@@ -35,7 +35,7 @@ pub struct AuthUser {
 
 impl AuthUser {
     /// Convenience: user id.
-    pub fn id(&self) -> mariner_core::domain::UserId {
+    pub fn id(&self) -> mariner_core::UserId {
         self.user.id.clone()
     }
 

@@ -14,12 +14,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::domain::LibraryId;
 use mariner_core::models::browse_query::{SortDirection, SortField, SortKey};
 use mariner_core::models::{LibraryType, ModelError};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{LibraryService, ScheduleService};
+use mariner_core::LibraryId;
 use serde::Deserialize;
 use std::str::FromStr;
 use utoipa::ToSchema;
@@ -502,12 +502,12 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::domain::ItemId;
-    use mariner_core::domain::SeasonId;
     use mariner_core::models::library::{Library, LibraryType};
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::ItemId;
+    use mariner_core::SeasonId;
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle, name: &str, type_: LibraryType) -> Library {

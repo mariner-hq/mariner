@@ -8,7 +8,6 @@
 //! decodes audio windows, and the `MarkerWorkerPool` + freshness-gated
 //! `MarkerAnalysisService` that produce `detection` markers per season.
 
-use crate::domain::{ItemId, LibraryId, SeasonId};
 use crate::models::{
     error::ModelError,
     marker_analysis::{
@@ -19,6 +18,7 @@ use crate::models::{
     technical_info, tv_season,
 };
 use crate::write_actor::WriteActorHandle;
+use crate::{ItemId, LibraryId, SeasonId};
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -110,7 +110,7 @@ impl MarkerService {
         &self,
         item_id: ItemId,
         is_admin: bool,
-        user_id: &crate::domain::UserId,
+        user_id: &crate::UserId,
     ) -> Result<(), MarkerServiceError> {
         let item = crate::models::media_item::find_by_id(&self.pool, item_id.clone()).await?;
         let allowed = crate::services::access::can_access_library(
@@ -1453,7 +1453,7 @@ impl IntroCreditsDetector for SimilarityDetector {
 /// A show/season pair queued for analysis.
 #[derive(Debug, Clone)]
 pub struct MarkerTask {
-    pub show_id: crate::domain::ShowId,
+    pub show_id: crate::ShowId,
     pub season_id: SeasonId,
 }
 
@@ -2001,7 +2001,7 @@ impl MarkerAnalysisService {
     }
 
     /// `(show_id, probed episode count)` for a season.
-    async fn season_shape(&self, season_id: &SeasonId) -> Option<(crate::domain::ShowId, i64)> {
+    async fn season_shape(&self, season_id: &SeasonId) -> Option<(crate::ShowId, i64)> {
         let season = tv_season::find_by_id(&self.pool, season_id.clone())
             .await
             .ok()?;
@@ -2338,7 +2338,7 @@ impl MarkerAnalysisService {
     async fn record_completed(
         &self,
         season_id: &SeasonId,
-        show_id: &crate::domain::ShowId,
+        show_id: &crate::ShowId,
         items: &[crate::models::media_item::MediaItem],
         signals: &[EpisodeSignals],
         outcome: Option<&DetectionOutcome>,
@@ -2419,7 +2419,7 @@ impl MarkerAnalysisService {
     async fn upsert_analysis(
         &self,
         season_id: &SeasonId,
-        show_id: &crate::domain::ShowId,
+        show_id: &crate::ShowId,
         status: AnalysisStatus,
         intro_found: bool,
         credits_found: bool,
@@ -3441,7 +3441,7 @@ mod tests {
         analyzed_at: Option<i64>,
     ) -> MarkerAnalysis {
         MarkerAnalysis {
-            show_id: crate::domain::ShowId::new(),
+            show_id: crate::ShowId::new(),
             season_id: SeasonId::new(),
             status,
             episode_set_hash: hash.to_owned(),
@@ -3582,7 +3582,7 @@ mod tests {
         }));
 
         let fresh_task = || MarkerTask {
-            show_id: crate::domain::ShowId::new(),
+            show_id: crate::ShowId::new(),
             season_id: SeasonId::new(),
         };
         // The worker parks on the first task; 3 more fill the channel.
@@ -3888,7 +3888,7 @@ mod tests {
     async fn seed_show_season_episodes(
         db: &crate::test_support::TestDb,
         n: usize,
-    ) -> (crate::domain::ShowId, SeasonId, Vec<ItemId>) {
+    ) -> (crate::ShowId, SeasonId, Vec<ItemId>) {
         use crate::models::library::LibraryType;
         use crate::models::media_item::{self, NewMediaItem};
         use crate::models::{tv_season, tv_show};

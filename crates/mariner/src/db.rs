@@ -10,9 +10,9 @@ use thiserror::Error;
 use tracing::warn;
 
 #[cfg(test)]
-use mariner_core::domain::{ArtistId, LibraryId};
-#[cfg(test)]
 use mariner_core::models;
+#[cfg(test)]
+use mariner_core::{ArtistId, LibraryId};
 
 /// Migrations embedded at compile time. The path is relative to the crate
 /// root (`crates/mariner/`), so `../../migrations` reaches the workspace-root
@@ -316,7 +316,7 @@ mod tests {
         // Per-user scoping column exists on fresh files (regression guard:
         // `user_id` was once added by migration only, which never runs
         // against events.db).
-        let user_id = mariner_core::domain::UserId::new();
+        let user_id = mariner_core::UserId::new();
         let scoped = mariner_core::models::activity_feed::count(&pool, Some(&user_id))
             .await
             .expect("user-scoped activity_feed count");
@@ -359,7 +359,7 @@ mod tests {
         let pool = init_event_pool(&events_path)
             .await
             .expect("init event pool");
-        let user_id = mariner_core::domain::UserId::new();
+        let user_id = mariner_core::UserId::new();
         let scoped = mariner_core::models::activity_feed::count(&pool, Some(&user_id))
             .await
             .expect("user-scoped activity_feed count after upgrade");

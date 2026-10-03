@@ -4,9 +4,9 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::*;
-use crate::domain::{SeasonId, ShowId};
 use crate::models::{tv_show, LibraryType, NewTvShow};
 use crate::test_support;
+use crate::{SeasonId, ShowId};
 
 fn now() -> i64 {
     test_support::now_secs()
@@ -323,7 +323,7 @@ async fn delete_season_clears_its_trailers() {
                 "updated_at",
             ],
             vec![
-                crate::write_actor::SqlValue::text(crate::domain::TrailerId::new().to_string()),
+                crate::write_actor::SqlValue::text(crate::TrailerId::new().to_string()),
                 crate::write_actor::SqlValue::text(season.id.to_string()),
                 crate::write_actor::SqlValue::text("tmdb"),
                 crate::write_actor::SqlValue::text("season-vid-1"),

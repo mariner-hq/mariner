@@ -103,6 +103,12 @@ pub enum ApiError {
     TooManyRequests(String),
 }
 
+impl From<mariner_core::TypeError> for ApiError {
+    fn from(err: mariner_core::TypeError) -> Self {
+        ApiError::Model(ModelError::from(err))
+    }
+}
+
 impl From<MarkerServiceError> for ApiError {
     fn from(e: MarkerServiceError) -> Self {
         match e {

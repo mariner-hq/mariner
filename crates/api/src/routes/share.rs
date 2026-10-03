@@ -27,11 +27,11 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::domain::{ItemId, LibraryId};
 use mariner_core::models::browse_query::{SortDirection, SortField, SortKey};
 use mariner_core::models::error::ModelError;
 use mariner_core::models::share_token::ShareScope;
 use mariner_core::services::{RemuxService, ShareService, StreamService, TranscodeService, Viewer};
+use mariner_core::{ItemId, LibraryId};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -540,7 +540,7 @@ mod tests {
     }
 
     /// The admin seeded by [`seed`] is always the first user.
-    async fn admin_id(state: &crate::AppState) -> mariner_core::domain::UserId {
+    async fn admin_id(state: &crate::AppState) -> mariner_core::UserId {
         state.user_service.list_users().await.expect("list users")[0]
             .id
             .clone()

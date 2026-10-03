@@ -1,7 +1,7 @@
 use super::model::{Library, LibraryType, NewLibrary, PipelineStatus, ScanStatus};
-use crate::domain::LibraryId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
+use crate::LibraryId;
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

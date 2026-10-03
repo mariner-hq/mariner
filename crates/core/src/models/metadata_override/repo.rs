@@ -2,9 +2,9 @@ use super::model::{
     ApplyOverride, EffectiveMetadata, MetadataOverride, NewMetadataOverride, UpdateOverrideParams,
     OVERRIDE_FIELDS,
 };
-use crate::domain::{ItemId, MetadataOverrideId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{ItemId, MetadataOverrideId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

@@ -192,7 +192,7 @@ async fn get_trickplay_status(
     Path(id): Path<String>,
 ) -> Result<Json<TrickplayStatusResponse>, ApiError> {
     require_admin(&auth)?;
-    let library_id = mariner_core::domain::LibraryId::parse_str(&id)?;
+    let library_id = mariner_core::LibraryId::parse_str(&id)?;
     state.library_service.find_by_id(library_id).await?;
     let pool = pool.ok_or_else(|| {
         ApiError::ServiceUnavailable(

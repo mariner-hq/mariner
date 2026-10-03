@@ -2,7 +2,6 @@
 
 pub mod config;
 pub mod config_store;
-pub mod domain;
 pub mod event_subscribers;
 pub mod events;
 pub mod external;
@@ -24,13 +23,15 @@ pub mod trickplay;
 pub mod util;
 pub mod write_actor;
 
-pub use domain::{
-    ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, DownloadId,
-    GenreId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCrewId,
+pub use mariner_types::TypeError;
+pub use mariner_types::{
+    ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, CompanyId,
+    DetectionMethod, DownloadId, GenreId, ImageId, ItemId, LibraryId, LibraryType, MarkerKind,
+    MarkerSource, MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId, MediaItemCrewId,
     MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId,
     MetadataOverrideId, PartyId, PersonId, PlaybackStateId, ProfileId, ProviderIdRowId,
-    ScanScheduleId, SeasonId, ShowId, SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId,
-    UserId, WebhookConfigId,
+    ScanScheduleId, SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId, TrailerId,
+    TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
 };
 pub use parental::ContentRestriction;
 pub use profile::{ProfileError, ProfileKind};

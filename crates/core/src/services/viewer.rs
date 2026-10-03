@@ -6,8 +6,8 @@
 //! a parameter per axis (ADR-020). Repository calls still receive the two
 //! query-layer filters separately — this is the service-layer shape.
 
-use crate::domain::{LibraryId, UserId};
 use crate::parental::ContentRestriction;
+use crate::{LibraryId, UserId};
 
 /// The viewer a content read is evaluated against.
 ///

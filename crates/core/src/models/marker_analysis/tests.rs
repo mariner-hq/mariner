@@ -1,13 +1,13 @@
 //! Marker-analysis repository tests — status row lifecycle (D-7).
 
 use super::model::{AnalysisStatus, AttemptCountOp, MarkerAnalysis};
-use crate::domain::{ItemId, SeasonId, ShowId};
 use crate::models::library::LibraryType;
 use crate::models::marker_analysis::{find_by_season, mark_failed, mark_pending};
 use crate::models::media_item::{self, NewMediaItem};
 use crate::models::{tv_season, tv_show};
 use crate::test_support::{now_secs, seed_library, test_db};
 use crate::write_actor::WriteActorHandle;
+use crate::{ItemId, SeasonId, ShowId};
 use sqlx::SqlitePool;
 
 async fn seed_show_and_season(handle: &WriteActorHandle, pool: &SqlitePool) -> (ShowId, SeasonId) {

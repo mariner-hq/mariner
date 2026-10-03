@@ -12,11 +12,11 @@
 //! without blocking the rest of the batch. Individual probe failures are
 //! counted but never propagated — probing is best-effort derived data.
 
-use crate::domain::{ItemId, LibraryId};
 use crate::events::{EventBus, ProbeBatchProgress};
 use crate::models;
 use crate::probe::{FfprobeRunner, ProbeRunner};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{ItemId, LibraryId};
 use futures_util::FutureExt;
 use sqlx::SqlitePool;
 use std::collections::HashMap;

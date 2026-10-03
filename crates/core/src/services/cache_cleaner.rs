@@ -5,8 +5,8 @@
 //! value data configured once at startup and never replaced late, so there is
 //! no cross-service lockstep to keep in sync.
 
-use crate::domain::ItemId;
 use crate::models::download;
+use crate::ItemId;
 use std::path::PathBuf;
 
 /// Server-owned caches that are meaningless once their media item is gone and

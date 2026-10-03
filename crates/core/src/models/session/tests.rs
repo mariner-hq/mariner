@@ -13,7 +13,7 @@ async fn insert_and_find_session_round_trips() {
     let session = insert(
         &db.handle,
         &NewSession {
-            id: crate::domain::SessionId::new(),
+            id: crate::SessionId::new(),
             token: token.clone(),
             user_id: user.id.clone(),
             created_at: t,
@@ -57,7 +57,7 @@ async fn expired_session_returns_none() {
     insert(
         &db.handle,
         &NewSession {
-            id: crate::domain::SessionId::new(),
+            id: crate::SessionId::new(),
             token: token.clone(),
             user_id: user.id,
             created_at: t - 7200,
@@ -88,7 +88,7 @@ async fn activate_pin_override_ties_override_to_session_expiry() {
     insert(
         &db.handle,
         &NewSession {
-            id: crate::domain::SessionId::new(),
+            id: crate::SessionId::new(),
             token: token.clone(),
             user_id: user.id,
             created_at: t,
@@ -123,7 +123,7 @@ async fn activate_pin_override_on_expired_session_fails() {
     insert(
         &db.handle,
         &NewSession {
-            id: crate::domain::SessionId::new(),
+            id: crate::SessionId::new(),
             token: token.clone(),
             user_id: user.id,
             created_at: t - 7200,
@@ -154,7 +154,7 @@ async fn delete_session_works() {
     insert(
         &db.handle,
         &NewSession {
-            id: crate::domain::SessionId::new(),
+            id: crate::SessionId::new(),
             token: token.clone(),
             user_id: user.id,
             created_at: t,
@@ -191,7 +191,7 @@ async fn delete_expired_cleans_up() {
     insert(
         &db.handle,
         &NewSession {
-            id: crate::domain::SessionId::new(),
+            id: crate::SessionId::new(),
             token: active.clone(),
             user_id: user.id.clone(),
             created_at: t,
@@ -205,7 +205,7 @@ async fn delete_expired_cleans_up() {
     insert(
         &db.handle,
         &NewSession {
-            id: crate::domain::SessionId::new(),
+            id: crate::SessionId::new(),
             token: expired.clone(),
             user_id: user.id.clone(),
             created_at: t - 7200,
@@ -237,7 +237,7 @@ async fn delete_by_user_cleans_all_sessions_for_user() {
     insert(
         &db.handle,
         &NewSession {
-            id: crate::domain::SessionId::new(),
+            id: crate::SessionId::new(),
             token: tok1.clone(),
             user_id: user.id.clone(),
             created_at: t,
@@ -250,7 +250,7 @@ async fn delete_by_user_cleans_all_sessions_for_user() {
     insert(
         &db.handle,
         &NewSession {
-            id: crate::domain::SessionId::new(),
+            id: crate::SessionId::new(),
             token: tok2.clone(),
             user_id: user.id.clone(),
             created_at: t,
@@ -295,7 +295,7 @@ async fn find_valid_with_user_joins_profile_and_pin_override() {
     insert(
         &db.handle,
         &NewSession {
-            id: crate::domain::SessionId::new(),
+            id: crate::SessionId::new(),
             token: token.clone(),
             user_id: user.id.clone(),
             created_at: t,

@@ -293,10 +293,10 @@ pub async fn run_all(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ImageId;
     use crate::models::library::LibraryType;
     use crate::test_support::{now_secs, seed_library, seed_media_item, test_db, TestDb};
     use crate::write_actor::{SqlValue, TableName, WritePriority};
+    use crate::ImageId;
     use crate::ItemId;
 
     /// A cached image row + its file on disk, seeded through the write actor

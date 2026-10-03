@@ -1,7 +1,7 @@
 use super::model::{NewProfile, Profile, UpdateAdminProfile, UpdateProfile};
-use crate::domain::{ProfileId, UserId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{ProfileId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

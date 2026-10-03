@@ -11,6 +11,7 @@ license.workspace = true
 test-utils = ["dep:tempfile", "sqlx/migrate", "sqlx/macros"]
 
 [dependencies]
+mariner-types = { path = "../types", features = ["sqlx"] }
 argon2 = { version = "0.5", features = ["std"] }
 async-trait = "0.1"
 http = "1"

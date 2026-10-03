@@ -1,8 +1,8 @@
 //! Backup model — one row per database backup file.
 
-use crate::domain::BackupId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::BackupId;
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

@@ -1,8 +1,8 @@
 //! User-library access repository.
 
-use crate::domain::{LibraryId, UserId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{LibraryId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

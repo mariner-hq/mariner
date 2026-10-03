@@ -7,9 +7,9 @@
 
 use super::model::*;
 use super::repo::*;
-use crate::domain::{SmartPlaylistId, UserId};
 use crate::models::ModelError;
 use crate::test_support::{self, test_db};
+use crate::{SmartPlaylistId, UserId};
 use serde_json::json;
 
 async fn seed_user(handle: &crate::write_actor::WriteActorHandle, name: &str) -> UserId {

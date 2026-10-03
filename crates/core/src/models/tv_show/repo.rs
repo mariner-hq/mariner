@@ -1,10 +1,10 @@
 use super::model::TvShow;
-use crate::domain::{LibraryId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::media_item::push_show_library_filter;
 use crate::models::media_metadata::push_content_rating_filter_on;
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{LibraryId, ShowId};
 use sqlx::SqlitePool;
 
 /// Find all TV shows across every library, ordered by title.

@@ -3,9 +3,9 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use uuid::Uuid;
 
 use super::*;
-use crate::domain::{LibraryId, SeasonId, ShowId};
 use crate::models::{media_item, LibraryType, NewTvSeason, TvSeason};
 use crate::test_support;
+use crate::{LibraryId, SeasonId, ShowId};
 
 fn now() -> i64 {
     test_support::now_secs()
@@ -187,7 +187,7 @@ async fn delete_show_clears_its_trailers() {
                 "updated_at",
             ],
             vec![
-                SqlValue::text(crate::domain::TrailerId::new().to_string()),
+                SqlValue::text(crate::TrailerId::new().to_string()),
                 SqlValue::text(show.id.to_string()),
                 SqlValue::text("tmdb"),
                 SqlValue::text("vid-123"),

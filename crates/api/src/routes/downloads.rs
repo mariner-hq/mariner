@@ -18,8 +18,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Json, Router};
-use mariner_core::domain::{DownloadId, ItemId};
 use mariner_core::services::DownloadService;
+use mariner_core::{DownloadId, ItemId};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -268,7 +268,7 @@ async fn delete_admin_download(
 async fn title_for_downloads(
     service: &DownloadService,
     downloads: &[mariner_core::models::download::DownloadWithUser],
-) -> Result<std::collections::HashMap<mariner_core::domain::DownloadId, String>, ApiError> {
+) -> Result<std::collections::HashMap<mariner_core::DownloadId, String>, ApiError> {
     let item_ids: Vec<ItemId> = downloads.iter().map(|d| d.media_item_id.clone()).collect();
     let by_item = service.titles_for_item_ids(&item_ids).await?;
     Ok(downloads

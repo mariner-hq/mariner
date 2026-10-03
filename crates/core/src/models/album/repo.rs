@@ -1,10 +1,10 @@
 use super::model::Album;
-use crate::domain::{AlbumId, ArtistId, LibraryId};
 use crate::models::error::ModelError;
 use crate::models::media_item::push_library_filter;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{AlbumId, ArtistId, LibraryId};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// Find an album by its id, unscoped — the viewer-scoped read is

@@ -6,9 +6,9 @@
 
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
-use crate::domain::LibraryId;
 use crate::models::{download, library, media_item, media_metadata, session, tv_show, user};
 use crate::services::ServiceError;
+use crate::LibraryId;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -365,12 +365,11 @@ impl SystemService {
                 // then attribute each standalone file to the show whose folder
                 // (first path segment after the library root) matches. Files
                 // whose folder matches no show are info-only orphans.
-                let show_by_folder: std::collections::HashMap<String, crate::domain::ShowId> =
-                    title_map
-                        .into_iter()
-                        .map(|(id, title)| (normalize_folder_name(&title), id))
-                        .collect();
-                let mut extras_by_show: std::collections::HashMap<crate::domain::ShowId, i64> =
+                let show_by_folder: std::collections::HashMap<String, crate::ShowId> = title_map
+                    .into_iter()
+                    .map(|(id, title)| (normalize_folder_name(&title), id))
+                    .collect();
+                let mut extras_by_show: std::collections::HashMap<crate::ShowId, i64> =
                     std::collections::HashMap::new();
                 let mut orphan_extras: i64 = 0;
                 let library_roots: Vec<String> = library::find_all(&self.pool)

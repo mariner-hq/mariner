@@ -5,7 +5,6 @@
 //! service resolves the show/season hierarchy over them and enriches episode
 //! listings through the same batch path as every other item-returning surface.
 
-use crate::domain::{LibraryId, SeasonId, ShowId, UserId};
 use crate::models::error::ModelError;
 use crate::models::media_item::{self, FindBySeasonIdPaginated, FindByShowIdPaginated};
 use crate::models::person::{self, AggregatedCast, AggregatedCrew};
@@ -17,6 +16,7 @@ use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
+use crate::{LibraryId, SeasonId, ShowId, UserId};
 use sqlx::SqlitePool;
 
 /// A show with its seasons — the show-detail shape.

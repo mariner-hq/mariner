@@ -10,7 +10,7 @@ use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::domain::GenreId;
+use mariner_core::GenreId;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -132,13 +132,13 @@ mod tests {
     use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::domain::{ItemId, LibraryId, SeasonId};
     use mariner_core::models::genre::NewMediaItemGenre;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::models::Library;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::{ItemId, LibraryId, SeasonId};
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle) -> Library {

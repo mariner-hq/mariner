@@ -15,7 +15,6 @@
 //!   (`playback_state`, `smart_playlists`, favorites, …) never apply to guest
 //!   access.
 
-use crate::domain::{ItemId, LibraryId, UserId};
 use crate::models::error::ModelError;
 use crate::models::library;
 use crate::models::media_item;
@@ -24,6 +23,7 @@ use crate::models::{Library, MediaItem};
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
+use crate::{ItemId, LibraryId, UserId};
 use sqlx::SqlitePool;
 
 /// Floor for explicit token expiry — a token can never be created

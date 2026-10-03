@@ -1,7 +1,7 @@
 use super::model::TvSeason;
-use crate::domain::{SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{SeasonId, ShowId};
 
 /// Find a TV season by its id.
 pub async fn find_by_id(

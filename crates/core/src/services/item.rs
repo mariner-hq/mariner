@@ -8,11 +8,11 @@
 //! signatures (`Result<(), ServiceError>`) — it runs fire-and-forget after the
 //! DB commit so a slow/unavailable filesystem can't block the delete request.
 
-use crate::domain::ItemId;
 use crate::models::error::ModelError;
 use crate::models::{download, media_item};
 use crate::services::{CacheCleaner, ServiceError};
 use crate::write_actor::WriteActorHandle;
+use crate::ItemId;
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 

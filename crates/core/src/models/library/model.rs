@@ -1,60 +1,9 @@
 //! Data types for libraries; the repository lives in the sibling [`repo`]
 //! module.
 
-use crate::domain::LibraryId;
-use crate::models::error::ModelError;
-use std::str::FromStr;
+use crate::LibraryId;
 
-/// Bridge `LibraryType` to/from SQLite TEXT via the existing string representation.
-impl sqlx::Type<sqlx::Sqlite> for LibraryType {
-    fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
-        <String as sqlx::Type<sqlx::Sqlite>>::type_info()
-    }
-}
-
-impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for LibraryType {
-    fn decode(
-        value: <sqlx::Sqlite as sqlx::Database>::ValueRef<'r>,
-    ) -> Result<Self, Box<dyn std::error::Error + 'static + Send + Sync>> {
-        let s = <String as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?;
-        LibraryType::from_str(&s).map_err(|e| e.to_string().into())
-    }
-}
-
-/// Discriminator for the type of media a library holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LibraryType {
-    Movie,
-    Tv,
-    Music,
-    Other,
-}
-
-impl LibraryType {
-    /// Return the SQL-compatible string representation.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            LibraryType::Movie => "movie",
-            LibraryType::Tv => "tv",
-            LibraryType::Music => "music",
-            LibraryType::Other => "other",
-        }
-    }
-}
-
-impl FromStr for LibraryType {
-    type Err = ModelError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "movie" => Ok(LibraryType::Movie),
-            "tv" => Ok(LibraryType::Tv),
-            "music" => Ok(LibraryType::Music),
-            "other" => Ok(LibraryType::Other),
-            other => Err(ModelError::InvalidLibraryType(other.to_owned())),
-        }
-    }
-}
+pub use mariner_types::LibraryType;
 
 /// Bridge `ScanStatus` to/from SQLite TEXT via its string representation.
 impl sqlx::Type<sqlx::Sqlite> for ScanStatus {

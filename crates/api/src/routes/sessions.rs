@@ -110,7 +110,7 @@ async fn revoke_session(
 ) -> Result<StatusCode, ApiError> {
     require_admin(&auth)?;
     service
-        .revoke_session_by_id(mariner_core::domain::SessionId::parse_str(&id)?)
+        .revoke_session_by_id(mariner_core::SessionId::parse_str(&id)?)
         .await?;
     // Payload-minimal on purpose: no id, no user id — the public SSE
     // stream must not leak who was revoked (admin-event visibility rule).

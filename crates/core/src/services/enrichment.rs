@@ -7,7 +7,6 @@
 //!
 //! This is wired as a distinct operation — not auto-chained to scanning.
 
-use crate::domain::{ItemId, LibraryId, MediaMetadataId, ShowId};
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
 use crate::filename_parser::{self, ParsedFilename};
 use crate::metadata::gateway::Gateway;
@@ -21,6 +20,7 @@ use crate::models::media_metadata::UpsertMetadata;
 #[cfg(test)]
 use crate::models::{genre, person};
 use crate::models::{tv_season, tv_show, LibraryType, ModelError};
+use crate::{ItemId, LibraryId, MediaMetadataId, ShowId};
 // Tests reference items via `models::Foo`.
 #[cfg(test)]
 use crate::models;
@@ -1968,11 +1968,6 @@ impl EnrichmentService {
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
-
-/// Normalize a name to lowercase for case-insensitive matching.
-pub(crate) fn normalize_name(s: &str) -> String {
-    s.trim().to_lowercase()
-}
 
 // ---- tests ----
 
@@ -4711,7 +4706,7 @@ mod tests {
     async fn insert_episode_item(
         handle: &WriteActorHandle,
         library_id: &LibraryId,
-        season_id: &crate::domain::SeasonId,
+        season_id: &crate::SeasonId,
         episode_number: i64,
         path: &str,
     ) -> ItemId {

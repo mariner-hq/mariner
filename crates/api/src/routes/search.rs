@@ -86,7 +86,6 @@ mod tests {
     use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::domain::LibraryId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
@@ -95,6 +94,7 @@ mod tests {
         SeedMediaItemOptions,
     };
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::LibraryId;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 

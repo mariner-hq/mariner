@@ -3,7 +3,7 @@
 //! Admins see all libraries; standard users only see libraries listed here.
 //! Default-deny: new non-admin accounts have zero rows.
 
-use crate::domain::{LibraryId, UserId};
+use crate::{LibraryId, UserId};
 
 /// A row in the `user_libraries` link table.
 #[derive(Debug, Clone, PartialEq, Eq)]

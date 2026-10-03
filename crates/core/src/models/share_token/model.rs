@@ -1,7 +1,7 @@
 //! Guest share token data model.
 
-use crate::domain::{ItemId, LibraryId, UserId};
 use crate::models::error::ModelError;
+use crate::{ItemId, LibraryId, UserId};
 use std::str::FromStr;
 
 /// Bridge `ShareScope` to/from SQLite TEXT via its string representation —

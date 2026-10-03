@@ -18,7 +18,6 @@
 //! tests can substitute a stub. Cache files live under a configurable cache
 //! directory (`subtitles.cache_dir`, default `./data/subtitles`).
 
-use crate::domain::{ItemId, SubtitleId, UserId};
 use crate::models::error::ModelError;
 use crate::models::media_item;
 use crate::models::subtitle::{self, NewSubtitle, Subtitle, SubtitleSource};
@@ -30,6 +29,7 @@ use crate::subtitles::{
     native_extension, SubtitleError, SubtitleFormat, SubtitleRunner,
 };
 use crate::write_actor::WriteActorHandle;
+use crate::{ItemId, SubtitleId, UserId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -543,12 +543,12 @@ impl SubtitleService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{ItemId, SubtitleId};
     use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::subtitle::{self, SubtitleSource};
     use crate::subtitles::{ProbedSubtitleStream, RecordingSubtitleRunner, StubSubtitleRunner};
     use crate::test_support;
+    use crate::{ItemId, SubtitleId};
 
     struct TestContext {
         #[allow(dead_code)]

@@ -3,13 +3,13 @@ use super::model::{
     FindByShowIdPaginated, MediaItem, MediaItemWithLibrary, NewMediaItem, NextEpisodeParams,
     ResultKind, ScanPreload, SearchByTitle, SearchMatch, UpdateMediaItem, UpdateSizeMtime,
 };
-use crate::domain::{AlbumId, ArtistId, GenreId, ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{
     push_content_rating_filter, push_content_rating_filter_on, push_content_rating_join,
 };
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
+use crate::{AlbumId, ArtistId, GenreId, ItemId, LibraryId, SeasonId, ShowId};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 

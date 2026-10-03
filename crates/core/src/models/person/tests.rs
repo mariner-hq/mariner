@@ -3,12 +3,12 @@ use crate::write_actor::WriteActorHandle;
 use uuid::Uuid;
 
 use super::*;
-use crate::domain::{ItemId, LibraryId, PersonId};
 use crate::models::library::{insert as insert_lib, Library, LibraryType, NewLibrary};
 use crate::models::media_item::{self, NewMediaItem};
 use crate::models::tv_season::{NewTvSeason, TvSeason};
 use crate::models::tv_show::NewTvShow;
 use crate::test_support::{self, now_secs};
+use crate::{ItemId, LibraryId, PersonId};
 
 fn now() -> i64 {
     now_secs()

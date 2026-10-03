@@ -1,6 +1,6 @@
 use super::model::Trailer;
-use crate::domain::{ItemId, SeasonId, ShowId};
 use crate::models::error::ModelError;
+use crate::{ItemId, SeasonId, ShowId};
 use sqlx::SqlitePool;
 
 /// Trailers attached to a media item (movies and episode files).

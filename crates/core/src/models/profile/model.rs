@@ -1,7 +1,7 @@
 //! Data types for profiles; the repository lives in the sibling [`repo`] module.
 
-use crate::domain::{ProfileId, UserId};
 use crate::profile::ProfileKind;
+use crate::{ProfileId, UserId};
 
 /// A viewer profile — exactly one per account.
 #[derive(Debug, Clone, PartialEq, Eq)]

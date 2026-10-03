@@ -11,11 +11,11 @@ use crate::routes::dto::{PaginatedItemsResponse, PaginatedLibraryItemsResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::routing::post;
 use axum::{extract::State, Json, Router};
-use mariner_core::domain::{CollectionId, LibraryId};
 use mariner_core::models::browse_query::{
     parse_sort_key, BrowseQuery, BrowseScope, FilterNode, SortKey,
 };
 use mariner_core::PersonId;
+use mariner_core::{CollectionId, LibraryId};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -143,10 +143,10 @@ fn parse_scope(scope: &BrowseScopeRequest) -> Result<BrowseScope, ApiError> {
     }
 }
 
-fn parse_id<T: std::str::FromStr<Err = mariner_core::models::ModelError>>(
-    id: Option<&str>,
-    kind: &str,
-) -> Result<T, ApiError> {
+fn parse_id<T: std::str::FromStr>(id: Option<&str>, kind: &str) -> Result<T, ApiError>
+where
+    ApiError: From<T::Err>,
+{
     let id =
         id.ok_or_else(|| ApiError::UnprocessableEntity(format!("scope '{kind}' requires an id")))?;
     Ok(id.parse::<T>()?)

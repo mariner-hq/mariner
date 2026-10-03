@@ -5,7 +5,6 @@
 //! and the manual admin pass through a bounded, playback-polite background
 //! worker pool — scans never enqueue trickplay.
 
-use crate::domain::{ItemId, LibraryId};
 use crate::events::EventBus;
 use crate::models::error::ModelError;
 use crate::models::library;
@@ -15,6 +14,7 @@ use crate::models::trickplay::{self as trickplay_repo, TrickplayData, TrickplayS
 use crate::services::ServiceError;
 use crate::trickplay::{self as trickplay_mod, TrickplayFrame};
 use crate::write_actor::WriteActorHandle;
+use crate::{ItemId, LibraryId};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -1115,13 +1115,13 @@ impl TrickplayWorkerPool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{ItemId, LibraryId};
     use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::technical_info;
     use crate::probe::ProbedTechnicalInfo;
     use crate::test_support::{now_secs, test_db, test_pool};
     use crate::trickplay::TrickplayRunner;
+    use crate::{ItemId, LibraryId};
     use async_trait::async_trait;
     use sqlx::SqlitePool;
     use std::path::Path;

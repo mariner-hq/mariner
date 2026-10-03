@@ -19,9 +19,9 @@ use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::domain::{ItemId, SubtitleId};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::SubtitleService;
+use mariner_core::{ItemId, SubtitleId};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -136,12 +136,12 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
-    use mariner_core::domain::ItemId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::services::SubtitleService;
     use mariner_core::subtitles::{ProbedSubtitleStream, RecordingSubtitleRunner};
     use mariner_core::test_support::{now_secs, test_db};
+    use mariner_core::ItemId;
     use std::sync::Arc;
     use tower::util::ServiceExt;
 

@@ -14,10 +14,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use mariner_core::domain::{LibraryId, SeasonId, ShowId};
 use mariner_core::models::ModelError;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{EnrichmentService, ShowService};
+use mariner_core::{LibraryId, SeasonId, ShowId};
 use serde::Deserialize;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -306,7 +306,6 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::domain::ItemId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
@@ -314,6 +313,7 @@ mod tests {
     use mariner_core::models::tv_show::NewTvShow;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::ItemId;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 

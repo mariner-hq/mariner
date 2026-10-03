@@ -31,8 +31,8 @@
 //! is async (ADR-016). The ffmpeg subprocess writes a file (not a pipe), and
 //! stderr is captured for error reporting.
 
-use crate::domain::ItemId;
 use crate::transcode::{anchored_input, TRANSCODER};
+use crate::ItemId;
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -906,7 +906,7 @@ fn growing_handle(target: PathBuf, entry: &InFlightRemux) -> GrowingRemux {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ItemId;
+    use crate::ItemId;
     use std::time::Duration;
 
     /// A runner that copies the source to the output (no ffmpeg needed) after

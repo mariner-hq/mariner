@@ -5,13 +5,13 @@
 //! and albums are populated by the enrichment pipeline. Listing surfaces
 //! enrich through the same batch path as every other item-returning endpoint.
 
-use crate::domain::{AlbumId, ArtistId, LibraryId, UserId};
 use crate::models::album::{self, Album};
 use crate::models::artist::{self, Artist};
 use crate::models::media_item::{self, FindByAlbumIdPaginated, FindByArtistIdPaginated};
 use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
+use crate::{AlbumId, ArtistId, LibraryId, UserId};
 use sqlx::SqlitePool;
 
 /// An artist paired with its album count.

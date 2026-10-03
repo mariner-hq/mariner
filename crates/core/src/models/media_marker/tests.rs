@@ -2,11 +2,11 @@
 //! source-scoped layering of D-2.
 
 use super::model::{MarkerKind, MarkerSource, MediaMarker, NewMarker};
-use crate::domain::ItemId;
 use crate::models::media_item::{self, NewMediaItem};
 use crate::models::media_marker::{clear_manual, find_by_item, replace_kind};
 use crate::test_support::{now_secs, seed_library, test_db};
 use crate::write_actor::WriteActorHandle;
+use crate::ItemId;
 
 async fn seed_item(handle: &WriteActorHandle) -> ItemId {
     let t = now_secs();

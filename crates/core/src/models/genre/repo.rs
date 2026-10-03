@@ -1,5 +1,4 @@
 use super::model::{FindItemsByGenreParams, Genre, GenreArtwork};
-use crate::domain::{GenreId, ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::media_item::push_library_filter;
 use crate::models::media_metadata::{
@@ -7,6 +6,7 @@ use crate::models::media_metadata::{
 };
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{GenreId, ItemId, LibraryId, SeasonId, ShowId};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// The deterministic-but-arbitrary artwork source per genre.
@@ -80,9 +80,9 @@ pub async fn representative_artwork(
         // The query selects exactly one of the two subject kinds; a row that
         // names neither is a compiler/query bug, not data the caller can see.
         let subject = if row.subject_kind == "show" {
-            GenreArtwork::Show(crate::domain::ShowId::parse_str(&row.subject_id)?)
+            GenreArtwork::Show(crate::ShowId::parse_str(&row.subject_id)?)
         } else {
-            GenreArtwork::Item(crate::domain::ItemId::parse_str(&row.subject_id)?)
+            GenreArtwork::Item(crate::ItemId::parse_str(&row.subject_id)?)
         };
         artwork.entry(row.genre_id).or_insert(subject);
     }

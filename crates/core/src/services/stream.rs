@@ -14,7 +14,6 @@
 //!    (comma-separated fallback).
 //! 3. **`application/octet-stream`** (last resort).
 
-use crate::domain::{ItemId, UserId};
 use crate::models::error::ModelError;
 use crate::models::technical_info;
 use crate::models::{media_item, MediaItem};
@@ -23,6 +22,7 @@ use crate::services::access;
 use crate::services::parental::assert_item_viewable;
 use crate::services::remux::{GrowingRemux, RemuxService, RemuxTarget};
 use crate::services::transcode::{TranscodeProfile, TranscodeService};
+use crate::{ItemId, UserId};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -567,10 +567,10 @@ fn resolve_content_type(probe_container: Option<&str>, file_path: &str) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ItemId;
     use crate::models::media_item::NewMediaItem;
     use crate::models::LibraryType;
     use crate::test_support;
+    use crate::ItemId;
 
     // ------------------------------------------------------------------
     // resolve_metadata
@@ -1095,8 +1095,8 @@ mod tests {
         audio: &str,
     ) -> crate::models::technical_info::MediaTechnicalInfo {
         crate::models::technical_info::MediaTechnicalInfo {
-            id: crate::domain::MediaTechnicalInfoId::new(),
-            media_item_id: crate::domain::ItemId::new(),
+            id: crate::MediaTechnicalInfoId::new(),
+            media_item_id: crate::ItemId::new(),
             container: Some(container.to_owned()),
             video_codec: Some(video.to_owned()),
             video_profile: None,

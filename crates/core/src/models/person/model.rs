@@ -5,8 +5,8 @@
 //! `media_item_crew` (production roles with job title) — link people to media
 //! items. Both use the same `media_item_id`-level convention as genres.
 
-use crate::domain::{ItemId, MediaItemCastId, MediaItemCrewId, PersonId};
 use crate::models::browse_query::SortDirection;
+use crate::{ItemId, MediaItemCastId, MediaItemCrewId, PersonId};
 
 /// A person — actor, director, writer, etc.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]

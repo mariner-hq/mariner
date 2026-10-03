@@ -6,11 +6,11 @@
 //! users, settings overrides, scan schedules, and the backups list itself all
 //! revert to the backup point.
 
-use crate::domain::{BackupId, UserId};
 use crate::models::backup::{self, Backup};
 use crate::models::error::ModelError;
 use crate::services::ServiceError;
 use crate::write_actor::WriteActorHandle;
+use crate::{BackupId, UserId};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use thiserror::Error;

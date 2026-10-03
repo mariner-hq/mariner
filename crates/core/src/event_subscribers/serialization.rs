@@ -85,8 +85,8 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{ItemId, LibraryId, UserId};
     use crate::scanner::{ScanIssue, ScanReport};
+    use crate::{ItemId, LibraryId, UserId};
 
     fn scan_report() -> ScanReport {
         ScanReport {
@@ -193,11 +193,11 @@ mod tests {
             }),
             Box::new(crate::events::SessionRevoked {}),
             Box::new(crate::events::BackupCreated {
-                backup_id: crate::domain::BackupId::new().to_string(),
+                backup_id: crate::BackupId::new().to_string(),
                 size_bytes: 1234,
             }),
             Box::new(crate::events::BackupRestored {
-                backup_id: crate::domain::BackupId::new().to_string(),
+                backup_id: crate::BackupId::new().to_string(),
             }),
             Box::new(crate::events::ScanScheduleUpdated {
                 library_id: LibraryId::new().to_string(),

@@ -3,7 +3,6 @@
 //! These are distinct from internal domain structs so that future schema
 //! changes to the database or domain model don't become API-breaking changes.
 
-use mariner_core::domain::PersonId;
 use mariner_core::models::album::Album;
 use mariner_core::models::artist::Artist;
 use mariner_core::models::collection::Collection;
@@ -35,6 +34,7 @@ use mariner_core::services::{
     PartyChatKind, PartyChatMessage, PartyState, PartySummary, PartyTransportView, PartyView,
 };
 use mariner_core::ItemId;
+use mariner_core::PersonId;
 use serde::Deserialize;
 use serde::Serialize;
 use utoipa::ToSchema;

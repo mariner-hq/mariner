@@ -9,12 +9,12 @@
 //! → `ScanCompleted`. Cancellation is cooperative via an [`Arc<AtomicBool>`]
 //! checked at the walk phase boundary.
 
-use crate::domain::LibraryId;
 use crate::events::{EventBus, ScanCompleted, ScanStarted, ScanWalkProgress};
 use crate::models::library;
 use crate::models::media_item;
 use crate::models::tv_show;
 use crate::models::{LibraryType, NewLibrary};
+use crate::LibraryId;
 
 // Re-imported for tests below.
 #[allow(unused_imports)]

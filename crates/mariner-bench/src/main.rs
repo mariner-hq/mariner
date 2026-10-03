@@ -18,7 +18,6 @@
 //! `config.libraries` (plain paths, treated as Movie type).
 
 use mariner_core::config::Config;
-use mariner_core::domain::LibraryId;
 use mariner_core::events::{
     BulkEnrichmentProgress, DomainEvent, EventBus, EventSubscriber, ProbeBatchProgress,
 };
@@ -28,6 +27,7 @@ use mariner_core::models::{self, library, media_item, Library, LibraryType, NewL
 use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
 use mariner_core::services::{EnrichmentReport, EnrichmentService};
 use mariner_core::write_actor::{WriteActor, WriteActorHandle};
+use mariner_core::LibraryId;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};

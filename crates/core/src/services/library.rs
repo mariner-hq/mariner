@@ -1,7 +1,6 @@
 //! Library service — library CRUD, list/detail with item counts, and media
 //! folder detection for onboarding.
 
-use crate::domain::{ItemId, LibraryId, UserId};
 use crate::models::download;
 use crate::models::library;
 use crate::models::media_item;
@@ -10,6 +9,7 @@ use crate::parental::ContentRestriction;
 use crate::scanner::matching_extensions;
 use crate::services::{access, CacheCleaner, ServiceError};
 use crate::write_actor::WriteActorHandle;
+use crate::{ItemId, LibraryId, UserId};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

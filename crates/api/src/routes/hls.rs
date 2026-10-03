@@ -11,12 +11,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::Router;
-use mariner_core::domain::ItemId;
 use mariner_core::events::EventBus;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
     HlsService, HlsSessionOptions, PlaybackRequest, PlaybackService, StreamService,
 };
+use mariner_core::ItemId;
 use serde::Deserialize;
 use std::path::PathBuf;
 use tokio_util::io::ReaderStream;
@@ -474,7 +474,7 @@ mod tests {
         let app = router().with_state(state);
         // Any well-formed UUID parses — session ids are v4, but the validator
         // accepts any version; ItemId::new() is a convenient v7 uuid string.
-        let session = mariner_core::domain::ItemId::new().to_string();
+        let session = mariner_core::ItemId::new().to_string();
 
         let res = app
             .oneshot(

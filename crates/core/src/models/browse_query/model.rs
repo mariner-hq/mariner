@@ -10,7 +10,7 @@
 //! dimensions); richer film-metadata and viewer-state dimensions layer on
 //! without changing the wire shape.
 
-use crate::domain::{CollectionId, GenreId, LibraryId, PersonId};
+use crate::{CollectionId, GenreId, LibraryId, PersonId};
 use serde::{Deserialize, Serialize};
 
 use crate::models::ModelError;

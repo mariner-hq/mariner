@@ -1,7 +1,7 @@
 use super::model::{NewSubtitle, Subtitle};
-use crate::domain::{ItemId, SubtitleId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{ItemId, SubtitleId};
 use tokio::sync::oneshot;
 
 /// Insert a subtitle track row, ignoring rows that would violate the

@@ -1,5 +1,5 @@
-use crate::domain::{ItemId, MediaMetadataId};
 use crate::models::error::ModelError;
+use crate::{ItemId, MediaMetadataId};
 
 /// Provider-sourced metadata for a media item.
 /// One row per media item — original provider values are never overwritten;

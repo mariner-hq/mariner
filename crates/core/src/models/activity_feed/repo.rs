@@ -4,8 +4,8 @@
 //! (services, handlers) never write SQL directly.
 
 use super::model::{ActivityFeedEntry, NewActivityFeedEntry};
-use crate::domain::UserId;
 use crate::models::error::ModelError;
+use crate::UserId;
 use sqlx::Sqlite;
 
 /// Insert a new activity-feed entry.

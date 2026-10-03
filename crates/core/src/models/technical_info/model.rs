@@ -5,7 +5,7 @@
 //! stream. All three tables are populated by the enrichment pipeline via
 //! `repo::store_probe_result` — never inline during scanning.
 
-use crate::domain::{ItemId, MediaAudioTrackId, MediaSubtitleTrackId, MediaTechnicalInfoId};
+use crate::{ItemId, MediaAudioTrackId, MediaSubtitleTrackId, MediaTechnicalInfoId};
 
 /// The summary technical row for a media item — 1:1 with `media_items`.
 ///

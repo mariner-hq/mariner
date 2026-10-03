@@ -6,8 +6,8 @@
 //! `SubtitleService` on the first `GET /items/{id}/subtitles` request —
 //! never during scanning or enrichment.
 
-use crate::domain::{ItemId, SubtitleId};
 use crate::models::error::ModelError;
+use crate::{ItemId, SubtitleId};
 use std::str::FromStr;
 
 /// Bridge `SubtitleSource` to/from SQLite TEXT via the existing string

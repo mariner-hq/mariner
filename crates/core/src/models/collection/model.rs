@@ -1,8 +1,8 @@
 //! Data types for collections; the repository lives in the sibling [`repo`]
 //! module.
 
-use crate::domain::{CollectionId, CollectionItemId, ItemId, ShowId, UserId};
 use crate::models::error::ModelError;
+use crate::{CollectionId, CollectionItemId, ItemId, ShowId, UserId};
 
 /// A user-owned collection (playlist) of media items.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]

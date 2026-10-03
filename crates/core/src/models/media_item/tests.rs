@@ -2,12 +2,12 @@ use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
 use super::*;
-use crate::domain::{AlbumId, ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::{LibraryType, NewMediaItem, NewTvSeason, NewTvShow};
 use crate::parental::ContentRestriction;
 use crate::probe::ProbedTechnicalInfo;
 use crate::test_support;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
+use crate::{AlbumId, ItemId, LibraryId, SeasonId, ShowId};
 
 #[tokio::test]
 async fn insert_media_item_linked_to_library() {
@@ -1491,7 +1491,7 @@ async fn restriction_filter_applies_to_show_and_season_items() {
     async fn seed_episode(
         handle: &WriteActorHandle,
         lib_id: LibraryId,
-        season_id: crate::domain::SeasonId,
+        season_id: crate::SeasonId,
         t: i64,
         path: &str,
         number: i64,
@@ -1952,7 +1952,7 @@ async fn insert_episode(
     season_id: SeasonId,
     episode_number: i64,
     t: i64,
-) -> crate::domain::ItemId {
+) -> crate::ItemId {
     insert(
         handle,
         &NewMediaItem::builder()

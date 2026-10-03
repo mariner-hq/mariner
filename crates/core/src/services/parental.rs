@@ -11,11 +11,11 @@
 //! Functions return [`ModelError`] (not [`ServiceError`]) so each caller
 //! converts through its own error type's `From<ModelError>` impl.
 
-use crate::domain::{ItemId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::media_item;
 use crate::models::tv_show;
 use crate::parental::ContentRestriction;
+use crate::{ItemId, ShowId};
 use sqlx::SqlitePool;
 
 /// Reject access to a show whose rating exceeds the restriction with

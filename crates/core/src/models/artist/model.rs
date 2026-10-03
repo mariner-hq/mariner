@@ -1,7 +1,7 @@
 //! Data types for artists; the repository lives in the sibling [`repo`] module.
 
-use crate::domain::ArtistId;
 use crate::models::error::ModelError;
+use crate::ArtistId;
 
 /// A music artist. Artists are global entities (no library_id) — they can
 /// appear in multiple libraries. Populated by the enrichment pipeline,

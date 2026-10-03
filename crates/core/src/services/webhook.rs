@@ -6,11 +6,11 @@
 //! [`WebhookSubscriber`](crate::event_subscribers::WebhookSubscriber) queries
 //! configs and spawns one delivery task per matching URL.
 
-use crate::domain::{UserId, WebhookConfigId};
 use crate::models::webhook_config::{NewWebhookConfig, WebhookConfig};
 use crate::models::ModelError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
+use crate::{UserId, WebhookConfigId};
 use reqwest::Url;
 use sqlx::SqlitePool;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -15,8 +15,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::domain::SmartPlaylistId;
 use mariner_core::models::browse_query::{parse_sort_key, FilterNode, SortKey};
+use mariner_core::SmartPlaylistId;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]

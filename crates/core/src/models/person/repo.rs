@@ -1,13 +1,13 @@
 use super::model::{
     AggregatedCast, AggregatedCrew, CastWithPerson, CrewWithPerson, Person, PersonSort,
 };
-use crate::domain::{ItemId, LibraryId, PersonId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::media_item::push_library_filter;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_filter_on};
 use crate::parental::ContentRestriction;
 #[cfg(test)]
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{ItemId, LibraryId, PersonId, SeasonId, ShowId};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// Find a person by their id.

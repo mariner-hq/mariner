@@ -1,44 +1,6 @@
 //! Profile domain vocabulary — the persona kinds and avatar-key validation.
 
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
-
-/// The persona a profile renders as. Admin-set, never user-writable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProfileKind {
-    #[default]
-    Standard,
-    Kid,
-    Grandparent,
-}
-
-impl ProfileKind {
-    /// The stored and transported token.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ProfileKind::Standard => "standard",
-            ProfileKind::Kid => "kid",
-            ProfileKind::Grandparent => "grandparent",
-        }
-    }
-
-    /// Parse a stored token.
-    pub fn parse(value: &str) -> Result<Self, ProfileError> {
-        match value {
-            "standard" => Ok(ProfileKind::Standard),
-            "kid" => Ok(ProfileKind::Kid),
-            "grandparent" => Ok(ProfileKind::Grandparent),
-            other => Err(ProfileError::InvalidKind(other.to_owned())),
-        }
-    }
-}
-
-impl std::fmt::Display for ProfileKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
+pub use mariner_types::{ProfileError, ProfileKind};
 
 /// Maximum display-name length (characters). Bounds the value embedded in
 /// every account listing (`/auth/me`, admin user list) and the shell capsule.
@@ -90,20 +52,4 @@ fn valid_avatar_key(key: &str) -> bool {
 
 fn is_one_or_two_digits(s: &str) -> bool {
     matches!(s.len(), 1 | 2) && s.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// Errors from profile persona/avatar validation.
-#[derive(Error, Debug, Clone, PartialEq, Eq)]
-pub enum ProfileError {
-    /// The kind token is not one of the recognised personas.
-    #[error("invalid profile kind: {0}")]
-    InvalidKind(String),
-
-    /// The avatar key is not a well-formed built-in key.
-    #[error("invalid avatar key: {0}")]
-    InvalidAvatarKey(String),
-
-    /// The display name exceeds [`MAX_DISPLAY_NAME_LENGTH`].
-    #[error("invalid display name: {0}")]
-    InvalidDisplayName(String),
 }

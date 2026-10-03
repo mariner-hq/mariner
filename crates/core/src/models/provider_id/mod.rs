@@ -9,9 +9,9 @@
 //! generic commands (verify.sh guards against raw write SQL outside
 //! `write_actor.rs`).
 
-use crate::domain::{CompanyId, GenreId, ItemId, PersonId, ProviderIdRowId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{CompanyId, GenreId, ItemId, PersonId, ProviderIdRowId, SeasonId, ShowId};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
 /// The kind of entity a provider-id row points at. Mirrors the `entity_type`

@@ -6,7 +6,7 @@
 //! different companies may legitimately share a name (hence no UNIQUE
 //! constraint on `companies.name`).
 
-use crate::domain::{CompanyId, ItemId, MediaItemCompanyId};
+use crate::{CompanyId, ItemId, MediaItemCompanyId};
 
 /// A single company in the flat taxonomy.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]

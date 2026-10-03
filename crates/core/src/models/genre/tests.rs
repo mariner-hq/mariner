@@ -3,12 +3,12 @@ use crate::write_actor::WriteActorHandle;
 use uuid::Uuid;
 
 use super::*;
-use crate::domain::{GenreId, ItemId};
 use crate::models::media_item::{self, NewMediaItem};
 use crate::models::media_metadata::NewMediaMetadata;
 use crate::models::LibraryType;
 use crate::parental::ContentRestriction;
 use crate::test_support;
+use crate::{GenreId, ItemId};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn now() -> i64 {

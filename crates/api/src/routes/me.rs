@@ -267,7 +267,7 @@ async fn revoke_own_session(
 ) -> Result<StatusCode, ApiError> {
     state
         .auth_service
-        .revoke_owned_session(mariner_core::domain::SessionId::parse_str(&id)?, auth.id())
+        .revoke_owned_session(mariner_core::SessionId::parse_str(&id)?, auth.id())
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

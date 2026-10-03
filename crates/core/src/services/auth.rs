@@ -5,7 +5,6 @@
 
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
-use crate::domain::{SessionId, UserId};
 use crate::models::error::ModelError;
 use crate::models::profile::Profile;
 use crate::models::session::{self, NewSession, SessionWithUser, ValidatedSessionRow};
@@ -13,6 +12,7 @@ use crate::models::User;
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
+use crate::{SessionId, UserId};
 use sqlx::SqlitePool;
 use std::sync::Arc;
 
@@ -425,7 +425,7 @@ mod tests {
         crate::models::session::insert(
             &db.handle,
             &NewSession {
-                id: crate::domain::SessionId::new(),
+                id: crate::SessionId::new(),
                 token: expired_token.clone(),
                 user_id: user.id.clone(),
                 created_at: t - 7200,

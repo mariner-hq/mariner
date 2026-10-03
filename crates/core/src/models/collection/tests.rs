@@ -1,10 +1,10 @@
-use crate::domain::{CollectionId, ItemId, UserId};
 use crate::models::browse_query::{
     browse_matches, count_browse_matches, BrowseParams, BrowseQuery, BrowseScope,
 };
 use crate::models::error::ModelError;
 use crate::models::media_item::ResultKind;
 use crate::parental::ContentRestriction;
+use crate::{CollectionId, ItemId, UserId};
 use sqlx::SqlitePool;
 
 use super::*;

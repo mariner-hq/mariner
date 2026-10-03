@@ -8,10 +8,10 @@
 
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
-use crate::domain::{ActivityFeedId, UserId};
 use crate::models::activity_feed::{ActivityFeedEntry, NewActivityFeedEntry};
 use crate::models::ModelError;
 use crate::util;
+use crate::{ActivityFeedId, UserId};
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use thiserror::Error;

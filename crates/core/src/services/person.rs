@@ -1,11 +1,11 @@
 //! Person service — person list/detail with credit counts.
 
-use crate::domain::PersonId;
 use crate::models::error::ModelError;
 use crate::models::person::{self, PersonSort};
 use crate::models::Person;
 use crate::services::viewer::Viewer;
 use crate::services::ServiceError;
+use crate::PersonId;
 use sqlx::SqlitePool;
 
 /// A person paired with their visible credit count — distinct titles, not

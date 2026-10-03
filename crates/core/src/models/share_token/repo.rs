@@ -2,9 +2,9 @@
 //! table.
 
 use super::model::{NewShareToken, ShareScope, ShareToken};
-use crate::domain::{ItemId, LibraryId, UserId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{ItemId, LibraryId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

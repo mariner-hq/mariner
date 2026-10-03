@@ -6,9 +6,9 @@
 //! module is pure persistence.
 
 use super::model::{NewSmartPlaylist, SmartPlaylist};
-use crate::domain::{SmartPlaylistId, UserId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{SmartPlaylistId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

@@ -1,7 +1,7 @@
 //! Data types for playback resume state; the repository lives in the sibling
 //! [`repo`] module.
 
-use crate::domain::{ItemId, PlaybackStateId, UserId};
+use crate::{ItemId, PlaybackStateId, UserId};
 
 /// One resume row per (user, media item) pair.
 ///

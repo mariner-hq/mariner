@@ -4,9 +4,9 @@
 //! (services, handlers) never write SQL directly.
 
 use super::model::{Download, DownloadWithUser, NewDownload};
-use crate::domain::{DownloadId, ItemId, UserId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{DownloadId, ItemId, UserId};
 use sqlx::Sqlite;
 use tokio::sync::oneshot;
 

@@ -1,5 +1,4 @@
 use super::model::{MonthlyWatchStat, PlaybackState, UpsertPlaybackState, UserWatchStats};
-use crate::domain::{ItemId, LibraryId, PlaybackStateId, UserId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{
     push_content_rating_filter, push_content_rating_filter_on, push_content_rating_join,
@@ -7,6 +6,7 @@ use crate::models::media_metadata::{
 };
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{ItemId, LibraryId, PlaybackStateId, UserId};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 

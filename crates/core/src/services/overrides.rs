@@ -6,7 +6,6 @@
 //! `clear_override`); this service adds the item-existence check so a bad id
 //! is a 404 rather than a database error.
 
-use crate::domain::ItemId;
 use crate::models::media_item;
 use crate::models::media_metadata::MediaMetadata;
 use crate::models::metadata_override::{self, ApplyOverride, MetadataOverride};
@@ -14,6 +13,7 @@ use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
 use crate::services::ServiceError;
 use crate::write_actor::WriteActorHandle;
+use crate::ItemId;
 use sqlx::SqlitePool;
 
 /// The full override view of one item: the raw provider row plus every manual

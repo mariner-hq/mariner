@@ -1,8 +1,8 @@
 //! Scan schedule model — one row per library.
 
-use crate::domain::{LibraryId, ScanScheduleId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
+use crate::{LibraryId, ScanScheduleId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

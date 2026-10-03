@@ -6,7 +6,6 @@
 //! shared browse engine, so it can express everything live browsing can and
 //! can never drift from it.
 
-use crate::domain::SmartPlaylistId;
 use crate::models::browse_query::{
     parse_sort_keys, serialize_sort_keys, validate_filter_node, BrowseQuery, BrowseScope,
     FilterNode, SortKey,
@@ -18,6 +17,7 @@ use crate::services::viewer::Viewer;
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
+use crate::SmartPlaylistId;
 use sqlx::SqlitePool;
 
 /// Smart playlist capability.

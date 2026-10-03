@@ -2,7 +2,6 @@
 //! effective-metadata override behavior.
 
 use super::*;
-use crate::domain::{GenreId, ItemId, LibraryId};
 use crate::models::collection::NewCollection;
 use crate::models::collection::{
     add_item as add_collection_item, insert as insert_collection, NewCollectionItem,
@@ -13,6 +12,7 @@ use crate::models::media_metadata::NewMediaMetadata;
 use crate::models::{genre::NewMediaItemGenre, person::NewMediaItemCast};
 use crate::parental::ContentRestriction;
 use crate::test_support::{self, TestDb};
+use crate::{GenreId, ItemId, LibraryId};
 
 /// Seed a movie item with a title (and optionally year / rating).
 async fn seed_movie(

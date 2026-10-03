@@ -1,4 +1,4 @@
-use crate::domain::TrailerId;
+use crate::TrailerId;
 
 /// A trailer/video link — the shared row shape of the three trailer tables
 /// (`media_item_trailers` / `tv_show_trailers` / `tv_season_trailers`); only

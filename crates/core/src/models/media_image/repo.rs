@@ -1,8 +1,8 @@
 use super::model::{CachedImageRow, MediaImage};
-use crate::domain::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::util;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use sqlx::SqlitePool;
 
 /// Images attached to a media item (movies, music, and episode files).

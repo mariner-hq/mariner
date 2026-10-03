@@ -1,7 +1,7 @@
 //! Data types for albums; the repository lives in the sibling [`repo`] module.
 
-use crate::domain::{AlbumId, ArtistId};
 use crate::models::error::ModelError;
+use crate::{AlbumId, ArtistId};
 
 /// An album belonging to an artist.
 /// Links to an artist via `artist_id`. Albums are populated by the enrichment

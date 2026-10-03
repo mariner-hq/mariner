@@ -10,9 +10,9 @@
 //! the token's `ShareScope` and pass `None` for the viewer, skipping this
 //! check — never via a privileged viewer flag.
 
-use crate::domain::{ItemId, LibraryId, ShowId, UserId};
 use crate::models::user_library;
 use crate::services::ServiceError;
+use crate::{ItemId, LibraryId, ShowId, UserId};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 

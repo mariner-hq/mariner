@@ -5,7 +5,7 @@
 //! admin pass; the DB row is also the durable "pending" signal (a missing or
 //! stale `source_mtime` row means the item still needs a sprite).
 
-use crate::domain::{ItemId, TrickplayId};
+use crate::{ItemId, TrickplayId};
 
 /// One trickplay sprite sheet entry for a media item.
 ///

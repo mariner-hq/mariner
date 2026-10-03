@@ -5,7 +5,6 @@
 //! [`PlaybackService::update_position`] from the player, and read
 //! [`PlaybackService::get_state`] before starting a stream.
 
-use crate::domain::{ItemId, UserId};
 use crate::models::error::ModelError;
 use crate::models::playback_state::{self, PlaybackState, UpsertPlaybackState};
 use crate::models::{media_item, technical_info, tv_season, MediaItem};
@@ -15,6 +14,7 @@ use crate::services::parental::{assert_item_viewable, item_is_viewable};
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
+use crate::{ItemId, UserId};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
@@ -490,12 +490,12 @@ impl PlaybackService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ShowId;
     use crate::models::library::LibraryType;
     use crate::models::media_item;
     use crate::models::user;
     use crate::models::NewUser;
     use crate::test_support;
+    use crate::ShowId;
 
     const DURATION: f64 = 1000.0;
 
@@ -580,12 +580,7 @@ mod tests {
         t: i64,
         season1_episodes: &[i64],
         season2_episodes: &[i64],
-    ) -> (
-        crate::domain::LibraryId,
-        ShowId,
-        crate::domain::SeasonId,
-        crate::domain::SeasonId,
-    ) {
+    ) -> (crate::LibraryId, ShowId, crate::SeasonId, crate::SeasonId) {
         let lib = test_support::seed_library(handle, "TVLib", LibraryType::Tv, "").await;
 
         let show = test_support::seed_tv_show(handle, &lib.id, "Test Show", None).await;
@@ -604,8 +599,8 @@ mod tests {
 
     async fn insert_episode(
         handle: &crate::write_actor::WriteActorHandle,
-        library_id: crate::domain::LibraryId,
-        season_id: crate::domain::SeasonId,
+        library_id: crate::LibraryId,
+        season_id: crate::SeasonId,
         episode_number: i64,
         t: i64,
     ) -> ItemId {
@@ -633,7 +628,7 @@ mod tests {
     /// The episode with the given number inside a season (up-next tests).
     async fn episode_by_number(
         pool: &sqlx::SqlitePool,
-        season: &crate::domain::SeasonId,
+        season: &crate::SeasonId,
         number: i64,
     ) -> ItemId {
         media_item::find_by_season_id(pool, season.clone())
@@ -681,11 +676,11 @@ mod tests {
     /// library — library names are unique, so multi-show tests reuse one.
     async fn seed_show_in(
         handle: &crate::write_actor::WriteActorHandle,
-        library: &crate::domain::LibraryId,
+        library: &crate::LibraryId,
         title: &str,
         episodes: &[i64],
         t: i64,
-    ) -> crate::domain::SeasonId {
+    ) -> crate::SeasonId {
         let show = test_support::seed_tv_show(handle, library, title, None).await;
         let season = test_support::seed_tv_season(handle, &show.id, 1).await;
 

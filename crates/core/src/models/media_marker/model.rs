@@ -6,49 +6,9 @@
 //! chapters), detection (cross-episode audio analysis), manual (admin
 //! override) — precedence for the player is manual > detection > embedded.
 
-use crate::domain::{ItemId, MediaMarkerId};
-use serde::Serialize;
+use crate::{ItemId, MediaMarkerId};
 
-/// The kind of segment a marker describes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type, Serialize)]
-#[sqlx(rename_all = "lowercase")]
-pub enum MarkerKind {
-    /// A plain embedded chapter (also serves MAR-070 chapter jump).
-    Chapter,
-    /// The opening title sequence — skippable.
-    Intro,
-    /// The closing credits — skippable.
-    Credits,
-}
-
-/// Where a marker came from. Layered, non-destructive (D-2): replacement is
-/// source-scoped; the player prefers manual > detection > embedded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type, Serialize)]
-#[sqlx(rename_all = "lowercase")]
-pub enum MarkerSource {
-    /// Extracted from the file's embedded chapter markers via ffprobe.
-    Embedded,
-    /// Derived from cross-episode audio-similarity analysis.
-    Detection,
-    /// Set by an admin (overrides lower layers without deleting them).
-    Manual,
-}
-
-/// Which detection method produced a `Detection`-source row (D-17).
-/// Diagnostic provenance for the corpus pass — never read by the player, the
-/// API DTO, or D-2 precedence; `NULL` on embedded/manual rows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type, Serialize)]
-#[sqlx(rename_all = "lowercase")]
-pub enum DetectionMethod {
-    /// Cross-episode audio consensus (D-6) — the primary detector.
-    Audio,
-    /// Single-episode structural fallback: a sustained black-frame run near
-    /// the file end (D-11/D-13) — credits with episode-specific music.
-    Structural,
-    /// Both signals fired and were fused (D-11 amendment): union of
-    /// contiguous/overlapping intervals, else the longer interval wins.
-    Fused,
-}
+pub use mariner_types::{DetectionMethod, MarkerKind, MarkerSource};
 
 /// A persisted media marker row.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]

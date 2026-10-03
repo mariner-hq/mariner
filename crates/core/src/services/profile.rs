@@ -1,6 +1,5 @@
 //! Profile service — the viewer persona, its avatar, and its preferences.
 
-use crate::domain::{ProfileId, UserId};
 use crate::models::error::ModelError;
 use crate::models::{profile, profile_preference};
 use crate::preferences::{
@@ -10,6 +9,7 @@ use crate::preferences::{
 use crate::profile::{validate_avatar_key, ProfileKind};
 use crate::services::ServiceError;
 use crate::write_actor::WriteActorHandle;
+use crate::{ProfileId, UserId};
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::collections::HashMap;

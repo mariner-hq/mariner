@@ -1,14 +1,14 @@
 use super::*;
-use crate::domain::{ItemId, LibraryId};
 use crate::models::error::ModelError;
 use crate::models::library::LibraryType;
 use crate::models::media_item::{self, NewMediaItem};
 use crate::models::user::{self, NewUser};
 use crate::test_support;
 use crate::write_actor::WriteActorHandle;
+use crate::{ItemId, LibraryId};
 
 /// Seed an admin user, a library, and an item. Returns their ids.
-async fn setup(handle: &WriteActorHandle) -> (crate::domain::UserId, LibraryId, ItemId) {
+async fn setup(handle: &WriteActorHandle) -> (crate::UserId, LibraryId, ItemId) {
     let t = test_support::now_secs();
 
     let user = test_support::seed_user(handle, "share-admin", true).await;
@@ -33,7 +33,7 @@ async fn setup(handle: &WriteActorHandle) -> (crate::domain::UserId, LibraryId, 
     (user.id, lib.id, item.id)
 }
 
-fn new_token(created_by: crate::domain::UserId) -> NewShareToken {
+fn new_token(created_by: crate::UserId) -> NewShareToken {
     NewShareToken {
         token: uuid::Uuid::new_v4().to_string(),
         scope: ShareScope::Library,

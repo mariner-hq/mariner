@@ -1,7 +1,7 @@
 //! Data types for user favorites; the repository lives in the sibling [`repo`]
 //! module.
 
-use crate::domain::{ItemId, UserFavoriteId, UserId};
+use crate::{ItemId, UserFavoriteId, UserId};
 
 /// A single watchlist entry — a (user, media item) pair.
 ///

@@ -1,7 +1,7 @@
 use super::model::Company;
-use crate::domain::{CompanyId, ItemId, ShowId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{CompanyId, ItemId, ShowId};
 use sqlx::SqlitePool;
 
 /// Find a company by its id.

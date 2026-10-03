@@ -5,7 +5,7 @@
 //! failure, never conflated with an empty result). Retries are gated by
 //! `attempt_count` (hard ceiling) + `analyzed_at` (exponential backoff).
 
-use crate::domain::{SeasonId, ShowId};
+use crate::{SeasonId, ShowId};
 
 /// The persisted analysis lifecycle state (D-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]

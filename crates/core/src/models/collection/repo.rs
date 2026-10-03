@@ -1,6 +1,6 @@
 use super::model::{Collection, CollectionItem, NewCollection, NewCollectionItem};
-use crate::domain::{CollectionId, CollectionItemId, ItemId, ShowId, UserId};
 use crate::models::error::ModelError;
+use crate::{CollectionId, CollectionItemId, ItemId, ShowId, UserId};
 
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;

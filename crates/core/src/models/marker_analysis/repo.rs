@@ -1,14 +1,14 @@
 use super::model::{AttemptCountOp, MarkerAnalysis};
-use crate::domain::SeasonId;
 use crate::models::error::ModelError;
 use crate::write_actor::WriteActorHandle;
+use crate::SeasonId;
 use sqlx::SqlitePool;
 
 /// One (show, season) row for the 2B status route: failed analyses with the
 /// names needed to make the failure actionable for an admin.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct FailedAnalysisRow {
-    pub show_id: crate::domain::ShowId,
+    pub show_id: crate::ShowId,
     pub season_id: SeasonId,
     pub show_name: Option<String>,
     pub season_number: Option<i64>,
@@ -22,7 +22,7 @@ pub struct FailedAnalysisRow {
 /// "failed counts per show/season" (plan B.3.3).
 pub async fn find_failed_by_library_id(
     pool: &SqlitePool,
-    library_id: crate::domain::LibraryId,
+    library_id: crate::LibraryId,
 ) -> Result<Vec<FailedAnalysisRow>, ModelError> {
     sqlx::query_as::<_, FailedAnalysisRow>(
         "SELECT ma.show_id, ma.season_id, \
@@ -68,7 +68,7 @@ pub async fn find_by_season(
 /// (due retry / crash recovery) must preserve it so the ceiling engages.
 pub async fn mark_pending(
     write_actor: &WriteActorHandle,
-    show_id: &crate::domain::ShowId,
+    show_id: &crate::ShowId,
     season_id: SeasonId,
     episode_count: i64,
     episode_set_hash: String,
@@ -104,7 +104,7 @@ pub async fn mark_pending(
 /// `analyzed_at` (backoff anchor) — never conflated with "nothing found".
 pub async fn mark_failed(
     write_actor: &WriteActorHandle,
-    show_id: &crate::domain::ShowId,
+    show_id: &crate::ShowId,
     season_id: SeasonId,
     episode_set_hash: String,
     algorithm_version: i64,

@@ -4,7 +4,6 @@
 //! One business capability: user lifecycle management. Session management is
 //! delegated to [`super::auth::AuthService`].
 
-use crate::domain::{LibraryId, UserId};
 use crate::models::download;
 use crate::models::error::ModelError;
 use crate::models::profile::{self, Profile};
@@ -15,6 +14,7 @@ use crate::profile::{validate_avatar_key, ProfileKind};
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
+use crate::{LibraryId, UserId};
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,

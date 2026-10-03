@@ -1,7 +1,7 @@
 //! Data types for TV seasons; the repository lives in the sibling [`repo`]
 //! module.
 
-use crate::domain::{SeasonId, ShowId};
+use crate::{SeasonId, ShowId};
 
 /// A season belonging to a TV show.
 /// Links to a show via `show_id`. Season numbers are unique within a show.

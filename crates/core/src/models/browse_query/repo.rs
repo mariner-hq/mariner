@@ -15,13 +15,13 @@ use super::model::{
     BrowseScope, Conjunction, FilterField, FilterNode, FilterOperator, FilterValue, SortDirection,
     SortField, SortKey,
 };
-use crate::domain::{LibraryId, UserId};
 use crate::models::error::ModelError;
 use crate::models::media_item::{
     fetch_matches, push_library_filter, push_show_library_filter, SearchMatch,
 };
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_filter_on};
 use crate::parental::ContentRestriction;
+use crate::{LibraryId, UserId};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// Query-layer inputs the compiler needs alongside the query itself.

@@ -12,8 +12,8 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get};
 use axum::{Json, Router};
-use mariner_core::domain::BackupId;
 use mariner_core::services::{BackupError, BackupService};
+use mariner_core::BackupId;
 
 /// Routes for `/api/v1/backups`.
 pub fn router() -> Router<crate::AppState> {

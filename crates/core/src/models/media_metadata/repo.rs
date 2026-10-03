@@ -1,8 +1,8 @@
 use super::model::MediaMetadata;
-use crate::domain::ItemId;
 use crate::models::error::ModelError;
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::ItemId;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// Conditionally push `LEFT JOIN media_metadata mm` — a no-op when the user

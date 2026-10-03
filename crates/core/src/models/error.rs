@@ -203,3 +203,14 @@ pub enum ModelError {
     #[error("share token does not cover this scope")]
     ShareTokenScopeMismatch,
 }
+
+impl From<mariner_types::TypeError> for ModelError {
+    fn from(err: mariner_types::TypeError) -> Self {
+        match err {
+            mariner_types::TypeError::InvalidId(value) => ModelError::InvalidId(value),
+            mariner_types::TypeError::InvalidLibraryType(value) => {
+                ModelError::InvalidLibraryType(value)
+            }
+        }
+    }
+}

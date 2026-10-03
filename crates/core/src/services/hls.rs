@@ -7,8 +7,6 @@
 //! Reuses the shared encoder mappings for video/audio codec selection and
 //! NVENC hardware-acceleration fallback.
 
-use crate::domain::PartyId;
-use crate::domain::{ItemId, LibraryId, UserId};
 use crate::events::{EventBus, StreamStarted};
 use crate::hardware::LadderEncoder;
 use crate::hls::{self, HlsError, RenditionTier};
@@ -24,6 +22,8 @@ use crate::services::{
     PlaybackService, PlaybackSessionOptions, ServiceError, StreamError, StreamMetadata,
     StreamService,
 };
+use crate::PartyId;
+use crate::{ItemId, LibraryId, UserId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -2996,7 +2996,7 @@ mod tests {
 
         // A real party with alice + mom seated (create/join need no ops).
         let parties = PartyService::new(db.pool.clone(), registry.clone());
-        let actor = |uid: &crate::domain::UserId| PartyActor {
+        let actor = |uid: &crate::UserId| PartyActor {
             user_id: uid.clone(),
             is_admin: false,
             display_name: "member".to_string(),
@@ -3138,7 +3138,7 @@ mod tests {
                 .expect("grant");
         }
 
-        let actor = |uid: &crate::domain::UserId| PartyActor {
+        let actor = |uid: &crate::UserId| PartyActor {
             user_id: uid.clone(),
             is_admin: false,
             display_name: "member".to_string(),
@@ -3253,7 +3253,7 @@ mod tests {
             &service,
             &session_id,
             alice.id.as_str(),
-            &crate::domain::LibraryId::new(),
+            &crate::LibraryId::new(),
             None,
             Some(PartyId::new()),
         )
