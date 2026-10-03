@@ -374,7 +374,7 @@ fn note_show_finished_for(
 ) {
     let c = enrichment_counters_for(counters, lid);
     c.pending_shows
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
             Some(v.saturating_sub(1))
         })
         .ok();
