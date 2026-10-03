@@ -18,12 +18,35 @@ pub enum PreferenceKind {
     OneOf(&'static [&'static str]),
 }
 
+impl PreferenceKind {
+    /// The transported token, shared with the settings UI's kind vocabulary.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PreferenceKind::Bool => "bool",
+            PreferenceKind::Percent => "percent",
+            PreferenceKind::Language => "language",
+            PreferenceKind::OneOf(_) => "oneof",
+        }
+    }
+}
+
 /// Which card a preference is rendered under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreferenceSection {
     Playback,
     Subtitles,
     Accessibility,
+}
+
+impl PreferenceSection {
+    /// The transported section token.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PreferenceSection::Playback => "playback",
+            PreferenceSection::Subtitles => "subtitles",
+            PreferenceSection::Accessibility => "accessibility",
+        }
+    }
 }
 
 /// One profile preference.

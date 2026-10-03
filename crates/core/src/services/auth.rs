@@ -145,6 +145,15 @@ impl AuthService {
         Ok(session::list_all(&self.pool).await?)
     }
 
+    /// List one account's own sessions (expired included) — the self-service
+    /// device list.
+    pub async fn list_sessions_for_user(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<SessionWithUser>, ServiceError> {
+        Ok(session::list_for_user(&self.pool, user_id).await?)
+    }
+
     /// Revoke a session by its opaque id — the admin device list path.
     /// The raw bearer token is never needed by the caller.
     ///
@@ -159,6 +168,25 @@ impl AuthService {
         }
         session::delete_by_id(self.wa()?, id).await?;
         Ok(())
+    }
+
+    /// Revoke one of the caller's own sessions. A foreign or unknown id is a
+    /// not-found, not a forbidden — the owner cannot probe which session ids
+    /// exist (ADR-071).
+    pub async fn revoke_owned_session(
+        &self,
+        id: SessionId,
+        owner: UserId,
+    ) -> Result<(), ServiceError> {
+        match session::find_by_id(&self.pool, id.clone()).await? {
+            Some(row) if row.user_id == owner => {
+                session::delete_by_id(self.wa()?, id).await?;
+                Ok(())
+            }
+            _ => Err(ServiceError::Repository(ModelError::SessionNotFound(
+                id.to_string(),
+            ))),
+        }
     }
 
     /// Validate a session token and return the authenticated user plus the
@@ -421,5 +449,48 @@ mod tests {
         assert!(auth.validate_session(&valid_token).await.is_ok());
         // Expired token does not.
         assert!(auth.validate_session(&expired_token).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn own_sessions_are_scoped_and_foreign_revoke_is_not_found() {
+        let db = test_support::test_db().await;
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        let a = test_support::seed_user(&db.handle, "owner", false).await;
+        let b = test_support::seed_user(&db.handle, "other", false).await;
+        let token_a = auth.create_session(a.id.clone()).await.expect("session a");
+        let _token_b = auth.create_session(b.id.clone()).await.expect("session b");
+
+        // The owner sees only their own session.
+        let rows = auth
+            .list_sessions_for_user(a.id.clone())
+            .await
+            .expect("list own");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].user_id, a.id);
+
+        let session_a = crate::models::session::find_by_token(&db.pool, &token_a)
+            .await
+            .expect("find session")
+            .expect("exists");
+
+        // Someone else revoking it is a not-found, and the session survives.
+        let err = auth
+            .revoke_owned_session(session_a.id.clone(), b.id.clone())
+            .await
+            .expect_err("foreign revoke must fail");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::SessionNotFound(_))
+            ),
+            "got {err:?}"
+        );
+        assert!(auth.validate_session(&token_a).await.is_ok());
+
+        // The owner can revoke it.
+        auth.revoke_owned_session(session_a.id, a.id)
+            .await
+            .expect("owner revoke");
+        assert!(auth.validate_session(&token_a).await.is_err());
     }
 }

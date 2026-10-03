@@ -74,6 +74,25 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelEr
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Every session belonging to one user, newest first. Expired rows are
+/// included so the owner's device list can badge them.
+pub async fn list_for_user(
+    pool: &SqlitePool,
+    user_id: UserId,
+) -> Result<Vec<SessionWithUser>, ModelError> {
+    sqlx::query_as::<_, SessionWithUser>(
+        "SELECT s.id, s.token, s.user_id, u.username, u.display_name, \
+                s.created_at, s.expires_at \
+         FROM sessions s JOIN users u ON u.id = s.user_id \
+         WHERE s.user_id = ?1 \
+         ORDER BY s.created_at DESC",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Find a session by its opaque id (the admin revoke path).
 pub async fn find_by_id(pool: &SqlitePool, id: SessionId) -> Result<Option<Session>, ModelError> {
     sqlx::query_as::<_, SessionRow>(

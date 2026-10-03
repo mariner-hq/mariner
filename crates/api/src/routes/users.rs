@@ -14,8 +14,16 @@ use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::{LibraryId, UserId};
 use mariner_core::models::ModelError;
+use mariner_core::profile::ProfileKind;
+use mariner_core::services::ServiceError;
 use serde::Deserialize;
 use utoipa::ToSchema;
+
+/// Parse a persona-kind token from an admin request; an unknown token is a
+/// 422 (the same mapping as a profile validation failure).
+fn parse_kind(raw: &str) -> Result<ProfileKind, ApiError> {
+    ProfileKind::parse(raw).map_err(|e| ApiError::from(ServiceError::Profile(e)))
+}
 
 /// Routes for `/api/v1/users/*`.
 pub fn router() -> Router<crate::AppState> {
@@ -40,6 +48,13 @@ pub(crate) struct CreateUserRequest {
     display_name: Option<String>,
     #[serde(default)]
     is_admin: bool,
+    /// Persona kind: "standard" | "kid" | "grandparent". Defaults to
+    /// "standard".
+    #[serde(default)]
+    kind: Option<String>,
+    /// Built-in avatar key; omitted/null renders initials.
+    #[serde(default)]
+    avatar_key: Option<String>,
 }
 
 /// Full-replace body for `PUT /users/{id}`: every field is set to the
@@ -57,6 +72,12 @@ pub(crate) struct UpdateUserRequest {
     /// New parental-control PIN (`null` clears it). 4–8 digits; stored
     /// hashed, never in cleartext.
     pin: Option<String>,
+    /// New persona kind. Omitted leaves the current kind unchanged.
+    #[serde(default)]
+    kind: Option<String>,
+    /// New built-in avatar key. Omitted leaves the current avatar unchanged.
+    #[serde(default)]
+    avatar_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -129,7 +150,24 @@ async fn create_user(
         )
         .await?;
 
-    let profile = state.profile_service.find_for_user(user.id.clone()).await?;
+    let mut profile = state.profile_service.find_for_user(user.id.clone()).await?;
+    if req.kind.is_some() || req.avatar_key.is_some() {
+        let kind = match req.kind.as_deref() {
+            Some(raw) => parse_kind(raw)?,
+            None => profile.kind,
+        };
+        let display_name = profile.display_name.clone();
+        profile = state
+            .profile_service
+            .update_admin(
+                profile.id,
+                &display_name,
+                kind,
+                req.avatar_key.as_deref(),
+                None,
+            )
+            .await?;
+    }
 
     Ok((
         axum::http::StatusCode::CREATED,
@@ -213,7 +251,26 @@ async fn update_user(
         "user account updated"
     );
 
-    let profile = state.profile_service.find_for_user(user.id.clone()).await?;
+    let mut profile = state.profile_service.find_for_user(user.id.clone()).await?;
+    if req.kind.is_some() || req.avatar_key.is_some() {
+        let kind = match req.kind.as_deref() {
+            Some(raw) => parse_kind(raw)?,
+            None => profile.kind,
+        };
+        let display_name = profile.display_name.clone();
+        let ceiling = profile.max_content_rating.clone();
+        profile = state
+            .profile_service
+            .update_admin(
+                profile.id,
+                &display_name,
+                kind,
+                req.avatar_key.as_deref(),
+                ceiling.as_deref(),
+            )
+            .await?;
+    }
+
     Ok(Json(dto::UserResponse::from_user_and_profile(
         &user, &profile,
     )))
@@ -702,7 +759,7 @@ mod tests {
         assert_eq!(res.status(), axum::http::StatusCode::OK);
         let body = res.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(json["max_content_rating"], "PG-13");
+        assert_eq!(json["profile"]["max_content_rating"], "PG-13");
 
         // The ceiling lives on the profile, not the account.
         let profile = mariner_core::models::profile::find_by_user_id(&db.pool, target.id)
@@ -724,6 +781,91 @@ mod tests {
         assert_eq!(res.status(), axum::http::StatusCode::OK);
         let body = res.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(json["max_content_rating"], "PG-13");
+        assert_eq!(json["profile"]["max_content_rating"], "PG-13");
+    }
+
+    #[tokio::test]
+    async fn admin_persona_round_trips_through_the_profile() {
+        let (state, token, db) = test_state_with_admin().await;
+        let target = mariner_core::test_support::seed_user(&db.handle, "kid", false).await;
+        let target_id = target.id.to_string();
+        let app = test_app(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/users/{target_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "is_admin": false,
+                            "display_name": "Kiddo",
+                            "max_content_rating": null,
+                            "pin": null,
+                            "kind": "kid",
+                            "avatar_key": "12-1"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["profile"]["kind"], "kid");
+        assert_eq!(json["profile"]["avatar_key"], "12-1");
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/users/{target_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["profile"]["kind"], "kid");
+        assert_eq!(json["profile"]["avatar_key"], "12-1");
+    }
+
+    #[tokio::test]
+    async fn admin_rejects_unknown_persona_kind() {
+        let (state, token, db) = test_state_with_admin().await;
+        let target = mariner_core::test_support::seed_user(&db.handle, "kid", false).await;
+        let target_id = target.id.to_string();
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/users/{target_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "is_admin": false,
+                            "display_name": null,
+                            "max_content_rating": null,
+                            "pin": null,
+                            "kind": "wizard"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

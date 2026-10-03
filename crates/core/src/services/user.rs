@@ -276,6 +276,33 @@ impl UserService {
         Ok(user)
     }
 
+    /// Change an account's password. The caller proves possession of the
+    /// current password; the new one is validated and hashed like any other.
+    /// Existing sessions are deliberately left intact — the change is made by
+    /// the account owner, so there is no hijack to cut off.
+    pub async fn change_password(
+        &self,
+        id: UserId,
+        current_password: &str,
+        new_password: &str,
+    ) -> Result<(), ServiceError> {
+        let user = user::find_by_id(&self.pool, id.clone()).await?;
+
+        // OIDC-only accounts have no password to change with.
+        if user.password_hash.is_empty()
+            || !Self::verify_password(current_password, &user.password_hash)?
+        {
+            return Err(ServiceError::Repository(ModelError::InvalidCredentials));
+        }
+
+        Self::validate_password(new_password)?;
+        let password_hash = Self::hash_password(new_password)?;
+        user::update_password(self.wa()?, id.clone(), &password_hash).await?;
+
+        tracing::info!(user_id = %id, "password changed");
+        Ok(())
+    }
+
     // ------------------------------------------------------------------
     // User queries
     // ------------------------------------------------------------------
@@ -744,6 +771,45 @@ mod tests {
         assert_eq!(count, 1, "an account has exactly one profile");
     }
 
+    #[tokio::test]
+    async fn change_password_requires_current_and_rehashes() {
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        let user = svc
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+
+        let err = svc
+            .change_password(user.id.clone(), "wrong", "newpass12")
+            .await
+            .expect_err("wrong current password must fail");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::InvalidCredentials)
+            ),
+            "got {err:?}"
+        );
+
+        let err = svc
+            .change_password(user.id.clone(), "password", "short")
+            .await
+            .expect_err("short new password must fail");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::InvalidFieldValue { .. })
+            ),
+            "got {err:?}"
+        );
+
+        svc.change_password(user.id, "password", "newpass12")
+            .await
+            .expect("change password");
+        assert!(svc.verify_credentials("admin", "newpass12").await.is_ok());
+        assert!(svc.verify_credentials("admin", "password").await.is_err());
+    }
     #[tokio::test]
     async fn duplicate_username_rejected() {
         let db = test_support::test_db().await;

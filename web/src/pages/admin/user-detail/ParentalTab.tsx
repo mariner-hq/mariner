@@ -23,7 +23,7 @@ export function ParentalTab({ userId, user }: ParentalTabProps) {
   const updateUser = useUpdateUser();
   // Seeded from the server row at mount; the tab remounts per user (the page
   // keys it by id), so no cross-user stale drafts.
-  const [maxRating, setMaxRating] = useState(user.max_content_rating ?? "");
+  const [maxRating, setMaxRating] = useState(user.profile.max_content_rating ?? "");
   // The API never exposes the PIN hash — the field starts empty and only a
   // fresh value is sent; an empty field sends `null` (clears it).
   const [pin, setPin] = useState("");

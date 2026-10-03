@@ -180,6 +180,35 @@ pub async fn update(
     find_by_id(pool, params.id.clone()).await
 }
 
+/// Update only a user's password hash. Used by the self-service password
+/// change, which must not touch the account's other fields.
+pub async fn update_password(
+    write_actor: &WriteActorHandle,
+    id: UserId,
+    password_hash: &str,
+) -> Result<(), ModelError> {
+    let now = crate::util::now_secs()?;
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericUpdate {
+            table: TableName::Users,
+            set_columns: vec!["password_hash", "updated_at"],
+            set_values: vec![SqlValue::text(password_hash), SqlValue::integer(now)],
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(id.to_string())],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let rows = rx
+        .await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    if rows == 0 {
+        return Err(ModelError::UserNotFound(id.to_string()));
+    }
+    Ok(())
+}
+
 /// Count the total number of users. Used by the first-run registration check:
 /// when count is zero, the first admin can be created without auth.
 pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {

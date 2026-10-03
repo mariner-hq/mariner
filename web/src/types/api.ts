@@ -1590,6 +1590,147 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the caller's password. Proving the current password is required;
+         *     the change leaves other sessions intact.
+         */
+        put: operations["change_password"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every registered preference for the caller's profile, with its effective
+         *     value and where it came from.
+         */
+        get: operations["get_preferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/preferences/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Persist one preference on the caller's profile. Unknown keys and invalid
+         *     values are rejected before anything is written.
+         */
+        put: operations["set_preference"];
+        post?: never;
+        /** Reset one preference to its registry default. Idempotent. */
+        delete: operations["reset_preference"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update the caller's own profile (name and avatar). The persona kind and
+         *     the content ceiling are admin-controlled and cannot be changed here.
+         */
+        put: operations["update_profile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's own sessions, newest first. The raw bearer token is never
+         *     serialized; the opaque id is the revocation key.
+         */
+        get: operations["list_own_sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke one of the caller's own sessions by its opaque id. A foreign id is
+         *     a 404 — the caller cannot probe which session ids exist (ADR-071).
+         */
+        delete: operations["revoke_own_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Aggregate watch stats for the caller. The existing per-user stats route is
+         *     admin-only; this is a thin self-scoped door onto the same service call.
+         */
+        get: operations["get_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/parties": {
         parameters: {
             query?: never;
@@ -2739,6 +2880,10 @@ export interface components {
             name: string;
             person_id: string;
         };
+        ChangePasswordRequest: {
+            current_password: string;
+            new_password: string;
+        };
         /**
          * @description Chat kind — a text message or a reaction emoji.
          * @enum {string}
@@ -2827,8 +2972,15 @@ export interface components {
             scope_type: string;
         };
         CreateUserRequest: {
+            /** @description Built-in avatar key; omitted/null renders initials. */
+            avatar_key?: string | null;
             display_name?: string | null;
             is_admin?: boolean;
+            /**
+             * @description Persona kind: "standard" | "kid" | "grandparent". Defaults to
+             *     "standard".
+             */
+            kind?: string | null;
             password: string;
             username: string;
         };
@@ -2957,10 +3109,6 @@ export interface components {
             /** Format: int64 */
             created_at: number;
             id: string;
-            /**
-             * @description Ready-to-use poster URL for the genre card, or `null` when no visible
-             *     entry carries artwork. Points at the subject's cached image route.
-             */
             image_url?: string | null;
             /** Format: int64 */
             item_count: number;
@@ -3793,6 +3941,46 @@ export interface components {
              */
             position_seconds: number;
         };
+        /** @description Result of setting or resetting a preference. */
+        PreferenceAppliedResponse: {
+            applied: boolean;
+            key: string;
+            source: string;
+            value: unknown;
+        };
+        /** @description One profile preference with its effective value and provenance. */
+        PreferenceValueResponse: {
+            key: string;
+            /** @description "bool" | "percent" | "language" | "oneof". */
+            kind: string;
+            /** @description "playback" | "subtitles" | "accessibility". */
+            section: string;
+            /** @description "default" | "profile". */
+            source: string;
+            value: unknown;
+        };
+        /** @description Every registered preference for the caller's profile. */
+        PreferencesResponse: {
+            preferences: components["schemas"]["PreferenceValueResponse"][];
+        };
+        /** @description A viewer profile as exposed via the API. */
+        ProfileResponse: {
+            /** @description Built-in avatar key; null renders initials. */
+            avatar_key?: string | null;
+            /** Format: int64 */
+            created_at: number;
+            display_name: string;
+            id: string;
+            /** @description "standard" | "kid" | "grandparent". */
+            kind: string;
+            /**
+             * @description Admin-set content ceiling; null = unrestricted. Read-only for the
+             *     profile owner.
+             */
+            max_content_rating?: string | null;
+            /** Format: int64 */
+            updated_at: number;
+        };
         /**
          * @description Body for `POST /admin/metadata/{item_id}/apply` — persist the provider
          *     entry identified by its provider id.
@@ -4448,6 +4636,14 @@ export interface components {
             credits?: null | components["schemas"]["MarkerTimesDto"];
             intro?: null | components["schemas"]["MarkerTimesDto"];
         };
+        UpdatePreferenceRequest: {
+            value: unknown;
+        };
+        UpdateProfileRequest: {
+            /** @description Built-in avatar key; `null` clears the avatar (renders initials). */
+            avatar_key?: string | null;
+            display_name: string;
+        };
         /** @description The body for `PUT /api/v1/settings/{key}`. */
         UpdateSettingRequest: {
             value: unknown;
@@ -4457,10 +4653,14 @@ export interface components {
          *     provided value; `null` clears it.
          */
         UpdateUserRequest: {
+            /** @description New built-in avatar key. Omitted leaves the current avatar unchanged. */
+            avatar_key?: string | null;
             /** @description New display name (`null` clears it). */
             display_name?: string | null;
             /** @description New admin flag. */
             is_admin: boolean;
+            /** @description New persona kind. Omitted leaves the current kind unchanged. */
+            kind?: string | null;
             /**
              * @description New max content rating (`null` clears the restriction). Must be a
              *     known rating string (G, PG, PG-13, R, NC-17, TV-Y, TV-Y7, TV-G,
@@ -4485,11 +4685,8 @@ export interface components {
             id: string;
             /** @description Whether this account has admin privileges. */
             is_admin: boolean;
-            /**
-             * @description Admin-set maximum content rating this account may view;
-             *     null = unrestricted.
-             */
-            max_content_rating?: string | null;
+            /** @description The account's viewer profile — persona, avatar, and content ceiling. */
+            profile: components["schemas"]["ProfileResponse"];
             /** Format: int64 */
             updated_at: number;
             username: string;
@@ -9050,6 +9247,293 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    change_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Password changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Current password is incorrect */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description New password too short */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many attempts — retry later */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Preference snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferencesResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_preference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Dotted preference key, e.g. playback.default_volume */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePreferenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Preference applied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferenceAppliedResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown key or invalid value */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reset_preference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Dotted preference key, e.g. playback.default_volume */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Preference reset to its default */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferenceAppliedResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown key */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Profile updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid avatar key */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_own_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's sessions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revoke_own_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque session id from the caller's device list */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Session not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Watch stats for the caller */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserStatsResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
