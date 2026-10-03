@@ -131,7 +131,7 @@ async fn update_with_profile_writes_account_and_profile_atomically() {
             pin_hash: None,
             profile_id: profile.id.clone(),
             profile_display_name: "Carol Davies".to_owned(),
-            profile_kind: crate::profile::ProfileKind::Kid,
+            profile_kind: mariner_types::ProfileKind::Kid,
             profile_avatar_key: Some("12".to_owned()),
             profile_max_content_rating: Some("PG".to_owned()),
         },
@@ -150,7 +150,7 @@ async fn update_with_profile_writes_account_and_profile_atomically() {
     let updated_profile = crate::models::profile::find_by_id(&db.pool, profile.id)
         .await
         .expect("profile still exists");
-    assert_eq!(updated_profile.kind, crate::profile::ProfileKind::Kid);
+    assert_eq!(updated_profile.kind, mariner_types::ProfileKind::Kid);
     assert_eq!(updated_profile.avatar_key.as_deref(), Some("12"));
     assert_eq!(updated_profile.max_content_rating.as_deref(), Some("PG"));
 }

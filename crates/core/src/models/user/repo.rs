@@ -1,9 +1,9 @@
 use super::model::{NewUser, User};
 use crate::models::error::ModelError;
 use crate::models::profile::{NewProfile, Profile};
-use crate::profile::ProfileKind;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use crate::{ProfileId, UserId};
+use mariner_types::ProfileKind;
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

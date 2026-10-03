@@ -15,7 +15,6 @@ use crate::models::{
     user::NewUser,
     LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker,
 };
-use crate::profile::ProfileKind;
 use crate::util::normalize_genre_name;
 use crate::{
     AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
@@ -30,6 +29,7 @@ use mariner_providers::{
     ProviderImage, ProviderMetadata, ProviderRemoteId, ProviderTrailer,
 };
 use mariner_types::ParsedFilename;
+use mariner_types::ProfileKind;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::ConnectOptions;
 use sqlx::SqliteConnection;
@@ -4221,7 +4221,7 @@ mod tests {
                 profile: NewProfile {
                     user_id: crate::UserId::new(),
                     display_name: "Ghost".to_owned(),
-                    kind: crate::profile::ProfileKind::Standard,
+                    kind: mariner_types::ProfileKind::Standard,
                     avatar_key: None,
                     max_content_rating: None,
                     created_at: now,

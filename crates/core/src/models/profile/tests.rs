@@ -1,7 +1,7 @@
 use super::*;
 use crate::models::error::ModelError;
-use crate::profile::ProfileKind;
 use crate::test_support;
+use mariner_types::ProfileKind;
 
 #[tokio::test]
 async fn seed_user_has_a_standard_profile() {

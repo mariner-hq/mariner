@@ -1,7 +1,7 @@
 use super::model::{MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo};
 use crate::models::error::ModelError;
 use crate::ItemId;
-use mariner_media::probe::ProbedTechnicalInfo;
+use mariner_types::ProbedTechnicalInfo;
 use sqlx::SqlitePool;
 
 /// Store a probed file's technical data for a media item.

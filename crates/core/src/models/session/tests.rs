@@ -282,7 +282,7 @@ async fn find_valid_with_user_joins_profile_and_pin_override() {
         profile.id.clone(),
         &crate::models::profile::UpdateAdminProfile {
             display_name: "Kiddo".to_owned(),
-            kind: crate::profile::ProfileKind::Kid,
+            kind: mariner_types::ProfileKind::Kid,
             avatar_key: Some("12".to_owned()),
             max_content_rating: Some("PG".to_owned()),
         },

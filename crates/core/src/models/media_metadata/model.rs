@@ -462,7 +462,7 @@ pub struct UpdateMediaMetadata {
 #[derive(Clone)]
 pub struct UpsertMetadata<'a> {
     pub media_item_id: ItemId,
-    pub metadata: &'a mariner_providers::ProviderMetadata,
+    pub metadata: &'a mariner_types::providers::ProviderMetadata,
     /// Whether the match was auto-resolved from ambiguous results.
     pub needs_review: bool,
 }
