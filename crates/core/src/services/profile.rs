@@ -244,3 +244,264 @@ impl ProfileService {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::error::ModelError;
+    use crate::profile::ProfileError;
+    use crate::test_support;
+    use serde_json::json;
+
+    async fn service() -> (test_support::TestDb, ProfileService) {
+        let db = test_support::test_db().await;
+        let svc = ProfileService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        (db, svc)
+    }
+
+    #[tokio::test]
+    async fn ensure_default_is_a_no_op_when_the_profile_exists() {
+        let (db, svc) = service().await;
+        let user = test_support::seed_user(&db.handle, "owner", false).await;
+        let seeded = svc.find_for_user(user.id.clone()).await.expect("profile");
+
+        let ensured = svc
+            .ensure_default_for_user(user.id.clone(), "Ignored")
+            .await
+            .expect("ensure");
+        assert_eq!(ensured.id, seeded.id, "must return the existing profile");
+        assert_eq!(ensured.display_name, "owner");
+    }
+
+    #[tokio::test]
+    async fn ensure_default_repairs_a_profile_less_account() {
+        let (db, svc) = service().await;
+        let user = test_support::seed_user(&db.handle, "orphan", false).await;
+
+        // Simulate the repair path: an account that lost its profile.
+        sqlx::query("DELETE FROM profiles WHERE user_id = ?1")
+            .bind(user.id.to_string())
+            .execute(&db.pool)
+            .await
+            .expect("delete profile");
+
+        let repaired = svc
+            .ensure_default_for_user(user.id.clone(), "Repaired")
+            .await
+            .expect("repair");
+        assert_eq!(repaired.kind, ProfileKind::Standard);
+        assert_eq!(repaired.display_name, "Repaired");
+        assert_eq!(repaired.max_content_rating, None);
+
+        // A second repair is a no-op — the row is not duplicated.
+        let again = svc
+            .ensure_default_for_user(user.id.clone(), "Elsewhere")
+            .await
+            .expect("repair again");
+        assert_eq!(again.id, repaired.id);
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM profiles WHERE user_id = ?1")
+            .bind(user.id.to_string())
+            .fetch_one(&db.pool)
+            .await
+            .expect("count");
+        assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn update_own_profile_persists_and_validates_avatar() {
+        let (db, svc) = service().await;
+        let user = test_support::seed_user(&db.handle, "owner", false).await;
+        let profile = svc.find_for_user(user.id.clone()).await.expect("profile");
+
+        let updated = svc
+            .update_own_profile(profile.id.clone(), user.id.clone(), "Renamed", Some("12-1"))
+            .await
+            .expect("update");
+        assert_eq!(updated.display_name, "Renamed");
+        assert_eq!(updated.avatar_key.as_deref(), Some("12-1"));
+        assert_eq!(updated.kind, ProfileKind::Standard, "owner cannot set kind");
+
+        let err = svc
+            .update_own_profile(profile.id.clone(), user.id.clone(), "Bad", Some("../etc"))
+            .await
+            .expect_err("avatar key must be rejected");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Profile(ProfileError::InvalidAvatarKey(_))
+            ),
+            "got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_own_profile_rejects_a_foreign_profile() {
+        let (db, svc) = service().await;
+        let owner = test_support::seed_user(&db.handle, "owner", false).await;
+        let other = test_support::seed_user(&db.handle, "other", false).await;
+        let profile = svc.find_for_user(owner.id).await.expect("profile");
+
+        let err = svc
+            .update_own_profile(profile.id, other.id, "Hijack", None)
+            .await
+            .expect_err("foreign profile must be a not-found");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::ProfileNotFound(_))
+            ),
+            "got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_admin_sets_kind_and_ceiling() {
+        let (db, svc) = service().await;
+        let user = test_support::seed_user(&db.handle, "owner", false).await;
+        let profile = svc.find_for_user(user.id).await.expect("profile");
+
+        let updated = svc
+            .update_admin(
+                profile.id.clone(),
+                "Kiddo",
+                ProfileKind::Kid,
+                Some("7"),
+                Some("PG-13"),
+            )
+            .await
+            .expect("admin update");
+        assert_eq!(updated.kind, ProfileKind::Kid);
+        assert_eq!(updated.avatar_key.as_deref(), Some("7"));
+        assert_eq!(updated.max_content_rating.as_deref(), Some("PG-13"));
+
+        let err = svc
+            .update_admin(
+                profile.id.clone(),
+                "Kiddo",
+                ProfileKind::Kid,
+                None,
+                Some("XYZ"),
+            )
+            .await
+            .expect_err("unknown rating must be rejected");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::InvalidFieldValue { .. })
+            ),
+            "got {err:?}"
+        );
+
+        let err = svc
+            .update_admin(profile.id, "Kiddo", ProfileKind::Kid, Some("nope"), None)
+            .await
+            .expect_err("bad avatar must be rejected");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Profile(ProfileError::InvalidAvatarKey(_))
+            ),
+            "got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn preferences_start_at_defaults() {
+        let (db, svc) = service().await;
+        let user = test_support::seed_user(&db.handle, "owner", false).await;
+        let profile = svc.find_for_user(user.id).await.expect("profile");
+
+        let prefs = svc.preferences(profile.id).await.expect("preferences");
+        assert_eq!(prefs.len(), PROFILE_PREFERENCES.len());
+        for pref in prefs {
+            assert_eq!(pref.source, PreferenceSource::Default);
+            assert_eq!(pref.value, default_value(pref.def));
+        }
+    }
+
+    #[tokio::test]
+    async fn set_then_reset_preference_round_trips() {
+        let (db, svc) = service().await;
+        let user = test_support::seed_user(&db.handle, "owner", false).await;
+        let profile = svc.find_for_user(user.id).await.expect("profile");
+
+        let applied = svc
+            .set_preference(profile.id.clone(), "playback.default_volume", json!(33))
+            .await
+            .expect("set");
+        assert_eq!(applied.value, json!(33));
+        assert_eq!(applied.source, PreferenceSource::Profile);
+
+        let stored = svc
+            .preferences(profile.id.clone())
+            .await
+            .expect("preferences")
+            .into_iter()
+            .find(|p| p.def.key == "playback.default_volume")
+            .expect("registered key");
+        assert_eq!(stored.value, json!(33));
+        assert_eq!(stored.source, PreferenceSource::Profile);
+
+        let reset = svc
+            .reset_preference(profile.id.clone(), "playback.default_volume")
+            .await
+            .expect("reset");
+        assert_eq!(reset.value, json!(70));
+        assert_eq!(reset.source, PreferenceSource::Default);
+
+        // Resetting an already-default preference is idempotent.
+        let again = svc
+            .reset_preference(profile.id, "playback.default_volume")
+            .await
+            .expect("reset again");
+        assert_eq!(again.value, json!(70));
+    }
+
+    #[tokio::test]
+    async fn preference_validation_rejects_bad_input() {
+        let (db, svc) = service().await;
+        let user = test_support::seed_user(&db.handle, "owner", false).await;
+        let profile = svc.find_for_user(user.id).await.expect("profile");
+
+        let cases = [
+            ("nope.key", json!(true)),
+            ("playback.autoplay_next", json!("yes")),
+            ("playback.default_volume", json!(101)),
+            ("subtitles.preferred_language", json!("EN")),
+            ("playback.resume_behaviour", json!("nope")),
+        ];
+        for (key, value) in cases {
+            let err = svc
+                .set_preference(profile.id.clone(), key, value)
+                .await
+                .expect_err("value must be rejected");
+            assert!(
+                matches!(err, ServiceError::Preference(_)),
+                "{key}: got {err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn preferences_do_not_leak_between_profiles() {
+        let (db, svc) = service().await;
+        let alice = test_support::seed_user(&db.handle, "alice", false).await;
+        let bob = test_support::seed_user(&db.handle, "bob", false).await;
+        let alice_profile = svc.find_for_user(alice.id).await.expect("alice");
+        let bob_profile = svc.find_for_user(bob.id).await.expect("bob");
+
+        svc.set_preference(alice_profile.id, "playback.autoplay_next", json!(false))
+            .await
+            .expect("set for alice");
+
+        let bob_pref = svc
+            .preferences(bob_profile.id)
+            .await
+            .expect("bob preferences")
+            .into_iter()
+            .find(|p| p.def.key == "playback.autoplay_next")
+            .expect("registered key");
+        assert_eq!(bob_pref.source, PreferenceSource::Default);
+        assert_eq!(bob_pref.value, json!(true));
+    }
+}

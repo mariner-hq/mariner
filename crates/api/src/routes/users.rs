@@ -670,4 +670,60 @@ mod tests {
             "demoting the last admin must be refused"
         );
     }
+
+    #[tokio::test]
+    async fn admin_ceiling_round_trips_through_the_profile() {
+        let (state, token, db) = test_state_with_admin().await;
+        let target = mariner_core::test_support::seed_user(&db.handle, "viewer", false).await;
+        let target_id = target.id.to_string();
+        let app = test_app(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/users/{target_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "is_admin": false,
+                            "display_name": "Viewer",
+                            "max_content_rating": "PG-13",
+                            "pin": null
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["max_content_rating"], "PG-13");
+
+        // The ceiling lives on the profile, not the account.
+        let profile = mariner_core::models::profile::find_by_user_id(&db.pool, target.id)
+            .await
+            .expect("profile");
+        assert_eq!(profile.max_content_rating.as_deref(), Some("PG-13"));
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/users/{target_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["max_content_rating"], "PG-13");
+    }
 }

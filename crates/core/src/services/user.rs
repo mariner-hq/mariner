@@ -716,6 +716,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn create_user_creates_exactly_one_profile() {
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+
+        let user = svc
+            .create_user("bob", "bobpass1", Some("Bob"), false)
+            .await
+            .expect("create user");
+
+        let profile = crate::models::profile::find_by_user_id(&db.pool, user.id.clone())
+            .await
+            .expect("account creation must create its profile");
+        assert_eq!(profile.kind, crate::profile::ProfileKind::Standard);
+        assert_eq!(profile.display_name, "Bob");
+        assert_eq!(profile.user_id, user.id);
+
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM profiles WHERE user_id = ?1")
+            .bind(user.id.to_string())
+            .fetch_one(&db.pool)
+            .await
+            .expect("count profiles");
+        assert_eq!(count, 1, "an account has exactly one profile");
+    }
+
+    #[tokio::test]
     async fn duplicate_username_rejected() {
         let db = test_support::test_db().await;
         let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
