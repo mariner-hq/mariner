@@ -17,6 +17,14 @@ pub enum ServiceError {
     #[error(transparent)]
     Repository(#[from] ModelError),
 
+    /// A profile persona/avatar validation failure.
+    #[error(transparent)]
+    Profile(#[from] crate::profile::ProfileError),
+
+    /// A profile-preference registry/validation failure.
+    #[error(transparent)]
+    Preference(#[from] crate::preferences::PreferenceError),
+
     /// A provider-level error surfaced by a metadata provider call.
     #[error(transparent)]
     Provider(#[from] ProviderError),

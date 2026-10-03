@@ -68,6 +68,27 @@ pub fn max_rating_level(max_rating: &str) -> Option<u8> {
     rating_level(max_rating)
 }
 
+/// Validate an admin-provided maximum content rating, returning the trimmed
+/// value. Rejects empty strings and ratings outside [`RATING_LEVELS`] so a
+/// write never silently disables or weakens enforcement.
+pub fn validate_max_content_rating(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("max_content_rating must not be empty".to_owned());
+    }
+    if rating_level(trimmed).is_none() {
+        let valid = RATING_LEVELS
+            .iter()
+            .map(|(rating, _)| *rating)
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "unknown content rating: {trimmed} (valid values: {valid})"
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
 /// Every known rating string at or below `max_level`, as a static slice.
 ///
 /// This is the SQL allow-list: an item is visible to a restricted user when

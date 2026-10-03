@@ -27,6 +27,7 @@ pub mod party;
 pub mod person;
 pub mod playback;
 pub mod probe;
+pub mod profile;
 pub mod remux;
 pub mod search;
 pub mod share;
@@ -102,6 +103,7 @@ pub use probe::{
     ProbeBatchReport, ProbeFailure, ProbeInput, ProbeOutcome, ProbeService, ProbeTask,
     ProbeWorkerPool,
 };
+pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
 pub use remux::{GrowingRemux, RemuxError, RemuxRunError, RemuxRunner, RemuxService, RemuxTarget};
 pub use schedule::{ScheduleError, ScheduleService};
 pub use search::{SearchResult, SearchService};

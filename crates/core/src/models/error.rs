@@ -60,6 +60,14 @@ pub enum ModelError {
     #[error("user not found: {0}")]
     UserNotFound(String),
 
+    /// A profile with the given identifier was not found.
+    #[error("profile not found: {0}")]
+    ProfileNotFound(String),
+
+    /// An account already has a profile (unique constraint on `profiles.user_id`).
+    #[error("a profile already exists for user: {0}")]
+    DuplicateProfile(String),
+
     /// A user with the given username already exists (unique constraint on
     /// `users.username`). Carries the offending name for the 409 message.
     #[error("a user named '{0}' already exists")]

@@ -25,6 +25,8 @@ pub mod media_metadata;
 pub mod metadata_override;
 pub mod person;
 pub mod playback_state;
+pub mod profile;
+pub mod profile_preference;
 pub mod provider_id;
 pub mod scan_schedule;
 pub mod session;
@@ -76,6 +78,8 @@ pub use person::{
     NewMediaItemCrew, NewPerson, Person, UncreditCastParams, UncreditCrewParams,
 };
 pub use playback_state::{MonthlyWatchStat, PlaybackState, UpsertPlaybackState, UserWatchStats};
+pub use profile::{NewProfile, Profile, UpdateAdminProfile, UpdateProfile};
+pub use profile_preference::ProfilePreference;
 pub use provider_id::{NewProviderId, ProviderId, ProviderIdEntity};
 pub use scan_schedule::{ScanSchedule, UpsertScanSchedule};
 pub use session::{NewSession, Session, SessionWithUser};

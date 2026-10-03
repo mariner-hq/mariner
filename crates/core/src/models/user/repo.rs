@@ -1,6 +1,8 @@
 use super::model::{NewUser, User};
-use crate::domain::UserId;
+use crate::domain::{ProfileId, UserId};
 use crate::models::error::ModelError;
+use crate::models::profile::{NewProfile, Profile};
+use crate::profile::ProfileKind;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
@@ -64,6 +66,76 @@ pub async fn insert(write_actor: &WriteActorHandle, new: &NewUser) -> Result<Use
         created_at: new.created_at,
         updated_at: new.updated_at,
     })
+}
+
+/// Create an account and its profile in one transaction, returning both.
+///
+/// The pair is created together so an account can never exist without a
+/// profile. `profile_display_name` is the viewer name (the caller falls back
+/// to the username when the account has no display name).
+#[allow(dead_code)]
+pub async fn insert_with_profile(
+    write_actor: &WriteActorHandle,
+    new: &NewUser,
+    profile_display_name: &str,
+    kind: ProfileKind,
+    avatar_key: Option<String>,
+) -> Result<(User, Profile), ModelError> {
+    let user_id = UserId::new();
+    let profile_id = ProfileId::new();
+    let profile = NewProfile {
+        user_id: user_id.clone(),
+        display_name: profile_display_name.to_owned(),
+        kind,
+        avatar_key,
+        max_content_rating: None,
+        created_at: new.created_at,
+        updated_at: new.updated_at,
+    };
+
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::CreateUserWithProfile {
+            user: new.clone(),
+            profile: profile.clone(),
+            profile_id: profile_id.clone(),
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| {
+            if e.is_unique_violation() {
+                ModelError::DuplicateUser(new.username.clone())
+            } else {
+                ModelError::DatabaseError(e.to_string())
+            }
+        })?;
+
+    let user = User {
+        id: user_id,
+        username: new.username.clone(),
+        password_hash: new.password_hash.clone(),
+        display_name: new.display_name.clone(),
+        is_admin: new.is_admin,
+        max_content_rating: None,
+        pin_hash: None,
+        pin_failed_attempts: 0,
+        pin_locked_until: None,
+        created_at: new.created_at,
+        updated_at: new.updated_at,
+    };
+    let profile = Profile {
+        id: profile_id,
+        user_id: user.id.clone(),
+        display_name: profile.display_name,
+        kind,
+        avatar_key: profile.avatar_key,
+        max_content_rating: None,
+        created_at: new.created_at,
+        updated_at: new.updated_at,
+    };
+    Ok((user, profile))
 }
 
 /// Find a user by username.
