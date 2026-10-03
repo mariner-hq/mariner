@@ -190,6 +190,15 @@ export const userStatsKeys = {
   detail: (id: string) => ["users", id, "stats"] as const,
 };
 
+/** The caller's own profile data (MAR-155): preferences, devices, and stats.
+ *  The profile record itself rides `authKeys.me`. */
+export const profileKeys = {
+  all: ["profile"] as const,
+  preferences: ["profile", "preferences"] as const,
+  sessions: ["profile", "sessions"] as const,
+  stats: ["profile", "stats"] as const,
+};
+
 /** Trickplay worker-pool status per library (admin Scan page chip). */
 export const trickplayKeys = {
   status: (libraryId: string) => ["trickplay-status", libraryId] as const,

@@ -1,0 +1,77 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { screen } from "@testing-library/react";
+import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
+import { renderWithProvider } from "@/test/render-page";
+import { apiOk } from "@/test/api";
+import { authSession } from "@/test/mocks/auth";
+import { useCurrentUser } from "@/hooks/use-auth";
+import { ProfilePage } from "@/features/profile/ProfilePage";
+import { strings } from "@/lib/strings";
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+vi.mock("@/hooks/use-auth", () => ({ useCurrentUser: vi.fn() }));
+
+const mocks = createClientMocksFromRef(clientRef);
+const prefsGet = mocks("me.preferences.get");
+const statsGet = mocks("me.stats.get");
+const sessionsGet = mocks("me.sessions.get");
+
+const PREFS = {
+  preferences: [
+    { key: "playback.autoplay_next", value: true, source: "default", kind: "bool", section: "playback" },
+    { key: "playback.resume_behaviour", value: "ask", source: "default", kind: "oneof", section: "playback" },
+    { key: "playback.default_volume", value: 70, source: "default", kind: "percent", section: "playback" },
+    { key: "playback.future_key", value: "x", source: "default", kind: "mystery", section: "playback" },
+    { key: "subtitles.default_mode", value: "always", source: "default", kind: "oneof", section: "subtitles" },
+    { key: "subtitles.preferred_language", value: "", source: "default", kind: "language", section: "subtitles" },
+    { key: "subtitles.prefer_forced", value: false, source: "default", kind: "bool", section: "subtitles" },
+  ],
+};
+
+beforeEach(() => {
+  prefsGet.mockReset();
+  statsGet.mockReset();
+  sessionsGet.mockReset();
+  vi.mocked(useCurrentUser).mockReturnValue(
+    authSession({ username: "alice", display_name: "Alice", kind: "kid" }) as never,
+  );
+  prefsGet.mockResolvedValue(apiOk(PREFS));
+  statsGet.mockResolvedValue(
+    apiOk({ total_watched_seconds: 0, total_completed_items: 0, monthly: [] }),
+  );
+  sessionsGet.mockResolvedValue(apiOk([]));
+});
+
+describe("ProfilePage", () => {
+  it("renders every registered preference, including an unlabelled one", async () => {
+    renderWithProvider(<ProfilePage />);
+
+    expect(await screen.findByText("Autoplay next episode")).toBeInTheDocument();
+    expect(screen.getByText("Default volume")).toBeInTheDocument();
+    expect(screen.getByText("Prefer forced subtitles")).toBeInTheDocument();
+    // A new backend key is shown raw — never dropped.
+    expect(screen.getByText("playback.future_key")).toBeInTheDocument();
+  });
+
+  it("shows the persona and the admin-managed note", async () => {
+    renderWithProvider(<ProfilePage />);
+
+    expect(await screen.findByRole("heading", { name: "Alice" })).toBeInTheDocument();
+    expect(screen.getByText(strings.profile.kinds.kid)).toBeInTheDocument();
+    expect(screen.getByText(strings.profile.managed.kindNote)).toBeInTheDocument();
+  });
+
+  it("exposes the security section", async () => {
+    renderWithProvider(<ProfilePage />);
+
+    expect(await screen.findByText(strings.profile.password.title)).toBeInTheDocument();
+    expect(await screen.findByText(strings.profile.sessions.empty)).toBeInTheDocument();
+  });
+});

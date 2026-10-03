@@ -13,17 +13,30 @@ interface SessionOverrides {
   username?: string;
   display_name?: string;
   is_admin?: boolean;
+  /** Persona kind for the embedded profile; defaults to "standard". */
+  kind?: string;
+  avatar_key?: string | null;
 }
 
 /** An authenticated admin session (default: id "u1", username "admin"). */
 export function authSession(overrides: SessionOverrides = {}) {
+  const { kind = "standard", avatar_key = null, ...user } = overrides;
   return {
     data: {
       id: "u1",
       username: "admin",
       display_name: "Admin",
       is_admin: true,
-      ...overrides,
+      ...user,
+      profile: {
+        id: "p1",
+        display_name: user.display_name ?? "Admin",
+        kind,
+        avatar_key,
+        max_content_rating: null,
+        created_at: 0,
+        updated_at: 0,
+      },
     },
     error: undefined,
     isLoading: false,

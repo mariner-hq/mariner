@@ -73,6 +73,10 @@ export function AppShell() {
 
   const onMarkAllRead = useCallback(() => markAllRead(), [markAllRead]);
 
+  const onOpenProfile = useCallback(() => {
+    void navigate({ to: "/profile" });
+  }, [navigate]);
+
   const onToggleEasyReading = useCallback(() => setEasyReading((value) => !value), []);
 
   // Stable slice so the memoized top bar doesn't re-render when the shell does.
@@ -92,6 +96,7 @@ export function AppShell() {
           activity={activity}
           onMarkAllRead={onMarkAllRead}
           onSignOut={onSignOut}
+          onOpenProfile={onOpenProfile}
           displayName={displayName}
           username={user?.username ?? ""}
           easyReading={easyReading}
