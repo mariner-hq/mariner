@@ -67,7 +67,7 @@ async fn get_trickplay_manifest(
     // Enforce content restrictions.
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     mariner_core::services::parental::assert_item_viewable(
@@ -123,7 +123,7 @@ async fn get_trickplay_sprite(
     // Enforce content restrictions.
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     mariner_core::services::parental::assert_item_viewable(

@@ -10,9 +10,6 @@ type PlaybackStateResponse = components["schemas"]["PlaybackStateResponse"];
 type TrickplayManifestResponse = components["schemas"]["TrickplayManifestResponse"];
 type MarkersResponse = components["schemas"]["MarkersResponse"];
 
-/** Seconds before the next-up card auto-plays. */
-export const NEXT_UP_COUNTDOWN = 10;
-
 /** The settings drawer's tabs — the subtitles affordance opens on its own tab. */
 export type SettingsTab = "quality" | "audio" | "subtitles";
 
@@ -101,6 +98,8 @@ export interface PlayerContextValue {
     nextUpVisible: boolean;
     resumeOpen: boolean;
     autoplayNext: boolean;
+    /** Seconds to wait before the next episode auto-plays; 0 = immediately. */
+    nextUpWait: number;
     subtitle: string | null;
     /** Manual subtitle sync offset in seconds (positive = subtitles early). */
     subtitleOffset: number;

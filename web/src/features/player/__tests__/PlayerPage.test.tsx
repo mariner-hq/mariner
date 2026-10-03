@@ -374,6 +374,69 @@ describe("PlayerPage", () => {
     await waitFor(() => expect(api("items.getById.get")).toHaveBeenCalledWith("item-2"));
   });
 
+  it("advances with no card when the next-episode wait is zero", async () => {
+    const api = setupMocks();
+    api("playback.items.next_up.get").mockResolvedValue({
+      data: mockItem({ id: "item-2", title: "Triple Point", season_id: "season-1", episode_number: 5 }),
+      error: undefined,
+    });
+    api("shows.seasons.getById.get").mockResolvedValue({
+      data: { season: { id: "season-1", season_number: 3, show_id: "show-1", created_at: 0, updated_at: 0 }, show: { id: "show-1", title: "The Expanse" } },
+      error: undefined,
+    });
+    api("me.preferences.get").mockResolvedValue({
+      data: {
+        preferences: [
+          { key: "playback.autoplay_next", value: true, source: "profile", kind: "bool", section: "playback" },
+          { key: "playback.next_up_wait", value: 0, source: "profile", kind: "int", section: "playback", min: 0, max: 30 },
+        ],
+      },
+      error: undefined,
+    });
+
+    renderPlayerPage();
+    await waitFor(() => expect(hlsMockRef.current).not.toBeNull());
+    await waitFor(() => expect(api("me.preferences.get")).toHaveBeenCalled());
+
+    Object.defineProperty(videoEl(), "duration", { value: 2_590, configurable: true });
+    fireEvent(videoEl(), new Event("durationchange"));
+    fireEvent(videoEl(), new Event("ended"));
+
+    await waitFor(() => expect(api("items.getById.get")).toHaveBeenCalledWith("item-2"));
+    expect(screen.queryByText(strings.player.upNext)).not.toBeInTheDocument();
+  });
+
+  it("counts down the configured wait on the next-up card", async () => {
+    const api = setupMocks();
+    api("playback.items.next_up.get").mockResolvedValue({
+      data: mockItem({ id: "item-2", title: "Triple Point", season_id: "season-1", episode_number: 5 }),
+      error: undefined,
+    });
+    api("shows.seasons.getById.get").mockResolvedValue({
+      data: { season: { id: "season-1", season_number: 3, show_id: "show-1", created_at: 0, updated_at: 0 }, show: { id: "show-1", title: "The Expanse" } },
+      error: undefined,
+    });
+    api("me.preferences.get").mockResolvedValue({
+      data: {
+        preferences: [
+          { key: "playback.autoplay_next", value: true, source: "profile", kind: "bool", section: "playback" },
+          { key: "playback.next_up_wait", value: 25, source: "profile", kind: "int", section: "playback", min: 0, max: 30 },
+        ],
+      },
+      error: undefined,
+    });
+
+    renderPlayerPage();
+    await waitFor(() => expect(hlsMockRef.current).not.toBeNull());
+    await waitFor(() => expect(api("me.preferences.get")).toHaveBeenCalled());
+
+    Object.defineProperty(videoEl(), "duration", { value: 2_590, configurable: true });
+    fireEvent(videoEl(), new Event("durationchange"));
+    fireEvent(videoEl(), new Event("ended"));
+
+    expect(await screen.findByText(strings.player.startingIn(25))).toBeInTheDocument();
+  });
+
   it("does not show the next-up card when there is no next episode", async () => {
     setupMocks();
     renderPlayerPage();

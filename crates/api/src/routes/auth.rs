@@ -39,13 +39,15 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/auth/oidc/callback", get(oidc_callback))
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// No `Debug`: carries a plaintext credential.
+#[derive(Deserialize, ToSchema)]
 pub(crate) struct LoginRequest {
     username: String,
     password: String,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// No `Debug`: carries a plaintext credential.
+#[derive(Deserialize, ToSchema)]
 pub(crate) struct RegisterRequest {
     username: String,
     password: String,
@@ -53,7 +55,8 @@ pub(crate) struct RegisterRequest {
     display_name: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// No `Debug`: carries a plaintext credential.
+#[derive(Deserialize, ToSchema)]
 pub(crate) struct PinOverrideRequest {
     /// The short numeric PIN set by the admin on this account.
     pin: String,
@@ -66,9 +69,13 @@ pub(crate) struct AuthResponse {
 }
 
 impl AuthResponse {
-    fn new(user: &mariner_core::models::User, token: &str) -> Self {
+    fn new(
+        user: &mariner_core::models::User,
+        profile: &mariner_core::models::Profile,
+        token: &str,
+    ) -> Self {
         Self {
-            user: dto::UserResponse::from_user(user),
+            user: dto::UserResponse::from_user_and_profile(user, profile),
             token: token.to_owned(),
         }
     }
@@ -110,7 +117,8 @@ async fn login(
 
     tracing::info!(user_id = %user.id, username = %user.username, "user logged in");
 
-    let response = AuthResponse::new(&user, &token);
+    let profile = state.profile_service.find_for_user(user.id.clone()).await?;
+    let response = AuthResponse::new(&user, &profile, &token);
 
     // HttpOnly prevents JS access; SameSite=Lax allows the cookie on
     // same-site GET navigations while blocking cross-site POST.
@@ -228,7 +236,8 @@ async fn register(
 
     tracing::info!(user_id = %user.id, username = %user.username, "first admin registered");
 
-    let response = AuthResponse::new(&user, &token);
+    let profile = state.profile_service.find_for_user(user.id.clone()).await?;
+    let response = AuthResponse::new(&user, &profile, &token);
 
     Ok((
         axum::http::StatusCode::CREATED,
@@ -252,7 +261,10 @@ async fn register(
     tag = "auth"
 )]
 async fn me(auth: AuthUser) -> Result<Json<dto::UserResponse>, ApiError> {
-    Ok(Json(dto::UserResponse::from_user(&auth.user)))
+    Ok(Json(dto::UserResponse::from_user_and_profile(
+        &auth.user,
+        &auth.profile,
+    )))
 }
 
 /// Verify the session PIN and lift the account's content restriction for
@@ -287,7 +299,7 @@ async fn pin_override(
     // same logic as every other handler — no duplicated checks.
     if mariner_core::parental::ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     )
     .is_none()

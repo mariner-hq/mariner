@@ -38,6 +38,7 @@ import { usePlayerSession } from "@/features/player/hooks/use-player-session";
 import { usePlayerShortcuts } from "@/features/player/hooks/use-player-shortcuts";
 import { usePlayerTransport } from "@/features/player/hooks/use-player-transport";
 import { usePlayerVolume } from "@/features/player/hooks/use-player-volume";
+import { usePlayerPreferences } from "@/features/player/hooks/use-player-preferences";
 import { usePlaybackAttach } from "@/features/player/hooks/use-playback-attach";
 import { usePositionPersistence } from "@/features/player/hooks/use-position-persistence";
 import { useRemuxFinalizePoll } from "@/features/player/hooks/use-remux-finalize";
@@ -155,6 +156,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const recoveriesRef = useRef(0);
   const volumeRef = useRef(70);
   const mutedRef = useRef(false);
+  /* Profile-backed preferences. Read from the shared preferences
+     query; defaults mirror the registry so the player is correct before the
+     query resolves. */
+  const playerPrefs = usePlayerPreferences();
+  /** True once the user has moved the volume — the server default no longer
+   *  overrides it, and slider changes are written back. */
+  const volumeTouchedRef = useRef(false);
+  const appliedPrefVolumeRef = useRef<number | null>(null);
+  const lastPersistedVolumeRef = useRef<number | null>(null);
+  const setDefaultVolumeRef = useRef(playerPrefs.setDefaultVolume);
+  setDefaultVolumeRef.current = playerPrefs.setDefaultVolume;
   /** The user's manual quality choice, or null when none (start at max). */
   const manualLevelRef = useRef<string | null>(null);
   const endSessionRef = useRef<() => void>(() => {});
@@ -202,7 +214,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   });
 
   /* ---- Media state (driven by <video> events via the reducer) ---- */
-  const [media, dispatch] = useReducer(mediaReducer, INITIAL_MEDIA);
+  const [media, dispatch] = useReducer(mediaReducer, playerPrefs.defaultVolume, (seedVolume) => ({
+    ...INITIAL_MEDIA,
+    volume: seedVolume,
+  }));
   const {
     playing,
     position,
@@ -215,6 +230,40 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     videoError,
     preparingStream,
   } = media;
+
+  /* Seed the volume from the profile preference once it loads, until the user
+     overrides it. The reducer's lazy init covers the already-cached case. */
+  useEffect(() => {
+    if (volumeTouchedRef.current) return;
+    if (appliedPrefVolumeRef.current === playerPrefs.defaultVolume) return;
+    appliedPrefVolumeRef.current = playerPrefs.defaultVolume;
+    volumeRef.current = playerPrefs.defaultVolume;
+    dispatch({ type: "volume", volume: playerPrefs.defaultVolume, muted: mutedRef.current });
+  }, [playerPrefs.defaultVolume]);
+
+  /* Persist slider changes, debounced. The server value is the source of
+     truth; there is no localStorage mirror. */
+  useEffect(() => {
+    if (!volumeTouchedRef.current) return;
+    if (lastPersistedVolumeRef.current === volume) return;
+    const timeout = window.setTimeout(() => {
+      lastPersistedVolumeRef.current = volume;
+      setDefaultVolumeRef.current(volume);
+    }, 600);
+    return () => window.clearTimeout(timeout);
+  }, [volume]);
+
+  /* Flush a pending volume write when the page is being unloaded. */
+  useEffect(() => {
+    const flush = () => {
+      if (volumeTouchedRef.current && lastPersistedVolumeRef.current !== volumeRef.current) {
+        lastPersistedVolumeRef.current = volumeRef.current;
+        setDefaultVolumeRef.current(volumeRef.current);
+      }
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, []);
 
   /* ---- Quality selector (from the parsed HLS renditions) ---- */
   const [qualityLevels, setQualityLevels] = useState<QualityOption[]>([]);
@@ -259,9 +308,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     openChat,
     closeChat,
     poke,
-  } = useChromeState();
+  } = useChromeState({
+    autoplayNext: playerPrefs.autoplayNext,
+    onAutoplayNextChange: playerPrefs.setAutoplayNext,
+  });
   const { subtitle, subtitleOffset, subtitleStyle, setSubtitle, setSubtitleOffset, setSubtitleStyle } =
-    useSubtitleState(activeItemId, subtitleTracks);
+    useSubtitleState(activeItemId, subtitleTracks, {
+      mode: playerPrefs.subtitleMode,
+      preferredLanguage: playerPrefs.preferredLanguage,
+      preferForced: playerPrefs.preferForced,
+      // The primary audio track's language drives `foreign_audio` mode.
+      audioLanguage: technicalInfo?.audio_tracks[0]?.language?.toLowerCase() ?? null,
+    });
 
   /* ---- End the server-side session when the player is closed. The server
      keeps transcoding (and holding a transcode slot) until the session is
@@ -416,13 +474,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setMode(decidePlaybackMode(videoRef.current, summary));
   }, [activeItemId, mode, technicalInfo, technicalInfoError, partyActive]);
 
-  /* ---- Resume decision: show the dialog before any playback starts, so the
-     server transcodes the right part from the start (or the direct-play
-     element seeks straight to it). A continue-watching launch carries the
-     position already — prefer it over the separate state fetch, which can
-     disagree with the list (stale cache / row just re-written). The dialog
-     waits for the playback mode too: the resume seek target depends on it
-     (direct = content position, anchored remux/HLS = window start). ---- */
+  /* ---- Resume decision: honour the profile's resume_behaviour. `ask` (the
+     default) shows the dialog before playback starts, so the server transcodes
+     the right part from the start (or the direct-play element seeks straight
+     to it). `resume` starts at the saved position directly; `restart` starts
+     at 0. A continue-watching launch carries the position already — prefer it
+     over the separate state fetch, which can disagree with the list (stale
+     cache / row just re-written). The decision waits for the playback mode:
+     the seek target depends on it (direct = content position, anchored
+     remux/HLS = window start). ---- */
   useEffect(() => {
     if (!activeItemId || startSeconds !== null) return;
     if (mode === null) return;
@@ -432,20 +492,40 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (partyActive) return;
     if (itemLoading || playbackStateLoading) return;
     const launch = takePlaybackLaunch(activeItemId);
+    let position: number | null = null;
     if (launch && launch.positionSeconds > 0) {
-      setResumePosition(launch.positionSeconds);
-      setResumeOpen(true);
+      position = launch.positionSeconds;
+    } else if (isResumable(playbackState ?? null)) {
+      position = playbackState?.position_seconds ?? 0;
+    }
+
+    if (position === null || playerPrefs.resumeBehaviour === "restart") {
+      setResumePosition(null);
+      autoPlayRef.current = true;
+      setStartSeconds(0);
       return;
     }
-    if (isResumable(playbackState ?? null)) {
-      setResumePosition(playbackState?.position_seconds ?? 0);
-      setResumeOpen(true);
+    if (playerPrefs.resumeBehaviour === "resume") {
+      setResumePosition(null);
+      autoPlayRef.current = true;
+      // `0` = start of the anchored window (remux/HLS); `null` = no seek —
+      // only direct play parks a real content position.
+      pendingSeekRef.current = mode === "direct" ? (position > 0 ? position : null) : 0;
+      setStartSeconds(Math.max(0, position));
       return;
     }
-    setResumePosition(null);
-    autoPlayRef.current = true;
-    setStartSeconds(0);
-  }, [activeItemId, startSeconds, mode, itemLoading, playbackStateLoading, playbackState, partyActive]);
+    setResumePosition(position);
+    setResumeOpen(true);
+  }, [
+    activeItemId,
+    startSeconds,
+    mode,
+    itemLoading,
+    playbackStateLoading,
+    playbackState,
+    partyActive,
+    playerPrefs.resumeBehaviour,
+  ]);
 
   // The attach/keepalive source: the party's shared session in party mode
   // (master URL + session id), the minted solo session otherwise. Party
@@ -631,11 +711,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setStartSeconds,
     dispatch,
   });
-  const { setVolume, toggleMute, changeVolume } = usePlayerVolume({
+  const {
+    setVolume: setVolumeRaw,
+    toggleMute,
+    changeVolume: changeVolumeRaw,
+  } = usePlayerVolume({
     videoRef,
     volumeRef,
     dispatch,
   });
+  /* Mark user interaction so the preference seed stops overriding, and so
+     the debounced write-back kicks in. */
+  const setVolume = useCallback(
+    (value: number) => {
+      volumeTouchedRef.current = true;
+      setVolumeRaw(value);
+    },
+    [setVolumeRaw],
+  );
+  const changeVolume = useCallback(
+    (delta: number) => {
+      volumeTouchedRef.current = true;
+      changeVolumeRaw(delta);
+    },
+    [changeVolumeRaw],
+  );
   const { setQuality } = usePlayerQuality({
     hlsRef,
     hlsSessionRef,
@@ -881,6 +981,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         nextUpVisible,
         resumeOpen,
         autoplayNext,
+        nextUpWait: playerPrefs.nextUpWait,
         subtitle,
         subtitleOffset,
         subtitleStyle,
@@ -960,7 +1061,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       qualityControllable,
       playing, volume, muted, isFullscreen,
       buffering, preparingStream, offline, idle, videoError, settingsOpen,
-      settingsTab, chatOpen, nextUpVisible, resumeOpen, autoplayNext, subtitle,
+      settingsTab, chatOpen, nextUpVisible, resumeOpen, autoplayNext, playerPrefs.nextUpWait, subtitle,
       subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, mode, showChrome, poke,
       togglePlayAction, seekAction, seekExactAction, seekByAction, replayAction, forwardAction,
       setVolume, changeVolume,

@@ -28,6 +28,15 @@ const USER = {
   username: "alice",
   display_name: undefined,
   is_admin: true,
+  profile: {
+    id: "p1",
+    display_name: "alice",
+    kind: "standard",
+    avatar_key: null,
+    max_content_rating: null,
+    created_at: 0,
+    updated_at: 0,
+  },
   created_at: 0,
   updated_at: 0,
 };

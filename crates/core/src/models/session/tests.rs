@@ -268,3 +268,65 @@ async fn delete_by_user_cleans_all_sessions_for_user() {
     assert!(find_by_token(&db.pool, &tok1).await.unwrap().is_none());
     assert!(find_by_token(&db.pool, &tok2).await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn find_valid_with_user_joins_profile_and_pin_override() {
+    let db = test_support::test_db().await;
+    let user = test_support::seed_user(&db.handle, "profileduser", false).await;
+    let profile = crate::models::profile::find_by_user_id(&db.pool, user.id.clone())
+        .await
+        .expect("seeded profile");
+    let profile = crate::models::profile::update_admin(
+        &db.pool,
+        &db.handle,
+        profile.id.clone(),
+        &crate::models::profile::UpdateAdminProfile {
+            display_name: "Kiddo".to_owned(),
+            kind: crate::profile::ProfileKind::Kid,
+            avatar_key: Some("12".to_owned()),
+            max_content_rating: Some("PG".to_owned()),
+        },
+    )
+    .await
+    .expect("admin update");
+
+    let t = test_support::now_secs();
+    let token = uuid::Uuid::new_v4().to_string();
+    insert(
+        &db.handle,
+        &NewSession {
+            id: crate::domain::SessionId::new(),
+            token: token.clone(),
+            user_id: user.id.clone(),
+            created_at: t,
+            expires_at: t + 3600,
+        },
+    )
+    .await
+    .expect("insert session");
+
+    let row = find_valid_with_user(&db.pool, &token)
+        .await
+        .expect("query")
+        .expect("valid session");
+    assert_eq!(row.id, user.id);
+    assert_eq!(row.username, "profileduser");
+    assert_eq!(row.profile_id, profile.id);
+    assert_eq!(row.profile_display_name, "Kiddo");
+    assert_eq!(row.profile_kind, "kid");
+    assert_eq!(row.profile_avatar_key.as_deref(), Some("12"));
+    assert_eq!(row.max_content_rating.as_deref(), Some("PG"));
+    assert!(!row.pin_override_active, "no override before activation");
+
+    activate_pin_override(&db.pool, &db.handle, &token)
+        .await
+        .expect("activate override");
+    let row = find_valid_with_user(&db.pool, &token)
+        .await
+        .expect("query")
+        .expect("valid session");
+    assert!(
+        row.pin_override_active,
+        "the override flag must be computed in the same JOIN"
+    );
+}

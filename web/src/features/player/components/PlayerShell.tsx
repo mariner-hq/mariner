@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { NextUpCard } from "@/features/player/components/NextUpCard";
 import { PartyChatPanel } from "@/features/player/components/party/PartyChatPanel";
@@ -12,7 +12,7 @@ import { PlayerTopBar } from "@/features/player/components/PlayerTopBar";
 import { ResumeDialog } from "@/features/player/components/ResumeDialog";
 import { SettingsPanel } from "@/features/player/components/SettingsPanel";
 import { SkipMarkerPill } from "@/features/player/components/SkipMarkerPill";
-import { NEXT_UP_COUNTDOWN, usePlayer } from "@/features/player/hooks/use-player";
+import { usePlayer } from "@/features/player/hooks/use-player";
 import { useItemExit } from "@/features/party/hooks/use-item-exit";
 import { itemDisplayTitle } from "@/lib/item-title";
 import { isServableSubtitleFormat } from "@/features/player/lib/player-utils";
@@ -152,6 +152,16 @@ export const PlayerShell = memo(function PlayerShell() {
     if (nextUp?.id) void navigate({ to: "/player/$id", params: { id: nextUp.id } });
   }, [navigate, nextUp]);
   const handleCloseNextUp = useCallback(() => setNextUpVisible(false), [setNextUpVisible]);
+
+  /* Autoplay with a zero wait means "no card at all": the next episode starts
+     the instant the current one ends. Any non-zero wait keeps the card, which
+     counts down the chosen number of seconds. */
+  const nextUpWait = state.nextUpWait;
+  const advanceImmediately = state.autoplayNext && nextUpWait === 0;
+  useEffect(() => {
+    if (!advanceImmediately || !state.nextUpVisible || !nextUp?.id) return;
+    handlePlayNext();
+  }, [advanceImmediately, state.nextUpVisible, nextUp?.id, handlePlayNext]);
 
   /* The resume dialog appears before any playback starts; dismissing it
      without choosing starts from the beginning (design 07 P7.2). */
@@ -363,7 +373,7 @@ export const PlayerShell = memo(function PlayerShell() {
           a member must not be offered a solo advance to the next episode (the
           shared room has no queue). The fetch is disabled in party mode too;
           this gate also covers a stale solo cache for the same item. */}
-      {!party?.active && state.nextUpVisible && nextUp && (
+      {!party?.active && state.nextUpVisible && nextUp && !advanceImmediately && (
         <NextUpCard
           title={nextUpSeason ? nextUpSeason.show.title : nextUpDisplayName}
           episodeLabel={nextUpEpisodeLabel}
@@ -371,7 +381,7 @@ export const PlayerShell = memo(function PlayerShell() {
           durationMinutes={nextUpDurationMinutes}
           backdropUrl={nextUp.poster_url ?? null}
           autoplay={state.autoplayNext}
-          countdownSeconds={NEXT_UP_COUNTDOWN}
+          countdownSeconds={nextUpWait}
           onAutoplayChange={setAutoplayNext}
           onPlay={handlePlayNext}
           onClose={handleCloseNextUp}

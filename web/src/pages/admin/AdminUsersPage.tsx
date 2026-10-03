@@ -12,12 +12,22 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useAdminUsers, useDeleteUser, useLastActiveByUser } from "@/hooks/use-admin-users";
 import { useCurrentUser } from "@/hooks/use-auth";
+import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { formatDate, formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { AddUserDialog } from "@/pages/admin/users/AddUserDialog";
 import type { components } from "@/types/api";
 
 type UserResponse = components["schemas"]["UserResponse"];
+
+function kindLabel(kind: string): string {
+  const labels: Record<string, string> = {
+    standard: strings.profile.kinds.standard,
+    kid: strings.profile.kinds.kid,
+    grandparent: strings.profile.kinds.grandparent,
+  };
+  return labels[kind] ?? kind;
+}
 
 /** Admin user list — roles, content limits, edit/delete (MAR-033). */
 export function AdminUsersPage() {
@@ -107,7 +117,11 @@ export function AdminUsersPage() {
                 <TableRow key={user.id}>
                   <TableCell>
                     <span className="flex items-center gap-3">
-                      <Avatar name={user.display_name ?? user.username} size="md" />
+                      <Avatar
+                        name={user.display_name ?? user.username}
+                        src={avatarUrl(user.profile.avatar_key)}
+                        size="md"
+                      />
                       <span>
                         <span className="block font-medium">{user.display_name ?? user.username}</span>
                         <span className="block text-xs text-on-surface-variant">{strings.shell.atUsername(user.username)}</span>
@@ -115,12 +129,17 @@ export function AdminUsersPage() {
                     </span>
                   </TableCell>
                   <TableCell>
-                    <Badge variant={user.is_admin ? "accent" : "muted"}>
-                      {user.is_admin ? strings.admin.users.admin : strings.admin.users.standard}
-                    </Badge>
+                    <span className="flex flex-wrap gap-1">
+                      <Badge variant={user.is_admin ? "accent" : "muted"}>
+                        {user.is_admin ? strings.admin.users.admin : strings.admin.users.standard}
+                      </Badge>
+                      {user.profile.kind !== "standard" && (
+                        <Badge variant="outline">{kindLabel(user.profile.kind)}</Badge>
+                      )}
+                    </span>
                   </TableCell>
                   <TableCell className="text-on-surface-variant">
-                    {user.max_content_rating ?? strings.admin.users.unrestricted}
+                    {user.profile.max_content_rating ?? strings.admin.users.unrestricted}
                   </TableCell>
                   <TableCell className="text-on-surface-variant">
                     {lastActive !== undefined ? formatRelativeTime(lastActive) : strings.admin.users.neverActive}

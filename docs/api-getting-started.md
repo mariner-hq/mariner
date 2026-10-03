@@ -103,6 +103,24 @@ If the admin configured an OpenID Connect provider, clients can use
 This is a browser-based flow -- non-browser clients should use
 username/password login.
 
+### Who am I, and self-service
+
+`GET /api/v1/auth/me` returns the signed-in `UserResponse`, which now
+**embeds a `profile` object** (persona `kind`, avatar, content ceiling)
+alongside the account fields. A client that already calls it needs no second
+request for the profile.
+
+The caller's own data lives under the `me` tag, all scoped to the session
+(no id in the path):
+
+| Endpoint | Purpose |
+|---|---|
+| `PUT /me/profile` | Set your display name and avatar |
+| `PUT /me/password` | Change your password (revokes every other session) |
+| `GET/PUT/DELETE /me/preferences[/{key}]` | Read, set, or reset a registry-validated viewer preference |
+| `GET /me/stats` | Your own completed-watch totals |
+| `GET/DELETE /me/sessions[/{id}]` | List or revoke your own sessions |
+
 ## 2. Pagination
 
 Every item-listing endpoint uses the same pagination contract:

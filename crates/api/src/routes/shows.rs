@@ -178,7 +178,7 @@ pub async fn get_show_items(
     let (offset, limit) = clamp_pagination(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     let result = service
@@ -248,7 +248,7 @@ pub async fn get_season_items(
     let (offset, limit) = clamp_pagination(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     let result = service

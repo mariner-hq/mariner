@@ -149,6 +149,7 @@ function makePlayerValue(overrides: Partial<PlayerContextValue> = {}): PlayerCon
       nextUpVisible: false,
       resumeOpen: false,
       autoplayNext: true,
+      nextUpWait: 10,
       subtitle: null,
       subtitleOffset: 0,
       subtitleStyle: { size: "md", color: "white", background: "translucent", position: "low" },

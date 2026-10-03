@@ -196,13 +196,34 @@ erDiagram
         TEXT oidc_issuer "OIDC issuer URL, nullable"
         TEXT display_name
         INTEGER is_admin
-        TEXT max_content_rating "MAR-034: admin-set rating ceiling; NULL = unrestricted"
         TEXT pin_hash "MAR-034: Argon2id PHC hash of the PIN override; NULL = no PIN"
         INTEGER pin_failed_attempts "MAR-034: PIN brute-force counter, default 0"
         INTEGER pin_locked_until "MAR-034: NULL = not locked"
         INTEGER created_at
         INTEGER updated_at
     }
+
+    PROFILES {
+        TEXT id PK "UUID v7"
+        TEXT user_id FK "UNIQUE -- strict 1:1 with the account (ADR-072)"
+        TEXT display_name "viewer name"
+        TEXT kind "MAR-155: standard | kid | grandparent (admin-set persona)"
+        TEXT avatar_key "built-in avatar stem; NULL = initials"
+        TEXT max_content_rating "MAR-155: moved here from users; NULL = unrestricted"
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    USERS ||--|| PROFILES : "ON DELETE CASCADE, user_id"
+
+    PROFILE_PREFERENCES {
+        TEXT profile_id FK "composite PK (profile_id, key)"
+        TEXT key "composite PK; dotted registry key"
+        TEXT value "JSON literal, validated against the registry"
+        INTEGER updated_at
+    }
+
+    PROFILES ||--o{ PROFILE_PREFERENCES : "ON DELETE CASCADE"
 
     SESSIONS {
         TEXT id PK "UUID v7, opaque revocation id -- never a bearer credential (20260815000005)"
@@ -705,6 +726,8 @@ probe/enrich; it now also shows honest per-phase elapsed (Part 3).
 - **Admin TV-show enrichment + health refocus (2026-08-23):** the health page's `missing_metadata` bucket dropped the standalone `seasons` group; it now surfaces media items (non-TV) and TV shows. A show counts as missing enrichment when the show lacks a poster, any season lacks a `name`, or any present episode has no metadata row / a bare `fallback` / a `needs_review` flag — season and episode incompleteness roll up into the show, so the admin manages TV enrichment at the show level (the `tv_season` health helpers and the `seasons` DTO field were removed). Season completeness is deliberately `name`-only: providers routinely omit per-season posters, so requiring one would leave a show permanently in the bucket with no way to clear it via the Enrich flow. `POST /shows/{id}/enrich` now enqueues a **batch** through the enrichment pool: one `EnrichmentTask::Show` (show + every season) plus one `EnrichmentTask::Item` per present episode still missing enrichment (`media_item::find_enrichable_by_show_id`, scoped via `tv_seasons.show_id`). A standalone admin trigger starts its own tracked run (`note_run_started` + a `running`+item-total library stamp when none is active) so the batch shows progress, keeps the library busy (a concurrent scan is rejected 409), and finalizes; the run-start sequence is serialized per library (concurrent triggers can't clobber counters), a failed enqueue reverts the `running` stamp so the library can't be left stuck busy, and an append to an in-flight run re-aligns the persisted `running` total to the pool's counter without regressing `done`/`failed` so the finalize guard matches and scan progress isn't backtracked. A trigger during a scan simply appends to it. The cold-scan pipeline (`enrich_library` / the scan orchestrator) is unchanged. `web`'s `AdminHealthPage` renders an **Enrich** action per missing show → `useEnrichShow` (`POST /shows/{id}/enrich`) and drops the Seasons bucket.
 
 > **Update (2026-08-24):** the separate Enrich action/`useEnrichShow` hook was **removed**. `missing_metadata`/`needs_review`/`fallback` show rows now render through the same shared `ResolveMetadataDialog` ("Fix metadata") as media items, `kind: "show"`; the `POST /shows/{id}/enrich` batch endpoint remains for the programmatic/scan path.
+
+- **Profiles (MAR-155, 2026-10-03):** `profiles` (1:1 with `users`, `UNIQUE(user_id)`) and `profile_preferences` (composite PK `(profile_id, key)`, JSON value) are described in the ERD above and in ADR-072. The migration drops `users.max_content_rating` — the content ceiling moved to the profile and is enforced by the existing parental pushdown (nothing else about enforcement changed). The owner edits only name/avatar; `kind` and the ceiling are admin-only. **ERD drift note:** the diagram above predates `media_item_images`, `tv_show_images`, `tv_season_images`, `people_images`, `media_markers`, and `marker_analysis` — all shipped tables documented in the bullets above and §10; the ERD is a projection of the core auth/media graph, and those tables join it when the diagram is next regenerated.
 
 ---
 
@@ -1267,6 +1290,9 @@ graph TD
 | `WebhookError::InvalidEventTypes` (MAR-048) | 422 | `unprocessable_entity` |
 | `DuplicateLibrary` (MAR-101) | 409 | `conflict` |
 | `DuplicateUser` | 409 | `conflict` |
+| `ModelError::ProfileNotFound` (MAR-155 -- profile lookup / user-list composition) | 404 | `not_found` |
+| `ModelError::DuplicateProfile` (MAR-155 -- a second profile for one account) | 409 | `conflict` |
+| `ServiceError::Profile` / `ServiceError::Preference` (MAR-155 -- persona, avatar, display-name, preference validation) | 422 | `unprocessable_entity` |
 | `LibraryPathInvalid` (MAR-101) | 422 | `unprocessable_entity` |
 | `LibraryPathLocked` (MAR-101 -- path change on a library with content) | 409 | `conflict` |
 | `ScanOrchestratorError::AlreadyScanning` / `NotScanning` (MAR-101) | 409 | `conflict` |
@@ -1331,7 +1357,7 @@ crates/core/src/models/<name>/
 
 ```mermaid
 graph LR
-    subgraph "crates/core/src/models/ -- 29 entity modules"
+    subgraph "crates/core/src/models/ -- 31 entity modules"
         L[library/<br/>model.rs + repo.rs]
         MI[media_item/<br/>model.rs + repo.rs]
         MM[media_metadata/<br/>model.rs + repo.rs]

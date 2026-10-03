@@ -44,9 +44,10 @@ use mariner_core::services::{
     DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, HomeService,
     ImageService, ItemService, LibraryService, MarkerService, MusicService, OidcService,
     OverrideService, PartyRegistry, PartyService, PersonService, PlaybackService, ProbeService,
-    ProbeWorkerPool, RemuxService, ScheduleService, SearchService, SettingsService, ShareService,
-    ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
-    TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
+    ProbeWorkerPool, ProfileService, RemuxService, ScheduleService, SearchService, SettingsService,
+    ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService,
+    SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool, UserService,
+    WebhookService,
 };
 use sqlx::SqlitePool;
 use std::net::IpAddr;
@@ -197,6 +198,14 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::auth::pin_override,
         routes::auth::oidc_login,
         routes::auth::oidc_callback,
+        routes::me::update_profile,
+        routes::me::change_password,
+        routes::me::get_preferences,
+        routes::me::set_preference,
+        routes::me::reset_preference,
+        routes::me::get_stats,
+        routes::me::list_own_sessions,
+        routes::me::revoke_own_session,
         routes::users::list_users,
         routes::users::create_user,
         routes::users::get_user,
@@ -302,6 +311,14 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::TrickplayGenerateResponse,
             routes::admin::GenerateTrickplayRequest,
             routes::dto::UserResponse,
+            routes::dto::ProfileResponse,
+            routes::dto::PreferencesResponse,
+            routes::dto::PreferenceValueResponse,
+            routes::dto::PreferenceAppliedResponse,
+            routes::dto::ChangePasswordResponse,
+            routes::me::UpdateProfileRequest,
+            routes::me::ChangePasswordRequest,
+            routes::me::UpdatePreferenceRequest,
             routes::dto::ShareTokenResponse,
             routes::dto::GuestShareResponse,
             routes::smart_playlists::SmartPlaylistRequest,
@@ -369,6 +386,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
     tags(
         (name = "system", description = "System endpoints — health, metrics, version"),
         (name = "auth", description = "Authentication — login, logout, session management, OIDC"),
+        (name = "me", description = "Self-service — the caller's own profile, preferences, password, stats, and sessions"),
         (name = "sessions", description = "Session management — admin device list and revocation"),
         (name = "settings", description = "Runtime settings — read, apply, and reset editable config"),
         (name = "users", description = "User management — admin-invite flow, profile, library grants, parental controls"),
@@ -441,6 +459,8 @@ pub struct AppState {
     pub auth_service: AuthService,
     /// User account management: CRUD, password hashing, library grants.
     pub user_service: UserService,
+    /// Viewer profiles: persona, avatar, and per-profile preferences.
+    pub profile_service: ProfileService,
     /// Guest sharing: admin-issued, time-limited share tokens scoped to one
     /// library or one item, plus guest scope resolution.
     pub share_service: ShareService,
@@ -623,6 +643,7 @@ impl AppState {
             playback_service,
             auth_service: AuthService::with_expiry(pool.clone(), expiry),
             user_service: UserService::new(pool.clone()),
+            profile_service: ProfileService::new(pool.clone()),
             share_service: ShareService::new(pool.clone()),
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
@@ -793,6 +814,7 @@ impl AppState {
         self.scan_orchestrator = self.scan_orchestrator.clone().with_write_actor(h.clone());
         self.webhook_service = self.webhook_service.with_write_actor(h.clone());
         self.user_service = self.user_service.with_write_actor(h.clone());
+        self.profile_service = self.profile_service.with_write_actor(h.clone());
         self.playback_service = self.playback_service.with_write_actor(h.clone());
         self.collection_service = self.collection_service.with_write_actor(h.clone());
         self.favorite_service = self.favorite_service.with_write_actor(h.clone());

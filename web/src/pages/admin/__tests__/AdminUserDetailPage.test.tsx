@@ -41,7 +41,15 @@ const ALICE = {
   username: "alice",
   display_name: "Alice",
   is_admin: true,
-  max_content_rating: "PG-13",
+  profile: {
+    id: "p-1",
+    display_name: "Alice",
+    kind: "standard",
+    avatar_key: null,
+    max_content_rating: "PG-13",
+    created_at: 0,
+    updated_at: 0,
+  },
   created_at: 0,
   updated_at: 0,
 };
@@ -101,6 +109,7 @@ describe("AdminUserDetailPage", () => {
         is_admin: true,
         max_content_rating: "PG-13",
         pin: "1234",
+        kind: "standard",
       }),
     );
     expect(await screen.findByText(strings.admin.users.saved)).toBeInTheDocument();

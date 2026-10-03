@@ -68,7 +68,7 @@ pub async fn get_metadata(
 ) -> Result<Json<MetadataDetailResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     let detail = service
@@ -99,7 +99,7 @@ pub async fn apply_override(
 ) -> Result<Json<OverrideResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     let override_row = service
@@ -136,7 +136,7 @@ pub async fn clear_override(
 ) -> Result<StatusCode, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     service

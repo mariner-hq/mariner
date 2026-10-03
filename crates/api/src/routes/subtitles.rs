@@ -60,7 +60,7 @@ pub async fn list_subtitles(
 ) -> Result<Json<Vec<SubtitleResponse>>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     let tracks = service
@@ -104,7 +104,7 @@ pub async fn serve_subtitle(
 ) -> Result<Response, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     let served = service

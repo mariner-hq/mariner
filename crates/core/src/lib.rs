@@ -12,7 +12,9 @@ pub mod hls;
 pub mod metadata;
 pub mod models;
 pub mod parental;
+pub mod preferences;
 pub mod probe;
+pub mod profile;
 pub mod scanner;
 pub mod services;
 pub mod subtitles;
@@ -26,11 +28,12 @@ pub use domain::{
     ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, DownloadId,
     GenreId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCrewId,
     MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId,
-    MetadataOverrideId, PartyId, PersonId, PlaybackStateId, ProviderIdRowId, ScanScheduleId,
-    SeasonId, ShowId, SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId, UserId,
-    WebhookConfigId,
+    MetadataOverrideId, PartyId, PersonId, PlaybackStateId, ProfileId, ProviderIdRowId,
+    ScanScheduleId, SeasonId, ShowId, SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId,
+    UserId, WebhookConfigId,
 };
 pub use parental::ContentRestriction;
+pub use profile::{ProfileError, ProfileKind};
 pub use services::{
     ActivityFeedError, ActivityFeedService, BrowseService, ByteRange, EnrichedItem,
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,

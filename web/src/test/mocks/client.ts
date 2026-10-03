@@ -210,6 +210,20 @@ export function createClientMockShape() {
       },
       stats: { get: vi.fn() },
     },
+    me: {
+      profile: { put: vi.fn() },
+      password: { put: vi.fn() },
+      preferences: {
+        get: vi.fn(),
+        deleteById: { delete: vi.fn() },
+        update: { put: vi.fn() },
+      },
+      sessions: {
+        get: vi.fn(),
+        deleteById: { delete: vi.fn() },
+      },
+      stats: { get: vi.fn() },
+    },
     share_tokens: {
       list: { get: vi.fn(), post: vi.fn() },
       deleteById: { delete: vi.fn() },

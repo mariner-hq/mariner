@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { Suspense } from "react";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { ShellBottomNav } from "@/components/shell/ShellBottomNav";
@@ -10,16 +10,27 @@ import { useActivityEntries } from "@/hooks/use-activity";
 import { useCurrentUser, useLogout } from "@/hooks/use-auth";
 import { useRailCollapsed } from "@/hooks/use-rail-collapsed";
 import { usePartyPresenceSync } from "@/features/party/hooks/use-party-presence";
+import { useCurrentProfile } from "@/features/profile/hooks/use-profile";
+import { useEasyReading, EasyReadingProvider } from "@/features/profile/hooks/use-easy-reading";
+import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 /** App shell — glass top bar + full-height collapsible left rail + mobile
- *  bottom nav. The rail-dock collapse state lives here: the rail width, the
- *  top bar offset, and the content column's left padding all derive from it
- *  and must animate in sync (§11). */
+ *  bottom nav. Owns the Easy Reading provider so the shell toggle and the
+ *  profile page share one value. */
 export function AppShell() {
+  return (
+    <EasyReadingProvider>
+      <AppShellChrome />
+    </EasyReadingProvider>
+  );
+}
+
+function AppShellChrome() {
   const navigate = useNavigate();
   const { data: user } = useCurrentUser();
+  const profile = useCurrentProfile();
   const logout = useLogout();
   // Party presence events (MAR-049): near-instant discovery/removal of rooms
   // on the nav indicator and item-page join affordance for non-members — the
@@ -28,16 +39,8 @@ export function AppShell() {
   // Read state lives in the query cache (useActivityEntries), so the bell and
   // the activity page share one "mark all read" source.
   const { entries: feed, markAllRead } = useActivityEntries();
-  const [easyReading, setEasyReading] = useState(false);
+  const easyReading = useEasyReading();
   const [railCollapsed, toggleRail] = useRailCollapsed();
-
-  // Grandparent / easy-reading mode: scales all rem text globally (16).
-  useEffect(() => {
-    document.documentElement.dataset.reading = easyReading ? "on" : "off";
-    return () => {
-      delete document.documentElement.dataset.reading;
-    };
-  }, [easyReading]);
 
   // Command palette shortcut: Cmd/Ctrl+K opens the search overlay from
   // anywhere in the shell (the palette itself closes on Escape).
@@ -52,7 +55,11 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [navigate]);
 
-  const displayName = user?.display_name ?? user?.username ?? strings.shell.fallbackName;
+  // The account capsule reflects the viewer profile (name + avatar), so a
+  // profile-page edit shows up immediately.
+  const displayName =
+    profile?.display_name ?? user?.display_name ?? user?.username ?? strings.shell.fallbackName;
+  const avatarSrc = avatarUrl(profile?.avatar_key ?? null);
   const isAdmin = user?.is_admin ?? false;
 
   const onSearch = useCallback(
@@ -73,7 +80,12 @@ export function AppShell() {
 
   const onMarkAllRead = useCallback(() => markAllRead(), [markAllRead]);
 
-  const onToggleEasyReading = useCallback(() => setEasyReading((value) => !value), []);
+  const onOpenProfile = useCallback(() => {
+    void navigate({ to: "/profile" });
+  }, [navigate]);
+
+  const toggleEasyReading = easyReading.toggle;
+  const onToggleEasyReading = useCallback(() => toggleEasyReading(), [toggleEasyReading]);
 
   // Stable slice so the memoized top bar doesn't re-render when the shell does.
   const activity = useMemo(() => feed.slice(0, 3), [feed]);
@@ -92,9 +104,11 @@ export function AppShell() {
           activity={activity}
           onMarkAllRead={onMarkAllRead}
           onSignOut={onSignOut}
+          onOpenProfile={onOpenProfile}
           displayName={displayName}
+          avatarUrl={avatarSrc}
           username={user?.username ?? ""}
-          easyReading={easyReading}
+          easyReading={easyReading.enabled}
           onToggleEasyReading={onToggleEasyReading}
           isAdmin={isAdmin}
           railCollapsed={railCollapsed}

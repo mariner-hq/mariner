@@ -11,6 +11,7 @@ import {
   PanelLeftOpen,
   Search,
   Settings,
+  User,
 } from "lucide-react";
 import { ActivityList } from "@/components/activity/ActivityList";
 import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
@@ -29,7 +30,11 @@ export interface ShellTopBarProps {
   activity: ActivityEntry[];
   onMarkAllRead: () => void;
   onSignOut: () => void;
+  /** Open the caller's own profile page. */
+  onOpenProfile: () => void;
   displayName: string;
+  /** Resolved avatar URL for the capsule (null renders initials). */
+  avatarUrl?: string | null;
   username: string;
   easyReading: boolean;
   onToggleEasyReading: () => void;
@@ -79,7 +84,9 @@ export const ShellTopBar = memo(function ShellTopBar({
   activity,
   onMarkAllRead,
   onSignOut,
+  onOpenProfile,
   displayName,
+  avatarUrl,
   username,
   easyReading,
   onToggleEasyReading,
@@ -201,7 +208,7 @@ export const ShellTopBar = memo(function ShellTopBar({
             // Account capsule: avatar + display name + chevron. The wrapper
             // button owns the accessible name; the capsule is presentational.
             <span className="flex h-10 items-center gap-2 rounded-full border border-white/10 bg-white/5 py-1 pl-1 pr-2.5 text-on-surface backdrop-blur-md transition-colors hover:border-white/20 hover:bg-white/10 md:pr-3.5">
-              <Avatar name={displayName} size="sm" className="h-7 w-7 rounded-full border-0 md:h-8 md:w-8" />
+              <Avatar name={displayName} src={avatarUrl} size="sm" className="h-7 w-7 rounded-full border-0 md:h-8 md:w-8" />
               <span className="hidden max-w-36 truncate text-sm font-medium md:block">{displayName}</span>
               <ChevronDown className="hidden h-4 w-4 text-on-surface-variant md:block" aria-hidden="true" />
             </span>
@@ -212,6 +219,10 @@ export const ShellTopBar = memo(function ShellTopBar({
             <p className="text-xs text-on-surface-variant">{strings.shell.atUsername(username)}</p>
           </div>
           <div className="mx-2 h-px bg-outline-variant/30" />
+          <DropdownMenuItem onSelect={onOpenProfile}>
+            <User className="h-4 w-4" />
+            {strings.shell.profile.openProfile}
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={onSignOut} destructive>
             <LogOut className="h-4 w-4" />
             {strings.shell.profile.signOut}

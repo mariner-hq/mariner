@@ -12,7 +12,7 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use mariner_core::models::User;
+use mariner_core::models::{Profile, User};
 use mariner_core::services::{LibraryService, ServiceError, Viewer};
 use mariner_core::ContentRestriction;
 use std::convert::Infallible;
@@ -23,6 +23,8 @@ use std::convert::Infallible;
 pub struct AuthUser {
     /// The authenticated user account.
     pub user: User,
+    /// The account's viewer profile (persona, avatar, content ceiling).
+    pub profile: Profile,
     /// The raw session token — used by the logout handler to destroy only
     /// this session, not all of the user's sessions.
     pub session_token: String,
@@ -55,7 +57,7 @@ impl AuthUser {
                 self.id(),
                 ContentRestriction::for_session(
                     self.is_admin(),
-                    self.user.max_content_rating.as_deref(),
+                    self.profile.max_content_rating.as_deref(),
                     self.pin_override_active,
                 ),
                 grants,
@@ -99,6 +101,7 @@ impl FromRequestParts<crate::AppState> for AuthUser {
         match state.auth_service.validate_session(&token).await {
             Ok(session) => Ok(AuthUser {
                 user: session.user,
+                profile: session.profile,
                 session_token: token,
                 pin_override_active: session.pin_override_active,
             }),
