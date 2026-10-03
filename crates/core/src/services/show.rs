@@ -5,18 +5,18 @@
 //! service resolves the show/season hierarchy over them and enriches episode
 //! listings through the same batch path as every other item-returning surface.
 
-use crate::models::error::ModelError;
-use crate::models::media_item::{self, FindBySeasonIdPaginated, FindByShowIdPaginated};
-use crate::models::person::{self, AggregatedCast, AggregatedCrew};
-use crate::models::trailer::{self, Trailer};
-use crate::models::tv_season::{self, TvSeason};
-use crate::models::tv_show::{self, TvShow};
-use crate::models::{company, genre, Company, Genre};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
 use crate::{LibraryId, SeasonId, ShowId, UserId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::media_item::{self, FindBySeasonIdPaginated, FindByShowIdPaginated};
+use mariner_db::models::person::{self, AggregatedCast, AggregatedCrew};
+use mariner_db::models::trailer::{self, Trailer};
+use mariner_db::models::tv_season::{self, TvSeason};
+use mariner_db::models::tv_show::{self, TvShow};
+use mariner_db::models::{company, genre, Company, Genre};
 use sqlx::SqlitePool;
 
 /// A show with its seasons — the show-detail shape.

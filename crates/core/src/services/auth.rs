@@ -5,14 +5,14 @@
 
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
-use crate::models::error::ModelError;
-use crate::models::profile::Profile;
-use crate::models::session::{self, NewSession, SessionWithUser, ValidatedSessionRow};
-use crate::models::User;
 use crate::services::ServiceError;
 use crate::util;
-use crate::write_actor::WriteActorHandle;
 use crate::{SessionId, UserId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::profile::Profile;
+use mariner_db::models::session::{self, NewSession, SessionWithUser, ValidatedSessionRow};
+use mariner_db::models::User;
+use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 
@@ -372,7 +372,7 @@ mod tests {
         assert!(!before.pin_override_active);
 
         // Activating the override returns the session's own expiry.
-        let session = crate::models::session::find_by_token(&db.pool, &token)
+        let session = mariner_db::models::session::find_by_token(&db.pool, &token)
             .await
             .expect("find session")
             .expect("session exists");
@@ -422,7 +422,7 @@ mod tests {
         // Manually insert an expired session (not using create_session which
         // sets a far-future expiry).
         let expired_token = uuid::Uuid::new_v4().to_string();
-        crate::models::session::insert(
+        mariner_db::models::session::insert(
             &db.handle,
             &NewSession {
                 id: crate::SessionId::new(),
@@ -467,7 +467,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].user_id, a.id);
 
-        let session_a = crate::models::session::find_by_token(&db.pool, &token_a)
+        let session_a = mariner_db::models::session::find_by_token(&db.pool, &token_a)
             .await
             .expect("find session")
             .expect("exists");

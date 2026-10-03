@@ -8,7 +8,8 @@
 //! decodes audio windows, and the `MarkerWorkerPool` + freshness-gated
 //! `MarkerAnalysisService` that produce `detection` markers per season.
 
-use crate::models::{
+use crate::{ItemId, LibraryId, SeasonId};
+use mariner_db::models::{
     error::ModelError,
     marker_analysis::{
         find_by_season, mark_failed, mark_pending, AnalysisStatus, AttemptCountOp, MarkerAnalysis,
@@ -17,8 +18,7 @@ use crate::models::{
     media_marker::{self, DetectionMethod, MarkerKind, MarkerSource, MediaMarker, NewMarker},
     technical_info, tv_season,
 };
-use crate::write_actor::WriteActorHandle;
-use crate::{ItemId, LibraryId, SeasonId};
+use mariner_db::write_actor::WriteActorHandle;
 use mariner_markers::{
     fingerprint_pcm, refine_run_start, BlackRun, DetectionOutcome, EpisodeSignals, Interval,
     IntroCreditsDetector, SimilarityDetector, START_REFINE_BACK, START_REFINE_GAP,
@@ -120,7 +120,7 @@ impl MarkerService {
         is_admin: bool,
         user_id: &crate::UserId,
     ) -> Result<(), MarkerServiceError> {
-        let item = crate::models::media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        let item = mariner_db::models::media_item::find_by_id(&self.pool, item_id.clone()).await?;
         let allowed = crate::services::access::can_access_library(
             &self.pool,
             is_admin,
@@ -152,13 +152,13 @@ impl MarkerService {
     /// report a terminal state.
     pub async fn analysis_status(&self, item_id: &ItemId) -> MarkerAnalysisState {
         let Some(season_id) =
-            crate::models::media_item::find_season_id(&self.pool, item_id.clone())
+            mariner_db::models::media_item::find_season_id(&self.pool, item_id.clone())
                 .await
                 .unwrap_or(None)
         else {
             return MarkerAnalysisState::Completed;
         };
-        match crate::models::marker_analysis::find_by_season(&self.pool, season_id).await {
+        match mariner_db::models::marker_analysis::find_by_season(&self.pool, season_id).await {
             Ok(Some(row)) => match row.status {
                 AnalysisStatus::Completed => MarkerAnalysisState::Completed,
                 AnalysisStatus::Pending => MarkerAnalysisState::Pending,
@@ -911,9 +911,10 @@ impl MarkerAnalysisService {
     pub async fn failed_by_library(
         &self,
         library_id: LibraryId,
-    ) -> Result<Vec<crate::models::marker_analysis::FailedAnalysisRow>, MarkerServiceError> {
+    ) -> Result<Vec<mariner_db::models::marker_analysis::FailedAnalysisRow>, MarkerServiceError>
+    {
         Ok(
-            crate::models::marker_analysis::find_failed_by_library_id(&self.pool, library_id)
+            mariner_db::models::marker_analysis::find_failed_by_library_id(&self.pool, library_id)
                 .await?,
         )
     }
@@ -927,7 +928,7 @@ impl MarkerAnalysisService {
     /// The canonical entry point (D-10): resolve the item's season and funnel
     /// through the single freshness predicate. No-op for movies (no season).
     pub async fn ensure_season_analyzed(&self, item_id: ItemId) {
-        let Some(season_id) = crate::models::media_item::find_season_id(&self.pool, item_id)
+        let Some(season_id) = mariner_db::models::media_item::find_season_id(&self.pool, item_id)
             .await
             .unwrap_or(None)
         else {
@@ -1347,7 +1348,7 @@ impl MarkerAnalysisService {
     /// `(item_id, content-time interval, diagnostic confidence)`.
     async fn structural_credits_pass(
         &self,
-        items: &[crate::models::media_item::MediaItem],
+        items: &[mariner_db::models::media_item::MediaItem],
     ) -> Vec<(ItemId, Interval, f64)> {
         let mut found = Vec::new();
         for item in items {
@@ -1454,7 +1455,7 @@ impl MarkerAnalysisService {
         &self,
         season_id: &SeasonId,
         show_id: &crate::ShowId,
-        items: &[crate::models::media_item::MediaItem],
+        items: &[mariner_db::models::media_item::MediaItem],
         signals: &[EpisodeSignals],
         outcome: Option<&DetectionOutcome>,
         credits: &[(ItemId, Interval, CreditsMethod, f64)],
@@ -1545,21 +1546,23 @@ impl MarkerAnalysisService {
         let now = crate::util::now_secs()?;
         let (tx, rx) = oneshot::channel();
         self.write_actor
-            .send_low(crate::write_actor::WriteCommand::UpsertMarkerAnalysis {
-                show_id: show_id.clone(),
-                season_id: season_id.clone(),
-                status,
-                episode_set_hash: fingerprint,
-                episode_count,
-                algorithm_version: self.algorithm_version,
-                intro_found,
-                credits_found,
-                last_error,
-                analyzed_at: Some(now),
-                attempt_count: AttemptCountOp::Reset,
-                now,
-                reply: tx,
-            })
+            .send_low(
+                mariner_db::write_actor::WriteCommand::UpsertMarkerAnalysis {
+                    show_id: show_id.clone(),
+                    season_id: season_id.clone(),
+                    status,
+                    episode_set_hash: fingerprint,
+                    episode_count,
+                    algorithm_version: self.algorithm_version,
+                    intro_found,
+                    credits_found,
+                    last_error,
+                    analyzed_at: Some(now),
+                    attempt_count: AttemptCountOp::Reset,
+                    now,
+                    reply: tx,
+                },
+            )
             .map_err(|e| MarkerServiceError::Analysis(format!("write actor not running: {e}")))?;
         rx.await
             .map_err(|_| MarkerServiceError::Analysis("write actor stopped".into()))?
@@ -2657,7 +2660,7 @@ mod tests {
         let mut done = false;
         for _ in 0..50 {
             if let Ok(Some(row)) =
-                crate::models::marker_analysis::find_by_season(&db.pool, season.clone()).await
+                mariner_db::models::marker_analysis::find_by_season(&db.pool, season.clone()).await
             {
                 if row.status == AnalysisStatus::Completed {
                     done = true;
@@ -2766,10 +2769,10 @@ mod tests {
         // Drive the row to `failed` with attempt_count 2 via the repo API:
         // fresh run → fail (1) → retry → fail (2).
         for op in [
-            crate::models::AttemptCountOp::Reset,
-            crate::models::AttemptCountOp::Preserve,
+            mariner_db::models::AttemptCountOp::Reset,
+            mariner_db::models::AttemptCountOp::Preserve,
         ] {
-            crate::models::marker_analysis::mark_pending(
+            mariner_db::models::marker_analysis::mark_pending(
                 &db.handle,
                 &show_id,
                 season.clone(),
@@ -2780,7 +2783,7 @@ mod tests {
             )
             .await
             .expect("pending");
-            crate::models::marker_analysis::mark_failed(
+            mariner_db::models::marker_analysis::mark_failed(
                 &db.handle,
                 &show_id,
                 season.clone(),
@@ -2795,12 +2798,12 @@ mod tests {
         // Backdate the failure so the backoff gate (base 3600 s) is open.
         db.handle
             .update(
-                crate::write_actor::WritePriority::Low,
-                crate::write_actor::TableName::MarkerAnalysis,
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::MarkerAnalysis,
                 vec!["analyzed_at"],
-                vec![crate::write_actor::SqlValue::integer(0)],
+                vec![mariner_db::write_actor::SqlValue::integer(0)],
                 vec!["season_id"],
-                vec![crate::write_actor::SqlValue::text(season.as_str())],
+                vec![mariner_db::write_actor::SqlValue::text(season.as_str())],
             )
             .await
             .expect("backdate analyzed_at");
@@ -3004,10 +3007,10 @@ mod tests {
         db: &crate::test_support::TestDb,
         n: usize,
     ) -> (crate::ShowId, SeasonId, Vec<ItemId>) {
-        use crate::models::library::LibraryType;
-        use crate::models::media_item::{self, NewMediaItem};
-        use crate::models::{tv_season, tv_show};
         use crate::test_support::{now_secs, seed_library};
+        use mariner_db::models::library::LibraryType;
+        use mariner_db::models::media_item::{self, NewMediaItem};
+        use mariner_db::models::{tv_season, tv_show};
         use mariner_media::probe::ProbedTechnicalInfo;
 
         let lib = seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
@@ -3104,7 +3107,7 @@ mod tests {
     }
 
     async fn credits_of(db: &crate::test_support::TestDb, item_id: &ItemId) -> Vec<MediaMarker> {
-        crate::models::media_marker::find_by_item(&db.pool, item_id.clone())
+        mariner_db::models::media_marker::find_by_item(&db.pool, item_id.clone())
             .await
             .expect("find markers")
             .into_iter()

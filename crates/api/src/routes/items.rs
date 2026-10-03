@@ -106,18 +106,17 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::collection::{self, NewCollectionItem};
-    use mariner_core::models::download::{self, NewDownload};
-    use mariner_core::models::favorite;
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_metadata::NewMediaMetadata;
-    use mariner_core::models::share_token::{self, NewShareToken, ShareScope};
     use mariner_core::services::ItemService;
     use mariner_core::test_support::{
         now_secs, seed_collection, seed_library, seed_media_item, seed_media_item_with,
         seed_media_metadata, seed_metadata_override, seed_playback_state, test_db,
         SeedMediaItemOptions,
     };
+    use mariner_core::LibraryType;
+    use mariner_core::NewCollectionItem;
+    use mariner_core::NewDownload;
+    use mariner_core::NewMediaMetadata;
+    use mariner_core::{NewShareToken, ShareScope};
     use tower::util::ServiceExt;
 
     async fn count(pool: &sqlx::SqlitePool, sql: &'static str) -> i64 {
@@ -192,12 +191,17 @@ mod tests {
         let item = seed_media_item(&db.handle, &lib.id, &media_file.to_string_lossy()).await;
         seed_media_metadata(&db.handle, &item.id, "Inception").await;
         seed_metadata_override(&db.handle, &item.id, "title", "Inception (2010)").await;
-        favorite::add(&db.pool, &db.handle, admin.id.clone(), item.id.clone())
-            .await
-            .expect("add favorite");
+        mariner_core::models::favorite::add(
+            &db.pool,
+            &db.handle,
+            admin.id.clone(),
+            item.id.clone(),
+        )
+        .await
+        .expect("add favorite");
         seed_playback_state(&db.handle, &db.pool, &admin.id, &item.id, 10.0, 100.0).await;
         let collection = seed_collection(&db.handle, &admin.id, "Faves").await;
-        collection::add_item(
+        mariner_core::models::collection::add_item(
             &db.handle,
             &NewCollectionItem {
                 collection_id: collection.id,
@@ -208,7 +212,7 @@ mod tests {
         )
         .await
         .expect("add collection item");
-        share_token::insert(
+        mariner_core::models::share_token::insert(
             &db.handle,
             &NewShareToken {
                 token: mariner_core::DownloadId::new().to_string(),
@@ -227,7 +231,7 @@ mod tests {
         let t = now_secs();
         let dl_path = download_dir.path().join("cached.mp4");
         std::fs::write(&dl_path, b"cached bytes").expect("write cached file");
-        let dl = download::insert(
+        let dl = mariner_core::models::download::insert(
             &db.handle,
             mariner_core::DownloadId::new(),
             &NewDownload {

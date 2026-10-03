@@ -136,11 +136,11 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::services::SubtitleService;
     use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::ItemId;
+    use mariner_core::LibraryType;
+    use mariner_core::{self, NewMediaItem};
     use mariner_core::{ProbedSubtitleStream, RecordingSubtitleRunner};
     use std::sync::Arc;
     use tower::util::ServiceExt;
@@ -183,7 +183,7 @@ mod tests {
         std::fs::write(media_dir.path().join("Movie.vtt"), b"WEBVTT\n\nvtt cue")
             .expect("write vtt");
 
-        let item = media_item::insert(
+        let item = mariner_core::models::media_item::insert(
             &db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
@@ -291,7 +291,7 @@ mod tests {
             "",
         )
         .await;
-        let item = media_item::insert(
+        let item = mariner_core::models::media_item::insert(
             &db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)

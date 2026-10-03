@@ -102,8 +102,8 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
+    use mariner_core::app_setting;
     use mariner_core::config_store::ConfigStore;
-    use mariner_core::models::app_setting;
     use mariner_core::services::SettingsService;
     use mariner_core::test_support::seed_user;
     use std::collections::HashMap;

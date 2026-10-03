@@ -20,7 +20,7 @@ use axum::extract::State;
 use axum::http::header;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use mariner_core::models::ModelError;
+use mariner_core::ModelError;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -69,11 +69,7 @@ pub(crate) struct AuthResponse {
 }
 
 impl AuthResponse {
-    fn new(
-        user: &mariner_core::models::User,
-        profile: &mariner_core::models::Profile,
-        token: &str,
-    ) -> Self {
+    fn new(user: &mariner_core::User, profile: &mariner_core::Profile, token: &str) -> Self {
         Self {
             user: dto::UserResponse::from_user_and_profile(user, profile),
             token: token.to_owned(),
@@ -441,7 +437,7 @@ async fn oidc_callback(
 
     let result = oidc.verify_callback(code, nonce).await.map_err(|e| {
         tracing::warn!(error = %e, "OIDC callback verification failed");
-        ApiError::Model(mariner_core::models::ModelError::InvalidCredentials)
+        ApiError::Model(mariner_core::ModelError::InvalidCredentials)
     })?;
 
     let token = auth.create_session(result.user.id.clone()).await?;

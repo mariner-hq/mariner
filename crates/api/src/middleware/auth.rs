@@ -12,9 +12,9 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use mariner_core::models::{Profile, User};
 use mariner_core::services::{LibraryService, ServiceError, Viewer};
 use mariner_core::ContentRestriction;
+use mariner_core::{Profile, User};
 use std::convert::Infallible;
 
 /// An authenticated user, extracted from the session cookie. Handlers use

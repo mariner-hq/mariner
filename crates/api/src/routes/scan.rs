@@ -99,11 +99,11 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::Request;
-    use mariner_core::models::media_item;
-    use mariner_core::models::LibraryType;
+    use mariner_core::media_item;
     use mariner_core::services::LibraryService;
     use mariner_core::test_support;
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::LibraryType;
     use sqlx::SqlitePool;
     use std::fs;
     use tower::util::ServiceExt;

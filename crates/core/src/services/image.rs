@@ -7,10 +7,10 @@
 //! semaphore, reusing the shared `HttpClient`), stores it, and marks the row
 //! cached via the WriteActor (ADR-014: writes stay in `write_actor.rs`).
 
-use crate::models::media_image::{self, MediaImage};
-use crate::models::{person, tv_season, tv_show};
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{ImageId, ItemId, PersonId, SeasonId, ShowId};
+use mariner_db::models::media_image::{self, MediaImage};
+use mariner_db::models::{person, tv_season, tv_show};
+use mariner_db::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use mariner_providers::{build_http_client, HttpClient};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
@@ -40,7 +40,7 @@ pub enum ImageServiceError {
     #[error("image service HTTP client failed to build: {0}")]
     Client(String),
     #[error("repository error: {0}")]
-    Repository(#[from] crate::models::error::ModelError),
+    Repository(#[from] mariner_db::models::error::ModelError),
     #[error("write-actor error: {0}")]
     Write(String),
 }
@@ -147,9 +147,11 @@ impl ImageService {
         // variant (art picker) redirects here to its origin URL. Overrides
         // alone decide that — the `media_metadata` row is only read on the
         // no-row fallback path, so cache hits never pay for a second query.
-        let overrides =
-            crate::models::metadata_override::find_by_media_item_id(&self.pool, item_id.clone())
-                .await?;
+        let overrides = mariner_db::models::metadata_override::find_by_media_item_id(
+            &self.pool,
+            item_id.clone(),
+        )
+        .await?;
         let mut override_poster: Option<String> = None;
         let mut override_backdrop: Option<String> = None;
         for ov in &overrides {
@@ -174,7 +176,7 @@ impl ImageService {
         let fallback = match row {
             Some(_) => None,
             None => {
-                let metadata = crate::models::media_metadata::find_optional_by_media_item_id(
+                let metadata = mariner_db::models::media_metadata::find_optional_by_media_item_id(
                     &self.pool,
                     item_id.clone(),
                 )
@@ -222,7 +224,7 @@ impl ImageService {
             None => {
                 let show = match tv_show::find_by_id(&self.pool, show_id.clone()).await {
                     Ok(s) => Some(s),
-                    Err(crate::models::error::ModelError::TvShowNotFound(_)) => None,
+                    Err(mariner_db::models::error::ModelError::TvShowNotFound(_)) => None,
                     Err(e) => return Err(e.into()),
                 };
                 origin_for_kind(
@@ -265,7 +267,7 @@ impl ImageService {
             None => {
                 let season = match tv_season::find_by_id(&self.pool, season_id.clone()).await {
                     Ok(s) => Some(s),
-                    Err(crate::models::error::ModelError::TvSeasonNotFound(_)) => None,
+                    Err(mariner_db::models::error::ModelError::TvSeasonNotFound(_)) => None,
                     Err(e) => return Err(e.into()),
                 };
                 origin_for_kind(
@@ -315,7 +317,7 @@ impl ImageService {
             Some(_) => None,
             None => match person::find_by_id(&self.pool, person_id.clone()).await {
                 Ok(p) => p.headshot_url,
-                Err(crate::models::error::ModelError::PersonNotFound(_)) => None,
+                Err(mariner_db::models::error::ModelError::PersonNotFound(_)) => None,
                 Err(e) => return Err(e.into()),
             },
         };
@@ -381,9 +383,11 @@ impl ImageService {
         let rows = media_image::find_by_item_id(&self.pool, item_id.clone()).await?;
         // Overrides decide the highlight — the promoted variant's origin URL
         // (same overrides-only read as `resolve_item`, no metadata query).
-        let overrides =
-            crate::models::metadata_override::find_by_media_item_id(&self.pool, item_id.clone())
-                .await?;
+        let overrides = mariner_db::models::metadata_override::find_by_media_item_id(
+            &self.pool,
+            item_id.clone(),
+        )
+        .await?;
         let mut override_poster: Option<String> = None;
         let mut override_backdrop: Option<String> = None;
         for ov in &overrides {
@@ -678,8 +682,6 @@ fn origin_for_kind(urls: Option<(Option<&str>, Option<&str>)>, kind: &str) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::LibraryType;
-    use crate::models::media_metadata::NewMediaMetadata;
     use crate::test_support::{
         insert_media_metadata, now_secs, seed_item_image, seed_item_image_scored,
         seed_item_with_stored_poster, seed_library, seed_media_item, seed_media_metadata,
@@ -687,6 +689,8 @@ mod tests {
         seed_tv_show, test_db, TestDb,
     };
     use crate::ImageId;
+    use mariner_db::models::library::LibraryType;
+    use mariner_db::models::media_metadata::NewMediaMetadata;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -804,11 +808,14 @@ mod tests {
 
         // A stored-artwork row now exists and is cached; the second serve is
         // a cache hit (the mock expects exactly one origin request).
-        let row =
-            crate::models::media_image::find_best_item_kind(&db.pool, item_id.clone(), "poster")
-                .await
-                .expect("find materialized row")
-                .expect("row materialized");
+        let row = mariner_db::models::media_image::find_best_item_kind(
+            &db.pool,
+            item_id.clone(),
+            "poster",
+        )
+        .await
+        .expect("find materialized row")
+        .expect("row materialized");
         assert_eq!(row.provider, "stored");
         assert_eq!(row.url, origin);
         assert!(row.cached_at.is_some(), "row marked cached");
@@ -851,7 +858,7 @@ mod tests {
             other => panic!("expected Redirect when disabled, got {other:?}"),
         };
         assert!(
-            crate::models::media_image::find_best_item_kind(&db.pool, item_id, "poster")
+            mariner_db::models::media_image::find_best_item_kind(&db.pool, item_id, "poster")
                 .await
                 .expect("find row")
                 .is_none(),

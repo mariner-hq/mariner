@@ -2,6 +2,8 @@
 
 pub mod config;
 pub mod config_store;
+#[cfg(test)]
+mod db_init_tests;
 pub mod event_subscribers;
 pub mod events;
 pub mod external;
@@ -17,7 +19,44 @@ pub use mariner_providers::{
     build_http_client, Gateway, GatewayError, HttpClient, NfoError, ProviderError,
     ProviderSearchResult,
 };
-pub mod models;
+// Database surface re-exported by name for the API and binary (ADR-073 §5).
+pub use mariner_db::models::{
+    parse_sort_key, AggregatedCast, AggregatedCrew, FailedAnalysisRow, HealthItem, NewDownload,
+    PersonSort, ShowHealthItem, ShowMetadataGaps,
+};
+pub use mariner_db::models::{
+    ActivityFeedEntry, Album, AnalysisStatus, AppSetting, Artist, AttemptCountOp, Backup,
+    BrowseQuery, BrowseScope, CastWithPerson, Collection, CollectionItem, Company, Conjunction,
+    CrewWithPerson, Download, DownloadWithUser, DuplicateGroup, DuplicateItem, EffectiveMetadata,
+    FilterField, FilterNode, FilterOperator, FilterValue, FindByAlbumIdPaginated,
+    FindByArtistIdPaginated, FindByGenrePaginated, FindByPersonPaginated, FindBySeasonIdPaginated,
+    FindByShowIdPaginated, FindItemsByGenreParams, Genre, GenreArtwork, Library, LinkToAlbumParams,
+    LinkToSeasonParams, MarkerAnalysis, MediaAudioTrack, MediaImage, MediaItem, MediaItemCast,
+    MediaItemCompany, MediaItemCrew, MediaItemGenre, MediaItemWithLibrary, MediaMarker,
+    MediaMetadata, MediaSubtitleTrack, MediaTechnicalInfo, MetadataOverride, ModelError,
+    MonthlyWatchStat, NewAlbum, NewArtist, NewCollection, NewCollectionItem, NewCompany, NewGenre,
+    NewLibrary, NewMarker, NewMediaItem, NewMediaItemCast, NewMediaItemCompany, NewMediaItemCrew,
+    NewMediaItemGenre, NewMediaMetadata, NewMetadataOverride, NewPerson, NewProfile, NewProviderId,
+    NewSession, NewShareToken, NewSmartPlaylist, NewSubtitle, NewTvSeason, NewTvShow, NewUser,
+    NewWebhookConfig, Person, PipelineStatus, PlaybackState, Profile, ProfilePreference,
+    ProviderId, ProviderIdEntity, ResultKind, ScanPreload, ScanSchedule, ScanStatus, SearchMatch,
+    Session, SessionWithUser, ShareScope, ShareToken, SmartPlaylist, SortDirection, SortField,
+    SortKey, Subtitle, SubtitleSource, Trailer, TrickplayData, TrickplaySpriteResult, TvSeason,
+    TvShow, UncreditCastParams, UncreditCrewParams, UpdateAdminProfile, UpdateMediaMetadata,
+    UpdateProfile, UpsertPlaybackState, UpsertScanSchedule, User, UserFavorite, UserLibrary,
+    UserWatchStats, WebhookConfig, OVERRIDE_FIELDS,
+};
+pub use mariner_db::write_actor::{
+    SqlValue, TableName, WriteActor, WriteActorHandle, WriteCommand, WriteError, WritePriority,
+};
+pub use mariner_db::{init_event_pool, init_pool, DbError, MIGRATOR};
+// Test-only module facades for seeding/querying repositories (ADR-073 §8).
+#[cfg(any(test, feature = "test-utils"))]
+pub use mariner_db::{models, write_actor};
+// Test-only flat facade of the model surface, so existing `mariner_core::models::X`
+// style seeding keeps working without exposing it in production (ADR-073 §8).
+#[cfg(any(test, feature = "test-utils"))]
+pub use mariner_db::models::*;
 pub mod parental;
 pub mod preferences;
 pub mod profile;
@@ -25,7 +64,6 @@ pub mod scanner;
 pub mod services;
 pub mod system;
 pub mod util;
-pub mod write_actor;
 
 // Media process-layer surface re-exported by name for the API and binary
 // (ADR-073 §5): explicit type-level `pub use`, never a module/crate alias.

@@ -10,9 +10,9 @@
 //! the token's `ShareScope` and pass `None` for the viewer, skipping this
 //! check — never via a privileged viewer flag.
 
-use crate::models::user_library;
 use crate::services::ServiceError;
 use crate::{ItemId, LibraryId, ShowId, UserId};
+use mariner_db::models::user_library;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
@@ -53,10 +53,12 @@ pub async fn assert_item_visible(
     viewer: &crate::services::Viewer,
     item_id: ItemId,
 ) -> Result<(), ServiceError> {
-    let item = crate::models::media_item::find_by_id(pool, item_id.clone()).await?;
+    let item = mariner_db::models::media_item::find_by_id(pool, item_id.clone()).await?;
     if let Some(user_id) = &viewer.user_id {
         if !can_access_library(pool, viewer.is_admin, user_id, &item.library_id).await? {
-            return Err(crate::models::ModelError::MediaItemNotFound(item_id.to_string()).into());
+            return Err(
+                mariner_db::models::ModelError::MediaItemNotFound(item_id.to_string()).into(),
+            );
         }
     }
     crate::services::parental::assert_item_viewable(pool, viewer.restriction(), item_id).await?;
@@ -73,10 +75,10 @@ pub async fn assert_show_visible(
     viewer: &crate::services::Viewer,
     show_id: ShowId,
 ) -> Result<(), ServiceError> {
-    let show = crate::models::tv_show::find_by_id(pool, show_id.clone()).await?;
+    let show = mariner_db::models::tv_show::find_by_id(pool, show_id.clone()).await?;
     if let Some(user_id) = &viewer.user_id {
         if !can_access_library(pool, viewer.is_admin, user_id, &show.library_id).await? {
-            return Err(crate::models::ModelError::TvShowNotFound(show_id.to_string()).into());
+            return Err(mariner_db::models::ModelError::TvShowNotFound(show_id.to_string()).into());
         }
     }
     crate::services::parental::assert_show_viewable(pool, viewer.restriction(), show_id).await?;

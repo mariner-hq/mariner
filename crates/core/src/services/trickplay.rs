@@ -6,14 +6,14 @@
 //! worker pool — scans never enqueue trickplay.
 
 use crate::events::EventBus;
-use crate::models::error::ModelError;
-use crate::models::library;
-use crate::models::media_item;
-use crate::models::technical_info;
-use crate::models::trickplay::{self as trickplay_repo, TrickplayData, TrickplaySpriteResult};
 use crate::services::ServiceError;
-use crate::write_actor::WriteActorHandle;
 use crate::{ItemId, LibraryId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::library;
+use mariner_db::models::media_item;
+use mariner_db::models::technical_info;
+use mariner_db::models::trickplay::{self as trickplay_repo, TrickplayData, TrickplaySpriteResult};
+use mariner_db::write_actor::WriteActorHandle;
 use mariner_media::trickplay::{self as trickplay_mod, TrickplayFrame};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -1115,12 +1115,12 @@ impl TrickplayWorkerPool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::LibraryType;
-    use crate::models::media_item::{self, NewMediaItem};
-    use crate::models::technical_info;
     use crate::test_support::{now_secs, test_db, test_pool};
     use crate::{ItemId, LibraryId};
     use async_trait::async_trait;
+    use mariner_db::models::library::LibraryType;
+    use mariner_db::models::media_item::{self, NewMediaItem};
+    use mariner_db::models::technical_info;
     use mariner_media::probe::ProbedTechnicalInfo;
     use mariner_media::trickplay::TrickplayRunner;
     use sqlx::SqlitePool;
@@ -1182,7 +1182,7 @@ mod tests {
         now_secs()
     }
 
-    async fn insert_test_library(handle: &crate::write_actor::WriteActorHandle) -> LibraryId {
+    async fn insert_test_library(handle: &mariner_db::write_actor::WriteActorHandle) -> LibraryId {
         let t = now();
         crate::test_support::seed_library(
             handle,
@@ -1196,7 +1196,7 @@ mod tests {
 
     /// Like `insert_test_library` but with trickplay disabled.
     async fn insert_test_library_trickplay_disabled(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
     ) -> LibraryId {
         let t = now();
         let lib = crate::test_support::seed_library(
@@ -1209,12 +1209,12 @@ mod tests {
         // Override the default (true) to false.
         handle
             .update(
-                crate::write_actor::WritePriority::Low,
-                crate::write_actor::TableName::Libraries,
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
                 vec!["trickplay_enabled"],
-                vec![crate::write_actor::SqlValue::integer(0)],
+                vec![mariner_db::write_actor::SqlValue::integer(0)],
                 vec!["id"],
-                vec![crate::write_actor::SqlValue::text(lib.id.to_string())],
+                vec![mariner_db::write_actor::SqlValue::text(lib.id.to_string())],
             )
             .await
             .expect("disable trickplay");
@@ -1222,14 +1222,14 @@ mod tests {
     }
 
     async fn insert_test_item(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         library_id: LibraryId,
     ) -> ItemId {
         insert_test_item_at(handle, library_id, "/v/test.mkv").await
     }
 
     async fn insert_test_item_at(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         library_id: LibraryId,
         path: &str,
     ) -> ItemId {
@@ -1256,7 +1256,7 @@ mod tests {
     }
 
     async fn insert_tech_info(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         pool: &SqlitePool,
         item_id: ItemId,
         duration: f64,
@@ -1278,7 +1278,7 @@ mod tests {
     /// Probe an item with NO video stream (music/audio-only) — trickplay
     /// must never target it: the sprite filter graph needs a video stream.
     async fn insert_audio_tech_info(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         pool: &SqlitePool,
         item_id: ItemId,
         duration: f64,

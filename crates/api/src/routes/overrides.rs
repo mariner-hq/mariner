@@ -156,10 +156,10 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::LibraryType;
+    use mariner_core::NewMediaMetadata;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 

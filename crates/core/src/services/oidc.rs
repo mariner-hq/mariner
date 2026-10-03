@@ -13,10 +13,10 @@
 //!   in the service — the service trusts the caller to have validated it.
 
 use crate::config::OidcConfig;
-use crate::models::user::{self, NewUser, User};
 use crate::services::ServiceError;
 use crate::util;
-use crate::write_actor::WriteActorHandle;
+use mariner_db::models::user::{self, NewUser, User};
+use mariner_db::write_actor::WriteActorHandle;
 use openidconnect::core::{
     CoreAuthenticationFlow, CoreClient, CoreIdTokenVerifier, CoreProviderMetadata,
 };
@@ -64,7 +64,7 @@ impl OidcService {
         };
 
         let issuer = IssuerUrl::new(issuer_url.to_owned()).map_err(|e| {
-            ServiceError::Repository(crate::models::ModelError::InvalidFieldValue {
+            ServiceError::Repository(mariner_db::models::ModelError::InvalidFieldValue {
                 field_name: "oidc.issuer_url".into(),
                 message: format!("invalid issuer URL: {e}"),
             })
@@ -79,7 +79,7 @@ impl OidcService {
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
-                ServiceError::Repository(crate::models::ModelError::InvalidFieldValue {
+                ServiceError::Repository(mariner_db::models::ModelError::InvalidFieldValue {
                     field_name: "oidc.client_id".into(),
                     message: "client_id is required when issuer_url is set".into(),
                 })
@@ -89,7 +89,7 @@ impl OidcService {
             .timeout(std::time::Duration::from_secs(10))
             .build()
             .map_err(|e| {
-                ServiceError::Repository(crate::models::ModelError::InvalidFieldValue {
+                ServiceError::Repository(mariner_db::models::ModelError::InvalidFieldValue {
                     field_name: "oidc.issuer_url".into(),
                     message: format!("failed to create HTTP client: {e}"),
                 })
@@ -110,7 +110,7 @@ impl OidcService {
             .filter(|s| !s.is_empty())
             .map(|s| ClientSecret::new(s.to_owned()));
         let redirect_uri = RedirectUrl::new(config.redirect_uri.clone()).map_err(|e| {
-            ServiceError::Repository(crate::models::ModelError::InvalidFieldValue {
+            ServiceError::Repository(mariner_db::models::ModelError::InvalidFieldValue {
                 field_name: "oidc.redirect_uri".into(),
                 message: format!("invalid redirect URI: {e}"),
             })
@@ -191,7 +191,7 @@ impl OidcService {
             .provider_metadata
             .token_endpoint()
             .ok_or_else(|| {
-                ServiceError::Repository(crate::models::ModelError::InvalidFieldValue {
+                ServiceError::Repository(mariner_db::models::ModelError::InvalidFieldValue {
                     field_name: "oidc.issuer_url".into(),
                     message: "provider metadata missing token_endpoint".into(),
                 })
@@ -216,17 +216,17 @@ impl OidcService {
             .await
             .map_err(|e| {
                 tracing::warn!(error = %e, "OIDC token exchange failed");
-                ServiceError::Repository(crate::models::ModelError::InvalidCredentials)
+                ServiceError::Repository(mariner_db::models::ModelError::InvalidCredentials)
             })?;
 
         let id_token_verifier: CoreIdTokenVerifier = client.id_token_verifier();
         let id_token = token_response.id_token().ok_or(ServiceError::Repository(
-            crate::models::ModelError::InvalidCredentials,
+            mariner_db::models::ModelError::InvalidCredentials,
         ))?;
 
         let claims = id_token.claims(&id_token_verifier, &nonce).map_err(|e| {
             tracing::warn!(error = %e, "OIDC ID token verification failed");
-            ServiceError::Repository(crate::models::ModelError::InvalidCredentials)
+            ServiceError::Repository(mariner_db::models::ModelError::InvalidCredentials)
         })?;
 
         let subject = claims.subject().to_string();
@@ -242,7 +242,7 @@ impl OidcService {
                     is_new_user: false,
                 });
             }
-            Err(crate::models::ModelError::UserNotFound(_)) => {}
+            Err(mariner_db::models::ModelError::UserNotFound(_)) => {}
             Err(e) => return Err(ServiceError::Repository(e)),
         }
 
@@ -301,7 +301,7 @@ impl OidcService {
         }
 
         Err(ServiceError::Repository(
-            crate::models::ModelError::InvalidCredentials,
+            mariner_db::models::ModelError::InvalidCredentials,
         ))
     }
 }
@@ -421,7 +421,7 @@ mod tests {
         let user = crate::test_support::seed_user(&db.handle, "oidcuser", false).await;
 
         // Link OIDC identity.
-        crate::models::user::link_oidc(
+        mariner_db::models::user::link_oidc(
             &db.handle,
             user.id.clone(),
             "https://example.com",
@@ -432,7 +432,7 @@ mod tests {
 
         // Find by OIDC identity.
         let found =
-            crate::models::user::find_by_oidc(&db.pool, "https://example.com", "subject-123")
+            mariner_db::models::user::find_by_oidc(&db.pool, "https://example.com", "subject-123")
                 .await
                 .expect("find by oidc");
 
@@ -444,7 +444,7 @@ mod tests {
     async fn find_by_oidc_unknown_returns_not_found() {
         let pool = crate::test_support::test_pool().await;
 
-        let err = crate::models::user::find_by_oidc(
+        let err = mariner_db::models::user::find_by_oidc(
             &pool,
             "https://unknown.example.com",
             "no-such-subject",
@@ -452,7 +452,10 @@ mod tests {
         .await
         .expect_err("should not find unknown OIDC identity");
 
-        assert!(matches!(err, crate::models::ModelError::UserNotFound(_)));
+        assert!(matches!(
+            err,
+            mariner_db::models::ModelError::UserNotFound(_)
+        ));
     }
 
     #[tokio::test]
@@ -493,7 +496,7 @@ mod tests {
 
         // The check happens before any network call, so this never hits the
         // network.
-        let ServiceError::Repository(crate::models::ModelError::InvalidFieldValue {
+        let ServiceError::Repository(mariner_db::models::ModelError::InvalidFieldValue {
             field_name,
             ..
         }) = &err

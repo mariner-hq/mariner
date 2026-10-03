@@ -297,12 +297,12 @@ mod tests {
     use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::album::NewAlbum;
-    use mariner_core::models::artist::NewArtist;
-    use mariner_core::models::library::LibraryType;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::ItemId;
+    use mariner_core::LibraryType;
+    use mariner_core::NewAlbum;
+    use mariner_core::NewArtist;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 

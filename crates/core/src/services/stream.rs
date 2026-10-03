@@ -14,15 +14,15 @@
 //!    (comma-separated fallback).
 //! 3. **`application/octet-stream`** (last resort).
 
-use crate::models::error::ModelError;
-use crate::models::technical_info;
-use crate::models::{media_item, MediaItem};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
 use crate::services::remux::{GrowingRemux, RemuxService, RemuxTarget};
 use crate::services::transcode::{TranscodeProfile, TranscodeService};
 use crate::{ItemId, UserId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::technical_info;
+use mariner_db::models::{media_item, MediaItem};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -43,7 +43,7 @@ pub struct StreamMetadata {
     /// [`StreamService::resolve_metadata`] so the serving decision doesn't
     /// re-fetch the same row it just loaded (sonic finding: one indexed read
     /// per stream request).
-    pub tech_info: Option<crate::models::technical_info::MediaTechnicalInfo>,
+    pub tech_info: Option<mariner_db::models::technical_info::MediaTechnicalInfo>,
 }
 
 /// A parsed byte range — `start` and `end` are both inclusive and 0-indexed.
@@ -567,10 +567,10 @@ fn resolve_content_type(probe_container: Option<&str>, file_path: &str) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::media_item::NewMediaItem;
-    use crate::models::LibraryType;
     use crate::test_support;
     use crate::ItemId;
+    use mariner_db::models::media_item::NewMediaItem;
+    use mariner_db::models::LibraryType;
 
     // ------------------------------------------------------------------
     // resolve_metadata
@@ -616,7 +616,7 @@ mod tests {
         let item = seed_movie_item(&db.handle, "/media/movies/gone.mp4", 512).await;
 
         // Manually mark the item as missing.
-        crate::models::media_item::mark_missing(&db.pool, &db.handle, item.id.clone(), 1)
+        mariner_db::models::media_item::mark_missing(&db.pool, &db.handle, item.id.clone(), 1)
             .await
             .expect("mark missing");
 
@@ -866,7 +866,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     async fn seed_movie_item(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         path: &str,
         size: i64,
     ) -> MediaItem {
@@ -897,7 +897,7 @@ mod tests {
     }
 
     async fn seed_metadata(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         _pool: &sqlx::SqlitePool,
         item_id: ItemId,
         content_rating: Option<&str>,
@@ -905,7 +905,7 @@ mod tests {
         let t = test_support::now_secs();
         test_support::insert_media_metadata(
             handle,
-            &crate::models::NewMediaMetadata::builder()
+            &mariner_db::models::NewMediaMetadata::builder()
                 .media_item_id(item_id)
                 .title("Movie".to_owned())
                 .content_rating(content_rating.map(str::to_owned))
@@ -1007,7 +1007,7 @@ mod tests {
             subtitle_tracks: vec![],
             chapters: vec![],
         };
-        crate::models::technical_info::store_probe_result(
+        mariner_db::models::technical_info::store_probe_result(
             &pool,
             &db.handle,
             item.id.clone(),
@@ -1093,8 +1093,8 @@ mod tests {
         container: &str,
         video: &str,
         audio: &str,
-    ) -> crate::models::technical_info::MediaTechnicalInfo {
-        crate::models::technical_info::MediaTechnicalInfo {
+    ) -> mariner_db::models::technical_info::MediaTechnicalInfo {
+        mariner_db::models::technical_info::MediaTechnicalInfo {
             id: crate::MediaTechnicalInfoId::new(),
             media_item_id: crate::ItemId::new(),
             container: Some(container.to_owned()),
@@ -1137,7 +1137,7 @@ mod tests {
         item_id: &'a ItemId,
         meta: &'a StreamMetadata,
         profile: Option<&'a TranscodeProfile>,
-        tech_info: Option<&'a crate::models::technical_info::MediaTechnicalInfo>,
+        tech_info: Option<&'a mariner_db::models::technical_info::MediaTechnicalInfo>,
         probe: bool,
     ) -> ServingRequest<'a> {
         ServingRequest {
@@ -1161,7 +1161,7 @@ mod tests {
         item_id: &'a ItemId,
         meta: &'a StreamMetadata,
         profile: Option<&'a TranscodeProfile>,
-        tech_info: Option<&'a crate::models::technical_info::MediaTechnicalInfo>,
+        tech_info: Option<&'a mariner_db::models::technical_info::MediaTechnicalInfo>,
         probe: bool,
     ) -> ServingRequest<'a> {
         ServingRequest {

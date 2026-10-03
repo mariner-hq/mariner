@@ -24,7 +24,9 @@ pub use enums::{
 pub use helpers::{iso_date_to_epoch, truncate_chars};
 pub use naming::ParsedFilename;
 pub use normalize::normalize_name;
-pub use probe::{ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo};
+pub use probe::{
+    classify_chapter, ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo,
+};
 
 /// Errors raised while parsing or validating shared data types.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

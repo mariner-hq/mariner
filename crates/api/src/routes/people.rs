@@ -10,8 +10,8 @@ use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::models::person::PersonSort;
 use mariner_core::PersonId;
+use mariner_core::PersonSort;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -186,12 +186,12 @@ mod tests {
     use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::{Library, LibraryType};
-    use mariner_core::models::media_metadata::NewMediaMetadata;
-    use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::NewMediaMetadata;
     use mariner_core::{ItemId, LibraryId, PersonId, SeasonId};
+    use mariner_core::{Library, LibraryType};
+    use mariner_core::{NewMediaItemCast, NewMediaItemCrew};
     use tower::util::ServiceExt;
 
     /// Credit a person as an unnamed cast member on an item.
@@ -263,7 +263,7 @@ mod tests {
         .expect("seed metadata");
     }
 
-    async fn seed_person(handle: &WriteActorHandle, name: &str) -> mariner_core::models::Person {
+    async fn seed_person(handle: &WriteActorHandle, name: &str) -> mariner_core::Person {
         mariner_core::test_support::seed_person(handle, name).await
     }
 

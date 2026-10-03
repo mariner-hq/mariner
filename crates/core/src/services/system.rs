@@ -6,9 +6,9 @@
 
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
-use crate::models::{download, library, media_item, media_metadata, session, tv_show, user};
 use crate::services::ServiceError;
 use crate::LibraryId;
+use mariner_db::models::{download, library, media_item, media_metadata, session, tv_show, user};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -375,7 +375,7 @@ impl SystemService {
                 let library_roots: Vec<String> = library::find_all(&self.pool)
                     .await?
                     .into_iter()
-                    .filter(|l| l.r#type == crate::models::LibraryType::Tv)
+                    .filter(|l| l.r#type == mariner_db::models::LibraryType::Tv)
                     .map(|l| l.path)
                     .filter(|p| !p.is_empty())
                     .collect();

@@ -20,8 +20,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-mod db;
-
 // ── Main ────────────────────────────────────────────────────────────────────
 
 #[tokio::main]
@@ -83,7 +81,7 @@ async fn main() {
         &config.database.backups_dir,
     );
 
-    let pool = db::init_pool(&config.database.path)
+    let pool = mariner_core::init_pool(&config.database.path)
         .await
         .unwrap_or_else(|e| {
             tracing::error!("database error: {e}");
@@ -91,7 +89,7 @@ async fn main() {
         });
 
     // Open the events DB (activity_feed on separate file — write-actor plan §7).
-    let events_pool = db::init_event_pool(&config.database.events_path)
+    let events_pool = mariner_core::init_event_pool(&config.database.events_path)
         .await
         .unwrap_or_else(|e| {
             tracing::error!("events database error: {e}");
@@ -113,8 +111,8 @@ async fn main() {
     // value and provenance explains why) — apply it before any service is
     // constructed so restart-required settings take effect at boot.
     let config_store = {
+        use mariner_core::app_setting;
         use mariner_core::config_store::ConfigStore;
-        use mariner_core::models::app_setting;
         let base = config.clone();
         let overrides = app_setting::find_all(&pool).await.unwrap_or_else(|e| {
             tracing::error!("app_settings read failed: {e}");
@@ -1083,8 +1081,8 @@ async fn build_enrichment_service(
     events: &EventBus,
     write_actor: mariner_core::write_actor::WriteActorHandle,
 ) -> Option<EnrichmentService> {
-    use mariner_core::models::LibraryType;
     use mariner_core::Gateway;
+    use mariner_core::LibraryType;
     use mariner_core::ProviderError;
     use mariner_core::{FieldEnricher, MatchProvider};
     use mariner_core::{

@@ -1,15 +1,15 @@
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
-use crate::models::download::{self, Download, DownloadWithUser, NewDownload};
-use crate::models::error::ModelError;
-use crate::models::media_item;
-use crate::models::media_metadata;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
 use crate::services::transcode::{audio_encoder_for, container_args, video_encoder_for};
 use crate::services::ServiceError;
-use crate::write_actor::WriteActorHandle;
 use crate::{DownloadId, ItemId, UserId};
+use mariner_db::models::download::{self, Download, DownloadWithUser, NewDownload};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::media_item;
+use mariner_db::models::media_metadata;
+use mariner_db::write_actor::WriteActorHandle;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
@@ -517,8 +517,8 @@ fn sanitize_filename(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{media_item::NewMediaItem, user::NewUser, LibraryType};
     use crate::test_support;
+    use mariner_db::models::{media_item::NewMediaItem, user::NewUser, LibraryType};
 
     fn now() -> i64 {
         test_support::now_secs()
@@ -526,7 +526,7 @@ mod tests {
 
     async fn seed_user(db: &test_support::TestDb) -> crate::UserId {
         let t = now();
-        crate::models::user::insert(
+        mariner_db::models::user::insert(
             &db.handle,
             &NewUser {
                 username: "dl-test-user".to_owned(),
@@ -554,7 +554,7 @@ mod tests {
             .map(|m| m.len() as i64)
             .unwrap_or(0);
 
-        crate::models::media_item::insert(
+        mariner_db::models::media_item::insert(
             &db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)

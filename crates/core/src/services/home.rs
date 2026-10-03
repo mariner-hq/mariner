@@ -27,8 +27,6 @@
 
 use std::collections::HashMap;
 
-use crate::models::browse_query::{SortDirection, SortField, SortKey};
-use crate::models::PlaybackState;
 use crate::services::browse::{BrowseService, EnrichedItem, EpisodeArtSource, LibraryItem};
 use crate::services::error::ServiceError;
 use crate::services::favorite::FavoriteService;
@@ -36,6 +34,8 @@ use crate::services::library::{LibraryService, LibraryWithCount};
 use crate::services::playback::PlaybackService;
 use crate::services::viewer::Viewer;
 use crate::ItemId;
+use mariner_db::models::browse_query::{SortDirection, SortField, SortKey};
+use mariner_db::models::PlaybackState;
 
 /// Entries fetched per library before the artwork filter — the rows want ≤
 /// [`ROW_LIMIT`] with art and the featured union needs backdrops on top, so
@@ -142,12 +142,13 @@ impl HomeService {
     /// parental ceiling and the MAR-033 library grants — so the home screen can
     /// never show a card the corresponding listing would hide.
     pub async fn compose(&self, viewer: &Viewer) -> Result<HomeFeed, ServiceError> {
-        let user_id = viewer
-            .user_id
-            .clone()
-            .ok_or(crate::models::ModelError::InvalidModel(
-                "the home feed requires an authenticated viewer",
-            ))?;
+        let user_id =
+            viewer
+                .user_id
+                .clone()
+                .ok_or(mariner_db::models::ModelError::InvalidModel(
+                    "the home feed requires an authenticated viewer",
+                ))?;
         let is_admin = viewer.is_admin;
         let restriction = viewer.restriction();
 

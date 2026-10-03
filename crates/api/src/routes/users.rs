@@ -12,9 +12,9 @@ use crate::routes::dto;
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::models::ModelError;
-use mariner_core::profile::ProfileKind;
 use mariner_core::services::{CreateUserParams, ServiceError, UpdateUserParams};
+use mariner_core::ModelError;
+use mariner_core::ProfileKind;
 use mariner_core::{LibraryId, UserId};
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -397,9 +397,9 @@ mod stats_tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::test_support::{now_secs, seed_library};
+    use mariner_core::LibraryType;
+    use mariner_core::{self, NewMediaItem};
     use tower::util::ServiceExt;
 
     #[tokio::test]
@@ -417,7 +417,7 @@ mod stats_tests {
         let t = now_secs();
         let mut item_ids = Vec::new();
         for path in ["/m/a.mkv", "/m/b.mkv"] {
-            let item = media_item::insert(
+            let item = mariner_core::models::media_item::insert(
                 &_db.handle,
                 &NewMediaItem::builder()
                     .library_id(lib.id.clone())
@@ -450,7 +450,7 @@ mod stats_tests {
         mariner_core::models::playback_state::upsert(
             &_db.pool,
             &_db.handle,
-            &mariner_core::models::playback_state::UpsertPlaybackState {
+            &mariner_core::UpsertPlaybackState {
                 user_id: standard.id.clone(),
                 media_item_id: item_ids[0].clone(),
                 position_seconds: 3600.0,
@@ -931,7 +931,7 @@ mod tests {
         let profile = mariner_core::models::profile::find_by_user_id(&db.pool, target.id)
             .await
             .expect("profile");
-        assert_eq!(profile.kind, mariner_core::profile::ProfileKind::Kid);
+        assert_eq!(profile.kind, mariner_core::ProfileKind::Kid);
         assert_eq!(profile.avatar_key.as_deref(), Some("12"));
         assert_eq!(profile.max_content_rating.as_deref(), Some("PG"));
     }

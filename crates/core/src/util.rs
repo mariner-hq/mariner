@@ -3,21 +3,8 @@
 //! This module is intentionally free of domain-specific logic — it provides
 //! small, reusable functions that multiple modules need, avoiding duplication.
 
-use crate::models::ModelError;
-
+pub use mariner_db::util::{normalize_genre_name, now_secs};
 pub use mariner_types::{iso_date_to_epoch, truncate_chars};
-
-/// Return the current Unix time in seconds.
-///
-/// Returns `ModelError::DatabaseError` if the system clock is before the Unix
-/// epoch. On any modern system this is effectively infallible, but we return a
-/// `Result` so callers in `core` don't need `.unwrap()` / `.expect()`.
-pub fn now_secs() -> Result<i64, ModelError> {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))
-}
 
 /// Format a Unix timestamp as a UTC `YYYY-MM-DD_HH-MM-SS` string.
 ///
@@ -64,32 +51,6 @@ pub fn progress_interval(processed: u64) -> u64 {
         101..=500 => 10,
         _ => 25,
     }
-}
-
-/// Normalize a genre name for cross-provider identity: lowercase, then
-/// collapse every non-alphanumeric run to a single space, then trim.
-/// "Science Fiction" and "Science-Fiction" both normalize to
-/// "science fiction" — TMDb and TVDb spell the same genre differently.
-///
-/// Shared by the genre write path (id-first reconcile falls back to a
-/// normalized-name match, ADR-067) and smart-playlist genre rules (values are
-/// normalized at create time and resolved to genre ids by the same function at
-/// evaluation), so both sides always agree on what "the same genre" means.
-pub fn normalize_genre_name(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    let mut pending_space = false;
-    for ch in name.chars().flat_map(char::to_lowercase) {
-        if ch.is_alphanumeric() {
-            if pending_space && !out.is_empty() {
-                out.push(' ');
-            }
-            pending_space = false;
-            out.push(ch);
-        } else {
-            pending_space = true;
-        }
-    }
-    out
 }
 
 /// A stable, dependency-free 64-bit hash (FNV-1a) for strings — used for

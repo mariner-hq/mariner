@@ -1565,7 +1565,7 @@ impl ProvidersConfig {
     }
 
     fn apply_env_overrides(&mut self) {
-        use crate::models::LibraryType;
+        use mariner_db::models::LibraryType;
         let overrides: &[(&str, &str)] = &[
             ("tmdb", "MARINER_PROVIDERS__TMDB__KEY"),
             ("tvdb", "MARINER_PROVIDERS__TVDB__KEY"),
@@ -1598,8 +1598,8 @@ impl ProvidersConfig {
     }
 
     /// Get the effective pipeline for a library type. Uses defaults if empty.
-    pub fn effective(&self, lt: &crate::models::LibraryType) -> LibraryProviderConfig {
-        use crate::models::LibraryType;
+    pub fn effective(&self, lt: &mariner_db::models::LibraryType) -> LibraryProviderConfig {
+        use mariner_db::models::LibraryType;
         let raw = match lt {
             LibraryType::Movie => &self.movie,
             LibraryType::Tv => &self.tv,
@@ -1617,8 +1617,8 @@ impl ProvidersConfig {
     }
 
     /// Hardcoded default provider pipelines.
-    pub fn builtin_defaults(lt: crate::models::LibraryType) -> LibraryProviderConfig {
-        use crate::models::LibraryType;
+    pub fn builtin_defaults(lt: mariner_db::models::LibraryType) -> LibraryProviderConfig {
+        use mariner_db::models::LibraryType;
         let e = |name: &str| ProviderEntry {
             name: name.to_string(),
             key: None,
@@ -2045,7 +2045,7 @@ impl Config {
     /// explains why).
     pub fn apply_db_overrides(
         &mut self,
-        overrides: &[crate::models::app_setting::AppSetting],
+        overrides: &[mariner_db::models::app_setting::AppSetting],
     ) -> Result<(), ConfigError> {
         for setting in overrides {
             let Some(def) = find_setting_def(&setting.key) else {
@@ -2928,7 +2928,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::LibraryType;
+    use mariner_db::models::LibraryType;
     use std::env;
     use std::io::Write;
 
@@ -4422,7 +4422,7 @@ field_enrichers = [{ name = "wikipedia" }]
         // `[hardware]` block) are unknown now — they must be skipped with a
         // warning, never crash startup (previously `apply_db_overrides`
         // errored and `main` exited).
-        use crate::models::app_setting::AppSetting;
+        use mariner_db::models::app_setting::AppSetting;
         let overrides = vec![
             AppSetting {
                 key: "hardware.enabled".into(),

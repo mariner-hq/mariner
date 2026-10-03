@@ -505,10 +505,10 @@ mod tests {
         tempfile::TempDir,
         mariner_core::test_support::TestDb,
     )> {
-        use mariner_core::models::library::LibraryType;
         use mariner_core::models::technical_info::store_probe_result;
         use mariner_core::services::HlsService;
         use mariner_core::test_support;
+        use mariner_core::LibraryType;
         use mariner_core::ProbedTechnicalInfo;
 
         let has_ffmpeg = tokio::process::Command::new("ffmpeg")

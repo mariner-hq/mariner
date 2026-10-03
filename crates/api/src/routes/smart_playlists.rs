@@ -15,8 +15,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::models::browse_query::{parse_sort_key, FilterNode, SortKey};
 use mariner_core::SmartPlaylistId;
+use mariner_core::{parse_sort_key, FilterNode, SortKey};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -255,13 +255,13 @@ mod tests {
     use crate::test_helpers::{authenticated_test_state, body_json};
     use axum::body::Body;
     use axum::http::Request;
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::{self, TestDb};
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::LibraryType;
+    use mariner_core::NewMediaMetadata;
     use tower::util::ServiceExt;
 
-    async fn seed_library(handle: &WriteActorHandle, name: &str) -> mariner_core::models::Library {
+    async fn seed_library(handle: &WriteActorHandle, name: &str) -> mariner_core::Library {
         test_support::seed_library(handle, name, LibraryType::Movie, "").await
     }
 

@@ -27,11 +27,11 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::models::browse_query::{SortDirection, SortField, SortKey};
-use mariner_core::models::error::ModelError;
-use mariner_core::models::share_token::ShareScope;
 use mariner_core::services::{RemuxService, ShareService, StreamService, TranscodeService, Viewer};
+use mariner_core::ModelError;
+use mariner_core::ShareScope;
 use mariner_core::{ItemId, LibraryId};
+use mariner_core::{SortDirection, SortField, SortKey};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -465,8 +465,8 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::Request;
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::share_token::{self, NewShareToken};
+    use mariner_core::LibraryType;
+    use mariner_core::{self, NewShareToken};
     use serde_json::json;
     use tower::util::ServiceExt;
 
@@ -992,7 +992,7 @@ mod tests {
 
         // Insert a token whose expiry is already in the past.
         let now = mariner_core::test_support::now_secs();
-        let expired = share_token::insert(
+        let expired = mariner_core::models::share_token::insert(
             &db.handle,
             &NewShareToken {
                 token: "expired-test-token".to_owned(),

@@ -6,14 +6,14 @@
 //! `clear_override`); this service adds the item-existence check so a bad id
 //! is a 404 rather than a database error.
 
-use crate::models::media_item;
-use crate::models::media_metadata::MediaMetadata;
-use crate::models::metadata_override::{self, ApplyOverride, MetadataOverride};
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
 use crate::services::ServiceError;
-use crate::write_actor::WriteActorHandle;
 use crate::ItemId;
+use mariner_db::models::media_item;
+use mariner_db::models::media_metadata::MediaMetadata;
+use mariner_db::models::metadata_override::{self, ApplyOverride, MetadataOverride};
+use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// The full override view of one item: the raw provider row plus every manual
@@ -69,7 +69,7 @@ impl OverrideService {
         media_item::find_by_id(&self.pool, item_id.clone()).await?;
 
         let (provider, overrides) = tokio::try_join!(
-            crate::models::media_metadata::find_optional_by_media_item_id(
+            mariner_db::models::media_metadata::find_optional_by_media_item_id(
                 &self.pool,
                 item_id.clone()
             ),

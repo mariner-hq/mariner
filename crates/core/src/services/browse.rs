@@ -4,20 +4,6 @@
 //! (effective metadata, genres, cast, crew) that previously lived, duplicated,
 //! in every item-returning HTTP handler.
 
-use crate::models::browse_query::{self, BrowseParams, BrowseQuery, BrowseScope, SortKey};
-use crate::models::error::ModelError;
-use crate::models::favorite;
-use crate::models::genre;
-use crate::models::library;
-use crate::models::media_item;
-use crate::models::metadata_override;
-use crate::models::person;
-use crate::models::technical_info::{
-    self, MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo,
-};
-use crate::models::tv_season::{self, TvSeason};
-use crate::models::tv_show::{self, TvShow};
-use crate::models::{Genre, MediaItem, SearchMatch};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
@@ -25,6 +11,20 @@ use crate::services::probe::{ProbeTask, ProbeWorkerPool};
 use crate::services::viewer::Viewer;
 use crate::services::ServiceError;
 use crate::{GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId};
+use mariner_db::models::browse_query::{self, BrowseParams, BrowseQuery, BrowseScope, SortKey};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::favorite;
+use mariner_db::models::genre;
+use mariner_db::models::library;
+use mariner_db::models::media_item;
+use mariner_db::models::metadata_override;
+use mariner_db::models::person;
+use mariner_db::models::technical_info::{
+    self, MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo,
+};
+use mariner_db::models::tv_season::{self, TvSeason};
+use mariner_db::models::tv_show::{self, TvShow};
+use mariner_db::models::{Genre, MediaItem, SearchMatch};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 
@@ -348,8 +348,8 @@ impl BrowseService {
     pub async fn trailers_for_item(
         &self,
         item_id: ItemId,
-    ) -> Result<Vec<crate::models::Trailer>, ServiceError> {
-        Ok(crate::models::trailer::find_by_item_id(&self.pool, item_id).await?)
+    ) -> Result<Vec<mariner_db::models::Trailer>, ServiceError> {
+        Ok(mariner_db::models::trailer::find_by_item_id(&self.pool, item_id).await?)
     }
 
     /// Production companies attached to one item (movie studios, episode
@@ -357,8 +357,8 @@ impl BrowseService {
     pub async fn companies_for_item(
         &self,
         item_id: ItemId,
-    ) -> Result<Vec<crate::models::Company>, ServiceError> {
-        Ok(crate::models::company::find_companies_for_item(&self.pool, item_id).await?)
+    ) -> Result<Vec<mariner_db::models::Company>, ServiceError> {
+        Ok(mariner_db::models::company::find_companies_for_item(&self.pool, item_id).await?)
     }
 
     /// Load and enrich media items by id, preserving the given id order.

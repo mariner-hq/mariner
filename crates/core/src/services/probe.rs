@@ -13,10 +13,10 @@
 //! counted but never propagated — probing is best-effort derived data.
 
 use crate::events::{EventBus, ProbeBatchProgress};
-use crate::models;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use crate::{ItemId, LibraryId};
 use futures_util::FutureExt;
+use mariner_db::models;
+use mariner_db::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use mariner_media::probe::{FfprobeRunner, ProbeRunner};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -727,10 +727,10 @@ impl ProbeRunner for FailingProbeRunner {
 mod tests {
     use super::*;
 
-    use crate::models::media_item;
-    use crate::models::LibraryType;
-    use crate::models::{library, PipelineStatus};
     use crate::test_support;
+    use mariner_db::models::media_item;
+    use mariner_db::models::LibraryType;
+    use mariner_db::models::{library, PipelineStatus};
     use mariner_media::probe::{ProbeError, ProbedTechnicalInfo};
     use std::sync::atomic::AtomicUsize;
     use std::sync::Arc;
@@ -740,7 +740,7 @@ mod tests {
     // ---- helpers ----
 
     async fn setup_item(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         dir: &TempDir,
         filename: &str,
     ) -> (LibraryId, media_item::MediaItem) {
@@ -1196,15 +1196,15 @@ mod tests {
         worker_pool.note_run_started(&lib_id);
         handle
             .update(
-                crate::write_actor::WritePriority::Low,
-                crate::write_actor::TableName::Libraries,
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
                 vec!["probe_status", "probe_total"],
                 vec![
-                    crate::write_actor::SqlValue::text("running"),
-                    crate::write_actor::SqlValue::integer(1),
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(1),
                 ],
                 vec!["id"],
-                vec![crate::write_actor::SqlValue::text(lib_id.as_str())],
+                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
             )
             .await
             .expect("stamp running");

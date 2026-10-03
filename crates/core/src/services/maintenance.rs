@@ -12,8 +12,8 @@
 //! self-healing (rows whose file vanished). Deletion-time cleanup is NOT
 //! here — that stays in `CacheCleaner` (ADR-016).
 
-use crate::models::media_image::{self, CachedImageRow};
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use mariner_db::models::media_image::{self, CachedImageRow};
+use mariner_db::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -293,11 +293,11 @@ pub async fn run_all(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::LibraryType;
     use crate::test_support::{now_secs, seed_library, seed_media_item, test_db, TestDb};
-    use crate::write_actor::{SqlValue, TableName, WritePriority};
     use crate::ImageId;
     use crate::ItemId;
+    use mariner_db::models::library::LibraryType;
+    use mariner_db::write_actor::{SqlValue, TableName, WritePriority};
 
     /// A cached image row + its file on disk, seeded through the write actor
     /// (ADR-014) with the cache state the proxy would have written.

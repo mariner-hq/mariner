@@ -1,15 +1,15 @@
 //! Profile service — the viewer persona, its avatar, and its preferences.
 
-use crate::models::error::ModelError;
-use crate::models::{profile, profile_preference};
 use crate::preferences::{
     default_value, find_preference_def, validate_preference, PreferenceDef, PreferenceError,
     PreferenceSource, PROFILE_PREFERENCES,
 };
 use crate::profile::{validate_avatar_key, ProfileKind};
 use crate::services::ServiceError;
-use crate::write_actor::WriteActorHandle;
 use crate::{ProfileId, UserId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::{profile, profile_preference};
+use mariner_db::write_actor::WriteActorHandle;
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -245,9 +245,9 @@ impl ProfileService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::error::ModelError;
     use crate::profile::ProfileError;
     use crate::test_support;
+    use mariner_db::models::error::ModelError;
     use serde_json::json;
 
     async fn service() -> (test_support::TestDb, ProfileService) {
@@ -278,10 +278,10 @@ mod tests {
         // Simulate the repair path: an account that lost its profile.
         db.handle
             .delete(
-                crate::write_actor::WritePriority::High,
-                crate::write_actor::TableName::Profiles,
+                mariner_db::write_actor::WritePriority::High,
+                mariner_db::write_actor::TableName::Profiles,
                 vec!["user_id"],
-                vec![crate::write_actor::SqlValue::text(user.id.to_string())],
+                vec![mariner_db::write_actor::SqlValue::text(user.id.to_string())],
             )
             .await
             .expect("delete profile");

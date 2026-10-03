@@ -15,12 +15,12 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::models::library::LibraryType;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
     ManualUpdate, MarkerAnalysisService, MarkerService, MarkerServiceError, MarkerTimes,
     MarkerWorkerPool,
 };
+use mariner_core::LibraryType;
 use mariner_core::{ItemId, LibraryId};
 
 #[allow(unused_imports)]
@@ -319,11 +319,11 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::technical_info;
+    use mariner_core::technical_info;
     use mariner_core::test_support::{
         seed_library, seed_media_item, seed_media_item_with, SeedMediaItemOptions, TestDb,
     };
+    use mariner_core::LibraryType;
     use mariner_core::{ProbedChapter, ProbedTechnicalInfo};
     use tower::util::ServiceExt;
 
@@ -801,9 +801,9 @@ mod tests {
 
     #[tokio::test]
     async fn analyze_markers_sweeps_eligible_seasons() {
-        use mariner_core::models::{tv_season, tv_show};
         use mariner_core::services::{MarkerAnalysisService, MarkerWorkerPool};
         use mariner_core::ProbedTechnicalInfo;
+        use mariner_core::{tv_season, tv_show};
 
         let (mut state, token, db) = authenticated_test_state().await;
 
@@ -909,9 +909,9 @@ mod tests {
         // unanalyzed season enqueues analysis through the single predicate
         // (D-10) and reports a polling state so the player refetches; once
         // the season resolves, subsequent reads are terminal.
-        use mariner_core::models::{tv_season, tv_show};
         use mariner_core::services::{MarkerAnalysisService, MarkerWorkerPool};
         use mariner_core::ProbedTechnicalInfo;
+        use mariner_core::{tv_season, tv_show};
 
         let (mut state, token, db) = authenticated_test_state().await;
 
@@ -1027,7 +1027,7 @@ mod tests {
                 mariner_core::models::marker_analysis::find_by_season(&db.pool, season.id.clone())
                     .await
             {
-                if row.status == mariner_core::models::marker_analysis::AnalysisStatus::Completed {
+                if row.status == mariner_core::AnalysisStatus::Completed {
                     done = true;
                     break;
                 }

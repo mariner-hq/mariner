@@ -74,10 +74,10 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::models::technical_info;
+    use mariner_core::technical_info;
     use mariner_core::test_support::now_secs;
+    use mariner_core::LibraryType;
+    use mariner_core::{self, NewMediaItem};
     use mariner_core::{ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo};
     use tower::util::ServiceExt;
 
@@ -89,7 +89,7 @@ mod tests {
         let lib =
             mariner_core::test_support::seed_library(&_db.handle, "Movies", LibraryType::Movie, "")
                 .await;
-        let item = media_item::insert(
+        let item = mariner_core::models::media_item::insert(
             &_db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
@@ -186,7 +186,7 @@ mod tests {
             "",
         )
         .await;
-        let item = media_item::insert(
+        let item = mariner_core::models::media_item::insert(
             &_db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)

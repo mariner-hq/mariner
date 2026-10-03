@@ -5,13 +5,13 @@
 //! and albums are populated by the enrichment pipeline. Listing surfaces
 //! enrich through the same batch path as every other item-returning endpoint.
 
-use crate::models::album::{self, Album};
-use crate::models::artist::{self, Artist};
-use crate::models::media_item::{self, FindByAlbumIdPaginated, FindByArtistIdPaginated};
 use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
 use crate::{AlbumId, ArtistId, LibraryId, UserId};
+use mariner_db::models::album::{self, Album};
+use mariner_db::models::artist::{self, Artist};
+use mariner_db::models::media_item::{self, FindByAlbumIdPaginated, FindByArtistIdPaginated};
 use sqlx::SqlitePool;
 
 /// An artist paired with its album count.
@@ -189,9 +189,9 @@ impl MusicService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::error::ModelError;
-    use crate::models::LibraryType;
     use crate::test_support;
+    use mariner_db::models::error::ModelError;
+    use mariner_db::models::LibraryType;
 
     /// Seed a music library with one artist → one album → one track, and
     /// return their ids.
@@ -201,7 +201,7 @@ mod tests {
         let artist = test_support::seed_artist(&db.handle, "Radiohead").await;
         let album = test_support::insert_album(
             &db.handle,
-            &crate::models::NewAlbum::builder()
+            &mariner_db::models::NewAlbum::builder()
                 .artist_id(artist.id.clone())
                 .title("OK Computer")
                 .year(Some(1997))

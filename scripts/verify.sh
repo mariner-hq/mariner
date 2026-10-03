@@ -136,7 +136,7 @@ if [ "$has_rust" = "1" ]; then
 
     n=$((n + 1)); echo "[$n/$total] write-SQL invariant grep..."
     write_sql=$(grep -rnE "\b(INSERT INTO|UPDATE |DELETE FROM|ON CONFLICT)\b" crates/ 2>/dev/null \
-      | grep -vE "crates/core/src/write_actor\\.rs|activity_feed" \
+      | grep -vE "crates/db/src/write_actor\\.rs|activity_feed" \
       | grep -vE "://|//" || true)
     if [ -n "$write_sql" ]; then
       echo "ERROR: SQLite write SQL found outside write_actor.rs / activity_feed:" >&2

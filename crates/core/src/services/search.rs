@@ -1,9 +1,9 @@
 //! Search service — local title/person-name search.
 
-use crate::models::{media_item, person, tv_show, ModelError};
 use crate::services::browse::{hydrate_union_entries, PaginatedLibraryResult};
 use crate::services::person::PersonWithCount;
 use crate::services::{ServiceError, Viewer};
+use mariner_db::models::{media_item, person, tv_show, ModelError};
 use sqlx::SqlitePool;
 
 /// People-search cap — the search page shows a fixed-size people section.

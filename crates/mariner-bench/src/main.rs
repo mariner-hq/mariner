@@ -21,13 +21,14 @@ use mariner_core::config::Config;
 use mariner_core::events::{
     BulkEnrichmentProgress, DomainEvent, EventBus, EventSubscriber, ProbeBatchProgress,
 };
-use mariner_core::models::{self, library, media_item, Library, LibraryType, NewLibrary};
+use mariner_core::models::{library, media_item};
 use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
 use mariner_core::services::{EnrichmentReport, EnrichmentService};
 use mariner_core::write_actor::{WriteActor, WriteActorHandle};
 use mariner_core::LibraryId;
 use mariner_core::MatchProvider;
 use mariner_core::StubProvider;
+use mariner_core::{Library, LibraryType, NewLibrary};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -214,7 +215,7 @@ async fn ensure_library(
             );
             Ok(lib)
         }
-        Err(models::ModelError::LibraryNotFound(_)) => {
+        Err(mariner_core::ModelError::LibraryNotFound(_)) => {
             let now = now_secs();
             let new_lib = NewLibrary {
                 name: target.name.clone(),
@@ -676,8 +677,8 @@ fn build_live_enrichment_service(
     lib_name: &str,
     wa: WriteActorHandle,
 ) -> EnrichmentService {
-    use mariner_core::models::LibraryType;
     use mariner_core::Gateway;
+    use mariner_core::LibraryType;
     use mariner_core::{ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider};
     use std::collections::HashMap;
 

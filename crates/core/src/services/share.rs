@@ -15,15 +15,15 @@
 //!   (`playback_state`, `smart_playlists`, favorites, …) never apply to guest
 //!   access.
 
-use crate::models::error::ModelError;
-use crate::models::library;
-use crate::models::media_item;
-use crate::models::share_token::{self, NewShareToken, ShareScope, ShareToken};
-use crate::models::{Library, MediaItem};
 use crate::services::ServiceError;
 use crate::util;
-use crate::write_actor::WriteActorHandle;
 use crate::{ItemId, LibraryId, UserId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::library;
+use mariner_db::models::media_item;
+use mariner_db::models::share_token::{self, NewShareToken, ShareScope, ShareToken};
+use mariner_db::models::{Library, MediaItem};
+use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// Floor for explicit token expiry — a token can never be created
@@ -257,10 +257,10 @@ impl ShareService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::LibraryType;
-    use crate::models::media_item::NewMediaItem;
     use crate::services::user::UserService;
     use crate::test_support;
+    use mariner_db::models::library::LibraryType;
+    use mariner_db::models::media_item::NewMediaItem;
 
     /// Seed an admin, a library with two items, and a second library with one
     /// item. Returns `(admin_id, lib_a, item_a1, item_a2, lib_b, item_b)`.

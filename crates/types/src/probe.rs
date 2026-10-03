@@ -1,5 +1,74 @@
 //! Technical-probe interchange types (the shape ffprobe results are stored in).
 
+use crate::MarkerKind;
+
+/// Classify a chapter title as intro / credits per the D-3 phrase table.
+///
+/// Pure and shared by the media probe and the db write path, so it lives with
+/// the type it classifies. Explicit phrase matching only — never substring
+/// semantics, and never position-based inference. `None` (a plain chapter)
+/// for non-matching titles and for chapters without an `end_time` (no skip
+/// target).
+pub fn classify_chapter(chapter: &ProbedChapter) -> Option<MarkerKind> {
+    let title = chapter.title.as_deref()?;
+    chapter.end_seconds?;
+    let normalized = normalize_chapter_title(title);
+    if normalized.is_empty() {
+        return None;
+    }
+    let words: Vec<&str> = normalized.split(' ').collect();
+    let contains = |phrase: &str| {
+        words
+            .windows(phrase.split(' ').count())
+            .any(|w| w.iter().copied().eq(phrase.split(' ')))
+    };
+    let is_exact = |phrase: &str| normalized == phrase;
+
+    const INTRO_PHRASES: [&str; 5] = [
+        "opening credits",
+        "opening titles",
+        "title sequence",
+        "main title",
+        "intro",
+    ];
+    const CREDITS_PHRASES: [&str; 5] = [
+        "end credits",
+        "closing credits",
+        "end titles",
+        "closing titles",
+        "credits",
+    ];
+
+    if INTRO_PHRASES.iter().any(|p| contains(p)) || is_exact("opening") {
+        Some(MarkerKind::Intro)
+    } else if CREDITS_PHRASES.iter().any(|p| contains(p)) || is_exact("end") || is_exact("closing")
+    {
+        Some(MarkerKind::Credits)
+    } else {
+        None
+    }
+}
+
+/// Lowercase and collapse runs of non-alphanumeric characters to single
+/// spaces, so "Opening Credits" and "opening.credits" both normalize to
+/// "opening credits".
+fn normalize_chapter_title(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut pending_space = false;
+    for ch in title.chars() {
+        if ch.is_alphanumeric() {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.extend(ch.to_lowercase());
+        } else {
+            pending_space = true;
+        }
+    }
+    out
+}
+
 /// Probed technical data for one media file — the data stored across
 /// `media_technical_info`, `media_audio_tracks` and `media_subtitle_tracks`.
 #[derive(Debug, Clone, PartialEq)]

@@ -6,9 +6,9 @@
 
 use crate::config::{validate_setting, SettingDef, SettingKind, SettingSection};
 use crate::config_store::{ConfigStore, Source};
-use crate::models::app_setting;
-use crate::models::error::ModelError;
-use crate::write_actor::WriteActorHandle;
+use mariner_db::models::app_setting;
+use mariner_db::models::error::ModelError;
+use mariner_db::write_actor::WriteActorHandle;
 use serde_json::Value;
 use std::sync::Arc;
 use thiserror::Error;

@@ -6,11 +6,11 @@
 //! users, settings overrides, scan schedules, and the backups list itself all
 //! revert to the backup point.
 
-use crate::models::backup::{self, Backup};
-use crate::models::error::ModelError;
 use crate::services::ServiceError;
-use crate::write_actor::WriteActorHandle;
 use crate::{BackupId, UserId};
+use mariner_db::models::backup::{self, Backup};
+use mariner_db::models::error::ModelError;
+use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -129,7 +129,7 @@ impl BackupService {
 
         // The creator's username (displayed in the Backups table) — resolved
         // before the fs work so a deleted admin surfaces as a plain error.
-        let creator = crate::models::user::find_by_id(&self.pool, admin_id.clone())
+        let creator = mariner_db::models::user::find_by_id(&self.pool, admin_id.clone())
             .await
             .map(|u| u.username)?;
 

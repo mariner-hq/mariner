@@ -14,9 +14,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use mariner_core::models::ModelError;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{EnrichmentService, ShowService};
+use mariner_core::ModelError;
 use mariner_core::{LibraryId, SeasonId, ShowId};
 use serde::Deserialize;
 
@@ -306,14 +306,14 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
-    use mariner_core::models::tv_season::NewTvSeason;
-    use mariner_core::models::tv_show::NewTvShow;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::ItemId;
+    use mariner_core::LibraryType;
+    use mariner_core::NewTvSeason;
+    use mariner_core::NewTvShow;
+    use mariner_core::{self, NewMediaItem};
+    use mariner_core::{NewMediaItemCast, NewMediaItemCrew};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -345,7 +345,7 @@ mod tests {
         )
         .await
         .expect("seed season");
-        let episode = media_item::insert(
+        let episode = mariner_core::models::media_item::insert(
             handle,
             &NewMediaItem::builder()
                 .library_id(lib.id.clone())

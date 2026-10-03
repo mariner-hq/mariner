@@ -210,8 +210,8 @@ mod tests {
     use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::LibraryType;
     use mariner_core::test_support::seed_library;
+    use mariner_core::LibraryType;
     use tower::util::ServiceExt;
 
     const LIB_ID: &str = "11111111-1111-4111-8111-111111111111";

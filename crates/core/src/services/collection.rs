@@ -4,15 +4,15 @@
 //! collection is private to its owner (admins may manage any); every by-id
 //! entry point answers a foreign id with the same 404 as a missing one.
 
-use crate::models::browse_query::{BrowseQuery, BrowseScope};
-use crate::models::collection::{self, NewCollection, NewCollectionItem};
-use crate::models::Collection;
-use crate::models::ModelError;
 use crate::services::browse::{BrowseService, PaginatedLibraryResult};
 use crate::services::{ServiceError, Viewer};
 use crate::util;
-use crate::write_actor::WriteActorHandle;
 use crate::{CollectionId, ItemId, ShowId, UserId};
+use mariner_db::models::browse_query::{BrowseQuery, BrowseScope};
+use mariner_db::models::collection::{self, NewCollection, NewCollectionItem};
+use mariner_db::models::Collection;
+use mariner_db::models::ModelError;
+use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 

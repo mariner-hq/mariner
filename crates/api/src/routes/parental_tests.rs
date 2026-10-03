@@ -13,14 +13,14 @@ use crate::test_helpers::body_json;
 use crate::AppState;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use mariner_core::models::library::{Library, LibraryType};
-use mariner_core::models::media_item;
-use mariner_core::models::media_metadata::NewMediaMetadata;
+use mariner_core::media_item;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::Viewer;
 use mariner_core::test_support::{now_secs, test_db};
 use mariner_core::write_actor::WriteActorHandle;
+use mariner_core::NewMediaMetadata;
 use mariner_core::{ItemId, LibraryId};
+use mariner_core::{Library, LibraryType};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tower::util::ServiceExt;
@@ -806,7 +806,7 @@ async fn restricted_item_playback_state_is_blocked() {
 }
 
 /// The id of the fixture's non-restricted (G-rated) item.
-fn allowed_item_id(items: &[mariner_core::models::MediaItem], restricted_id: String) -> ItemId {
+fn allowed_item_id(items: &[mariner_core::MediaItem], restricted_id: String) -> ItemId {
     items
         .iter()
         .find(|i| i.id.as_str() != restricted_id)

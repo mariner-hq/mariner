@@ -4,21 +4,21 @@
 //! One business capability: user lifecycle management. Session management is
 //! delegated to [`super::auth::AuthService`].
 
-use crate::models::download;
-use crate::models::error::ModelError;
-use crate::models::profile::{self, Profile};
-use crate::models::session;
-use crate::models::user::{self, NewUser, User};
-use crate::models::user_library;
 use crate::profile::{validate_avatar_key, ProfileKind};
 use crate::services::ServiceError;
 use crate::util;
-use crate::write_actor::WriteActorHandle;
 use crate::{LibraryId, UserId};
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
 };
+use mariner_db::models::download;
+use mariner_db::models::error::ModelError;
+use mariner_db::models::profile::{self, Profile};
+use mariner_db::models::session;
+use mariner_db::models::user::{self, NewUser, User};
+use mariner_db::models::user_library;
+use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// Manages user accounts — creation, credential verification, and library
@@ -472,8 +472,8 @@ impl UserService {
     pub async fn watch_stats(
         &self,
         user_id: UserId,
-    ) -> Result<crate::models::UserWatchStats, ServiceError> {
-        Ok(crate::models::playback_state::stats_for_user(&self.pool, user_id).await?)
+    ) -> Result<mariner_db::models::UserWatchStats, ServiceError> {
+        Ok(mariner_db::models::playback_state::stats_for_user(&self.pool, user_id).await?)
     }
 
     /// Delete a user account and all associated data (sessions, library
@@ -610,7 +610,7 @@ impl UserService {
 
         user::update_with_profile(
             self.wa()?,
-            &crate::models::user::UpdateUserWithProfile {
+            &mariner_db::models::user::UpdateUserWithProfile {
                 user_id: id.clone(),
                 display_name: params.display_name.clone(),
                 is_admin: params.is_admin,
@@ -743,8 +743,8 @@ impl UserService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::LibraryType;
     use crate::test_support;
+    use mariner_db::models::library::LibraryType;
 
     // ------------------------------------------------------------------
     // First-run registration
@@ -924,7 +924,7 @@ mod tests {
             .await
             .expect("create user");
 
-        let profile = crate::models::profile::find_by_user_id(&db.pool, user.id.clone())
+        let profile = mariner_db::models::profile::find_by_user_id(&db.pool, user.id.clone())
             .await
             .expect("account creation must create its profile");
         assert_eq!(profile.kind, crate::profile::ProfileKind::Standard);
@@ -1237,7 +1237,7 @@ mod tests {
         );
 
         // The ceiling lives on the profile.
-        let profile = crate::models::profile::find_by_user_id(&db.pool, user.id.clone())
+        let profile = mariner_db::models::profile::find_by_user_id(&db.pool, user.id.clone())
             .await
             .expect("profile");
         assert_eq!(profile.max_content_rating.as_deref(), Some("PG-13"));
@@ -1269,7 +1269,7 @@ mod tests {
             .await
             .expect("clear restriction");
         assert_eq!(cleared.pin_hash, None);
-        let profile = crate::models::profile::find_by_user_id(&db.pool, user.id)
+        let profile = mariner_db::models::profile::find_by_user_id(&db.pool, user.id)
             .await
             .expect("profile");
         assert_eq!(profile.max_content_rating, None);

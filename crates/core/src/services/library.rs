@@ -1,15 +1,15 @@
 //! Library service — library CRUD, list/detail with item counts, and media
 //! folder detection for onboarding.
 
-use crate::models::download;
-use crate::models::library;
-use crate::models::media_item;
-use crate::models::{Library, LibraryType, ModelError, NewLibrary};
 use crate::parental::ContentRestriction;
 use crate::scanner::matching_extensions;
 use crate::services::{access, CacheCleaner, ServiceError};
-use crate::write_actor::WriteActorHandle;
 use crate::{ItemId, LibraryId, UserId};
+use mariner_db::models::download;
+use mariner_db::models::library;
+use mariner_db::models::media_item;
+use mariner_db::models::{Library, LibraryType, ModelError, NewLibrary};
+use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -105,7 +105,7 @@ impl LibraryService {
     /// catch-up full enrichment pass, retrying whatever was left unenriched.
     /// Called once at boot, immediately after the WriteActor is spawned.
     pub async fn reset_crash_leftover_pipeline_statuses(&self) -> Result<(), ServiceError> {
-        use crate::write_actor::{SqlValue, TableName, WritePriority};
+        use mariner_db::write_actor::{SqlValue, TableName, WritePriority};
         let wa = self
             .write_actor
             .as_ref()
@@ -557,8 +557,8 @@ async fn probe_media_folders(roots: &[PathBuf]) -> Result<Vec<DetectedFolder>, S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{ModelError, NewMediaItem};
     use crate::test_support;
+    use mariner_db::models::{ModelError, NewMediaItem};
     use std::fs;
 
     fn now() -> i64 {

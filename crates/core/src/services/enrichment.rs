@@ -8,14 +8,14 @@
 //! This is wired as a distinct operation — not auto-chained to scanning.
 
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
-use crate::models::media_item::{self, MediaItem};
-use crate::models::media_metadata;
-#[cfg(test)]
-use crate::models::media_metadata::UpsertMetadata;
-#[cfg(test)]
-use crate::models::{genre, person};
-use crate::models::{tv_season, tv_show, LibraryType, ModelError};
 use crate::{ItemId, LibraryId, MediaMetadataId, ShowId};
+use mariner_db::models::media_item::{self, MediaItem};
+use mariner_db::models::media_metadata;
+#[cfg(test)]
+use mariner_db::models::media_metadata::UpsertMetadata;
+#[cfg(test)]
+use mariner_db::models::{genre, person};
+use mariner_db::models::{tv_season, tv_show, LibraryType, ModelError};
 use mariner_naming as filename_parser;
 use mariner_providers::gateway::Gateway;
 use mariner_providers::{
@@ -23,16 +23,16 @@ use mariner_providers::{
 };
 use mariner_types::ParsedFilename;
 // Tests reference items via `models::Foo`.
-#[cfg(test)]
-use crate::models;
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
 use crate::services::ImageService;
-use crate::write_actor::{
+use futures_util::FutureExt;
+#[cfg(test)]
+use mariner_db::models;
+use mariner_db::write_actor::{
     EnrichItemFullResult, EnrichShowFullResult, SqlValue, TableName, WriteActorHandle,
     WriteCommand, WritePriority,
 };
-use futures_util::FutureExt;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::Path;
@@ -628,8 +628,8 @@ impl EnrichmentService {
     pub async fn show_remaining_gaps(
         &self,
         show_id: &ShowId,
-    ) -> Result<crate::models::tv_show::ShowMetadataGaps, EnrichmentError> {
-        crate::models::tv_show::show_metadata_gaps(&self.pool, show_id, APPLY_GAPS_PATH_LIMIT)
+    ) -> Result<mariner_db::models::tv_show::ShowMetadataGaps, EnrichmentError> {
+        mariner_db::models::tv_show::show_metadata_gaps(&self.pool, show_id, APPLY_GAPS_PATH_LIMIT)
             .await
             .map_err(EnrichmentError::Repository)
     }
@@ -1384,8 +1384,8 @@ impl EnrichmentService {
     /// mapping write errors / disconnects into [`EnrichmentError`]. Generic over
     /// the reply payload (u64 for `EnrichItem`, counts for `EnrichItemFull`).
     async fn await_enrich_reply<T>(
-        send: Result<(), crate::write_actor::WriteError>,
-        rx: oneshot::Receiver<Result<T, crate::write_actor::WriteError>>,
+        send: Result<(), mariner_db::write_actor::WriteError>,
+        rx: oneshot::Receiver<Result<T, mariner_db::write_actor::WriteError>>,
     ) -> Result<(), EnrichmentError> {
         send.map_err(|e| {
             EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
@@ -1497,7 +1497,7 @@ impl EnrichmentService {
         show_id: ShowId,
         provider: &str,
         provider_id: &str,
-    ) -> Result<crate::write_actor::EnrichShowFullResult, EnrichmentError> {
+    ) -> Result<mariner_db::write_actor::EnrichShowFullResult, EnrichmentError> {
         // Validate the show exists and get its library id, mirroring the item
         // path.
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
@@ -1976,9 +1976,9 @@ impl EnrichmentService {
 mod tests {
     use super::*;
     use crate::events::{DomainEvent, EventSubscriber};
-    use crate::models::media_item;
-    use crate::models::{library, PipelineStatus};
     use crate::test_support;
+    use mariner_db::models::media_item;
+    use mariner_db::models::{library, PipelineStatus};
     use mariner_providers::gateway::Gateway;
     use mariner_providers::{
         MatchProvider, ProviderCastMember, ProviderCrewMember, ProviderMediaType, ProviderMetadata,
@@ -2333,9 +2333,9 @@ mod tests {
         assert_eq!(status.as_deref(), Some("Released"));
 
         // Remote int/side-capture → provider_ids.
-        let ids = crate::models::provider_id::find_ids_for_entity(
+        let ids = mariner_db::models::provider_id::find_ids_for_entity(
             &pool,
-            crate::models::provider_id::ProviderIdEntity::Movie,
+            mariner_db::models::provider_id::ProviderIdEntity::Movie,
             &item.id.to_string(),
         )
         .await
@@ -2367,15 +2367,16 @@ mod tests {
         assert!(!genres.is_empty());
 
         // Company persisted first-class (companies are no longer dropped).
-        let companies = crate::models::company::find_companies_for_item(&pool, item.id.clone())
-            .await
-            .expect("companies");
+        let companies =
+            mariner_db::models::company::find_companies_for_item(&pool, item.id.clone())
+                .await
+                .expect("companies");
         assert_eq!(companies.len(), 1);
         assert_eq!(companies[0].name, "Legendary Pictures");
         assert_eq!(companies[0].provider_id.as_deref(), Some("c-7"));
-        let company_ids = crate::models::provider_id::find_ids_for_entity(
+        let company_ids = mariner_db::models::provider_id::find_ids_for_entity(
             &pool,
-            crate::models::provider_id::ProviderIdEntity::Company,
+            mariner_db::models::provider_id::ProviderIdEntity::Company,
             &companies[0].id.to_string(),
         )
         .await
@@ -2761,17 +2762,17 @@ mod tests {
         );
 
         // The registry holds BOTH providers' person ids for the same row.
-        let pa = crate::models::provider_id::find_entity_ids_by_key(
+        let pa = mariner_db::models::provider_id::find_entity_ids_by_key(
             &pool,
-            crate::models::provider_id::ProviderIdEntity::Person,
+            mariner_db::models::provider_id::ProviderIdEntity::Person,
             "provA",
             "pa-123",
         )
         .await
         .expect("pa row");
-        let pb = crate::models::provider_id::find_entity_ids_by_key(
+        let pb = mariner_db::models::provider_id::find_entity_ids_by_key(
             &pool,
-            crate::models::provider_id::ProviderIdEntity::Person,
+            mariner_db::models::provider_id::ProviderIdEntity::Person,
             "provB",
             "pb-456",
         )
@@ -4682,9 +4683,9 @@ mod tests {
         // the manual apply is additive, it does not clobber or drop the earlier
         // provider's id (Request-C fix). Provider source names are normalized
         // to lowercase at the registry boundary (H1), so "provA"→"prova".
-        let ids = crate::models::provider_id::find_ids_for_entity(
+        let ids = mariner_db::models::provider_id::find_ids_for_entity(
             &pool,
-            crate::models::provider_id::ProviderIdEntity::Show,
+            mariner_db::models::provider_id::ProviderIdEntity::Show,
             &show.id.to_string(),
         )
         .await
@@ -4880,9 +4881,9 @@ mod tests {
         assert_eq!(s2e1.title, "Arcade");
 
         // Provider ids recorded for the show and every matched episode.
-        let show_ids = crate::models::provider_id::find_ids_for_entity(
+        let show_ids = mariner_db::models::provider_id::find_ids_for_entity(
             &pool,
-            crate::models::provider_id::ProviderIdEntity::Show,
+            mariner_db::models::provider_id::ProviderIdEntity::Show,
             &show.id.to_string(),
         )
         .await
@@ -4899,9 +4900,9 @@ mod tests {
             (ep_1b.clone(), "stub-ep-102"),
             (ep_2a.clone(), "stub-ep-201"),
         ] {
-            let rows = crate::models::provider_id::find_ids_for_entity(
+            let rows = mariner_db::models::provider_id::find_ids_for_entity(
                 &pool,
-                crate::models::provider_id::ProviderIdEntity::Episode,
+                mariner_db::models::provider_id::ProviderIdEntity::Episode,
                 &item.to_string(),
             )
             .await
@@ -4940,9 +4941,9 @@ mod tests {
         );
 
         // Season provider id recorded (seasons are first-class in the registry).
-        let season_ids = crate::models::provider_id::find_ids_for_entity(
+        let season_ids = mariner_db::models::provider_id::find_ids_for_entity(
             &pool,
-            crate::models::provider_id::ProviderIdEntity::Season,
+            mariner_db::models::provider_id::ProviderIdEntity::Season,
             &s1.id.to_string(),
         )
         .await
@@ -5010,9 +5011,9 @@ mod tests {
 
         // The genre + company also carry provider-id rows (identity recorded
         // in the registry, ADI-001).
-        let genre_ids = crate::models::provider_id::find_ids_for_entity(
+        let genre_ids = mariner_db::models::provider_id::find_ids_for_entity(
             &pool,
-            crate::models::provider_id::ProviderIdEntity::Genre,
+            mariner_db::models::provider_id::ProviderIdEntity::Genre,
             &genre_id,
         )
         .await
@@ -5024,9 +5025,9 @@ mod tests {
             "genre should carry its provider-id row"
         );
 
-        let company_ids = crate::models::provider_id::find_ids_for_entity(
+        let company_ids = mariner_db::models::provider_id::find_ids_for_entity(
             &pool,
-            crate::models::provider_id::ProviderIdEntity::Company,
+            mariner_db::models::provider_id::ProviderIdEntity::Company,
             &company_id,
         )
         .await
@@ -5142,7 +5143,7 @@ mod tests {
 
         // The read path tolerates the empty title — effective metadata builds
         // and the episode is browseable (this was the original 422).
-        let effective = crate::models::metadata_override::effective_metadata_batch(
+        let effective = mariner_db::models::metadata_override::effective_metadata_batch(
             &pool,
             std::slice::from_ref(&ep_3),
         )
@@ -5312,8 +5313,8 @@ mod tests {
 
         // Registry bindings are scoped to the right rows: each show's episode
         // ids (own key + IMDb remote) land ONLY on its own file's item id.
-        use crate::models::provider_id::ProviderIdEntity;
-        let ids_a = crate::models::provider_id::find_ids_for_entity(
+        use mariner_db::models::provider_id::ProviderIdEntity;
+        let ids_a = mariner_db::models::provider_id::find_ids_for_entity(
             &pool,
             ProviderIdEntity::Episode,
             &ep_a.to_string(),
@@ -5336,7 +5337,7 @@ mod tests {
             "ep A must NOT carry Beta's IMDb id"
         );
 
-        let ids_b = crate::models::provider_id::find_ids_for_entity(
+        let ids_b = mariner_db::models::provider_id::find_ids_for_entity(
             &pool,
             ProviderIdEntity::Episode,
             &ep_b.to_string(),
@@ -5471,15 +5472,15 @@ mod tests {
         worker_pool.note_run_started(&lib.id);
         handle
             .update(
-                crate::write_actor::WritePriority::Low,
-                crate::write_actor::TableName::Libraries,
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
                 vec!["enrichment_status", "enrichment_total"],
                 vec![
-                    crate::write_actor::SqlValue::text("running"),
-                    crate::write_actor::SqlValue::integer(2),
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(2),
                 ],
                 vec!["id"],
-                vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+                vec![mariner_db::write_actor::SqlValue::text(lib.id.as_str())],
             )
             .await
             .expect("stamp running");
@@ -5586,15 +5587,15 @@ mod tests {
         worker_pool.note_run_started(&lib.id);
         handle
             .update(
-                crate::write_actor::WritePriority::Low,
-                crate::write_actor::TableName::Libraries,
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
                 vec!["enrichment_status", "enrichment_total"],
                 vec![
-                    crate::write_actor::SqlValue::text("running"),
-                    crate::write_actor::SqlValue::integer(0),
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(0),
                 ],
                 vec!["id"],
-                vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+                vec![mariner_db::write_actor::SqlValue::text(lib.id.as_str())],
             )
             .await
             .expect("stamp running");
@@ -5682,15 +5683,15 @@ mod tests {
         worker_pool.note_run_started(&lib.id);
         handle
             .update(
-                crate::write_actor::WritePriority::Low,
-                crate::write_actor::TableName::Libraries,
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
                 vec!["enrichment_status", "enrichment_total"],
                 vec![
-                    crate::write_actor::SqlValue::text("running"),
-                    crate::write_actor::SqlValue::integer(1),
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(1),
                 ],
                 vec!["id"],
-                vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+                vec![mariner_db::write_actor::SqlValue::text(lib.id.as_str())],
             )
             .await
             .expect("stamp running");
@@ -5770,15 +5771,15 @@ mod tests {
         worker_pool.note_run_started(&lib.id);
         handle
             .update(
-                crate::write_actor::WritePriority::Low,
-                crate::write_actor::TableName::Libraries,
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
                 vec!["enrichment_status", "enrichment_total"],
                 vec![
-                    crate::write_actor::SqlValue::text("running"),
-                    crate::write_actor::SqlValue::integer(0),
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(0),
                 ],
                 vec!["id"],
-                vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+                vec![mariner_db::write_actor::SqlValue::text(lib.id.as_str())],
             )
             .await
             .expect("stamp running");
@@ -5842,15 +5843,15 @@ mod tests {
         worker_pool.note_run_started(&lib.id);
         handle
             .update(
-                crate::write_actor::WritePriority::Low,
-                crate::write_actor::TableName::Libraries,
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
                 vec!["enrichment_status", "enrichment_total"],
                 vec![
-                    crate::write_actor::SqlValue::text("running"),
-                    crate::write_actor::SqlValue::integer(0),
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(0),
                 ],
                 vec!["id"],
-                vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+                vec![mariner_db::write_actor::SqlValue::text(lib.id.as_str())],
             )
             .await
             .expect("stamp running");
@@ -6000,9 +6001,10 @@ mod tests {
             enriched_show.poster_url.is_some(),
             "Show task should have written show metadata"
         );
-        let ep_metadata = crate::models::media_metadata::find_by_media_item_id(&pool, episode.id)
-            .await
-            .expect("Show task should have written episode metadata");
+        let ep_metadata =
+            mariner_db::models::media_metadata::find_by_media_item_id(&pool, episode.id)
+                .await
+                .expect("Show task should have written episode metadata");
         assert!(
             !ep_metadata.needs_review && ep_metadata.provider.as_deref() != Some("fallback"),
             "episode should be successfully enriched (not flagged/fallback)"
@@ -6169,7 +6171,7 @@ mod tests {
         // Both episodes must be enriched — if the run had finalized early (the
         // race this lock prevents), one of these would still lack metadata.
         for ep_id in [ep_a, ep_b] {
-            crate::models::media_metadata::find_by_media_item_id(&pool, ep_id)
+            mariner_db::models::media_metadata::find_by_media_item_id(&pool, ep_id)
                 .await
                 .expect("episode should have been enriched before the run finalized");
         }

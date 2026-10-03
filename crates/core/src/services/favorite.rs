@@ -4,13 +4,13 @@
 //! favorite. Add/remove are idempotent toggles; listing is paginated and
 //! fully enriched (same batch path as every item-returning surface).
 
-use crate::models::favorite;
-use crate::models::media_item;
 use crate::services::access::assert_item_visible;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::{ServiceError, Viewer};
-use crate::write_actor::WriteActorHandle;
 use crate::{ItemId, UserId};
+use mariner_db::models::favorite;
+use mariner_db::models::media_item;
+use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
@@ -56,12 +56,13 @@ impl FavoriteService {
         offset: i64,
         limit: i64,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        let user_id = viewer
-            .user_id
-            .clone()
-            .ok_or(crate::models::ModelError::InvalidModel(
-                "favorites require an authenticated viewer",
-            ))?;
+        let user_id =
+            viewer
+                .user_id
+                .clone()
+                .ok_or(mariner_db::models::ModelError::InvalidModel(
+                    "favorites require an authenticated viewer",
+                ))?;
         let total = favorite::count_by_user_id(
             &self.pool,
             user_id.clone(),
@@ -108,12 +109,13 @@ impl FavoriteService {
     /// the item detail, so the toggle cannot be used to enumerate items the
     /// viewer may not open.
     pub async fn add(&self, viewer: &Viewer, media_item_id: ItemId) -> Result<(), ServiceError> {
-        let user_id = viewer
-            .user_id
-            .clone()
-            .ok_or(crate::models::ModelError::InvalidModel(
-                "favorites require an authenticated viewer",
-            ))?;
+        let user_id =
+            viewer
+                .user_id
+                .clone()
+                .ok_or(mariner_db::models::ModelError::InvalidModel(
+                    "favorites require an authenticated viewer",
+                ))?;
         assert_item_visible(&self.pool, viewer, media_item_id.clone()).await?;
         favorite::add(&self.pool, self.wa()?, user_id, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite added");

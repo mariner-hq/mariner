@@ -3,27 +3,6 @@
 //! These are distinct from internal domain structs so that future schema
 //! changes to the database or domain model don't become API-breaking changes.
 
-use mariner_core::models::album::Album;
-use mariner_core::models::artist::Artist;
-use mariner_core::models::collection::Collection;
-use mariner_core::models::library::Library;
-use mariner_core::models::media_image::MediaImage;
-use mariner_core::models::media_metadata::MediaMetadata;
-use mariner_core::models::metadata_override::{EffectiveMetadata, MetadataOverride};
-use mariner_core::models::person::{
-    AggregatedCast, AggregatedCrew, CastWithPerson, CrewWithPerson,
-};
-use mariner_core::models::playback_state::PlaybackState;
-use mariner_core::models::share_token::ShareToken;
-use mariner_core::models::subtitle::Subtitle;
-use mariner_core::models::technical_info::{MediaAudioTrack, MediaSubtitleTrack};
-use mariner_core::models::trailer::Trailer;
-use mariner_core::models::tv_season::TvSeason;
-use mariner_core::models::tv_show::TvShow;
-use mariner_core::models::MediaItem;
-use mariner_core::models::Person;
-use mariner_core::models::SmartPlaylist;
-use mariner_core::models::{Company, Genre, GenreArtwork};
 use mariner_core::services::collection::CollectionWithCount;
 use mariner_core::services::{
     DetectedFolder, EnrichedItem, EpisodeArtSource, HlsSessionInfo, HomeFeed, LibraryItem,
@@ -33,8 +12,27 @@ use mariner_core::services::{
 use mariner_core::services::{
     PartyChatKind, PartyChatMessage, PartyState, PartySummary, PartyTransportView, PartyView,
 };
+use mariner_core::Album;
+use mariner_core::Artist;
+use mariner_core::Collection;
 use mariner_core::ItemId;
+use mariner_core::Library;
+use mariner_core::MediaImage;
+use mariner_core::MediaItem;
+use mariner_core::MediaMetadata;
+use mariner_core::Person;
 use mariner_core::PersonId;
+use mariner_core::PlaybackState;
+use mariner_core::ShareToken;
+use mariner_core::SmartPlaylist;
+use mariner_core::Subtitle;
+use mariner_core::Trailer;
+use mariner_core::TvSeason;
+use mariner_core::TvShow;
+use mariner_core::{AggregatedCast, AggregatedCrew, CastWithPerson, CrewWithPerson};
+use mariner_core::{Company, Genre, GenreArtwork};
+use mariner_core::{EffectiveMetadata, MetadataOverride};
+use mariner_core::{MediaAudioTrack, MediaSubtitleTrack};
 use serde::Deserialize;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -511,7 +509,7 @@ pub struct PaginatedShowsResponse {
 
 impl PaginatedShowsResponse {
     pub fn from_show_list(
-        shows: &[mariner_core::models::tv_show::TvShow],
+        shows: &[mariner_core::TvShow],
         total: i64,
         offset: i64,
         limit: i64,
@@ -604,7 +602,7 @@ pub struct ProfileResponse {
 
 impl ProfileResponse {
     /// Build from a domain profile.
-    pub fn from_profile(profile: &mariner_core::models::Profile) -> Self {
+    pub fn from_profile(profile: &mariner_core::Profile) -> Self {
         ProfileResponse {
             id: profile.id.to_string(),
             display_name: profile.display_name.clone(),
@@ -638,8 +636,8 @@ impl UserResponse {
     /// is a profile property; the account carries only credential-context
     /// fields.
     pub fn from_user_and_profile(
-        user: &mariner_core::models::User,
-        profile: &mariner_core::models::Profile,
+        user: &mariner_core::User,
+        profile: &mariner_core::Profile,
     ) -> Self {
         UserResponse {
             id: user.id.to_string(),
@@ -1994,7 +1992,7 @@ impl TrickplayManifestResponse {
     /// Build a `TrickplayManifestResponse` from a domain trickplay row.
     pub fn from_trickplay_data(
         item_id: mariner_core::ItemId,
-        data: &mariner_core::models::trickplay::TrickplayData,
+        data: &mariner_core::TrickplayData,
     ) -> Self {
         let frames: serde_json::Value =
             serde_json::from_str(&data.manifest_json).unwrap_or_else(|e| {
@@ -2051,8 +2049,8 @@ pub struct MarkerDto {
 }
 
 impl MarkerDto {
-    pub fn from_marker(m: &mariner_core::models::MediaMarker) -> Self {
-        use mariner_core::models::{MarkerKind, MarkerSource};
+    pub fn from_marker(m: &mariner_core::MediaMarker) -> Self {
+        use mariner_core::{MarkerKind, MarkerSource};
         Self {
             id: m.id.to_string(),
             kind: match m.kind {
@@ -2090,7 +2088,7 @@ pub struct MarkersResponse {
 
 impl MarkersResponse {
     pub fn from_markers(
-        markers: &[mariner_core::models::MediaMarker],
+        markers: &[mariner_core::MediaMarker],
         analysis_status: mariner_core::services::MarkerAnalysisState,
     ) -> Self {
         Self {
@@ -2160,7 +2158,7 @@ pub struct FailedMarkerAnalysisDto {
 }
 
 impl FailedMarkerAnalysisDto {
-    pub fn from_row(r: &mariner_core::models::marker_analysis::FailedAnalysisRow) -> Self {
+    pub fn from_row(r: &mariner_core::FailedAnalysisRow) -> Self {
         Self {
             show_id: r.show_id.to_string(),
             season_id: r.season_id.to_string(),
@@ -2329,7 +2327,7 @@ pub struct DownloadResponse {
 
 impl DownloadResponse {
     /// Build a `DownloadResponse` from a domain download row.
-    pub fn from_download(d: &mariner_core::models::download::Download) -> Self {
+    pub fn from_download(d: &mariner_core::Download) -> Self {
         DownloadResponse {
             id: d.id.to_string(),
             user_id: d.user_id.to_string(),
@@ -2355,7 +2353,7 @@ pub struct ActivityFeedEntryDto {
 
 impl ActivityFeedEntryDto {
     /// Build an entry DTO from a stored feed row.
-    pub fn from_entry(e: &mariner_core::models::activity_feed::ActivityFeedEntry) -> Self {
+    pub fn from_entry(e: &mariner_core::ActivityFeedEntry) -> Self {
         ActivityFeedEntryDto {
             id: e.id.to_string(),
             event_name: e.event_name.clone(),
@@ -2392,7 +2390,7 @@ pub struct WebhookConfigResponse {
 
 impl WebhookConfigResponse {
     /// Build a config DTO from a stored webhook config row.
-    pub fn from_config(c: &mariner_core::models::webhook_config::WebhookConfig) -> Self {
+    pub fn from_config(c: &mariner_core::WebhookConfig) -> Self {
         WebhookConfigResponse {
             id: c.id.to_string(),
             url: c.url.clone(),
@@ -2632,10 +2630,7 @@ pub struct SessionResponse {
 impl SessionResponse {
     /// Build a session DTO; `current_token` marks the caller's own session.
     /// The raw token is compared but never serialized.
-    pub fn from_session(
-        s: &mariner_core::models::session::SessionWithUser,
-        current_token: &str,
-    ) -> Self {
+    pub fn from_session(s: &mariner_core::SessionWithUser, current_token: &str) -> Self {
         SessionResponse {
             id: s.id.to_string(),
             user_id: s.user_id.to_string(),
@@ -2669,7 +2664,7 @@ impl AdminDownloadResponse {
     /// Build an admin download DTO. `title` is the media item's effective
     /// title; `file_exists` is computed in one stat pass by the handler.
     pub fn from_download(
-        d: &mariner_core::models::download::DownloadWithUser,
+        d: &mariner_core::DownloadWithUser,
         title: &str,
         file_exists: bool,
     ) -> Self {
@@ -2825,7 +2820,7 @@ pub struct DuplicateItemResponse {
 }
 
 impl DuplicateItemResponse {
-    pub fn from_item(i: &mariner_core::models::media_item::DuplicateItem) -> Self {
+    pub fn from_item(i: &mariner_core::DuplicateItem) -> Self {
         DuplicateItemResponse {
             id: i.id.to_string(),
             title: i.title.clone(),
@@ -2849,8 +2844,8 @@ impl DuplicateGroupResponse {
     /// Build a group DTO from the grouped repo row + its (already capped)
     /// member rows in one place.
     pub fn from_group_and_items(
-        group: &mariner_core::models::media_item::DuplicateGroup,
-        items: &[mariner_core::models::media_item::DuplicateItem],
+        group: &mariner_core::DuplicateGroup,
+        items: &[mariner_core::DuplicateItem],
     ) -> Self {
         DuplicateGroupResponse {
             size: group.size,
@@ -2904,10 +2899,7 @@ impl HealthGroupResponse {
 }
 
 impl HealthItemResponse {
-    pub fn from_item(
-        i: &mariner_core::models::media_item::HealthItem,
-        reason: HealthReason,
-    ) -> Self {
+    pub fn from_item(i: &mariner_core::HealthItem, reason: HealthReason) -> Self {
         HealthItemResponse {
             id: i.id.to_string(),
             title: i.title.clone(),
@@ -2946,16 +2938,13 @@ pub struct MetadataHealthItemResponse {
 impl MetadataHealthItemResponse {
     /// Media item — the display label is the resolved metadata title when
     /// present, else the file path (missing-metadata items have no title).
-    pub fn from_missing_item(i: &mariner_core::models::media_item::HealthItem) -> Self {
+    pub fn from_missing_item(i: &mariner_core::HealthItem) -> Self {
         Self::from_item_with_bucket(i, None)
     }
 
     /// Media item from the unified needs-review list — carries its bucket
     /// (`needs_review` | `fallback` | `missing`) for the row badge.
-    pub fn from_item_with_bucket(
-        i: &mariner_core::models::media_item::HealthItem,
-        bucket: Option<&str>,
-    ) -> Self {
+    pub fn from_item_with_bucket(i: &mariner_core::HealthItem, bucket: Option<&str>) -> Self {
         MetadataHealthItemResponse {
             id: i.id.to_string(),
             title: i.title.clone().unwrap_or_else(|| i.path.clone()),
@@ -2967,7 +2956,7 @@ impl MetadataHealthItemResponse {
     }
 
     /// Show missing metadata — the show title, plus why it's flagged.
-    pub fn from_missing_show(s: &mariner_core::models::tv_show::ShowHealthItem) -> Self {
+    pub fn from_missing_show(s: &mariner_core::ShowHealthItem) -> Self {
         MetadataHealthItemResponse {
             id: s.id.to_string(),
             title: s.title.clone(),
@@ -3136,7 +3125,7 @@ pub struct LibraryPipelineStatusResponse {
 }
 
 impl LibraryPipelineStatusResponse {
-    pub fn from_library(l: &mariner_core::models::library::Library) -> Self {
+    pub fn from_library(l: &mariner_core::Library) -> Self {
         LibraryPipelineStatusResponse {
             library_id: l.id.to_string(),
             name: l.name.clone(),
@@ -3241,7 +3230,7 @@ pub struct ApplyShowMetadataResponse {
 
 impl ApplyShowMetadataResponse {
     /// Map the core repo's per-show gaps into the response body.
-    pub fn from_gaps(gaps: mariner_core::models::tv_show::ShowMetadataGaps) -> Self {
+    pub fn from_gaps(gaps: mariner_core::ShowMetadataGaps) -> Self {
         ApplyShowMetadataResponse {
             applied: true,
             remaining: ShowMetadataGapsResponse {
@@ -3325,7 +3314,7 @@ pub struct BackupResponse {
 impl BackupResponse {
     /// Build a backup DTO; `file_name` is the file's basename (server-constructed,
     /// never user input).
-    pub fn from_backup(b: &mariner_core::models::backup::Backup) -> Self {
+    pub fn from_backup(b: &mariner_core::Backup) -> Self {
         let file_name = std::path::Path::new(&b.file_path)
             .file_name()
             .and_then(|n| n.to_str())
@@ -3369,7 +3358,7 @@ pub struct MonthlyStatResponse {
 }
 
 impl MonthlyStatResponse {
-    pub fn from_month(m: &mariner_core::models::MonthlyWatchStat) -> Self {
+    pub fn from_month(m: &mariner_core::MonthlyWatchStat) -> Self {
         MonthlyStatResponse {
             month: m.month.clone(),
             watched_seconds: m.watched_seconds,
@@ -3386,7 +3375,7 @@ pub struct UserStatsResponse {
 }
 
 impl UserStatsResponse {
-    pub fn from_stats(s: &mariner_core::models::UserWatchStats) -> Self {
+    pub fn from_stats(s: &mariner_core::UserWatchStats) -> Self {
         UserStatsResponse {
             total_watched_seconds: s.total_watched_seconds,
             total_completed_items: s.total_completed_items,
@@ -3437,7 +3426,7 @@ pub struct ScanScheduleResponse {
 
 impl ScanScheduleResponse {
     /// Build from a domain schedule row.
-    pub fn from_schedule(s: &mariner_core::models::scan_schedule::ScanSchedule) -> Self {
+    pub fn from_schedule(s: &mariner_core::ScanSchedule) -> Self {
         ScanScheduleResponse {
             id: s.id.to_string(),
             library_id: s.library_id.to_string(),

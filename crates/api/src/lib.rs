@@ -804,10 +804,7 @@ impl AppState {
 
     /// Inject a WriteActor handle into all migrated services. Called from
     /// `main.rs` after `AppState` construction and in test helpers.
-    pub fn with_write_actor_all(
-        mut self,
-        handle: &mariner_core::write_actor::WriteActorHandle,
-    ) -> Self {
+    pub fn with_write_actor_all(mut self, handle: &mariner_core::WriteActorHandle) -> Self {
         let h = handle.clone();
         self.item_service = self.item_service.with_write_actor(h.clone());
         self.library_service = self.library_service.with_write_actor(h.clone());

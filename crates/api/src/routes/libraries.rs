@@ -14,12 +14,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::models::browse_query::{SortDirection, SortField, SortKey};
-use mariner_core::models::{LibraryType, ModelError};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{LibraryService, ScheduleService};
 use mariner_core::LibraryId;
+use mariner_core::{LibraryType, ModelError};
+use mariner_core::{SortDirection, SortField, SortKey};
 use serde::Deserialize;
 use std::str::FromStr;
 use utoipa::ToSchema;
@@ -502,12 +502,12 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::{Library, LibraryType};
-    use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::ItemId;
+    use mariner_core::NewMediaMetadata;
     use mariner_core::SeasonId;
+    use mariner_core::{Library, LibraryType};
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle, name: &str, type_: LibraryType) -> Library {
@@ -519,7 +519,7 @@ mod tests {
         library_id: LibraryId,
         path: &str,
         size: i64,
-    ) -> mariner_core::models::MediaItem {
+    ) -> mariner_core::MediaItem {
         let t = now_secs();
         mariner_core::test_support::seed_media_item_with(
             handle,
@@ -1426,7 +1426,7 @@ mod tests {
                 &db.pool,
                 &db.handle,
                 item.id.clone(),
-                &mariner_core::models::TrickplaySpriteResult {
+                &mariner_core::TrickplaySpriteResult {
                     frame_count: 72,
                     interval_seconds: 10,
                     thumb_width: 320,
@@ -1446,11 +1446,11 @@ mod tests {
             std::fs::write(subtitle_cache.join("track.vtt"), b"WEBVTT").unwrap();
             mariner_core::models::subtitle::insert_or_ignore(
                 &db.handle,
-                &mariner_core::models::NewSubtitle {
+                &mariner_core::NewSubtitle {
                     media_item_id: item.id.clone(),
                     language: None,
                     format: "vtt".to_string(),
-                    source: mariner_core::models::SubtitleSource::External,
+                    source: mariner_core::SubtitleSource::External,
                     forced: false,
                     is_default: false,
                     track_index: None,

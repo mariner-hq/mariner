@@ -6,11 +6,11 @@
 //! [`WebhookSubscriber`](crate::event_subscribers::WebhookSubscriber) queries
 //! configs and spawns one delivery task per matching URL.
 
-use crate::models::webhook_config::{NewWebhookConfig, WebhookConfig};
-use crate::models::ModelError;
 use crate::util;
-use crate::write_actor::WriteActorHandle;
 use crate::{UserId, WebhookConfigId};
+use mariner_db::models::webhook_config::{NewWebhookConfig, WebhookConfig};
+use mariner_db::models::ModelError;
+use mariner_db::write_actor::WriteActorHandle;
 use reqwest::Url;
 use sqlx::SqlitePool;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -165,7 +165,7 @@ impl WebhookService {
             created_by,
             util::now_secs()?,
         );
-        let config = crate::models::webhook_config::insert(
+        let config = mariner_db::models::webhook_config::insert(
             self.write_actor.as_ref().ok_or_else(|| {
                 WebhookError::Repository(ModelError::DatabaseError(
                     "write_actor not set — call with_write_actor()".into(),
@@ -182,13 +182,13 @@ impl WebhookService {
     /// List all configs, newest first (includes disabled ones — admins need
     /// to see what exists even if it is not currently firing).
     pub async fn list(&self) -> Result<Vec<WebhookConfig>, WebhookError> {
-        Ok(crate::models::webhook_config::find_all(&self.pool).await?)
+        Ok(mariner_db::models::webhook_config::find_all(&self.pool).await?)
     }
 
     /// Delete a config by id. Deleting a nonexistent config is an error so
     /// stale client state is surfaced (404) rather than silently ignored.
     pub async fn delete(&self, id: WebhookConfigId) -> Result<(), WebhookError> {
-        let deleted = crate::models::webhook_config::delete_by_id(
+        let deleted = mariner_db::models::webhook_config::delete_by_id(
             self.write_actor.as_ref().ok_or_else(|| {
                 WebhookError::Repository(ModelError::DatabaseError(
                     "write_actor not set — call with_write_actor()".into(),
@@ -229,7 +229,10 @@ impl WebhookService {
         &self,
         event_name: &str,
     ) -> Result<Vec<WebhookConfig>, WebhookError> {
-        Ok(crate::models::webhook_config::find_enabled_for_event(&self.pool, event_name).await?)
+        Ok(
+            mariner_db::models::webhook_config::find_enabled_for_event(&self.pool, event_name)
+                .await?,
+        )
     }
 
     /// Deliver a canned `webhook.test` payload to one config — the admin
@@ -240,7 +243,7 @@ impl WebhookService {
         config_id: WebhookConfigId,
     ) -> Result<WebhookTestResult, WebhookError> {
         let config =
-            crate::models::webhook_config::find_by_id(&self.pool, config_id.clone()).await?;
+            mariner_db::models::webhook_config::find_by_id(&self.pool, config_id.clone()).await?;
         let payload = serde_json::json!({
             "event": "webhook.test",
             "data": {

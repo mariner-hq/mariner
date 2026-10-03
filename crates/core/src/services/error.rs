@@ -6,7 +6,7 @@
 //! any single repository so the mapping to HTTP responses stays centralized
 //! in the API crate.
 
-use crate::models::ModelError;
+use mariner_db::models::ModelError;
 use mariner_providers::ProviderError;
 use thiserror::Error;
 

@@ -540,13 +540,13 @@ mod tests {
     use axum::http::{header, Request, StatusCode};
     use futures::future::BoxFuture;
     use futures::StreamExt;
-    use mariner_core::models::library::LibraryType;
     use mariner_core::services::{
         HlsServiceError, HlsSessionInfo, HlsSessionOptions, PartySessionOps, PlaybackRequest,
         StartedHlsSession,
     };
     use mariner_core::test_support;
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::LibraryType;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use tower::util::ServiceExt;

@@ -8,10 +8,10 @@
 
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
-use crate::models::activity_feed::{ActivityFeedEntry, NewActivityFeedEntry};
-use crate::models::ModelError;
 use crate::util;
 use crate::{ActivityFeedId, UserId};
+use mariner_db::models::activity_feed::{ActivityFeedEntry, NewActivityFeedEntry};
+use mariner_db::models::ModelError;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use thiserror::Error;
@@ -116,7 +116,7 @@ impl ActivityFeedService {
             created_at: util::now_secs()?,
             user_id,
         };
-        crate::models::activity_feed::insert(&self.pool, &entry).await?;
+        mariner_db::models::activity_feed::insert(&self.pool, &entry).await?;
         Ok(())
     }
 
@@ -133,10 +133,14 @@ impl ActivityFeedService {
         user_id: Option<&UserId>,
     ) -> Result<(Vec<ActivityFeedEntry>, i64), ActivityFeedError> {
         let offset = page.saturating_mul(per_page) as i64;
-        let entries =
-            crate::models::activity_feed::find_recent(&self.pool, offset, per_page as i64, user_id)
-                .await?;
-        let total = crate::models::activity_feed::count(&self.pool, user_id).await?;
+        let entries = mariner_db::models::activity_feed::find_recent(
+            &self.pool,
+            offset,
+            per_page as i64,
+            user_id,
+        )
+        .await?;
+        let total = mariner_db::models::activity_feed::count(&self.pool, user_id).await?;
         Ok((entries, total))
     }
 
@@ -150,9 +154,10 @@ impl ActivityFeedService {
     pub async fn prune_expired(&self, now: i64) -> Result<i64, ActivityFeedError> {
         let (retention_days, max_rows) = self.current_policy();
         let cutoff = now - retention_days * 86_400;
-        let by_age = crate::models::activity_feed::delete_older_than(&self.pool, cutoff).await?;
+        let by_age =
+            mariner_db::models::activity_feed::delete_older_than(&self.pool, cutoff).await?;
         let by_cap =
-            crate::models::activity_feed::delete_beyond_newest(&self.pool, max_rows).await?;
+            mariner_db::models::activity_feed::delete_beyond_newest(&self.pool, max_rows).await?;
         Ok(by_age + by_cap)
     }
 }

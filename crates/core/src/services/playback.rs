@@ -5,16 +5,16 @@
 //! [`PlaybackService::update_position`] from the player, and read
 //! [`PlaybackService::get_state`] before starting a stream.
 
-use crate::models::error::ModelError;
-use crate::models::playback_state::{self, PlaybackState, UpsertPlaybackState};
-use crate::models::{media_item, technical_info, tv_season, MediaItem};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::{assert_item_viewable, item_is_viewable};
 use crate::services::ServiceError;
 use crate::util;
-use crate::write_actor::WriteActorHandle;
 use crate::{ItemId, UserId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::playback_state::{self, PlaybackState, UpsertPlaybackState};
+use mariner_db::models::{media_item, technical_info, tv_season, MediaItem};
+use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
@@ -490,12 +490,12 @@ impl PlaybackService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::LibraryType;
-    use crate::models::media_item;
-    use crate::models::user;
-    use crate::models::NewUser;
     use crate::test_support;
     use crate::ShowId;
+    use mariner_db::models::library::LibraryType;
+    use mariner_db::models::media_item;
+    use mariner_db::models::user;
+    use mariner_db::models::NewUser;
 
     const DURATION: f64 = 1000.0;
 
@@ -504,13 +504,13 @@ mod tests {
         _db: test_support::TestDb,
         pool: sqlx::SqlitePool,
         #[allow(dead_code)]
-        handle: crate::write_actor::WriteActorHandle,
+        handle: mariner_db::write_actor::WriteActorHandle,
         user_id: UserId,
         t: i64,
     }
 
     async fn insert_user(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         _pool: &sqlx::SqlitePool,
         username: &str,
         t: i64,
@@ -546,7 +546,7 @@ mod tests {
 
     /// Insert a movie library + item, returning the item id.
     async fn insert_movie_item(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         t: i64,
         suffix: &str,
     ) -> ItemId {
@@ -576,7 +576,7 @@ mod tests {
     /// per season. Returns (library_id, show_id, season1_id, season2_id).
     async fn seed_tv(
         _pool: &sqlx::SqlitePool,
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         t: i64,
         season1_episodes: &[i64],
         season2_episodes: &[i64],
@@ -598,7 +598,7 @@ mod tests {
     }
 
     async fn insert_episode(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         library_id: crate::LibraryId,
         season_id: crate::SeasonId,
         episode_number: i64,
@@ -675,7 +675,7 @@ mod tests {
     /// Seed one more show (with its season 1 episodes) inside an existing TV
     /// library — library names are unique, so multi-show tests reuse one.
     async fn seed_show_in(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         library: &crate::LibraryId,
         title: &str,
         episodes: &[i64],
@@ -1470,7 +1470,7 @@ mod tests {
 
         // The viewer is granted the first library only; the 12 most recently
         // progressed shows all live in a second, revoked library.
-        crate::models::user_library::grant(&ctx.handle, ctx.user_id.clone(), granted_lib)
+        mariner_db::models::user_library::grant(&ctx.handle, ctx.user_id.clone(), granted_lib)
             .await
             .expect("grant");
         let revoked_lib =
@@ -1540,12 +1540,12 @@ mod tests {
         let (lib, _show, season1, _season2) =
             seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
 
-        crate::models::user_library::grant(&ctx.handle, ctx.user_id.clone(), lib.clone())
+        mariner_db::models::user_library::grant(&ctx.handle, ctx.user_id.clone(), lib.clone())
             .await
             .expect("grant");
         let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
         save_state(&ctx, &s1e1, 960.0, true, ctx.t).await;
-        crate::models::user_library::revoke(&ctx.handle, ctx.user_id.clone(), lib)
+        mariner_db::models::user_library::revoke(&ctx.handle, ctx.user_id.clone(), lib)
             .await
             .expect("revoke");
 
@@ -1610,7 +1610,7 @@ mod tests {
 
         // Grant so the write passes, then revoke: the row still exists in the
         // table but must vanish from continue-watching.
-        crate::models::user_library::grant(&ctx.handle, ctx.user_id.clone(), lib.id.clone())
+        mariner_db::models::user_library::grant(&ctx.handle, ctx.user_id.clone(), lib.id.clone())
             .await
             .expect("grant");
         service
@@ -1624,7 +1624,7 @@ mod tests {
             )
             .await
             .expect("granted update");
-        crate::models::user_library::revoke(&ctx.handle, ctx.user_id.clone(), lib.id.clone())
+        mariner_db::models::user_library::revoke(&ctx.handle, ctx.user_id.clone(), lib.id.clone())
             .await
             .expect("revoke");
 

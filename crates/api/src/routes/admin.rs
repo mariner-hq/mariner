@@ -350,9 +350,9 @@ async fn get_metadata_providers(
     let (names, movie, tv, music) = match service {
         Some(service) => (
             service.provider_names(),
-            service.default_provider_for(&mariner_core::models::LibraryType::Movie),
-            service.default_provider_for(&mariner_core::models::LibraryType::Tv),
-            service.default_provider_for(&mariner_core::models::LibraryType::Music),
+            service.default_provider_for(&mariner_core::LibraryType::Movie),
+            service.default_provider_for(&mariner_core::LibraryType::Tv),
+            service.default_provider_for(&mariner_core::LibraryType::Music),
         ),
         None => (Vec::new(), None, None, None),
     };
@@ -393,7 +393,7 @@ async fn search_metadata(
     })?;
     if req.query.trim().is_empty() {
         return Err(ApiError::Model(
-            mariner_core::models::error::ModelError::InvalidFieldValue {
+            mariner_core::ModelError::InvalidFieldValue {
                 field_name: "query".into(),
                 message: "query must not be empty".into(),
             },
@@ -447,7 +447,7 @@ async fn apply_metadata(
     })?;
     if req.provider_id.trim().is_empty() {
         return Err(ApiError::Model(
-            mariner_core::models::error::ModelError::InvalidFieldValue {
+            mariner_core::ModelError::InvalidFieldValue {
                 field_name: "provider_id".into(),
                 message: "provider_id must not be empty".into(),
             },
@@ -455,7 +455,7 @@ async fn apply_metadata(
     }
     if !validate_provider_id_shape(&req.provider_id) {
         return Err(ApiError::Model(
-            mariner_core::models::error::ModelError::InvalidFieldValue {
+            mariner_core::ModelError::InvalidFieldValue {
                 field_name: "provider_id".into(),
                 message: "provider_id must be a single path-safe identifier".into(),
             },
@@ -504,7 +504,7 @@ async fn search_show_metadata(
     })?;
     if req.query.trim().is_empty() {
         return Err(ApiError::Model(
-            mariner_core::models::error::ModelError::InvalidFieldValue {
+            mariner_core::ModelError::InvalidFieldValue {
                 field_name: "query".into(),
                 message: "query must not be empty".into(),
             },
@@ -557,7 +557,7 @@ async fn apply_show_metadata(
     })?;
     if req.provider_id.trim().is_empty() {
         return Err(ApiError::Model(
-            mariner_core::models::error::ModelError::InvalidFieldValue {
+            mariner_core::ModelError::InvalidFieldValue {
                 field_name: "provider_id".into(),
                 message: "provider_id must not be empty".into(),
             },
@@ -565,7 +565,7 @@ async fn apply_show_metadata(
     }
     if !validate_provider_id_shape(&req.provider_id) {
         return Err(ApiError::Model(
-            mariner_core::models::error::ModelError::InvalidFieldValue {
+            mariner_core::ModelError::InvalidFieldValue {
                 field_name: "provider_id".into(),
                 message: "provider_id must be a single path-safe identifier".into(),
             },
@@ -661,9 +661,9 @@ mod tests {
 
     #[tokio::test]
     async fn health_missing_metadata_has_no_seasons_bucket_and_rolls_shows_up() {
-        use mariner_core::models::library::LibraryType;
-        use mariner_core::models::tv_season::NewTvSeason;
-        use mariner_core::models::tv_show::NewTvShow;
+        use mariner_core::LibraryType;
+        use mariner_core::NewTvSeason;
+        use mariner_core::NewTvShow;
 
         let db = mariner_core::test_support::test_db().await;
         let handle = db.handle.clone();
@@ -736,10 +736,10 @@ mod tests {
 
     #[tokio::test]
     async fn health_needs_review_and_fallback_shows_roll_up_episodes_into_one_show() {
-        use mariner_core::models::library::LibraryType;
-        use mariner_core::models::tv_season::NewTvSeason;
-        use mariner_core::models::tv_show::NewTvShow;
         use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+        use mariner_core::LibraryType;
+        use mariner_core::NewTvSeason;
+        use mariner_core::NewTvShow;
 
         let db = mariner_core::test_support::test_db().await;
         let handle = db.handle.clone();
@@ -780,7 +780,7 @@ mod tests {
         for i in 0..3 {
             let ep = mariner_core::models::media_item::insert(
                 &handle,
-                &mariner_core::models::media_item::NewMediaItem::builder()
+                &mariner_core::NewMediaItem::builder()
                     .library_id(tv_lib.id.clone())
                     .path(format!("/tv/review/s01e{:02}.mkv", i + 1))
                     .size(1_000_000)
@@ -880,8 +880,8 @@ mod tests {
 
     #[tokio::test]
     async fn health_reports_fallback_bucket_for_filename_title_items() {
-        use mariner_core::models::library::LibraryType;
         use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+        use mariner_core::LibraryType;
         let db = mariner_core::test_support::test_db().await;
         let lib = mariner_core::test_support::seed_library(
             &db.handle,
@@ -946,7 +946,7 @@ mod tests {
 
     #[tokio::test]
     async fn health_counts_report_true_totals_beyond_the_fifty_item_cap() {
-        use mariner_core::models::library::LibraryType;
+        use mariner_core::LibraryType;
         let db = mariner_core::test_support::test_db().await;
         let lib = mariner_core::test_support::seed_library(
             &db.handle,
@@ -1003,9 +1003,9 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_providers_reports_defaults_for_movie_and_tv() {
-        use mariner_core::models::LibraryType;
         use mariner_core::services::EnrichmentService;
         use mariner_core::Gateway;
+        use mariner_core::LibraryType;
         use mariner_core::StubProvider;
         use std::sync::Arc;
 
@@ -1074,10 +1074,10 @@ mod tests {
 
     #[tokio::test]
     async fn show_metadata_search_and_apply_handlers_work() {
-        use mariner_core::models::library::LibraryType;
-        use mariner_core::models::tv_show::NewTvShow;
         use mariner_core::services::EnrichmentService;
         use mariner_core::Gateway;
+        use mariner_core::LibraryType;
+        use mariner_core::NewTvShow;
         use mariner_core::StubProvider;
         use std::sync::Arc;
 
@@ -1227,7 +1227,7 @@ mod tests {
 
     #[tokio::test]
     async fn generate_trickplay_enqueues_probed_items_missing_sprites() {
-        use mariner_core::models::library::LibraryType;
+        use mariner_core::LibraryType;
         use mariner_core::ProbedTechnicalInfo;
         use mariner_core::TrickplayRunner;
 
@@ -1310,9 +1310,9 @@ mod tests {
 
     #[tokio::test]
     async fn needs_review_pages_split_by_type_with_extras_rollup_and_pagination() {
-        use mariner_core::models::library::LibraryType;
-        use mariner_core::models::tv_show::NewTvShow;
         use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+        use mariner_core::LibraryType;
+        use mariner_core::NewTvShow;
 
         let db = mariner_core::test_support::test_db().await;
         let handle = db.handle.clone();

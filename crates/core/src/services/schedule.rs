@@ -4,11 +4,11 @@
 //! (spawned in the binary crate) fires due schedules through the scan
 //! orchestrator; a busy library is skipped silently and its window stays put.
 
-use crate::models::error::ModelError;
-use crate::models::scan_schedule::{self, ScanSchedule, UpsertScanSchedule};
 use crate::scanner::ScanOrchestratorService;
-use crate::write_actor::WriteActorHandle;
 use crate::LibraryId;
+use mariner_db::models::error::ModelError;
+use mariner_db::models::scan_schedule::{self, ScanSchedule, UpsertScanSchedule};
+use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use thiserror::Error;
@@ -238,9 +238,9 @@ impl ScheduleService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::LibraryType;
     use crate::scanner::ScannerService;
     use crate::test_support::{now_secs, seed_library, test_db};
+    use mariner_db::models::library::LibraryType;
 
     fn svc(db: &crate::test_support::TestDb) -> ScheduleService {
         let events = crate::events::EventBus::new();
@@ -321,7 +321,7 @@ mod tests {
 
         // Force the window into the past.
         let schedule = service.get(lib.id.clone()).await.expect("get");
-        crate::models::scan_schedule::mark_next_run(
+        mariner_db::models::scan_schedule::mark_next_run(
             &db.handle,
             schedule.id.clone(),
             now - 120,

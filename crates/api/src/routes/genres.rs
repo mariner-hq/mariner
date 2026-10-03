@@ -132,12 +132,12 @@ mod tests {
     use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::genre::NewMediaItemGenre;
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_metadata::NewMediaMetadata;
-    use mariner_core::models::Library;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::Library;
+    use mariner_core::LibraryType;
+    use mariner_core::NewMediaItemGenre;
+    use mariner_core::NewMediaMetadata;
     use mariner_core::{ItemId, LibraryId, SeasonId};
     use tower::util::ServiceExt;
 
@@ -194,7 +194,7 @@ mod tests {
         .expect("seed metadata");
     }
 
-    async fn seed_genre(handle: &WriteActorHandle, name: &str) -> mariner_core::models::Genre {
+    async fn seed_genre(handle: &WriteActorHandle, name: &str) -> mariner_core::Genre {
         mariner_core::test_support::seed_genre(handle, name).await
     }
 
@@ -726,7 +726,7 @@ mod tests {
     async fn tag_item_with_genre(
         handle: &WriteActorHandle,
         item_id: ItemId,
-        genre: &mariner_core::models::Genre,
+        genre: &mariner_core::Genre,
     ) {
         mariner_core::test_support::tag_genre(
             handle,

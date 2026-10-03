@@ -86,15 +86,15 @@ mod tests {
     use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_metadata::NewMediaMetadata;
-    use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
     use mariner_core::test_support::{
         credit_as_cast, credit_as_crew, now_secs, seed_media_item_with, seed_person, test_db,
         SeedMediaItemOptions,
     };
     use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::LibraryId;
+    use mariner_core::LibraryType;
+    use mariner_core::NewMediaMetadata;
+    use mariner_core::{NewMediaItemCast, NewMediaItemCrew};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -106,7 +106,7 @@ mod tests {
         title: &str,
         year: Option<i64>,
         path: &str,
-    ) -> mariner_core::models::MediaItem {
+    ) -> mariner_core::MediaItem {
         let t = now_secs();
 
         let item = seed_media_item_with(
@@ -146,9 +146,7 @@ mod tests {
     }
 
     /// Create a movie library for testing.
-    async fn seed_movie_library(
-        handle: &WriteActorHandle,
-    ) -> mariner_core::models::library::Library {
+    async fn seed_movie_library(handle: &WriteActorHandle) -> mariner_core::Library {
         let t = now_secs();
         mariner_core::test_support::seed_library(
             handle,

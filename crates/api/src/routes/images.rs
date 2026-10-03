@@ -389,13 +389,13 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::{
         insert_media_metadata, now_secs, seed_item_image, seed_item_image_scored, seed_library,
         seed_media_item, seed_media_metadata, seed_person, seed_person_image,
         seed_person_with_headshot, test_db, TestDb,
     };
+    use mariner_core::LibraryType;
+    use mariner_core::NewMediaMetadata;
     use tower::util::ServiceExt;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};

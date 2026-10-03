@@ -9,7 +9,7 @@
 //! tiny JSON extractions.
 
 use crate::config::{find_setting_def, Config, ConfigError, SettingDef, EDITABLE_SETTINGS};
-use crate::models::app_setting::AppSetting;
+use mariner_db::models::app_setting::AppSetting;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};

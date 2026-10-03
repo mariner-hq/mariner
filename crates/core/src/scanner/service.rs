@@ -15,10 +15,10 @@
 //! does not contend with other tasks.
 
 use crate::events::{EventBus, LibraryScanned, ScanWalkProgress};
-use crate::models::{Library, LibraryType, NewMediaItem, ScanPreload};
 use crate::scanner::walker;
-use crate::write_actor::WriteActorHandle;
 use crate::{ItemId, LibraryId, SeasonId};
+use mariner_db::models::{Library, LibraryType, NewMediaItem, ScanPreload};
+use mariner_db::write_actor::WriteActorHandle;
 use mariner_naming as filename_parser;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -112,7 +112,7 @@ async fn preload_scan_data(
     pool: &SqlitePool,
     library_id: LibraryId,
 ) -> Result<HashMap<String, ScanPreload>, ScanError> {
-    let rows = crate::models::media_item::find_scan_preload_by_library_id(pool, library_id)
+    let rows = mariner_db::models::media_item::find_scan_preload_by_library_id(pool, library_id)
         .await
         .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
 
@@ -391,7 +391,7 @@ impl ScannerService {
             )
         })?;
 
-        let inserted = crate::models::media_item::insert_batch(wa, &to_insert)
+        let inserted = mariner_db::models::media_item::insert_batch(wa, &to_insert)
             .await
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_inserted = inserted as usize;
@@ -400,12 +400,12 @@ impl ScannerService {
         // (should be zero under normal operation, but INSERT OR IGNORE handles races).
         report.files_skipped += to_insert.len() - (inserted as usize);
 
-        crate::models::media_item::update_size_mtime_batch(wa, &to_update)
+        mariner_db::models::media_item::update_size_mtime_batch(wa, &to_update)
             .await
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_updated = to_update.len();
 
-        crate::models::media_item::clear_missing_batch(wa, &reappeared_ids)
+        mariner_db::models::media_item::clear_missing_batch(wa, &reappeared_ids)
             .await
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_reappeared = reappeared_ids.len();
@@ -418,7 +418,7 @@ impl ScannerService {
             }
         }
 
-        crate::models::media_item::mark_missing_batch(wa, &missing_ids, now)
+        mariner_db::models::media_item::mark_missing_batch(wa, &missing_ids, now)
             .await
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_marked_missing = missing_ids.len();
@@ -444,8 +444,8 @@ impl ScannerService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{media_metadata, NewMediaMetadata};
     use crate::test_support;
+    use mariner_db::models::{media_metadata, NewMediaMetadata};
     use std::fs;
     use std::os::unix::fs::symlink;
     use std::os::unix::fs::PermissionsExt;
@@ -453,7 +453,7 @@ mod tests {
 
     /// Helper: create a library in the DB and return it.
     async fn create_library(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         name: &str,
         r#type: LibraryType,
     ) -> Library {
@@ -703,7 +703,7 @@ mod tests {
         assert_eq!(report1.files_inserted, 1);
 
         // Capture the item's updated_at from the DB.
-        let item = crate::models::media_item::find_by_path_and_library(
+        let item = mariner_db::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
             lib.id.clone(),
@@ -725,7 +725,7 @@ mod tests {
         assert_eq!(report2.files_updated, 0);
 
         // Verify updated_at was NOT touched.
-        let item_after = crate::models::media_item::find_by_path_and_library(
+        let item_after = mariner_db::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
             lib.id,
@@ -763,7 +763,7 @@ mod tests {
         assert_eq!(report1.files_inserted, 1);
 
         // Retrieve the item id.
-        let item = crate::models::media_item::find_by_path_and_library(
+        let item = mariner_db::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
             lib.id.clone(),
@@ -829,7 +829,7 @@ mod tests {
         );
 
         // Verify the media_item size/mtime were updated.
-        let item_after = crate::models::media_item::find_by_id(&pool, item.id)
+        let item_after = mariner_db::models::media_item::find_by_id(&pool, item.id)
             .await
             .expect("find item after");
         let new_meta = std::fs::metadata(&movie_path).expect("fs metadata");
@@ -920,10 +920,10 @@ mod tests {
         assert_eq!(report_b.files_inserted, 1);
 
         // Each library should have exactly one item.
-        let items_a = crate::models::media_item::find_by_library_id(&pool, lib_a.id)
+        let items_a = mariner_db::models::media_item::find_by_library_id(&pool, lib_a.id)
             .await
             .expect("items A");
-        let items_b = crate::models::media_item::find_by_library_id(&pool, lib_b.id)
+        let items_b = mariner_db::models::media_item::find_by_library_id(&pool, lib_b.id)
             .await
             .expect("items B");
 
@@ -956,7 +956,7 @@ mod tests {
             .await
             .expect("first scan");
 
-        let item = crate::models::media_item::find_by_path_and_library(
+        let item = mariner_db::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
             lib.id.clone(),
@@ -1002,7 +1002,7 @@ mod tests {
         assert_eq!(report2.files_skipped, 0, "no skips");
 
         // Verify the media_item row is NOT deleted.
-        let item_after = crate::models::media_item::find_by_id(&pool, item.id.clone())
+        let item_after = mariner_db::models::media_item::find_by_id(&pool, item.id.clone())
             .await
             .expect("item should still exist (not deleted)");
         assert!(
@@ -1068,7 +1068,7 @@ mod tests {
         assert_eq!(report3.files_updated, 1, "size/mtime changed so updated");
 
         // Verify missing_since was cleared.
-        let item = crate::models::media_item::find_by_path_and_library(
+        let item = mariner_db::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
             lib.id,
@@ -1222,21 +1222,21 @@ mod tests {
         assert_eq!(report.files_inserted, 1);
 
         // Verify the show was created with original-case title.
-        let shows = crate::models::tv_show::find_by_library_id(&pool, lib.id.clone())
+        let shows = mariner_db::models::tv_show::find_by_library_id(&pool, lib.id.clone())
             .await
             .expect("find shows");
         assert_eq!(shows.len(), 1, "one show created");
         assert_eq!(shows[0].title, "Vikings", "title stored original-case");
 
         // Verify the season was created.
-        let seasons = crate::models::tv_season::find_by_show_id(&pool, shows[0].id.clone())
+        let seasons = mariner_db::models::tv_season::find_by_show_id(&pool, shows[0].id.clone())
             .await
             .expect("find seasons");
         assert_eq!(seasons.len(), 1, "one season created");
         assert_eq!(seasons[0].season_number, 1);
 
         // Verify the media item is linked to the season.
-        let items = crate::models::media_item::find_by_library_id(&pool, lib.id)
+        let items = mariner_db::models::media_item::find_by_library_id(&pool, lib.id)
             .await
             .expect("find items");
         assert_eq!(items.len(), 1);
@@ -1265,12 +1265,12 @@ mod tests {
 
         assert_eq!(report.files_inserted, 2);
 
-        let shows = crate::models::tv_show::find_by_library_id(&pool, lib.id)
+        let shows = mariner_db::models::tv_show::find_by_library_id(&pool, lib.id)
             .await
             .expect("find shows");
         assert_eq!(shows.len(), 1, "only one show row");
 
-        let seasons = crate::models::tv_season::find_by_show_id(&pool, shows[0].id.clone())
+        let seasons = mariner_db::models::tv_season::find_by_show_id(&pool, shows[0].id.clone())
             .await
             .expect("find seasons");
         assert_eq!(seasons.len(), 2, "two seasons");
@@ -1328,7 +1328,7 @@ mod tests {
         assert_eq!(report.files_inserted, 2);
         assert_no_issues(&report);
 
-        let shows = crate::models::tv_show::find_by_library_id(&pool, lib.id.clone())
+        let shows = mariner_db::models::tv_show::find_by_library_id(&pool, lib.id.clone())
             .await
             .expect("find shows");
         assert_eq!(
@@ -1338,7 +1338,7 @@ mod tests {
         );
         assert_eq!(shows[0].title, "Brooklyn Nine Nine");
 
-        let items = crate::models::media_item::find_by_library_id(&pool, lib.id)
+        let items = mariner_db::models::media_item::find_by_library_id(&pool, lib.id)
             .await
             .expect("find items");
         assert_eq!(items.len(), 2, "only the real episodes are inserted");
@@ -1390,7 +1390,7 @@ mod tests {
                     .expect("valid item")
             })
             .collect();
-        crate::models::media_item::insert_batch(&db.handle, &legacy)
+        mariner_db::models::media_item::insert_batch(&db.handle, &legacy)
             .await
             .expect("seed legacy extras rows");
 
@@ -1406,7 +1406,7 @@ mod tests {
         assert_eq!(report.files_marked_missing, 3, "legacy extras rows retire");
         assert_no_issues(&report);
 
-        let items = crate::models::media_item::find_by_library_id(&pool, lib.id)
+        let items = mariner_db::models::media_item::find_by_library_id(&pool, lib.id)
             .await
             .expect("find items");
         let visible: Vec<_> = items.iter().filter(|i| i.missing_since.is_none()).collect();

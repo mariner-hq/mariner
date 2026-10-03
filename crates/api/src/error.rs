@@ -9,7 +9,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use mariner_core::config::ConfigError;
-use mariner_core::models::ModelError;
 use mariner_core::scanner::{ScanError, ScanOrchestratorError};
 use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
@@ -17,6 +16,7 @@ use mariner_core::services::{
     MarkerServiceError, PartyError, RemuxError, ScheduleError, ServiceError, SettingsError,
     StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
 };
+use mariner_core::ModelError;
 use mariner_core::TranscodeError;
 use mariner_core::{GatewayError, ProviderError};
 use serde::Serialize;
@@ -988,7 +988,7 @@ mod tests {
     #[tokio::test]
     async fn enrichment_no_provider_configured_maps_to_503() {
         let err: ApiError = ServiceError::Enrichment(EnrichmentError::NoProviderConfigured(
-            mariner_core::models::LibraryType::Tv,
+            mariner_core::LibraryType::Tv,
         ))
         .into();
         let (status, body) = response_for(err).await;

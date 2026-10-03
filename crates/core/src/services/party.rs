@@ -40,9 +40,6 @@ use thiserror::Error;
 use tokio::sync::{broadcast, Mutex, RwLock};
 
 use crate::events::EventBus;
-use crate::models::error::ModelError;
-use crate::models::media_item::{self, MediaItem};
-use crate::models::{media_metadata, tv_season, tv_show, user};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::error::ServiceError;
@@ -53,6 +50,9 @@ use crate::services::hls::{
 use crate::services::parental::assert_item_viewable;
 use crate::services::{PlaybackService, StreamService};
 use crate::{ItemId, LibraryId, PartyId, UserId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::media_item::{self, MediaItem};
+use mariner_db::models::{media_metadata, tv_season, tv_show, user};
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -904,7 +904,7 @@ impl PartyService {
             Err(e) => return Err(e.into()),
         };
         let profile =
-            match crate::models::profile::find_by_user_id(&self.pool, user_id.clone()).await {
+            match mariner_db::models::profile::find_by_user_id(&self.pool, user_id.clone()).await {
                 Ok(profile) => profile,
                 Err(ModelError::ProfileNotFound(_)) => {
                     return Err(PartyError::ParticipantLostAccess(user_id.to_string()));
@@ -2304,9 +2304,9 @@ impl PartyService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::user_library;
     use crate::test_support;
-    use crate::write_actor::WriteActorHandle;
+    use mariner_db::models::user_library;
+    use mariner_db::write_actor::WriteActorHandle;
     use std::collections::HashSet;
     use std::sync::Mutex as StdMutex;
 
@@ -2475,7 +2475,7 @@ mod tests {
         fn service(&self, ops: FakeOps) -> PartyService {
             PartyService::new(self.stream.pool(), self.registry.clone()).with_session_ops(ops)
         }
-        fn actor(&self, user: &crate::models::user::User) -> PartyActor {
+        fn actor(&self, user: &mariner_db::models::user::User) -> PartyActor {
             PartyActor {
                 user_id: user.id.clone(),
                 is_admin: user.is_admin,
@@ -2488,11 +2488,11 @@ mod tests {
         }
     }
 
-    async fn seed_item(ctx: &Ctx, path: &str) -> (crate::models::library::Library, ItemId) {
+    async fn seed_item(ctx: &Ctx, path: &str) -> (mariner_db::models::library::Library, ItemId) {
         let lib = test_support::seed_library(
             &ctx.handle,
             "PartyLib",
-            crate::models::library::LibraryType::Movie,
+            mariner_db::models::library::LibraryType::Movie,
             "",
         )
         .await;
@@ -2579,7 +2579,7 @@ mod tests {
         assert!(matches!(err, PartyError::ItemUnavailable(_)), "got {err:?}");
 
         // ... but not after a grant.
-        crate::models::user_library::grant(&ctx.handle, standard.id.clone(), lib.id.clone())
+        mariner_db::models::user_library::grant(&ctx.handle, standard.id.clone(), lib.id.clone())
             .await
             .expect("grant");
         svc.create(&ctx.actor(&standard), item.clone())
@@ -2617,7 +2617,7 @@ mod tests {
         let lib = test_support::seed_library(
             &ctx.handle,
             "TV",
-            crate::models::library::LibraryType::Tv,
+            mariner_db::models::library::LibraryType::Tv,
             "",
         )
         .await;
@@ -3941,7 +3941,7 @@ mod tests {
         let lib = test_support::seed_library(
             &ctx.handle,
             "QuotaLib",
-            crate::models::library::LibraryType::Movie,
+            mariner_db::models::library::LibraryType::Movie,
             "",
         )
         .await;
@@ -4807,7 +4807,7 @@ mod tests {
         let lib_a = test_support::seed_library(
             &ctx.handle,
             "ListLibA",
-            crate::models::library::LibraryType::Movie,
+            mariner_db::models::library::LibraryType::Movie,
             "",
         )
         .await;
@@ -4817,7 +4817,7 @@ mod tests {
         let lib_b = test_support::seed_library(
             &ctx.handle,
             "ListLibB",
-            crate::models::library::LibraryType::Movie,
+            mariner_db::models::library::LibraryType::Movie,
             "",
         )
         .await;

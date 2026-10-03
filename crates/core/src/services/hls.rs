@@ -8,8 +8,6 @@
 //! NVENC hardware-acceleration fallback.
 
 use crate::events::{EventBus, StreamStarted};
-use crate::models::error::ModelError;
-use crate::models::{media_item, technical_info};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
@@ -21,6 +19,8 @@ use crate::services::{
 };
 use crate::PartyId;
 use crate::{ItemId, LibraryId, UserId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::{media_item, technical_info};
 use mariner_media::hardware::LadderEncoder;
 use mariner_media::hls::{self, HlsError, RenditionTier};
 use mariner_media::probe;
@@ -2865,7 +2865,7 @@ mod tests {
         let lib = crate::test_support::seed_library(
             &db.handle,
             "RevocableLib",
-            crate::models::library::LibraryType::Movie,
+            mariner_db::models::library::LibraryType::Movie,
             "",
         )
         .await;
@@ -2883,7 +2883,7 @@ mod tests {
         );
 
         // Grant → serving allowed.
-        crate::models::user_library::grant(&db.handle, user.id.clone(), lib.id.clone())
+        mariner_db::models::user_library::grant(&db.handle, user.id.clone(), lib.id.clone())
             .await
             .expect("grant");
         assert!(
@@ -2897,7 +2897,7 @@ mod tests {
         // stands (the check's frequency is capped — that IS the M6 fix); once
         // the window elapses, the next request performs the real re-check and
         // the revocation cuts the session off.
-        crate::models::user_library::revoke(&db.handle, user.id.clone(), lib.id)
+        mariner_db::models::user_library::revoke(&db.handle, user.id.clone(), lib.id)
             .await
             .expect("revoke");
         assert!(
@@ -2979,18 +2979,18 @@ mod tests {
         let lib = crate::test_support::seed_library(
             &db.handle,
             "PartyLib",
-            crate::models::library::LibraryType::Movie,
+            mariner_db::models::library::LibraryType::Movie,
             "",
         )
         .await;
         let item = crate::test_support::seed_media_item(&db.handle, &lib.id, "/movies/p.mkv").await;
-        crate::models::user_library::grant(&db.handle, alice.id.clone(), lib.id.clone())
+        mariner_db::models::user_library::grant(&db.handle, alice.id.clone(), lib.id.clone())
             .await
             .expect("grant alice");
-        crate::models::user_library::grant(&db.handle, mom.id.clone(), lib.id.clone())
+        mariner_db::models::user_library::grant(&db.handle, mom.id.clone(), lib.id.clone())
             .await
             .expect("grant mom");
-        crate::models::user_library::grant(&db.handle, outsider.id.clone(), lib.id.clone())
+        mariner_db::models::user_library::grant(&db.handle, outsider.id.clone(), lib.id.clone())
             .await
             .expect("grant outsider");
 
@@ -3048,7 +3048,7 @@ mod tests {
         // Revoke ALICE only: after the re-check window she is cut off, while
         // MOM — whose own grant still holds — keeps serving (the re-check is
         // per requesting participant, never a shared cached verdict).
-        crate::models::user_library::revoke(&db.handle, alice.id.clone(), lib.id.clone())
+        mariner_db::models::user_library::revoke(&db.handle, alice.id.clone(), lib.id.clone())
             .await
             .expect("revoke alice");
         // Force alice's OWN re-check window stale (her earlier checks cached
@@ -3126,14 +3126,14 @@ mod tests {
         let lib = crate::test_support::seed_library(
             &db.handle,
             "PartyLib",
-            crate::models::library::LibraryType::Movie,
+            mariner_db::models::library::LibraryType::Movie,
             "",
         )
         .await;
         let item =
             crate::test_support::seed_media_item(&db.handle, &lib.id, "/movies/tail.mkv").await;
         for user in [&alice, &mom, &outsider] {
-            crate::models::user_library::grant(&db.handle, user.id.clone(), lib.id.clone())
+            mariner_db::models::user_library::grant(&db.handle, user.id.clone(), lib.id.clone())
                 .await
                 .expect("grant");
         }

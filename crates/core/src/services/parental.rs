@@ -11,11 +11,11 @@
 //! Functions return [`ModelError`] (not [`ServiceError`]) so each caller
 //! converts through its own error type's `From<ModelError>` impl.
 
-use crate::models::error::ModelError;
-use crate::models::media_item;
-use crate::models::tv_show;
 use crate::parental::ContentRestriction;
 use crate::{ItemId, ShowId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::media_item;
+use mariner_db::models::tv_show;
 use sqlx::SqlitePool;
 
 /// Reject access to a show whose rating exceeds the restriction with
@@ -87,12 +87,12 @@ pub async fn assert_item_viewable(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::LibraryType;
-    use crate::models::media_metadata::NewMediaMetadata;
     use crate::test_support;
+    use mariner_db::models::library::LibraryType;
+    use mariner_db::models::media_metadata::NewMediaMetadata;
 
     async fn seed_item_with_rating(
-        handle: &crate::write_actor::WriteActorHandle,
+        handle: &mariner_db::write_actor::WriteActorHandle,
         _pool: &sqlx::SqlitePool,
         path: &str,
         rating: Option<&str>,

@@ -18,14 +18,14 @@
 //! tests can substitute a stub. Cache files live under a configurable cache
 //! directory (`subtitles.cache_dir`, default `./data/subtitles`).
 
-use crate::models::error::ModelError;
-use crate::models::media_item;
-use crate::models::subtitle::{self, NewSubtitle, Subtitle, SubtitleSource};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
-use crate::write_actor::WriteActorHandle;
 use crate::{ItemId, SubtitleId, UserId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::media_item;
+use mariner_db::models::subtitle::{self, NewSubtitle, Subtitle, SubtitleSource};
+use mariner_db::write_actor::WriteActorHandle;
 use mariner_media::subtitles::{
     format_from_codec, format_from_extension, format_from_string, format_label, match_sidecar_stem,
     native_extension, SubtitleError, SubtitleFormat, SubtitleRunner,
@@ -543,11 +543,11 @@ impl SubtitleService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::LibraryType;
-    use crate::models::media_item::{self, NewMediaItem};
-    use crate::models::subtitle::{self, SubtitleSource};
     use crate::test_support;
     use crate::{ItemId, SubtitleId};
+    use mariner_db::models::library::LibraryType;
+    use mariner_db::models::media_item::{self, NewMediaItem};
+    use mariner_db::models::subtitle::{self, SubtitleSource};
     use mariner_media::subtitles::{
         ProbedSubtitleStream, RecordingSubtitleRunner, StubSubtitleRunner,
     };

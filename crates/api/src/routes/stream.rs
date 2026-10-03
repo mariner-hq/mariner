@@ -593,9 +593,9 @@ mod tests {
     use super::*;
     use axum::http::header::RANGE;
     use axum::http::Request;
-    use mariner_core::models::media_item::NewMediaItem;
-    use mariner_core::models::LibraryType;
     use mariner_core::test_support;
+    use mariner_core::LibraryType;
+    use mariner_core::NewMediaItem;
     use tower::ServiceExt;
 
     async fn test_app() -> (

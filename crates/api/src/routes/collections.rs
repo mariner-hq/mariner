@@ -348,8 +348,8 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::LibraryType;
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::LibraryType;
     use tower::util::ServiceExt;
 
     async fn seed_item(handle: &WriteActorHandle, name: &str) -> ItemId {

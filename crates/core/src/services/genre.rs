@@ -1,10 +1,10 @@
 //! Genre service — genre list/detail with tagged-item counts.
 
-use crate::models::error::ModelError;
-use crate::models::{genre, media_item, Genre, GenreArtwork};
 use crate::services::viewer::Viewer;
 use crate::services::ServiceError;
 use crate::GenreId;
+use mariner_db::models::error::ModelError;
+use mariner_db::models::{genre, media_item, Genre, GenreArtwork};
 use sqlx::SqlitePool;
 
 /// A genre paired with the number of browse entries tagged with it (movies +

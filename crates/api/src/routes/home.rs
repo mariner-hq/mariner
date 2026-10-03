@@ -56,13 +56,13 @@ mod tests {
     use crate::test_helpers::{authenticated_test_state, body_json};
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::LibraryType;
-    use mariner_core::models::tv_season::NewTvSeason;
-    use mariner_core::models::tv_show::NewTvShow;
     use mariner_core::services::Viewer;
     use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
     use mariner_core::ItemId;
+    use mariner_core::LibraryType;
+    use mariner_core::NewTvSeason;
+    use mariner_core::NewTvShow;
     use tower::util::ServiceExt;
 
     /// Where the seeded chain's only artwork lives. The home feed resolves the

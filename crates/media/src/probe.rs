@@ -76,67 +76,8 @@ pub trait ProbedChapterExt {
 
 impl ProbedChapterExt for ProbedChapter {
     fn classify(&self) -> Option<mariner_types::MarkerKind> {
-        use mariner_types::MarkerKind;
-        let title = self.title.as_deref()?;
-        self.end_seconds?;
-        let normalized = normalize_chapter_title(title);
-        if normalized.is_empty() {
-            return None;
-        }
-        let words: Vec<&str> = normalized.split(' ').collect();
-        let contains = |phrase: &str| {
-            words
-                .windows(phrase.split(' ').count())
-                .any(|w| w.iter().copied().eq(phrase.split(' ')))
-        };
-        let is_exact = |phrase: &str| normalized == phrase;
-
-        const INTRO_PHRASES: [&str; 5] = [
-            "opening credits",
-            "opening titles",
-            "title sequence",
-            "main title",
-            "intro",
-        ];
-        const CREDITS_PHRASES: [&str; 5] = [
-            "end credits",
-            "closing credits",
-            "end titles",
-            "closing titles",
-            "credits",
-        ];
-
-        if INTRO_PHRASES.iter().any(|p| contains(p)) || is_exact("opening") {
-            Some(MarkerKind::Intro)
-        } else if CREDITS_PHRASES.iter().any(|p| contains(p))
-            || is_exact("end")
-            || is_exact("closing")
-        {
-            Some(MarkerKind::Credits)
-        } else {
-            None
-        }
+        mariner_types::classify_chapter(self)
     }
-}
-
-/// Lowercase and collapse runs of non-alphanumeric characters to single
-/// spaces, so "Opening Credits" and "opening.credits" both normalize to
-/// "opening credits".
-fn normalize_chapter_title(title: &str) -> String {
-    let mut out = String::with_capacity(title.len());
-    let mut pending_space = false;
-    for ch in title.chars() {
-        if ch.is_alphanumeric() {
-            if pending_space && !out.is_empty() {
-                out.push(' ');
-            }
-            pending_space = false;
-            out.extend(ch.to_lowercase());
-        } else {
-            pending_space = true;
-        }
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------

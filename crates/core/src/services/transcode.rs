@@ -7,7 +7,7 @@
 //! The runner is injectable so tests can substitute a stub without a real
 //! ffmpeg on `PATH` — the same pattern as `ProbeService` / `ProbeRunner`.
 
-use crate::models::technical_info::MediaTechnicalInfo;
+use mariner_db::models::technical_info::MediaTechnicalInfo;
 use mariner_media::hardware::Mechanism;
 use mariner_media::transcode::{TranscodeError, TranscodeRunner, TranscodeSession};
 use std::path::Path;
@@ -536,8 +536,8 @@ fn build_extra_flags<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::technical_info::MediaTechnicalInfo;
     use async_trait::async_trait;
+    use mariner_db::models::technical_info::MediaTechnicalInfo;
     use mariner_media::transcode::{StubTranscodeRunner, TranscodeRunner, TranscodeSession};
     #[allow(unused_imports)]
     use std::sync::atomic::{AtomicUsize, Ordering};

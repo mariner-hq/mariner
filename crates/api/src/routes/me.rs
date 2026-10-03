@@ -297,9 +297,9 @@ mod tests {
     use crate::test_helpers::{authenticated_test_state, body_json};
     use axum::body::Body;
     use axum::http::Request;
-    use mariner_core::models::{playback_state, UpsertPlaybackState};
     use mariner_core::preferences::PROFILE_PREFERENCES;
     use mariner_core::test_support::{now_secs, seed_library, seed_media_item, seed_user};
+    use mariner_core::{playback_state, UpsertPlaybackState};
     use tower::util::ServiceExt;
 
     fn test_app(state: crate::AppState) -> axum::Router {
@@ -536,13 +536,7 @@ mod tests {
             .await
             .unwrap();
 
-        let lib = seed_library(
-            &db.handle,
-            "Movies",
-            mariner_core::models::LibraryType::Movie,
-            "",
-        )
-        .await;
+        let lib = seed_library(&db.handle, "Movies", mariner_core::LibraryType::Movie, "").await;
         let item = seed_media_item(&db.handle, &lib.id, "/m/a.mkv").await;
         playback_state::upsert(
             &db.pool,

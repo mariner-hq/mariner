@@ -267,7 +267,7 @@ async fn delete_admin_download(
 /// through the service (handlers never touch repositories directly).
 async fn title_for_downloads(
     service: &DownloadService,
-    downloads: &[mariner_core::models::download::DownloadWithUser],
+    downloads: &[mariner_core::DownloadWithUser],
 ) -> Result<std::collections::HashMap<mariner_core::DownloadId, String>, ApiError> {
     let item_ids: Vec<ItemId> = downloads.iter().map(|d| d.media_item_id.clone()).collect();
     let by_item = service.titles_for_item_ids(&item_ids).await?;
@@ -290,10 +290,10 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::Request;
-    use mariner_core::models::download::{self, NewDownload};
-    use mariner_core::models::library::LibraryType;
     use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::LibraryType;
+    use mariner_core::{self, NewDownload};
     use tower::util::ServiceExt;
 
     async fn seed_item(
@@ -331,7 +331,7 @@ mod tests {
         let dl_path = dir.path().join("cached.mp4");
         std::fs::write(&dl_path, b"fake cached content").expect("write fake cached file");
 
-        let dl = download::insert(
+        let dl = mariner_core::models::download::insert(
             handle,
             DownloadId::new(),
             &NewDownload {

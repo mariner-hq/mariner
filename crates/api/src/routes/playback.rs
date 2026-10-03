@@ -110,7 +110,7 @@ pub async fn get_playback_state(
         )
         .await?
         .ok_or_else(|| {
-            mariner_core::models::ModelError::PlaybackStateNotFound(format!(
+            mariner_core::ModelError::PlaybackStateNotFound(format!(
                 "user {}, item {id}",
                 auth.id()
             ))
@@ -141,7 +141,7 @@ pub async fn get_continue_watching(
     // Join states to items by id, never by position: `get_items_in_order`
     // skips ids that no longer resolve, so a positional zip would silently
     // attach one item's resume position to the next item.
-    let state_by_id: HashMap<ItemId, &mariner_core::models::PlaybackState> = states
+    let state_by_id: HashMap<ItemId, &mariner_core::PlaybackState> = states
         .iter()
         .map(|s| (s.media_item_id.clone(), s))
         .collect();
@@ -223,10 +223,10 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::models::library::LibraryType;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::ItemId;
+    use mariner_core::LibraryType;
     use std::collections::HashMap;
     use tower::util::ServiceExt;
 
