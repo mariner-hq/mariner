@@ -8,18 +8,19 @@
 
 ## Lane 1 — Table Stakes
 - MAR-090 — Backup/restore
-- MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory
+- MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory (subtitle half ships in MAR-155; audio + per-show memory remain)
+- MAR-155 — User profiles, personas & preferences (1:1 account↔profile, kind standard/kid/grandparent, built-in avatars, /profile surface, preference registry, persona shells; plan: docs/plans/user-profiles.md)
 - MAR-067 — Scheduled jobs (trickplay, scans, image actions, markers)
 - MAR-088 — Multi-language UI + auto locale detection
 - MAR-077 — One-click setup wizard, auto-detected folders
-- MAR-069 — Watch-time stats (per-user + admin)
+- MAR-069 — Watch-time stats (per-user + admin; self-service read half ships in MAR-155 as GET /me/stats)
 - MAR-061 — Import wizard from Plex/Jellyfin/Emby
 - MAR-068 — Bulk metadata edit
 - MAR-079 — "Request something" inbox for non-admin users
 - MAR-060 — Duplicate-file detection with merge prompts
 - MAR-054 — Smart unconfigured home screen ordering
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
-- MAR-089 — Grandparent mode (large-text, high-contrast, minimal UI)
+- MAR-089 — Grandparent mode (accessible shell chrome ships in MAR-155; remaining = follow-on polish)
 - MAR-063 — "Add via URL/barcode" media request
 - MAR-099 — Custom home screen row builder
 - MAR-070 — Chapter marker browsing/jump-to-chapter
@@ -43,7 +44,7 @@
 - MAR-082 — Zero-setup guest share landing page
 - MAR-093 — One-button "share my server" invite flow
 - MAR-058 — Household activity presence
-- MAR-081 — Kid-safe simplified home screen mode (overlaps MAR-109)
+- MAR-081 — Kid-safe simplified home screen (simplified kid shell ships in MAR-155; remaining = over-limit content PIN gate, security-sensitive; overlaps MAR-109)
 - MAR-066 — Parental screen-time limits (separate from content rating; overlaps MAR-109)
 - MAR-052 — QR-code device pairing
 - MAR-057 — Send-to-TV handoff
@@ -66,6 +67,7 @@
 - MAR-130 — Plugin SDK / developer tooling
 - MAR-109 — Managed profiles + access schedules
 - MAR-110 — Metadata editor depth
+- MAR-156 — Per-library metadata language (split out of MAR-155: metadata language is a library attribute, not a profile preference; provider client bound per library at scan time)
 - MAR-134 — Alternate-title / script search
 - MAR-111 — Subtitle ecosystem (provider download, HW ASS burn-in)
 - MAR-112 — Real-time library watching (inotify)
