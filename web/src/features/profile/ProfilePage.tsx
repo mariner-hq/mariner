@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
@@ -47,6 +47,19 @@ export function ProfilePage() {
   const [passwordOpen, setPasswordOpen] = useState(false);
 
   const groups = useMemo(() => groupBySection(preferences ?? []), [preferences]);
+  const updateProfileMutate = updateProfile.mutate;
+
+  /* Auto-save the display name, debounced — the same "edit and it saves"
+     model as the preferences. Skips the initial/unchanged value and an empty
+     name. */
+  useEffect(() => {
+    if (name === null || name.trim() === "" || user === undefined) return;
+    if (name === user.profile.display_name) return;
+    const timeout = window.setTimeout(() => {
+      updateProfileMutate({ display_name: name, avatar_key: user.profile.avatar_key ?? null });
+    }, 600);
+    return () => window.clearTimeout(timeout);
+  }, [name, user, updateProfileMutate]);
 
   if (isLoading) {
     return <p className="text-sm text-on-surface-variant">{strings.profile.loading}</p>;
@@ -58,11 +71,6 @@ export function ProfilePage() {
   const profile = user.profile;
   const displayName = name ?? profile.display_name;
   const avatarKey = profile.avatar_key ?? null;
-  const isGrandparent = profile.kind === "grandparent";
-
-  function saveName() {
-    updateProfile.mutate({ display_name: displayName, avatar_key: avatarKey });
-  }
 
   function selectAvatar(key: string | null) {
     updateProfile.mutate({ display_name: displayName, avatar_key: key });
@@ -80,26 +88,25 @@ export function ProfilePage() {
         />
         <div className="space-y-1.5">
           <Label htmlFor="profile-name">{strings.profile.name.label}</Label>
-          <div className="flex gap-2">
-            <Input
-              id="profile-name"
-              value={displayName}
-              placeholder={strings.profile.name.placeholder}
-              onChange={(event) => setName(event.target.value)}
-            />
-            <Button
-              variant="accent"
-              onClick={saveName}
-              disabled={updateProfile.isPending}
-            >
-              {updateProfile.isPending ? strings.profile.name.saving : strings.profile.name.save}
-            </Button>
+          <Input
+            id="profile-name"
+            value={displayName}
+            placeholder={strings.profile.name.placeholder}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <div className="flex items-center gap-2 text-xs">
+            {updateProfile.isPending && (
+              <span className="text-on-surface-variant">{strings.profile.name.saving}</span>
+            )}
+            {!updateProfile.isPending && updateProfile.isSuccess && !nameSaveError && (
+              <span className="text-accent-sea-glass">{strings.profile.name.saved}</span>
+            )}
+            {nameSaveError && (
+              <span role="alert" className="text-error">
+                {nameSaveError}
+              </span>
+            )}
           </div>
-          {nameSaveError && (
-            <p role="alert" className="text-sm text-error">
-              {nameSaveError}
-            </p>
-          )}
         </div>
         <div>
           <p className="mb-1.5 text-sm font-medium text-on-surface">
@@ -157,15 +164,12 @@ export function ProfilePage() {
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-sm font-medium text-on-surface">{strings.profile.easyReading.label}</p>
-            <p className="text-xs text-on-surface-variant">
-              {isGrandparent ? strings.profile.easyReading.forcedNote : strings.profile.easyReading.hint}
-            </p>
+            <p className="text-xs text-on-surface-variant">{strings.profile.easyReading.hint}</p>
           </div>
           <Switch
-            checked={isGrandparent || easyReading.enabled}
+            checked={easyReading.enabled}
             onCheckedChange={easyReading.setEnabled}
             label={strings.profile.easyReading.label}
-            disabled={isGrandparent}
           />
         </div>
       </ProfileSection>

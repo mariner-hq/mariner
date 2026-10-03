@@ -21,13 +21,11 @@ JOIN it already needed.
 
 ## Personas (`kind`)
 
-`kind` is **admin-set** and only changes rendering:
-
-- `standard` — the full collapsible rail.
-- `kid` — a simplified tile nav (Home, Libraries, Favorites), hidden rating
-  text, larger tap targets.
-- `grandparent` — a short prominent nav, deep-navy high-contrast palette,
-  ~200% type scale, no small tap targets, Easy Reading forced on.
+`kind` is **admin-set** and recorded on the profile: `standard | kid |
+grandparent`. MAR-155 **declares the type and the admin ability to set it
+only** — it does not change how the app renders for a kid or grandparent
+profile. Persona-specific rendering (kid shell, grandparent accessible
+shell, hidden rating text) is deferred to its own tickets (MAR-081 / MAR-089).
 
 It is **never an authorization input** — access is the library grants plus
 the content ceiling, exactly as before. Over-limit items stay hidden by the
