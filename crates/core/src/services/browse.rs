@@ -224,7 +224,13 @@ impl BrowseService {
             )
             .into());
         }
-        let params = BrowseParams::new(query, viewer, crate::util::now_secs()?);
+        let params = BrowseParams::new(
+            query,
+            viewer.restriction(),
+            viewer.allowed_libraries(),
+            viewer.user_id.as_ref(),
+            crate::util::now_secs()?,
+        );
         let (matches, total) = tokio::try_join!(
             browse_query::browse_matches(&self.pool, &params),
             browse_query::count_browse_matches(&self.pool, &params),
@@ -246,7 +252,13 @@ impl BrowseService {
         query: &BrowseQuery,
         viewer: &Viewer,
     ) -> Result<i64, ServiceError> {
-        let params = BrowseParams::new(query, viewer, crate::util::now_secs()?);
+        let params = BrowseParams::new(
+            query,
+            viewer.restriction(),
+            viewer.allowed_libraries(),
+            viewer.user_id.as_ref(),
+            crate::util::now_secs()?,
+        );
         Ok(browse_query::count_browse_matches(&self.pool, &params).await?)
     }
 
@@ -261,7 +273,13 @@ impl BrowseService {
         let user_id = viewer.user_id.clone().ok_or(ModelError::InvalidModel(
             "favorites require an authenticated viewer",
         ))?;
-        let params = BrowseParams::new(query, viewer, crate::util::now_secs()?);
+        let params = BrowseParams::new(
+            query,
+            viewer.restriction(),
+            viewer.allowed_libraries(),
+            viewer.user_id.as_ref(),
+            crate::util::now_secs()?,
+        );
         let (matches, total) = tokio::try_join!(
             browse_query::browse_favorite_matches(&self.pool, &params, &user_id),
             browse_query::count_favorite_matches(&self.pool, &params, &user_id),

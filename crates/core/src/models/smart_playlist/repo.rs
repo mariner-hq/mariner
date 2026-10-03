@@ -1,7 +1,7 @@
 //! Repository functions for smart playlists.
 //!
 //! Evaluation lives in the browse-query engine
-//! ([`crate::services::browse::BrowseService::query_entries`]) — a playlist
+//! the browse service — a playlist
 //! stores the same `FilterNode` + sort-token list a live browse sends, so this
 //! module is pure persistence.
 

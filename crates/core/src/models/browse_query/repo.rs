@@ -41,12 +41,22 @@ pub struct BrowseParams<'a> {
 
 impl<'a> BrowseParams<'a> {
     /// Assemble the viewer-scoped parameters every compiled query needs.
-    pub fn new(query: &'a BrowseQuery, viewer: &'a crate::services::Viewer, now: i64) -> Self {
+    ///
+    /// Takes the three filter axes directly (not the service-layer `Viewer`)
+    /// so the query layer has no dependency on core; the caller maps its
+    /// viewer into them.
+    pub fn new(
+        query: &'a BrowseQuery,
+        restriction: Option<&'a ContentRestriction>,
+        allowed: Option<&'a [LibraryId]>,
+        viewer: Option<&'a UserId>,
+        now: i64,
+    ) -> Self {
         Self {
             query,
-            restriction: viewer.restriction(),
-            allowed: viewer.allowed_libraries(),
-            viewer: viewer.user_id.as_ref(),
+            restriction,
+            allowed,
+            viewer,
             now,
         }
     }
