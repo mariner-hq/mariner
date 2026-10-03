@@ -110,21 +110,25 @@ pipeline), it needs a written decision **before** the code:
 The full conventions live in [`AGENTS.md`](AGENTS.md); the ones a
 contributor will hit in their first PR are:
 
-- **Architecture layers (ADR-021, ADR-022, ADR-023).** The workspace is
-  `crates/core` (runtime-agnostic domain), `crates/api` (Axum HTTP
-  layer), `crates/mariner` (binary), `crates/mariner-bench` (benchmarks).
-  Business logic lives in services (`crates/core/src/services/`), one
-  capability per service (ADR-027). The API crate reaches the database
-  only **through services** -- repository functions are crate-internal
-  (ADR-023) and are only visible to other crates behind the `test-utils`
-  feature for tests (ADR-018).
+- **Architecture layers (ADR-021, ADR-022, ADR-023, ADR-073).** The
+  workspace is `crates/api` (Axum HTTP layer, package `api`), `crates/core`
+  (orchestration, package `mariner-core`), `crates/mariner` (binary),
+  `crates/mariner-bench` (dev harness), and six leaf crates:
+  `crates/types`, `crates/naming`, `crates/providers`, `crates/media`,
+  `crates/markers`, `crates/db`. Dependencies point downward only
+  (`bin -> api -> core -> leaves -> types`) and the graph is enforced by
+  `scripts/check-crate-graph.sh` in `scripts/verify.sh`. Business logic
+  lives in services (`crates/core/src/services/`), one capability per
+  service (ADR-027). The API crate reaches the database only **through
+  services** and `mariner-core`'s explicit re-exports; repository functions
+  (`crates/db/src/models/`) are visible to other crates only behind the
+  `test-utils` feature for tests (ADR-018).
 - **Repository pattern (ADR-014).** Data access is repository functions
-  on top of sqlx, organized as `models/<name>/` facades: `model.rs` for
-  data types, `repo.rs` for repository functions, `mod.rs` as the
-  facade. Compile-time checked queries (`sqlx::query!`) for anything
-  static. No Diesel, no SeaORM.
+  on top of sqlx, organized as `crates/db/src/models/<name>/` facades:
+  `model.rs` for data types, `repo.rs` for repository functions, `mod.rs`
+  as the facade. No Diesel, no SeaORM.
 - **Domain types over primitives (ADR-024).** Entity IDs are newtype
-  wrappers (`ItemId`, `LibraryId`, …) from `crates/core/src/domain.rs` --
+  wrappers (`ItemId`, `LibraryId`, …) from `crates/types/src/domain.rs` --
   never bare `i64` in model/repository/service signatures.
 - **Errors (ADR-006).** `thiserror`-derived enums per module in `core`;
   no `anyhow` in `core`. `anyhow` is allowed in `crates/api` but must be

@@ -16,11 +16,20 @@ governs every ADR below.
 ## Repo structure
 ```
 crates/
-  core/         -- scanning, metadata providers, library domain model
-                  (runtime-agnostic where possible, no HTTP)
-  api/          -- Axum HTTP layer: streaming endpoints, OpenAPI spec
+  core/         -- orchestration/application services (package `mariner-core`);
+                  composes the leaves, mapping/responses/events live here
+  api/          -- Axum HTTP layer (package `api`): streaming, OpenAPI spec
   mariner/      -- the binary crate; wires core + api into one executable
-  mariner-bench/  benchmark harness for scanner throughput (ADR-009)
+  types/        -- mariner-types: ids (ADR-024 newtypes), shared enums,
+                  persisted/interchange structs (optional sqlx feature)
+  naming/       -- mariner-naming: filename parser (pure)
+  providers/    -- mariner-providers: metadata sources (TMDb/TVDb/...)
+  media/        -- mariner-media: ffprobe/ffmpeg process layer (hls, transcode,
+                  remux, trickplay, subtitles, probe, hardware)
+  markers/      -- mariner-markers: pure intro/credits detection algorithm
+  db/           -- mariner-db: models/repositories, write actor, pool init
+  mariner-bench/  dev harness: scanner throughput + marker corpus (ADR-009)
+                  (the crate graph is enforced by scripts/check-crate-graph.sh)
 web/            -- React SPA (MAR-074, ADR-031): Vite + TypeScript + Tailwind;
                   built to web/dist, served by the binary at /. Large
                   features live in web/src/features/<name>/ (ADR-065) with
