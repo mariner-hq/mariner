@@ -7,8 +7,8 @@
 use crate::domain::{
     AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
     MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
-    MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId, PersonId, ProviderIdRowId,
-    SeasonId, ShowId, TrailerId,
+    MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId, PersonId, ProfileId,
+    ProviderIdRowId, SeasonId, ShowId, TrailerId,
 };
 use crate::filename_parser::ParsedFilename;
 use crate::metadata::{
@@ -20,8 +20,10 @@ use crate::models::{
     artist::{self, Artist},
     marker_analysis::{AnalysisStatus, AttemptCountOp},
     media_item::NewMediaItem,
+    profile::NewProfile,
     tv_season::{self, TvSeason},
     tv_show::{self, TvShow},
+    user::NewUser,
     LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker,
 };
 use crate::probe::ProbedTechnicalInfo;
@@ -376,6 +378,15 @@ pub enum WriteCommand {
         /// Typed reply: the `(normalized_title, season_number) → SeasonId` map.
         reply: oneshot::Sender<Result<ScaffoldMap, WriteError>>,
     },
+    /// Create an account and its profile together. Both inserts share one
+    /// savepoint, so a failure in either rolls back both — the "every account
+    /// has exactly one profile" invariant cannot be left half-applied.
+    CreateUserWithProfile {
+        user: NewUser,
+        profile: NewProfile,
+        profile_id: ProfileId,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
 
     // ── Generic single-table commands (for repo migration) ────────────────
     GenericInsert {
@@ -441,6 +452,8 @@ pub enum TableName {
     MediaItemCrew,
     UserLibraries,
     People,
+    Profiles,
+    ProfilePreferences,
     Genres,
     Artists,
     Albums,
@@ -487,6 +500,8 @@ impl TableName {
             TableName::MediaItemCrew => "media_item_crew",
             TableName::UserLibraries => "user_libraries",
             TableName::People => "people",
+            TableName::Profiles => "profiles",
+            TableName::ProfilePreferences => "profile_preferences",
             TableName::Genres => "genres",
             TableName::Artists => "artists",
             TableName::Albums => "albums",
@@ -964,6 +979,15 @@ impl WriteActor {
                 .execute_scaffold_tv_hierarchy(library_id, entries)
                 .await
                 .map(CommandOutcome::Scaffold),
+            WriteCommand::CreateUserWithProfile {
+                user,
+                profile,
+                profile_id,
+                ..
+            } => self
+                .execute_create_user_with_profile(user, profile, profile_id)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::GenericInsert {
                 table,
                 columns,
@@ -2625,6 +2649,47 @@ impl WriteActor {
         Ok(map)
     }
 
+    async fn execute_create_user_with_profile(
+        &mut self,
+        user: &NewUser,
+        profile: &NewProfile,
+        profile_id: &ProfileId,
+    ) -> Result<u64, WriteError> {
+        let is_admin: i64 = if user.is_admin { 1 } else { 0 };
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, display_name, is_admin, \
+                 created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )
+        .bind(&profile.user_id)
+        .bind(&user.username)
+        .bind(&user.password_hash)
+        .bind(user.display_name.as_deref())
+        .bind(is_admin)
+        .bind(user.created_at)
+        .bind(user.updated_at)
+        .execute(&mut self.conn)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO profiles (id, user_id, display_name, kind, avatar_key, \
+                 max_content_rating, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )
+        .bind(profile_id)
+        .bind(&profile.user_id)
+        .bind(&profile.display_name)
+        .bind(profile.kind.as_str())
+        .bind(profile.avatar_key.as_deref())
+        .bind(profile.max_content_rating.as_deref())
+        .bind(profile.created_at)
+        .bind(profile.updated_at)
+        .execute(&mut self.conn)
+        .await?;
+
+        Ok(2)
+    }
+
     // ── Generic single-table commands ─────────────────────────────────────
 
     /// Push a `SqlValue` as a bind parameter on a `QueryBuilder`.
@@ -3829,6 +3894,7 @@ impl WriteActor {
             | WriteCommand::DeleteAllSessionsExcept { reply, .. }
             | WriteCommand::DeleteLibrary { reply, .. }
             | WriteCommand::DeleteItem { reply, .. }
+            | WriteCommand::CreateUserWithProfile { reply, .. }
             | WriteCommand::GenericInsert { reply, .. }
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }
