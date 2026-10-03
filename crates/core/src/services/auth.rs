@@ -7,8 +7,10 @@ use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
 use crate::domain::{SessionId, UserId};
 use crate::models::error::ModelError;
+use crate::models::profile::Profile;
 use crate::models::session::{self, NewSession, SessionWithUser, ValidatedSessionRow};
 use crate::models::User;
+use crate::profile::ProfileKind;
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
@@ -19,12 +21,14 @@ use std::sync::Arc;
 /// does not provide an explicit expiry.
 pub const DEFAULT_SESSION_EXPIRY_SECONDS: i64 = 72 * 3600;
 
-/// Result of validating a session token: the authenticated user plus the
-/// session-level state relevant to request handling.
+/// Result of validating a session token: the authenticated user, the profile
+/// it acts as, and the session-level state relevant to request handling.
 #[derive(Debug, Clone)]
 pub struct ValidatedSession {
     /// The authenticated user.
     pub user: User,
+    /// The account's viewer profile.
+    pub profile: Profile,
     /// True while the session-scoped PIN override is active — the user's
     /// content restriction is lifted for this session.
     pub pin_override_active: bool,
@@ -215,20 +219,30 @@ impl From<ValidatedSessionRow> for ValidatedSession {
     fn from(r: ValidatedSessionRow) -> Self {
         ValidatedSession {
             user: User {
-                id: r.id,
+                id: r.id.clone(),
                 username: r.username,
                 // password_hash excluded from the hot query — login verifies
                 // credentials through `UserService`, not the middleware snapshot.
                 password_hash: String::new(),
                 display_name: r.display_name,
                 is_admin: r.is_admin,
-                max_content_rating: r.max_content_rating,
                 // PIN state excluded — the PIN override handler re-reads fresh.
                 pin_hash: None,
                 pin_failed_attempts: 0,
                 pin_locked_until: None,
                 created_at: r.created_at,
                 updated_at: r.updated_at,
+            },
+            profile: Profile {
+                id: r.profile_id,
+                user_id: r.id,
+                display_name: r.profile_display_name,
+                // Stored tokens are written only through `ProfileKind::as_str`.
+                kind: ProfileKind::parse(&r.profile_kind).unwrap_or_default(),
+                avatar_key: r.profile_avatar_key,
+                max_content_rating: r.max_content_rating,
+                created_at: r.profile_created_at,
+                updated_at: r.profile_updated_at,
             },
             pin_override_active: r.pin_override_active,
         }

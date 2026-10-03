@@ -66,7 +66,7 @@ fn actor_for(auth: &AuthUser) -> PartyActor {
             .unwrap_or_else(|| auth.user.username.clone()),
         restriction: ContentRestriction::for_session(
             auth.is_admin(),
-            auth.user.max_content_rating.as_deref(),
+            auth.profile.max_content_rating.as_deref(),
             auth.pin_override_active,
         ),
     }

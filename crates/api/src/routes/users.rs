@@ -83,7 +83,20 @@ async fn list_users(
     require_admin(&auth)?;
 
     let users = state.user_service.list_users().await?;
-    let dtos: Vec<dto::UserResponse> = users.iter().map(dto::UserResponse::from_user).collect();
+    let profiles = state.profile_service.all().await?;
+    let by_user: std::collections::HashMap<_, _> = profiles
+        .into_iter()
+        .map(|p| (p.user_id.clone(), p))
+        .collect();
+    let dtos: Vec<dto::UserResponse> = users
+        .iter()
+        .map(|user| {
+            let profile = by_user
+                .get(&user.id)
+                .ok_or_else(|| ApiError::Internal("account is missing its profile".to_string()))?;
+            Ok(dto::UserResponse::from_user_and_profile(user, profile))
+        })
+        .collect::<Result<_, ApiError>>()?;
     Ok(Json(dtos))
 }
 
@@ -116,9 +129,11 @@ async fn create_user(
         )
         .await?;
 
+    let profile = state.profile_service.find_for_user(user.id.clone()).await?;
+
     Ok((
         axum::http::StatusCode::CREATED,
-        Json(dto::UserResponse::from_user(&user)),
+        Json(dto::UserResponse::from_user_and_profile(&user, &profile)),
     ))
 }
 
@@ -149,7 +164,10 @@ async fn get_user(
     }
 
     let user = state.user_service.find_by_id(target_id).await?;
-    Ok(Json(dto::UserResponse::from_user(&user)))
+    let profile = state.profile_service.find_for_user(user.id.clone()).await?;
+    Ok(Json(dto::UserResponse::from_user_and_profile(
+        &user, &profile,
+    )))
 }
 
 /// Update a user's profile and parental-control settings.
@@ -195,7 +213,10 @@ async fn update_user(
         "user account updated"
     );
 
-    Ok(Json(dto::UserResponse::from_user(&user)))
+    let profile = state.profile_service.find_for_user(user.id.clone()).await?;
+    Ok(Json(dto::UserResponse::from_user_and_profile(
+        &user, &profile,
+    )))
 }
 
 /// Delete a user account. Admin only.

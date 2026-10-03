@@ -903,8 +903,19 @@ impl PartyService {
             }
             Err(e) => return Err(e.into()),
         };
-        let restriction =
-            ContentRestriction::for_session(row.is_admin, row.max_content_rating.as_deref(), false);
+        let profile =
+            match crate::models::profile::find_by_user_id(&self.pool, user_id.clone()).await {
+                Ok(profile) => profile,
+                Err(ModelError::ProfileNotFound(_)) => {
+                    return Err(PartyError::ParticipantLostAccess(user_id.to_string()));
+                }
+                Err(e) => return Err(e.into()),
+            };
+        let restriction = ContentRestriction::for_session(
+            row.is_admin,
+            profile.max_content_rating.as_deref(),
+            false,
+        );
         self.ensure_visible(item, row.is_admin, user_id, restriction.as_ref())
             .await
     }

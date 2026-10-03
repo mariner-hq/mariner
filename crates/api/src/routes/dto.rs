@@ -604,14 +604,19 @@ pub struct UserResponse {
 }
 
 impl UserResponse {
-    /// Build a UserResponse from a domain User.
-    pub fn from_user(user: &mariner_core::models::User) -> Self {
+    /// Build a UserResponse from a user and its profile. The content ceiling
+    /// is a profile property; the account carries only credential-context
+    /// fields.
+    pub fn from_user_and_profile(
+        user: &mariner_core::models::User,
+        profile: &mariner_core::models::Profile,
+    ) -> Self {
         UserResponse {
             id: user.id.to_string(),
             username: user.username.clone(),
             display_name: user.display_name.clone(),
             is_admin: user.is_admin,
-            max_content_rating: user.max_content_rating.clone(),
+            max_content_rating: profile.max_content_rating.clone(),
             created_at: user.created_at,
             updated_at: user.updated_at,
         }

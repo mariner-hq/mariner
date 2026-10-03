@@ -12,9 +12,6 @@ pub struct User {
     pub password_hash: String,
     pub display_name: Option<String>,
     pub is_admin: bool,
-    /// Admin-set maximum content rating this account may view;
-    /// NULL = unrestricted.
-    pub max_content_rating: Option<String>,
     /// Argon2id PHC hash of the short numeric PIN used to temporarily lift
     /// the content restriction for a session; NULL = no PIN configured.
     /// Separate from the account password.
@@ -32,10 +29,10 @@ pub struct User {
 
 /// Fields needed to create a new user row.
 ///
-/// The parental-control fields (`max_content_rating`, `pin_hash`) are
-/// deliberately absent here — new accounts always start unrestricted with no
-/// PIN, which the DB defaults encode. An admin sets them later through the
-/// user-update path.
+/// The parental-control fields (`pin_hash`) are deliberately absent here —
+/// new accounts always start with no PIN, which the DB defaults encode. An
+/// admin sets them later through the user-update path. The content ceiling
+/// lives on the account's profile, not here.
 #[derive(Debug, Clone)]
 pub struct NewUser {
     pub username: String,

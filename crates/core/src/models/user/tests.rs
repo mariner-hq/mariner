@@ -127,7 +127,6 @@ async fn update_happy_path() {
             id: user.id.clone(),
             display_name: Some("Carol Davies".to_owned()),
             is_admin: true,
-            max_content_rating: None,
             pin_hash: None,
         },
     )
@@ -163,7 +162,6 @@ async fn update_nonexistent_returns_not_found() {
             id: missing.clone(),
             display_name: None,
             is_admin: false,
-            max_content_rating: None,
             pin_hash: None,
         },
     )
