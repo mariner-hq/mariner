@@ -17,6 +17,7 @@ import { useItemExit } from "@/features/party/hooks/use-item-exit";
 import { usePartyRoom } from "@/features/party/hooks/use-party-room";
 import { PARTY_LOBBY_LIVE_POLL_MS } from "@/features/party/lib/party-constants";
 import { isSeatPresent, readyGate } from "@/features/party/lib/party-presence";
+import { avatarUrl } from "@/features/profile/lib/avatar-art";
 
 /** A definitive 404/403 detail response means the room is gone — never a
  *  transient fetch failure (see docs/features/party-mode.md, "Playback &
@@ -229,7 +230,14 @@ export function PartyLobbyPage() {
       <header className="mb-6">
         <p className="text-label-md uppercase tracking-wider text-on-surface-variant">{strings.party.title}</p>
         <h1 className="mt-1 text-headline-lg font-headline-lg text-on-surface">{party.item_title}</h1>
-        <p className="mt-1 text-body-sm text-on-surface-variant">{strings.party.startedBy(party.created_by.display_name)}</p>
+        <p className="mt-1 flex items-center gap-2 text-body-sm text-on-surface-variant">
+          <Avatar
+            name={party.created_by.display_name}
+            src={avatarUrl(party.created_by.avatar_key)}
+            size="sm"
+          />
+          {strings.party.startedBy(party.created_by.display_name)}
+        </p>
       </header>
 
       {roomStatus === "evicted" && !isMember && (
@@ -264,7 +272,11 @@ export function PartyLobbyPage() {
                   key={seat.user_id}
                   className="flex items-center gap-3 rounded-lg border border-outline-variant/30 bg-surface-container-high/60 p-3"
                 >
-                  <Avatar name={seat.display_name} size="md" />
+                  <Avatar
+                    name={seat.display_name}
+                    src={avatarUrl(seat.avatar_key)}
+                    size="md"
+                  />
                   <span className="min-w-0 flex-1 truncate font-medium text-on-surface">
                     {seat.display_name}
                     {isMe && <span className="ml-1 text-on-surface-variant">({strings.party.you})</span>}

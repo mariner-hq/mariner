@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, Loader2, MessageSquareHeart } from "lucide-react";
 
+import { Avatar } from "@/components/ui/Avatar";
 import { PlayerDrawer } from "@/features/player/components/PlayerDrawer";
+import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { usePartyChat } from "@/features/party/hooks/use-party-chat";
 import {
   PARTY_CHAT_MAX_LEN,
@@ -165,24 +167,27 @@ function ChatLine({ message, mine }: { message: PartyChatMessage; mine: boolean 
   const isReaction = message.kind === "reaction";
   const label = mine ? strings.party.you : message.display_name;
   return (
-    <div className={cn("flex flex-col", mine ? "items-end" : "items-start")}>
-      {isReaction ? (
-        <p className="max-w-full break-words text-sm text-on-surface-variant">
-          <span dir="auto" className="font-medium text-on-surface">
-            {strings.party.chat.reactedLine(label, message.body)}
-          </span>
-        </p>
-      ) : (
-        <>
-          <span className="text-xs text-on-surface-variant">{label}</span>
-          <p
-            dir="auto"
-            className="max-w-full whitespace-pre-wrap break-words rounded-2xl border border-outline-variant/30 bg-surface-container-high px-3 py-1.5 text-sm text-on-surface"
-          >
-            {message.body}
+    <div className={cn("flex items-start gap-2", mine && "flex-row-reverse")}>
+      <Avatar name={message.display_name} src={avatarUrl(message.avatar_key)} size="sm" />
+      <div className={cn("flex min-w-0 flex-col", mine ? "items-end" : "items-start")}>
+        {isReaction ? (
+          <p className="max-w-full break-words text-sm text-on-surface-variant">
+            <span dir="auto" className="font-medium text-on-surface">
+              {strings.party.chat.reactedLine(label, message.body)}
+            </span>
           </p>
-        </>
-      )}
+        ) : (
+          <>
+            <span className="text-xs text-on-surface-variant">{label}</span>
+            <p
+              dir="auto"
+              className="max-w-full whitespace-pre-wrap break-words rounded-2xl border border-outline-variant/30 bg-surface-container-high px-3 py-1.5 text-sm text-on-surface"
+            >
+              {message.body}
+            </p>
+          </>
+        )}
+      </div>
     </div>
   );
 }

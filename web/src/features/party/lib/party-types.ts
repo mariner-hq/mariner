@@ -25,6 +25,8 @@ export interface PartyChatMessage {
   kind: "text" | "reaction";
   user_id: string;
   display_name: string;
+  /** The sender's profile avatar key at send time (ADR-072). */
+  avatar_key?: string | null;
   /** The text body, or the reaction emoji. */
   body: string;
 }
@@ -146,6 +148,7 @@ export function parsePartyRoomEvent(payload: unknown): PartyRoomEvent | null {
           kind: message.kind,
           user_id: message.user_id,
           display_name: message.display_name,
+          avatar_key: typeof message.avatar_key === "string" ? message.avatar_key : null,
           body: message.body,
         },
       };

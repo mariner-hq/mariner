@@ -25,7 +25,10 @@ HLS session registry). A `Party` holds its item, seat list, state
 (`Lobby | Live`), and the optional shared `PartySession`. Each seat counts
 its room-SSE connections and carries a grace clock; `Seat` is a struct (not a
 bare id set) because ready state and connected/away are needed by the ready
-chips and the disconnect grace.
+chips and the disconnect grace. A seat's label is the member's **profile**
+identity — `display_name` + `avatar_key`, snapshot at create/join (ADR-072) —
+never the account username, so a renamed profile or chosen avatar is what the
+lobby, seat stack, chat, and pause card render.
 
 - `PartyRegistry` (shared `Arc`) — the HLS serving gate resolves party
   membership through it synchronously; sharing it between `HlsService` and
@@ -108,9 +111,10 @@ re-mint is a transport with a different `session.session_id`).
 A room-chat channel rides the same room channel as `party.chat`, so delivery
 and membership gating are free — only players of a LIVE room receive it (the
 lobby has no chat and its live hub does not open the stream). Each message is
-`{ id, kind: "text" | "reaction", user_id, display_name, body }` with the
-sender stamped server-side from their seat snapshot; `id` is the room's
-monotonic counter — the single order source (client wall clocks differ).
+`{ id, kind: "text" | "reaction", user_id, display_name, avatar_key, body }`
+with the sender stamped server-side from their seat snapshot; `id` is the
+room's monotonic counter — the single order source (client wall clocks
+differ).
 
 **Throw-away by design**: messages live in a per-room ring buffer (50), ride
 `POST /parties/{id}/chat`, and die with the room — nothing is persisted, the
