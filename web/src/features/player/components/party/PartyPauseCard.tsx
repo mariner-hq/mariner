@@ -21,7 +21,7 @@ export interface PartyPauseCardProps {
 }
 
 /**
- * The party-paused center control (MAR-049): while a participant paused the
+ * The party-paused center control : while a participant paused the
  * room, this card REPLACES the plain center play button — one two-line
  * control ("who paused 🎬" over a Resume-together CTA) instead of a button
  * plus a separate bottom pill doing the same job. Solo playback never sees

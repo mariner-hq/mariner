@@ -87,7 +87,7 @@ fn push_visible_track_exists(
 
 /// Find an album by its id, scoped to the viewer: an album with no track the
 /// viewer may see is reported as `AlbumNotFound` — the same no-existence-leak
-/// result as a missing id (ADR-061).
+/// result as a missing id.
 pub async fn find_by_id_visible(
     pool: &SqlitePool,
     id: AlbumId,

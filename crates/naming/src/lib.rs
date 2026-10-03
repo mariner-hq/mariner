@@ -515,7 +515,7 @@ fn is_non_show_dir(name: &str) -> bool {
 fn extract_flat_episode(stem: &str) -> Option<i64> {
     let trimmed = stem.trim();
 
-    // "EP" / "Ep" / "ep" prefix: "EP01...", "EP 1 ...", "ep1...".
+    // "EP" / "Ep" / "ep" prefix: "EP01...", "EP 1...", "ep1...".
     let lower = trimmed.to_lowercase();
     if let Some(rest) = lower.strip_prefix("ep") {
         let rest = rest.trim_start_matches([' ', '.', '-', '_']);
@@ -1416,7 +1416,7 @@ mod tests {
 
     #[test]
     fn movie_no_extension_parses_as_title() {
-        // file_stem() returns the full filename when there's no extension
+        // file_stem returns the full filename when there's no extension
         // (e.g., "JustAFile" → stem = "JustAFile"). The movie parser
         // treats this as a valid title, not a failure.
         let result = parse_filename(Path::new("/movies/JustAFile"), &LibraryType::Movie);

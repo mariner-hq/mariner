@@ -36,7 +36,7 @@ pub async fn representative_artwork(
     // The pick orders by the *random* tail of the entity's UUID — never
     // `rowid`, which SQLite may renumber (VACUUM), and never the time-ordered
     // prefix, which would always pick the oldest entry. Stable across reloads,
-    // arbitrary rather than first/newest (ADR-030/070).
+    // arbitrary rather than first/newest.
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT genre_id, subject_kind, subject_id FROM ( \
              SELECT mig.genre_id AS genre_id, 'item' AS subject_kind, mi.id AS subject_id, \
@@ -344,7 +344,7 @@ pub async fn count_items_by_genre(
 ///
 /// Genre tags in `media_item_genres` are cascade-deleted automatically
 /// (ON DELETE CASCADE on the FK). The `genres` row itself is removed.
-/// This is idempotent — deleting a nonexistent genre returns `Ok(())`.
+/// This is idempotent — deleting a nonexistent genre returns `Ok()`.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: GenreId) -> Result<(), ModelError> {

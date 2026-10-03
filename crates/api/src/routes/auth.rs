@@ -159,7 +159,7 @@ fn set_cookie_header(
         "{SESSION_COOKIE}={token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age={max_age_seconds}",
     );
     // The cookie is built from a fixed format + the session token, so this is
-    // infallible in practice — mapped to a 500 rather than a panic (ADR-006).
+    // infallible in practice — mapped to a 500 rather than a panic.
     header::HeaderValue::from_str(&cookie)
         .map(|value| (header::SET_COOKIE, value))
         .map_err(|e| ApiError::Internal(format!("failed to build session cookie: {e}")))

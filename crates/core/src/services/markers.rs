@@ -1,4 +1,4 @@
-//! Media marker service — skip intro/credits markers (MAR-045).
+//! Media marker service — skip intro/credits markers.
 //!
 //! Owns the read/manual-marker use cases: listing an item's markers in player
 //! precedence order (manual > detection > embedded, D-2) and setting/clearing
@@ -819,7 +819,7 @@ impl Default for StructuralConfig {
 }
 
 /// Audio-analysis + retry tuning for [`MarkerAnalysisService`] — one
-/// cohesive object for the constructor (ADR-020), fed from `[markers]`
+/// cohesive object for the constructor, fed from `[markers]`
 /// config at the wiring boundary. Defaults are corpus-validated; see
 /// `config::MarkersConfig` for the authoritative values and history.
 #[derive(Debug, Clone)]
@@ -1251,7 +1251,7 @@ impl MarkerAnalysisService {
         // Audio consensus (D-6). Skipped below the episode floor — structural
         // detection still runs for credits in that case (D-12). The pairwise
         // alignment is CPU-bound and scales with the season — off the async
-        // worker thread (ADR-016).
+        // worker thread.
         let outcome = if signals.len() < self.settings.min_episodes_for_detection as usize {
             None
         } else {
@@ -2856,7 +2856,7 @@ mod tests {
     #[test]
     fn detector_maps_credits_to_content_time_never_negative() {
         // Short episode (200 s < 2× cap): window_len = 100 s, so window-local
-        // runs map to [100, ...] — never negative (R3).
+        // runs map to [100,...] — never negative (R3).
         let signals = vec![EpisodeSignals {
             item_id: ItemId::new(),
             duration_seconds: 200.0,

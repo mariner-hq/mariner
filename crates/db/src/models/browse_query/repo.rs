@@ -123,7 +123,7 @@ pub async fn count_browse_matches(
 /// One page of the viewer's favorited media items, ordered by the query's sort
 /// keys.
 ///
-/// Favorites are file-level: an episode is a first-class entry here (ADR-066
+/// Favorites are file-level: an episode is a first-class entry here
 /// keeps this surface flat rather than a show rollup), so this reads
 /// `media_items` directly instead of the items ∪ shows union.
 pub async fn browse_favorite_matches(

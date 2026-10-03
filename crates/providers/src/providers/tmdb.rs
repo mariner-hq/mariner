@@ -235,7 +235,7 @@ struct TmdbVideo {
 /// Build the `images` variant list from the poster and backdrop URLs.
 ///
 /// TMDb ships `backdrop_path` inside the very same detail payloads we already
-/// fetch (ADR-068) — capturing it costs zero extra requests. Both variants are
+/// fetch  — capturing it costs zero extra requests. Both variants are
 /// emitted when present; the poster is always the universal fallback.
 fn artwork_images(poster_url: Option<&str>, backdrop_url: Option<&str>) -> Vec<ProviderImage> {
     let mut images = Vec::with_capacity(2);
@@ -436,9 +436,9 @@ struct TmdbErrorResponse {
 pub struct TmdbProvider {
     /// Reusable HTTP client with timeouts and connection pooling.
     client: HttpClient,
-    /// TMDb API Read Access Token (Bearer token).  Not the v3 `api_key`.
+    /// TMDb API Read Access Token (Bearer token). Not the v3 `api_key`.
     access_token: String,
-    /// Base URL for API requests.  Defaults to `https://api.themoviedb.org/3`.
+    /// Base URL for API requests. Defaults to `https://api.themoviedb.org/3`.
     /// Overridable in tests via `with_mock_base`.
     base_url: String,
     /// Language tag for metadata (BCP 47, e.g. "en-US", "fr-FR").
@@ -608,7 +608,7 @@ impl TmdbProvider {
 
     /// Build a full poster URL from a `poster_path`.
     ///
-    /// If the path is `None` or empty, returns `None`.  Otherwise prepends
+    /// If the path is `None` or empty, returns `None`. Otherwise prepends
     /// `TMDB_IMAGE_BASE`.
     fn poster_url(path: Option<&str>) -> Option<String> {
         let p = path?;
@@ -718,7 +718,7 @@ impl TmdbProvider {
         let url = self.api_url(path);
 
         // The request must be re-built per attempt — the reqwest builder (and
-        // the response body) is consumed by `send()`.
+        // the response body) is consumed by `send`.
         let mut attempts = 0u32;
         loop {
             attempts += 1;
@@ -760,7 +760,7 @@ impl TmdbProvider {
             if status == StatusCode::NOT_FOUND {
                 // For search, the caller-visible message is the query string.
                 // For details, the provider_id is embedded in the URL path, but
-                // the caller passes it — we don't have it here.  The caller
+                // the caller passes it — we don't have it here. The caller
                 // handles the NotFound message wrapping.
                 return Err(ProviderError::NotFound(format!(
                     "TMDb returned 404 for {path}"
@@ -1179,7 +1179,7 @@ impl MatchProvider for TmdbProvider {
                             // are WARNed so an episode-less season is
                             // distinguishable from a failed one (the D9
                             // rate-tier gate is a documented deferral —
-                            // ADR-067).
+                            // ).
                             let path = format!("tv/{tmdb_id}/season/{}", s.season_number);
                             match self
                                 .get_json::<TmdbSeasonDetail>(
@@ -1965,7 +1965,7 @@ mod tests {
         assert!(poster.starts_with("https://image.tmdb.org/t/p/original"));
         assert!(poster.contains("oYuLEt3zVCKq57qu2F8dT7NIa6f"));
 
-        // ADR-068: poster + backdrop artwork variants ride along in the same
+        //  poster + backdrop artwork variants ride along in the same
         // detail payload (`backdrop_path`) — zero extra requests.
         assert_eq!(
             meta.images,
@@ -2059,7 +2059,7 @@ mod tests {
         assert_eq!(meta.vote_count, Some(11536));
         assert_eq!(meta.provider, "tmdb");
 
-        // ADR-068: poster + backdrop artwork variants from the same payload.
+        //  poster + backdrop artwork variants from the same payload.
         assert_eq!(
             meta.images,
             vec![

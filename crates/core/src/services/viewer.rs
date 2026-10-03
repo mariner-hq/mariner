@@ -3,7 +3,7 @@
 //! Every listing and detail query enforces the same axes: the account whose
 //! user-state is stamped, the parental content ceiling, and the granted-library
 //! scope. Bundling them keeps read-path signatures cohesive instead of growing
-//! a parameter per axis (ADR-020). Repository calls still receive the two
+//! a parameter per axis. Repository calls still receive the two
 //! query-layer filters separately — this is the service-layer shape.
 
 use crate::parental::ContentRestriction;

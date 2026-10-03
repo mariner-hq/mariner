@@ -27,7 +27,7 @@ pub struct PlaybackState {
 /// Inputs for a playback-position upsert.
 ///
 /// `updated_at` is caller-supplied so callers control time (the service
-/// passes `util::now_secs()`; tests pass explicit timestamps). A fresh
+/// passes `util::now_secs`; tests pass explicit timestamps). A fresh
 /// insert binds it for both `created_at` and `updated_at`; a conflict
 /// update replaces `updated_at` and preserves the original `created_at`
 /// (same convention as the `media_technical_info` upsert).

@@ -184,7 +184,7 @@ async fn delete_company_cascades_tags_and_provider_ids() {
     test_support::seed_media_item_company(&db.handle, &item_id, &company.id).await;
 
     // Record the company in the polymorphic provider_ids registry — the
-    // delete-enforcement invariant (ADR-067) says the row must go too.
+    // delete-enforcement invariant says the row must go too.
     crate::models::provider_id::upsert_many(
         &db.handle,
         &[NewProviderId {

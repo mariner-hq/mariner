@@ -7,7 +7,7 @@ import { strings } from "@/lib/strings";
 
 /**
  * Renders the protected subtree only when a session exists; redirects to
- * /login otherwise. The session is the httpOnly cookie (MAR-032) — the client
+ * /login otherwise. The session is the httpOnly cookie  — the client
  * never stores a token.
  */
 export function AuthGuard() {

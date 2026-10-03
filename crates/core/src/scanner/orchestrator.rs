@@ -464,7 +464,7 @@ impl ScanOrchestratorService {
         // (it is the last completed run's final counters, like last_scan_at).
         // Trickplay is deliberately NOT enqueued here — user decision
         // (2026-08-30): the scan pipeline never feeds sprite generation
-        // (on-demand + the manual admin pass feed it, MAR-044 model).
+        //
         if !cancel.load(Ordering::Relaxed) {
             // Enrichment pool: only items that need metadata — and, after the
             // first completed run, only items/shows new or changed this scan
@@ -1238,7 +1238,7 @@ mod tests {
         }
     }
 
-    /// Step 6: start() rejects with Busy while any scan-fed background pool is
+    /// Step 6: start rejects with Busy while any scan-fed background pool is
     /// active — enrichment (run_active) and probe (run_active). The walk
     /// registry still yields AlreadyScanning.
     #[tokio::test]

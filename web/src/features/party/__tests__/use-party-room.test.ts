@@ -395,7 +395,7 @@ describe("usePartyRoom", () => {
     // removes the room. So a gone verdict is the room ending (last-member
     // teardown; the terminal party.ended may have been lost in the SSE close
     // race). It must read as ENDED — the tail plays out — not as the blocking
-    // eviction overlay (MAR-049).
+    // eviction overlay .
     const api = setupApi();
     const { wrapper } = sharedClient();
     const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
@@ -436,7 +436,7 @@ describe("usePartyRoom", () => {
     // terminal party.ended; the browser's error/retry can fire before React
     // closes the EventSource, and its refetch 404s on the removed room. That
     // must not override the ended state with the blocking eviction UI
-    // (MAR-049).
+    // .
     const api = setupApi();
     const { wrapper } = sharedClient();
     const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });

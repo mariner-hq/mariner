@@ -1,4 +1,4 @@
-//! Artwork/image variant read model (ADR-068). Read-only: all writes go
+//! Artwork/image variant read model. Read-only: all writes go
 //! through the WriteActor's `insert_images` (verify.sh grep guard).
 
 mod model;

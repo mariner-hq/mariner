@@ -1,7 +1,7 @@
 import { Skeleton } from "@/components/ui/Skeleton";
 import { POSTER_ASPECTS } from "@/lib/constants";
 
-/** Suspense fallback while a lazy route chunk loads (ADR-033 §8).
+/** Suspense fallback while a lazy route chunk loads .
  *  Skeletons, never spinners (design-system.md §8). */
 export function RouteFallback() {
   return (

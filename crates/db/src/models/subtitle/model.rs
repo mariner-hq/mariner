@@ -2,7 +2,7 @@
 //!
 //! One row per discoverable subtitle track for a media item: embedded
 //! streams (probed from the container via ffprobe) and co-located sidecar
-//! files (.srt/.ass/.vtt). Rows are written by the discovery step of
+//! files srt/.ass/.vtt). Rows are written by the discovery step of
 //! `SubtitleService` on the first `GET /items/{id}/subtitles` request —
 //! never during scanning or enrichment.
 
@@ -32,7 +32,7 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for SubtitleSource {
 pub enum SubtitleSource {
     /// A subtitle stream embedded in the media container.
     Embedded,
-    /// A co-located sidecar file (.srt/.ass/.vtt) next to the media file.
+    /// A co-located sidecar file srt/.ass/.vtt) next to the media file.
     External,
 }
 

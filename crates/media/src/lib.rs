@@ -3,7 +3,7 @@
 //! Probing, hardware-acceleration planning, HLS/transcode/remux/trickplay/
 //! subtitle process control, and the audio-window PCM extraction used by
 //! marker detection. Media may expose `tokio::process` handles in public
-//! signatures (the ADR-073 tokio exception); it returns plain data and never
+//! signatures; it returns plain data and never
 //! touches the database, the event bus, or core's `AppState`.
 
 pub mod config;

@@ -44,7 +44,7 @@ struct DetectedFoldersCache {
     folders: Vec<DetectedFolder>,
 }
 
-/// Cohesive parameter object for [`LibraryService::update`] (ADR-020).
+/// Cohesive parameter object for [`LibraryService::update`].
 #[derive(Debug, Clone)]
 pub struct UpdateLibraryParams {
     pub id: LibraryId,
@@ -134,7 +134,7 @@ impl LibraryService {
     }
 
     /// Return all libraries ordered by name, each with its item count, filtered
-    /// to what the viewer may access (MAR-033). Admins see every library;
+    /// to what the viewer may access. Admins see every library;
     /// standard users see only their granted libraries.
     pub async fn list_all(
         &self,
@@ -167,7 +167,7 @@ impl LibraryService {
             .collect())
     }
 
-    /// Whether `user_id` may access `library_id` (MAR-033 default-deny).
+    /// Whether `user_id` may access `library_id`.
     /// Admins always may; standard users need an explicit grant.
     pub async fn can_access(
         &self,
@@ -179,7 +179,7 @@ impl LibraryService {
     }
 
     /// The libraries `user_id` may access: `None` for admins (unrestricted),
-    /// else the granted set (MAR-033). Shared by the cross-library metadata
+    /// else the granted set. Shared by the cross-library metadata
     /// surfaces (search, genres, people, shows) to scope their queries.
     pub async fn accessible_library_ids(
         &self,

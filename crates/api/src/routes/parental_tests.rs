@@ -127,7 +127,7 @@ async fn restricted_fixture() -> (
         .expect("set restriction + pin");
 
     let library = seed_library(&db.handle).await;
-    // MAR-033: the kid needs an explicit grant to the library before any
+    //  the kid needs an explicit grant to the library before any
     // content surface (browse/stream) will serve it.
     state
         .user_service
@@ -640,7 +640,7 @@ async fn streaming_fixture() -> (AppState, String, String, mariner_core::test_su
         .await
         .expect("set restriction + pin");
     let library = seed_library(&db.handle).await;
-    // MAR-033: the kid needs an explicit grant to the library before any
+    //  the kid needs an explicit grant to the library before any
     // content surface (browse/stream) will serve it.
     state
         .user_service
@@ -946,7 +946,7 @@ async fn next_up_suppresses_restricted_episode() {
         "",
     )
     .await;
-    // MAR-033: the kid needs an explicit grant before any content surface
+    //  the kid needs an explicit grant before any content surface
     // serves the library (the test exercises the parental suppression, not
     // the grant gate).
     state

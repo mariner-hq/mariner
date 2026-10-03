@@ -28,7 +28,7 @@
 //! # Merge contract
 //!
 //! This enricher MUST NOT overwrite fields already set by the match provider.
-//! It checks `is_none()` / `is_empty()` before setting any field.
+//! It checks `is_none` / `is_empty` before setting any field.
 
 use async_trait::async_trait;
 use serde::Deserialize;

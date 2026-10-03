@@ -50,7 +50,7 @@ pub async fn authenticated_test_state() -> (AppState, String, TestDb) {
 /// and return its session token.
 ///
 /// The grants path counterpart of [`authenticated_test_state`] — standard users
-/// see only granted libraries (MAR-033), so tests that assert scoping seed
+/// see only granted libraries, so tests that assert scoping seed
 /// their libraries first and then call this. The caller keeps `db` alive.
 pub async fn standard_user_state(
     db: &TestDb,

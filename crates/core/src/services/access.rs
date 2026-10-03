@@ -1,10 +1,10 @@
-//! Library-access authorization — the MAR-033 default-deny grants model.
+//! Library-access authorization — the default-deny grants model.
 //!
 //! Standard users may only see and stream content in libraries they are
 //! explicitly granted (`user_libraries`); admins bypass the grant check.
 //! Every content read/stream surface consults [`can_access_library`] so the
 //! grants table is enforced server-side — the frontend is never the
-//! authorization boundary (ADR-061).
+//! authorization boundary.
 //!
 //! Guest share-token flows are a separate authorization path: they scope via
 //! the token's `ShareScope` and pass `None` for the viewer, skipping this
@@ -47,7 +47,7 @@ pub async fn granted_library_ids(
 ///
 /// The single rule behind every item-level 404: a missing item, an item in a
 /// library the viewer has no grant for, and an item above the parental ceiling
-/// are indistinguishable to the caller (no existence leak, ADR-061).
+/// are indistinguishable to the caller.
 pub async fn assert_item_visible(
     pool: &SqlitePool,
     viewer: &crate::services::Viewer,
@@ -69,7 +69,7 @@ pub async fn assert_item_visible(
 ///
 /// The show-level twin of [`assert_item_visible`]: a missing show, a show in a
 /// library the viewer has no grant for, and one above the parental ceiling are
-/// indistinguishable to the caller (ADR-061).
+/// indistinguishable to the caller.
 pub async fn assert_show_visible(
     pool: &SqlitePool,
     viewer: &crate::services::Viewer,

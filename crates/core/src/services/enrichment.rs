@@ -399,7 +399,7 @@ impl EnrichmentWorkerPool {
     /// the result with `let _ =`.
     ///
     /// The channel is **bounded** (`4× max_concurrent`): when workers are
-    /// saturated, `send().await` applies backpressure to the enqueuer (the
+    /// saturated, `send.await` applies backpressure to the enqueuer (the
     /// scan orchestrator) instead of letting the queue grow without bound on
     /// a huge first scan.
     pub async fn enqueue(&self, tasks: Vec<EnrichmentTask>) -> Result<(), EnrichmentError> {
@@ -476,7 +476,7 @@ impl EnrichmentWorkerPool {
     }
 
     /// The per-library mutex that serializes run-start sequences (the
-    /// `active()`-check → counter reset → first enqueue). Returns the same
+    /// `active`-check → counter reset → first enqueue). Returns the same
     /// lock for a library on every call, so concurrent callers contend on it.
     pub fn run_start_lock(&self, library_id: &LibraryId) -> Arc<tokio::sync::Mutex<()>> {
         let mut map = self.start_locks.lock().unwrap_or_else(|e| e.into_inner());
@@ -540,7 +540,7 @@ impl EnrichmentWorkerPool {
     }
 }
 
-/// An owner whose artwork the enrichment prefetch warms (ADR-068).
+/// An owner whose artwork the enrichment prefetch warms.
 #[derive(Clone)]
 enum ImagePrefetchOwner {
     Item(ItemId),
@@ -586,7 +586,7 @@ pub struct EnrichmentService {
     worker_pool: Arc<Mutex<Option<EnrichmentWorkerPool>>>,
     /// WriteActor handle — all enrichment writes go through the actor.
     write_actor: WriteActorHandle,
-    /// Local artwork cache (ADR-068) — when present, freshly enriched items
+    /// Local artwork cache  — when present, freshly enriched items
     /// prefetch their poster/backdrop so first render is offline-safe.
     /// Lenient: a slow/failed fetch never delays enrichment (the proxy route
     /// fills the cache lazily anyway).
@@ -634,7 +634,7 @@ impl EnrichmentService {
             .map_err(EnrichmentError::Repository)
     }
 
-    /// Attach the local artwork cache for post-enrichment prefetch (ADR-068).
+    /// Attach the local artwork cache for post-enrichment prefetch.
     pub fn with_image_prefetch(mut self, service: ImageService) -> Self {
         self.image_prefetch = Some(service);
         self
@@ -732,7 +732,7 @@ impl EnrichmentService {
         }
 
         // Build the handle before spawning so `enqueue_show` can route through
-        // it immediately, and so `max_concurrent` (needed by `active()`/the
+        // it immediately, and so `max_concurrent` (needed by `active`/the
         // busy gate) is recorded on the pool.
         let pool = EnrichmentWorkerPool {
             tx: tx.clone(),
@@ -1054,7 +1054,7 @@ impl EnrichmentService {
         // already active (an in-flight scan), just append — do not reset its
         // counters (that would clobber the scan). Serialize the whole start
         // sequence per library so two concurrent triggers can't both read
-        // `!active()` and reset each other's counters.
+        // `!active` and reset each other's counters.
         let start_lock = pool.run_start_lock(&library_id);
         let _start_guard = start_lock.lock().await;
         if !pool.active(&library_id) {
@@ -1258,13 +1258,13 @@ impl EnrichmentService {
             })
             .await;
 
-        // 6. Warm the local artwork cache (ADR-068) — lenient and async.
+        // 6. Warm the local artwork cache  — lenient and async.
         self.spawn_image_prefetch(ImagePrefetchOwner::Item(item_id));
 
         Ok(())
     }
 
-    /// Route one scan-driven item to the right write path (ADR-067 D8):
+    /// Route one scan-driven item to the right write path:
     /// movies take the no-waste `enrich_item_full` (provider ids + trailers +
     /// extended columns); music and lone TV episodes keep the classic
     /// `enrich_item` (item linkage, same extended columns).
@@ -1283,7 +1283,7 @@ impl EnrichmentService {
     /// Best-effort: write a bare filename-title `media_metadata` row so a
     /// failed item shows its file name instead of a bare id. Never masks the
     /// original enrichment error — failures here are only logged. Uses the
-    /// generic upsert command (ADR-014): `ON CONFLICT(media_item_id)` so a
+    /// generic upsert command: `ON CONFLICT(media_item_id)` so a
     /// later real enrich (also an upsert) or a repeated failure overwrites it.
     ///
     /// `needs_review` is true when the failure was an AMBIGUOUS match —
@@ -1439,7 +1439,7 @@ impl EnrichmentService {
         // Movies route through `EnrichItemFull` — the no-waste path that also
         // seeds provider ids + persists the full field set + trailers. TV/music
         // keep the classic `EnrichItem` (they need item linkage). Both are
-        // awaited the same way and yield `()`.
+        // awaited the same way and yield ``.
         let outcome: Result<(), EnrichmentError> = match library_type {
             LibraryType::Movie => {
                 let (tx, rx) = oneshot::channel();
@@ -1469,7 +1469,7 @@ impl EnrichmentService {
         };
         outcome?;
 
-        // Warm the local artwork cache (ADR-068) — lenient and async; the
+        // Warm the local artwork cache  — lenient and async; the
         // write already committed, so a slow CDN must not delay the item.
         self.spawn_image_prefetch(ImagePrefetchOwner::Item(item_id.clone()));
 
@@ -1526,7 +1526,7 @@ impl EnrichmentService {
 
         match rx.await {
             Ok(Ok(res)) => {
-                // Warm the local artwork cache (ADR-068) — lenient and async.
+                // Warm the local artwork cache  — lenient and async.
                 self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
                 Ok(res)
             }
@@ -1604,7 +1604,7 @@ impl EnrichmentService {
     }
 
     /// Enrich a TV show AND its full season → episode subtree in one pass
-    /// (ADI-001 / ADR-067 no-waste path — Phase 3). Resolves the show's metadata
+    ///  Resolves the show's metadata
     /// (via its stored canonical provider id when present, else a title search),
     /// then sends one [`WriteCommand::EnrichShowFull`] that updates the show,
     /// seasons, episodes (NFO/override-preserving), records provider ids, and
@@ -1662,7 +1662,7 @@ impl EnrichmentService {
 
         match rx.await {
             Ok(Ok(res)) => {
-                // Warm the local artwork cache (ADR-068) — lenient and async.
+                // Warm the local artwork cache  — lenient and async.
                 self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
                 Ok(res)
             }
@@ -1676,7 +1676,7 @@ impl EnrichmentService {
     }
 
     /// Enrich a single media item (movie/music, or a lone episode) with the
-    /// full no-waste metadata set (ADR-067 D8): `status`/`tagline`/`budget`/
+    /// full no-waste metadata set: `status`/`tagline`/`budget`/
     /// `revenue`/`vote_*`/`original_*` on `media_metadata`, remote ids
     /// → `provider_ids`, and trailers → `media_item_trailers`. Returns the
     /// item-write count. Scan-driven movie libraries route through this (the
@@ -1906,7 +1906,7 @@ impl EnrichmentService {
         parsed: &ParsedFilename,
         library_type: &LibraryType,
     ) -> Result<ProviderMetadata, EnrichmentError> {
-        // NFO-first check: if a co-located .nfo file exists, use it.
+        // NFO-first check: if a co-located.nfo file exists, use it.
         let nfo_path = mariner_providers::nfo_path_for(Path::new(path));
         if nfo_path.exists() {
             let nfo_path_clone = nfo_path.clone();
@@ -2501,7 +2501,7 @@ mod tests {
             "crew headshot_url must round-trip"
         );
 
-        // ADR-068 people art: every headshotted member gets a `people_images`
+        //  people art: every headshotted member gets a `people_images`
         // row — the cache index for the people headshot route.
         let headshot_rows: Vec<(String, String)> =
             sqlx::query_as("SELECT kind, url FROM people_images ORDER BY url")
@@ -3934,7 +3934,7 @@ mod tests {
             .await
             .expect("enqueue old tasks");
 
-        // The single worker picks up the first old task and blocks in search().
+        // The single worker picks up the first old task and blocks in search.
         tokio::time::sleep(Duration::from_millis(100)).await;
 
         // Reset bumps generation to 1.
@@ -4626,7 +4626,7 @@ mod tests {
         .expect("insert season");
         let _ = season;
 
-        // Use ScriptedProvider (configurable `name()`) so the two providers are
+        // Use ScriptedProvider (configurable `name`) so the two providers are
         // genuinely different provider names in the registry.
         let prov_a = Arc::new(ScriptedProvider {
             title: "HIMYM",
@@ -4956,7 +4956,7 @@ mod tests {
         );
 
         // Show-level genres + companies attach to EVERY matched episode (the
-        // MAR-019 convention: join tables live at the media_item_id level, so
+        //  convention: join tables live at the media_item_id level, so
         // show tags duplicate across episodes and genre/person browse derives
         // show membership from the episode tags).
         let genre_rows: Vec<(String,)> = sqlx::query_as("SELECT id FROM genres WHERE name = ?1")

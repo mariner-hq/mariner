@@ -23,7 +23,7 @@ function renderTab() {
 }
 
 describe("ScreenTimeTab", () => {
-  it("renders the MAR-066 coming-soon panel instead of a simulated form", async () => {
+  it("renders the coming-soon panel instead of a simulated form", async () => {
     renderTab();
 
     expect(await screen.findByText(strings.admin.comingSoon.title)).toBeInTheDocument();

@@ -15,7 +15,7 @@ import type { components } from "@/types/api";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
-/** Add / edit library (11 add-edit library, P11.2, MAR-101) — a modal overlay
+/** Add / edit library  — a modal overlay
  *  (the design renders the form as a centered panel, not a page). The route
  *  stays deep-linkable: `/admin/libraries/new?library={id}` opens the modal. */
 export function AdminLibraryFormPage() {
@@ -42,7 +42,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
   const updateLibrary = useUpdateLibrary();
 
   // The row arrives asynchronously (real API) — seed the form once it lands
-  // (ADR-038); the key on the search param handles navigation, not arrival.
+  // ; the key on the search param handles navigation, not arrival.
   useEffect(() => {
     if (!existing) return;
     setName(existing.name);

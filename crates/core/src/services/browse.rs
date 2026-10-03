@@ -128,7 +128,7 @@ impl BrowseService {
     ///
     /// A scope adapter over [`Self::query_entries`]: the library listing and
     /// `POST /browse {scope: library}` are one predicate, so the grid, its
-    /// total, and the gating can never drift (ADR-070). A TV library yields
+    /// total, and the gating can never drift. A TV library yields
     /// `LibraryItem::Tv` entries (with their season → episode subtree); every
     /// other type yields flat items, because the engine's item branch excludes
     /// episodes.
@@ -170,7 +170,7 @@ impl BrowseService {
     /// A thin scope adapter over [`Self::query_entries`]: the genre listing and
     /// `POST /browse {scope: genre}` are the same predicate, so a genre's grid
     /// and the same query sent through the compound engine can never disagree
-    /// (ADR-070). A missing genre is still a 404 — the scope predicate would
+    ///  A missing genre is still a 404 — the scope predicate would
     /// only report an empty page.
     pub async fn list_genre_items(
         &self,
@@ -246,7 +246,7 @@ impl BrowseService {
 
     /// The viewer-scoped total for a query — the same predicate
     /// [`Self::query_entries`] pages over, so a card's count can never disagree
-    /// with the list it heads (ADR-070).
+    /// with the list it heads.
     pub async fn count_entries(
         &self,
         query: &BrowseQuery,
@@ -264,7 +264,7 @@ impl BrowseService {
 
     /// Run a compound [`BrowseQuery`] against the viewer's favorited media
     /// items — the flat, file-level counterpart of [`Self::query_entries`]
-    /// (ADR-066 keeps favorites an `ItemResponse` list, episodes included).
+    ///
     pub async fn query_favorites(
         &self,
         query: &BrowseQuery,
@@ -310,7 +310,7 @@ impl BrowseService {
     /// When a `restriction` is present, an item whose content rating is
     /// unknown or exceeds the max is reported as not found (404) — the
     /// restricted user must not even learn the item exists.
-    /// `viewer`/`is_admin` enforce the MAR-033 grants model the same way:
+    /// `viewer`/`is_admin` enforce the grants model the same way:
     /// an ungranted standard user gets 404, never the item.
     pub async fn get_item(
         &self,

@@ -64,7 +64,7 @@ pub async fn insert(write_actor: &WriteActorHandle, backup: &Backup) -> Result<(
     Ok(())
 }
 
-/// Delete a backup row. Idempotent — `Ok(())` whether or not it existed.
+/// Delete a backup row. Idempotent — `Ok()` whether or not it existed.
 pub async fn delete(write_actor: &WriteActorHandle, id: BackupId) -> Result<(), ModelError> {
     let (tx, rx) = oneshot::channel();
     write_actor

@@ -254,7 +254,7 @@ pub async fn count_unique_credits(
 /// The ORDER BY clause for a people listing. Credit counts read the shared
 /// `credit_counts` CTE; recency reads `credit_recency` through a correlated
 /// subquery — a join would put the role predicate's `AND` inside a `LEFT JOIN
-/// ... ON`, where it stops filtering. Recency is the newest *visible* credit,
+/// .. ON`, where it stops filtering. Recency is the newest *visible* credit,
 /// so an invisible credit can never reorder the list; SQLite orders NULLs last
 /// under DESC, so never-credited people sink.
 fn order_by(sort: PersonSort) -> &'static str {
@@ -407,7 +407,7 @@ pub async fn find_crew_for_item(
 /// Cast aggregated across every episode of a show — deduped by person and
 /// ordered by episode-appearance count, with distinct character names
 /// comma-joined. Powers the show-detail cast section: the rollup is a read-only
-/// presentation of the episode credits (no show-level cast tables, ADR-067).
+/// presentation of the episode credits.
 pub async fn find_aggregated_cast_for_show(
     pool: &SqlitePool,
     show_id: ShowId,
@@ -586,7 +586,7 @@ pub async fn find_crew_for_items_batch(
 ///
 /// Cast and crew credits in `media_item_cast` and `media_item_crew` are
 /// cascade-deleted automatically (ON DELETE CASCADE on the FK). This is
-/// idempotent — deleting a nonexistent person returns `Ok(())`.
+/// idempotent — deleting a nonexistent person returns `Ok()`.
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn delete(write_actor: &WriteActorHandle, id: PersonId) -> Result<(), ModelError> {
     write_actor

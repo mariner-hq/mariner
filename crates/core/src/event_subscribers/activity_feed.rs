@@ -5,7 +5,7 @@
 //! hiccup must never break the scan that published the event.
 //!
 /// Writes are offloaded to a background worker via a bounded channel so
-/// that `publish()` returns immediately — a slow DB write (e.g. SQLite
+/// that `publish` returns immediately — a slow DB write (e.g. SQLite
 /// write-lock contention from enrichment workers) does not stall event
 /// delivery to other subscribers or block the scan pipeline. A stalled
 /// worker drops the *newest* entries (drop-new, so ordering is never
@@ -19,7 +19,7 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-/// Bounded decoupling channel between `handle()` and the DB worker — a
+/// Bounded decoupling channel between `handle` and the DB worker — a
 /// stalled worker drops the newest entries instead of letting memory grow
 /// without bound during a huge scan (SONIC-2026-08-16).
 const ACTIVITY_FEED_CHANNEL_CAP: usize = 1024;
@@ -45,7 +45,7 @@ impl ActivityFeedSubscriber {
     /// Create a subscriber backed by the activity-feed service.
     ///
     /// Spawns a single background worker that serializes all DB inserts
-    /// through a bounded channel — `handle()` pushes to the channel and
+    /// through a bounded channel — `handle` pushes to the channel and
     /// returns immediately, decoupling event publication from DB throughput.
     pub fn new(service: ActivityFeedService) -> Self {
         let (tx, mut rx) =

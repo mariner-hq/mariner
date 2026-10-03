@@ -35,7 +35,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// # Errors
 ///
 /// Returns [`ProviderError::ProviderFailure`] if the HTTP client cannot be
-/// constructed (e.g. TLS backend initialisation fails).  This is extremely
+/// constructed (e.g. TLS backend initialisation fails). This is extremely
 /// rare with the pure-Rust TLS backend, but panicking would crash the
 /// process at startup for every provider that depends on this helper.
 ///

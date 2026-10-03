@@ -69,7 +69,7 @@ pub async fn list_shows(
         .as_deref()
         .map(LibraryId::parse_str)
         .transpose()?;
-    // MAR-033: an explicit library_id is grant-checked here; the cross-library
+    //  an explicit library_id is grant-checked here; the cross-library
     // listing is scoped to the viewer's granted libraries (None = admin).
     if let Some(lib_id) = &library_id {
         if !state

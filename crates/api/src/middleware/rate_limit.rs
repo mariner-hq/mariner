@@ -51,7 +51,7 @@ impl RateLimiter {
         }
     }
 
-    /// Record a hit for `key`. `Ok(())` when within budget; `Err(retry_after)`
+    /// Record a hit for `key`. `Ok()` when within budget; `Err(retry_after)`
     /// with the seconds until the window opens when exceeded.
     pub fn check(&self, key: &str) -> Result<(), u64> {
         let now = Instant::now();

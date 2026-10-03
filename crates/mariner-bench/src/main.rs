@@ -4,14 +4,14 @@
 //!   cargo run --bin mariner-bench -- \[OPTIONS\]
 //!
 //! Options:
-//!   -c, --config PATH    Path to mariner.toml (default: tries mariner.toml in CWD)
-//!   -m, --movies PATH    Movie library root path (repeatable, overrides config)
-//!   -t, --tv PATH        TV library root path (repeatable, overrides config)
-//!   -u, --music PATH     Music library root path (repeatable, overrides config)
-//!   -d, --db PATH        Database file path (overrides config)
-//!   -e, --enrich         Run metadata enrichment after scanning (uses StubProvider
+//!   -c, --config PATH Path to mariner.toml (default: tries mariner.toml in CWD)
+//!   -m, --movies PATH Movie library root path (repeatable, overrides config)
+//!   -t, --tv PATH TV library root path (repeatable, overrides config)
+//!   -u, --music PATH Music library root path (repeatable, overrides config)
+//!   -d, --db PATH Database file path (overrides config)
+//!   -e, --enrich Run metadata enrichment after scanning (uses StubProvider
 //!                         by default; add --live for real providers)
-//!   -l, --live           Use real metadata providers (TMDb, TVDb, MusicBrainz)
+//!   -l, --live Use real metadata providers (TMDb, TVDb, MusicBrainz)
 //!                         instead of the stub. Requires valid config/API keys.
 //!
 //! If no --movies/--tv/--music flags are given, the tool falls back to

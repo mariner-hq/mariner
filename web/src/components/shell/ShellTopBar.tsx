@@ -98,7 +98,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   // the rail, bottom nav, and page content stay put.
   const [query, setQuery] = useState("");
   // Unread count feeds the trigger's accessible name — the dot is decorative
-  // (aria-hidden), the label carries the state (ADR-049: no color-only meaning).
+  // (aria-hidden), the label carries the state .
   const unreadCount = activity.filter((entry) => entry.unread).length;
 
   return (

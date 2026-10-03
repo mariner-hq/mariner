@@ -223,7 +223,7 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<User>, ModelError> {
 }
 
 /// Delete a user by id.
-/// Idempotent — returns `Ok(())` even if the user does not exist.
+/// Idempotent — returns `Ok()` even if the user does not exist.
 pub async fn delete(write_actor: &WriteActorHandle, id: UserId) -> Result<(), ModelError> {
     let (tx, rx) = oneshot::channel();
     write_actor

@@ -109,7 +109,7 @@ pub struct HlsConfig {
 
     /// Source audio codecs whose bitstream the HLS ladder copies into every
     /// variant instead of re-encoding to 128k AAC stereo (`-c:a copy`, WI-6 /
-    /// MAR-127) — preserves 5.1 ac3/eac3 where the client can play it. The
+    /// ) — preserves 5.1 ac3/eac3 where the client can play it. The
     /// TS muxer carries ac3/eac3 and the auto-generated master playlist's
     /// `CODECS` attribute reflects the real codec. dts/truehd stay AAC (no
     /// browser MSE support; TrueHD can't mux to TS). Comma-separated in the
@@ -122,7 +122,7 @@ pub struct HlsConfig {
     #[serde(default = "default_hls_audio_passthrough_codecs")]
     pub audio_passthrough_codecs: Vec<String>,
 
-    /// The HLS ladder's output video codec (WI-7 / MAR-128): `h264` (the
+    /// The HLS ladder's output video codec: `h264` (the
     /// always-available default), `hevc`, or `av1`. HEVC/AV1 are hardware-only
     /// — the artifact's software HEVC/AV1 encoders are far too slow for a live
     /// ladder — and are verified with a per-codec probe at startup; a
@@ -172,7 +172,7 @@ const fn default_hls_full_gpu_ladder() -> bool {
 }
 
 /// Source audio codecs the HLS ladder copies instead of re-encoding to AAC
-/// (WI-6 / MAR-127). EMPTY by default since Issue 12: ac3/eac3 passthrough
+///  EMPTY by default since Issue 12: ac3/eac3 passthrough
 /// is unplayable on desktop Chrome (MSE has no AC-3), so the feature is
 /// opt-in for clients that can carry the bitstream (Safari, TV apps).
 pub fn default_hls_audio_passthrough_codecs() -> Vec<String> {
@@ -191,7 +191,7 @@ const fn default_hls_max_sessions_per_user() -> usize {
     1
 }
 
-/// mkv→fMP4 remux (Direct Stream) configuration (WI-5 / MAR-119).
+/// mkv→fMP4 remux (Direct Stream) configuration.
 ///
 /// Sources whose codecs the browser can play but whose container it can't
 /// (e.g. h264/aac in matroska) are remuxed — `-c copy`, no re-encode — into a

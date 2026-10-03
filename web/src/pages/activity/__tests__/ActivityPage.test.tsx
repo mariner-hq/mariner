@@ -48,7 +48,7 @@ describe("ActivityPage", () => {
 
     // The server has no read tracking — entries arrive unread-free and stay
     // visible; markAllRead is the cache-level contract the planned
-    // per-profile read state (MAR-058) will slot into.
+    // per-profile read state will slot into.
     expect(screen.getByText(eventLabel("stream.started"))).toBeInTheDocument();
   });
 });

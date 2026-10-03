@@ -1,16 +1,16 @@
-//! Maintenance-task seam (ADR-068 Phase 4).
+//! Maintenance-task seam.
 //!
-//! The roadmap's scheduled-jobs runner (MAR-101) will iterate registered
+//! The roadmap's scheduled-jobs runner will iterate registered
 //! [`MaintenanceTask`]s on a cron. Today the binary drives them from startup
 //! and an interval loop — exactly the pattern of the existing download TTL,
 //! subtitle TTL, and activity-feed prune loops in `main.rs` — so the
 //! scheduler lands with zero rework: it just calls the same `run(now)`.
 //!
 //! [`ImageMaintenance`] is the first task: it keeps the local artwork cache
-//! (ADR-068) honest — size-cap LRU eviction (the `[images] max_cache_mb`
+//!  honest — size-cap LRU eviction (the `[images] max_cache_mb`
 //! budget, previously unenforced), orphan-file removal, and cache-state
 //! self-healing (rows whose file vanished). Deletion-time cleanup is NOT
-//! here — that stays in `CacheCleaner` (ADR-016).
+//! here — that stays in `CacheCleaner`.
 
 use mariner_db::models::media_image::{self, CachedImageRow};
 use mariner_db::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
@@ -42,7 +42,7 @@ pub trait MaintenanceTask: Send + Sync {
     async fn run(&self, now: i64) -> MaintenanceReport;
 }
 
-/// The local artwork cache maintenance pass (ADR-068 Phase 4).
+/// The local artwork cache maintenance pass.
 ///
 /// - **Eviction:** when the total cached bytes exceed `max_cache_mb`, delete
 ///   oldest-cached files (by row `cached_at`) until under budget. Only files
@@ -75,7 +75,7 @@ impl ImageMaintenance {
         }
     }
 
-    /// Attach the WriteActor (ADR-014) for cache-state updates.
+    /// Attach the WriteActor for cache-state updates.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
@@ -300,7 +300,7 @@ mod tests {
     use mariner_db::write_actor::{SqlValue, TableName, WritePriority};
 
     /// A cached image row + its file on disk, seeded through the write actor
-    /// (ADR-014) with the cache state the proxy would have written.
+    ///  with the cache state the proxy would have written.
     struct Seeded {
         row_id: ImageId,
         path: std::path::PathBuf,

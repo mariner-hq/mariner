@@ -176,7 +176,7 @@ async fn delete_happy_path() {
 async fn delete_nonexistent_is_idempotent() {
     let db = test_support::test_db().await;
 
-    // Deleting a non-existent id should return Ok(()).
+    // Deleting a non-existent id should return Ok().
     let result = delete(&db.handle, UserId::new()).await;
     assert!(
         result.is_ok(),

@@ -120,7 +120,7 @@ impl UserService {
     /// Hash a plaintext password with Argon2id, returning a PHC-format string.
     ///
     /// Argon2 is deliberately CPU-heavy (>1 ms, 64 MiB), so it runs on the
-    /// blocking pool rather than pinning an async worker (ADR-016).
+    /// blocking pool rather than pinning an async worker.
     async fn hash_password(password: &str) -> Result<String, ServiceError> {
         let password = password.to_owned();
         tokio::task::spawn_blocking(move || {
@@ -144,7 +144,7 @@ impl UserService {
 
     /// Verify a plaintext password against a PHC-format Argon2id hash.
     ///
-    /// Runs on the blocking pool (ADR-016).
+    /// Runs on the blocking pool.
     async fn verify_password(password: &str, hash: &str) -> Result<bool, ServiceError> {
         let password = password.to_owned();
         let hash = hash.to_owned();
@@ -398,7 +398,7 @@ impl UserService {
     /// Change the password **and** revoke the account's other sessions,
     /// keeping `keep_token` signed in. The whole use case lives here so the
     /// "a password change evicts your other devices" rule is owned by the
-    /// service, not the transport layer (ADR-022). Returns how many sessions
+    /// service, not the transport layer. Returns how many sessions
     /// were revoked.
     pub async fn change_password_and_revoke_sessions(
         &self,
@@ -447,7 +447,7 @@ impl UserService {
             .map(|user| {
                 let profile = by_user.remove(&user.id).ok_or_else(|| {
                     // A missing profile for an existing account is an internal
-                    // invariant breach (ADR-072), not a client 404.
+                    // invariant breach, not a client 404.
                     ServiceError::Repository(ModelError::DatabaseError(format!(
                         "account {} is missing its profile",
                         user.id
@@ -979,7 +979,7 @@ mod tests {
         assert!(svc.verify_credentials("admin", "password").await.is_err());
     }
 
-    /// ADR-016: Argon2 runs on the blocking pool, so concurrent verifications
+    ///  Argon2 runs on the blocking pool, so concurrent verifications
     /// overlap instead of serializing on the async worker. On a single-worker
     /// runtime, four concurrent runs must beat four sequential runs.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

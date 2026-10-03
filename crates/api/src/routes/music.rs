@@ -51,7 +51,7 @@ pub async fn list_artists(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    // MAR-033: scope the artist listing to the viewer's granted libraries.
+    //  scope the artist listing to the viewer's granted libraries.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
@@ -90,7 +90,7 @@ pub async fn get_artist(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    // MAR-033: an artist with no track in a granted library is not found.
+    //  an artist with no track in a granted library is not found.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
@@ -133,7 +133,7 @@ pub async fn get_artist_albums(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    // MAR-033: an artist with no track in a granted library is not found.
+    //  an artist with no track in a granted library is not found.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
@@ -180,7 +180,7 @@ pub async fn get_artist_items(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    // MAR-033: scope the track listing to the viewer's granted libraries.
+    //  scope the track listing to the viewer's granted libraries.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
@@ -222,7 +222,7 @@ pub async fn get_album(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    // MAR-033: an album with no track in a granted library is not found.
+    //  an album with no track in a granted library is not found.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
@@ -270,7 +270,7 @@ pub async fn get_album_items(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    // MAR-033: scope the track listing to the viewer's granted libraries.
+    //  scope the track listing to the viewer's granted libraries.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())

@@ -238,7 +238,7 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ResultKind {
 ///
 /// The typed successor to the raw `result_kind`/`result_id` string pair — the
 /// id is parsed into its newtype once, at the repository boundary, so every
-/// consumer matches on the variant instead of comparing strings (ADR-024).
+/// consumer matches on the variant instead of comparing strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SearchMatch {
     /// A `media_items` row matched.

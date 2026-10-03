@@ -1,4 +1,4 @@
-//! Watch-together party endpoints (MAR-049).
+//! Watch-together party endpoints.
 //!
 //! Server-authoritative rooms: create/list/get/join/ready/start/control/leave
 //! and the player's room chat over plain JSON, plus a **per-party SSE stream**
@@ -473,7 +473,7 @@ impl PartyEventStream {
                         // by the time the receiver pulls it) — leaving clients
                         // to discover the removal via 404 and show the
                         // eviction overlay instead of playing out the tail
-                        // (MAR-049).
+                        //
                         if name != "party.ended"
                             && !registry.contains_participant(&party_id, &user_id).await
                         {
@@ -598,7 +598,7 @@ mod tests {
 
     /// Like [`FakeOps`], but reports the session COMPLETED once the flag flips
     /// — the end-of-item state the sweep's health pass must leave alone under
-    /// MAR-049 1S (FakeOps always reports `None`, i.e. still running).
+    ///  1S (FakeOps always reports `None`, i.e. still running).
     #[derive(Clone)]
     struct EndOfItemOps(Arc<Mutex<bool>>);
 
@@ -1167,7 +1167,7 @@ mod tests {
 
     #[tokio::test]
     async fn sse_does_not_end_the_party_when_the_item_completes() {
-        // MAR-049 1S: the party ends by presence, never by encoder exit. When
+        //  1S: the party ends by presence, never by encoder exit. When
         // the shared session's transcode finishes, the room stays alive — no
         // `party.ended` is broadcast, the member's stream keeps running, and
         // the room still resolves for everyone.
@@ -1275,7 +1275,7 @@ mod tests {
         // member's receiver pulls it the registry may no longer contain the
         // room. Dropping it would leave the client to discover the removal
         // via 404 and show the blocking eviction overlay instead of the
-        // party-specific stream-failed surface (MAR-049).
+        // party-specific stream-failed surface.
         struct CeilingOps {
             starts: Arc<Mutex<usize>>,
         }

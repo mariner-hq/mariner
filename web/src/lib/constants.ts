@@ -34,7 +34,7 @@ export function asLibraryType(value: string): LibraryType {
  *  request as "all" — it never reaches the API as a `type` value. */
 export type MediaFilter = "all" | MediaType | "people";
 
-/** Narrow an unknown URL-search value to a media filter (ADR-057: search
+/** Narrow an unknown URL-search value to a media filter (: search
  *  params are validated at the boundary, not trusted). */
 export function isMediaFilter(value: unknown): value is MediaFilter {
   return value === "all" || value === "people" || MEDIA_TYPES.some((type) => type === value);
@@ -45,7 +45,7 @@ export function isMediaFilter(value: unknown): value is MediaFilter {
 export const VIEW_MODES = ["grid", "list"] as const;
 export type ViewMode = (typeof VIEW_MODES)[number];
 
-/** Narrow an unknown URL-search value to a view mode (ADR-057). */
+/** Narrow an unknown URL-search value to a view mode . */
 export function isViewMode(value: unknown): value is ViewMode {
   return VIEW_MODES.some((mode) => mode === value);
 }
@@ -90,16 +90,16 @@ export const ART_BASE_URL = "https://picsum.photos/seed";
 export const BROWSER_DEVICE_ID = "dev-browser";
 
 /** Request-inbox filter vocabulary — URL-validated on the requests route and
- *  consumed by the page's Tabs (ADR-040: filters live in the URL). */
+ *  consumed by the page's Tabs . */
 export const REQUEST_FILTERS = ["all", "pending", "fulfilled"] as const;
 export type RequestFilter = (typeof REQUEST_FILTERS)[number];
 
-/** Narrow an unknown URL-search value to a request filter (ADR-057). */
+/** Narrow an unknown URL-search value to a request filter . */
 export function isRequestFilter(value: unknown): value is RequestFilter {
   return typeof value === "string" && REQUEST_FILTERS.some((filter) => filter === value);
 }
 
 /** Shared input/Select/textarea styling — one definition for every form in
- *  the app (ADR-033: token utilities + cn() only). */
+ *  the app (: token utilities + cn() only). */
 export const FIELD_INPUT_CLASSES =
   "w-full rounded-md border border-outline-variant bg-surface-container px-3 py-2.5 text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-accent-sea-glass focus:outline-none";

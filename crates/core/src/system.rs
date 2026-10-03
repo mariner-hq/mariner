@@ -1,7 +1,7 @@
 //! Filesystem inspection primitives for admin/health surfaces.
 //!
 //! Both functions are **blocking** by design — API handlers must call them
-//! inside `spawn_blocking` (ADR-016). They never follow symlinks: `dir_size`
+//! inside `spawn_blocking`. They never follow symlinks: `dir_size`
 //! walks the real directory tree only, and `disk_usage` reads the mounted
 //! filesystem containing `path`.
 

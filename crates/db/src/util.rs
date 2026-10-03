@@ -6,7 +6,7 @@ use crate::models::ModelError;
 ///
 /// Returns `ModelError::DatabaseError` if the system clock is before the Unix
 /// epoch. On any modern system this is effectively infallible, but we return a
-/// `Result` so callers in `core` don't need `.unwrap()` / `.expect()`.
+/// `Result` so callers in `core` don't need `.unwrap` / `.expect`.
 pub fn now_secs() -> Result<i64, ModelError> {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -20,7 +20,7 @@ pub fn now_secs() -> Result<i64, ModelError> {
 /// "science fiction" — TMDb and TVDb spell the same genre differently.
 ///
 /// Shared by the genre write path (id-first reconcile falls back to a
-/// normalized-name match, ADR-067) and smart-playlist genre rules (values are
+/// normalized-name match,) and smart-playlist genre rules (values are
 /// normalized at create time and resolved to genre ids by the same function at
 /// evaluation), so both sides always agree on what "the same genre" means.
 pub fn normalize_genre_name(name: &str) -> String {

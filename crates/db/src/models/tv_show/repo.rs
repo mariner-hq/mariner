@@ -126,7 +126,7 @@ pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
 ///
 /// The WHERE clause must stay identical to the shows branch of
 /// `media_item::search_matches` — this count drives its pagination.
-/// `allowed` restricts to the viewer's granted libraries (MAR-033).
+/// `allowed` restricts to the viewer's granted libraries.
 pub async fn count_search_shows(
     pool: &SqlitePool,
     query: &str,

@@ -3,7 +3,7 @@ import { mockRemoteNowPlaying } from "@/lib/mock";
 import { partyKeys } from "@/lib/query-keys";
 
 /** Now-playing card on the gesture remote (designs area 17). Mock-backed
- *  until the remote/gesture work lands (MAR-083). */
+ *  until the remote/gesture work lands . */
 export function useRemoteNowPlaying() {
   return useQuery({
     queryKey: partyKeys.remote,

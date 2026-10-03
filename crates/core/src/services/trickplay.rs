@@ -190,7 +190,7 @@ impl TrickplayService {
     /// Create the service.
     // One parameter per config knob — each is a distinct setting surfaced in
     // mariner.toml; bundling them would hide the per-knob defaults at the
-    // binary's call site (deliberate ADR-020 exception).
+    // binary's call site.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         pool: SqlitePool,
@@ -551,7 +551,7 @@ impl TrickplayService {
         // ffmpeg concurrency in one place instead of spawning a separate
         // semaphore-guarded task. Spawn the enqueue: the pool channel is
         // bounded, and when it is saturated (a manual pass, concurrent
-        // on-demand requests) `enqueue().await` would park the request
+        // on-demand requests) `enqueue.await` would park the request
         // handler until a slot frees — minutes, since only a completed job
         // frees one. The 404 is already returned either way; generation
         // completes in the background.
@@ -971,7 +971,7 @@ impl TrickplayWorkerPool {
     /// rolled back and a warning is logged.
     ///
     /// The channel is **bounded** (`4× max_concurrent`): when workers are
-    /// saturated, `send().await` applies backpressure to the enqueuer instead
+    /// saturated, `send.await` applies backpressure to the enqueuer instead
     /// of letting the queue grow without bound.
     pub async fn enqueue(&self, tasks: Vec<TrickplayTask>) {
         if tasks.is_empty() {
@@ -1696,7 +1696,7 @@ mod tests {
         // not run_active-derived — trickplay has no orchestrator hook (it is
         // fed on-demand and by the manual admin pass). While a task is in
         // flight the pool reports active; once it drains the counters equalize
-        // and active() is false.
+        // and active is false.
         let db = test_db().await;
         let pool = db.pool.clone();
         let lib = insert_test_library(&db.handle).await;

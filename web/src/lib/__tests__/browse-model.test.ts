@@ -52,7 +52,7 @@ describe("filter params", () => {
       sort: "title_asc",
       view: "grid",
       library: "lib-1",
-      // Malformed clauses are dropped, never trusted (ADR-057).
+      // Malformed clauses are dropped, never trusted .
       year_sideways: "2010",
       nope_gte: "1",
       year_gte_extra: "1",
@@ -85,7 +85,7 @@ describe("filter params", () => {
 
   it("drops a field/operator pair the API would reject", () => {
     // `year_eq`, `title_eq`, `genre_eq`, `kind_contains`, `watched_in` are all
-    // outside the compiler's matrix (ADR-057): never send what a 422 awaits.
+    // outside the compiler's matrix : never send what a 422 awaits.
     expect(filterParams({ year_eq: "2000" })).toEqual({});
     expect(filterParams({ title_eq: "Dune" })).toEqual({});
     expect(filterParams({ genre_eq: "g1" })).toEqual({});

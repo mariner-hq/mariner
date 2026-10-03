@@ -64,7 +64,7 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for LibraryType {
 #[cfg_attr(feature = "sqlx", derive(sqlx::Type))]
 #[cfg_attr(feature = "sqlx", sqlx(rename_all = "lowercase"))]
 pub enum MarkerKind {
-    /// A plain embedded chapter (also serves MAR-070 chapter jump).
+    /// A plain embedded chapter.
     Chapter,
     /// The opening title sequence — skippable.
     Intro,

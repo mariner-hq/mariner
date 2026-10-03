@@ -44,7 +44,7 @@ async fn list_activity(
     auth: AuthUser,
     Query(query): Query<ActivityFeedQuery>,
 ) -> Result<Json<ActivityFeedResponse>, ApiError> {
-    // MAR-033: standard users see only their own activity; admins see
+    //  standard users see only their own activity; admins see
     // everything (including system events).
     let viewer = if auth.is_admin() {
         None

@@ -262,7 +262,7 @@ impl StubProvider {
     }
 
     /// Filter known details by title (case-insensitive), returning a search
-    /// result for each match.  Every result carries the record's own
+    /// result for each match. Every result carries the record's own
     /// `media_type` — it does *not* echo the caller's search-scope hint.
     fn search_by_title(&self, query: &str) -> Vec<ProviderSearchResult> {
         let query_lower = query.to_lowercase();

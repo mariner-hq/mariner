@@ -2,7 +2,7 @@
 
 pub mod config;
 
-/// Binary-only boot surface (ADR-073 §5). `api` must never reference this.
+/// Binary-only boot surface. `api` must never reference this.
 pub mod boot {
     pub use mariner_db::models::app_setting;
     pub use mariner_db::write_actor::WriteActorHandle;
@@ -14,7 +14,7 @@ pub mod event_subscribers;
 pub mod events;
 pub mod external;
 
-// Provider surface re-exported by name for the API and binary (ADR-073 §5):
+// Provider surface re-exported by name for the API and binary:
 // explicit type-level `pub use`, never a module or crate alias.
 pub use mariner_providers::providers::{
     ItunesProvider, MusicBrainzProvider, NotFoundProvider, StubProvider, TmdbProvider,
@@ -25,7 +25,7 @@ pub use mariner_providers::{
     build_http_client, Gateway, GatewayError, HttpClient, NfoError, ProviderError,
     ProviderSearchResult,
 };
-// Database surface re-exported by name for the API and binary (ADR-073 §5).
+// Database surface re-exported by name for the API and binary.
 pub use mariner_db::models::{
     parse_sort_key, AggregatedCast, AggregatedCrew, FailedAnalysisRow, HealthItem, NewDownload,
     PersonSort, ShowHealthItem, ShowMetadataGaps,
@@ -56,11 +56,11 @@ pub use mariner_db::write_actor::{
     SqlValue, TableName, WriteActor, WriteActorHandle, WriteCommand, WriteError, WritePriority,
 };
 pub use mariner_db::{init_event_pool, init_pool, DbError, MIGRATOR};
-// Test-only module facades for seeding/querying repositories (ADR-073 §8).
+// Test-only module facades for seeding/querying repositories.
 #[cfg(any(test, feature = "test-utils"))]
 pub use mariner_db::{models, write_actor};
 // Test-only flat facade of the model surface, so existing `mariner_core::models::X`
-// style seeding keeps working without exposing it in production (ADR-073 §8).
+// style seeding keeps working without exposing it in production.
 #[cfg(any(test, feature = "test-utils"))]
 pub use mariner_db::models::*;
 pub mod parental;
@@ -72,7 +72,7 @@ pub mod system;
 pub mod util;
 
 // Media process-layer surface re-exported by name for the API and binary
-// (ADR-073 §5): explicit type-level `pub use`, never a module/crate alias.
+//  explicit type-level `pub use`, never a module/crate alias.
 pub use mariner_media::config::{
     HardwareAccelSelection, HardwareConfig, HlsConfig, RemuxConfig, SubtitlesConfig,
     TrickplayConfig,
@@ -122,7 +122,7 @@ pub use services::{
     TrickplayWorkerPool, TvSeasonEntry, TvShowEntry, Viewer, WebhookError, WebhookService,
 };
 
-/// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.
+/// Shared test helpers — in-memory SQLite pool with migrations, `now_secs`, etc.
 ///
 /// Available to external crates during testing by depending on `mariner-core`
 /// with the `test-utils` feature enabled (typically in `[dev-dependencies]`).

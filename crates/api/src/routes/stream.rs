@@ -6,7 +6,7 @@
 //! satisfy directly. Between the two sits the remux path: when the source's
 //! codecs are browser-playable but its container isn't (e.g. h264/aac in
 //! matroska), the file is stream-copied (`-c copy`) into a cached fMP4 — no
-//! re-encode — and served through the same Range machinery (WI-5 / MAR-119).
+//! re-encode — and served through the same Range machinery.
 //!
 //! # Query parameters
 //!
@@ -117,7 +117,7 @@ impl TranscodeQuery {
 )]
 // Axum extractor parameters — the framework calls this exact signature; a
 // params struct would need manual `FromRequestParts` plumbing for no caller
-// benefit (ADR-020 acknowledges the ergonomics wart and accepts it here).
+// benefit.
 #[allow(clippy::too_many_arguments)]
 pub async fn stream_item(
     State(stream): State<StreamService>,
@@ -198,10 +198,10 @@ pub async fn stream_item(
 ///
 /// The DECISION (direct play / remux / transcode, growing vs complete, probe
 /// vs build, failure fallbacks) lives in the core service
-/// (`StreamService::serving_plan`, ADR-022); this function only maps the
+///  this function only maps the
 /// returned [`MediaServePlan`] to HTTP — headers, Range responses, and body
 /// streaming (the transport mechanics, which the core layer rules keep out of
-/// `core` — ADR-021).
+/// `core` —).
 ///
 /// The caller is responsible for authorizing access to `item_id` *before*
 /// calling this: the authenticated route enforces parental restrictions via
@@ -209,7 +209,7 @@ pub async fn stream_item(
 /// token first. No playback session or `StreamStarted` event is created here
 /// — the authenticated route owns those (guests never create playback state).
 // Axum extractor parameters — a params struct would need manual
-// `FromRequestParts` plumbing for no caller benefit (ADR-020 acknowledges the
+// `FromRequestParts` plumbing for no caller benefit (acknowledges the
 // ergonomics wart and accepts it here; same as `stream_item`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve_media(
@@ -246,7 +246,7 @@ pub(crate) async fn serve_media(
     let profile = query.into_profile();
 
     // The remux-only anchor (WI-5 v2) — input validation is the handler's job
-    // (ADR-022): a non-finite/negative value is a client error, a huge value
+    //  a non-finite/negative value is a client error, a huge value
     // is clamped so ffmpeg's `-ss` stays sane (same policy as the HLS route).
     // Only requests carrying a profile can reach the remux path, so only they
     // are validated; a profile-less request ignores the parameter.
@@ -813,7 +813,7 @@ mod tests {
     #[tokio::test]
     async fn compatible_profile_direct_plays() {
         let (app, item_id, token, _dir, _db) = test_app().await;
-        // Source is .mp4 with h264+aac (probe data not seeded, so this tests
+        // Source is.mp4 with h264+aac (probe data not seeded, so this tests
         // the "no probe data → direct play" fallback).
         let response = app
             .oneshot(
@@ -832,7 +832,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Remux (Direct Stream) — WI-5 / MAR-119
+    // Remux (Direct Stream) —
     // ------------------------------------------------------------------
 
     /// A remux runner that copies the source file to the target (no ffmpeg
@@ -984,7 +984,7 @@ mod tests {
         let content: Vec<u8> = (0..2048u32).map(|i| (i % 256) as u8).collect();
         let (state, item_id, token, _remux_dir, dir) = remux_test_state(&db, &content).await;
 
-        // Pre-seed the cache (file + .done marker) so the request is
+        // Pre-seed the cache (file +.done marker) so the request is
         // deterministically a finalized hit — the route keys off the REAL
         // file mtime (serve_media stats the disk file).
         let remux = state.remux_service.clone();

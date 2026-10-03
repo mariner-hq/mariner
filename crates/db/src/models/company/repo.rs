@@ -139,7 +139,7 @@ pub async fn find_companies_for_items_batch(
 /// (ON DELETE CASCADE on the FK). The `companies` row itself is removed, and
 /// the company's `provider_ids` rows are cleaned up through the registry
 /// (polymorphic FK — no SQL-level cascade). This is idempotent — deleting a
-/// nonexistent company returns `Ok(())`.
+/// nonexistent company returns `Ok()`.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: CompanyId) -> Result<(), ModelError> {

@@ -36,7 +36,7 @@ describe("useRailCollapsed", () => {
     expect(result.current[0]).toBe(true);
   });
 
-  it("falls back to expanded for unknown or malformed values (ADR-057)", () => {
+  it("falls back to expanded for unknown or malformed values", () => {
     FakeLocalStorage.setItem("mariner.shell.rail", "banana");
     const { result } = renderHook(() => useRailCollapsed());
     expect(result.current[0]).toBe(false);

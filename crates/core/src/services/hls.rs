@@ -50,7 +50,7 @@ pub struct HlsSessionInfo {
 }
 
 /// Who wants to play what — the request context for
-/// [`HlsService::start_playback_session`] (ADR-020: a cohesive object instead
+/// [`HlsService::start_playback_session`] (: a cohesive object instead
 /// of a growing argument list, mirroring how browse/stream take viewer+admin).
 #[derive(Debug, Clone)]
 pub struct PlaybackRequest {
@@ -58,7 +58,7 @@ pub struct PlaybackRequest {
     pub item_id: ItemId,
     /// The authenticated user starting playback.
     pub user_id: UserId,
-    /// Admin bypass for the MAR-033 library-grant check.
+    /// Admin bypass for the library-grant check.
     pub is_admin: bool,
     /// Parental-content restriction for this session (restricted items report
     /// as not found).
@@ -80,8 +80,8 @@ pub struct StartedHlsSession {
 }
 
 /// Who an HLS session belongs to — the owner plus the item's library (the
-/// serving route re-checks the MAR-033 grant against it on every request).
-/// ADR-020: keeps [`HlsService::start_session`]'s signature readable.
+/// serving route re-checks the grant against it on every request).
+///  keeps [`HlsService::start_session`]'s signature readable.
 #[derive(Debug, Clone)]
 pub struct HlsSessionOwner {
     /// The user who started the session.
@@ -339,7 +339,7 @@ async fn session_has_playable_content(session_dir: &Path) -> bool {
 const DEFAULT_PAUSE_GRACE_SECONDS: u64 = 20;
 
 /// Source audio codecs the ladder copies instead of re-encoding to AAC
-/// (WI-6 / MAR-127) — mirrors the config default (EMPTY by default since
+///  — mirrors the config default (EMPTY by default since
 /// Issue 12: ac3/eac3 passthrough is unplayable on desktop Chrome, so the
 /// feature stays off unless the deploy explicitly whitelists codecs for
 /// Safari/TV clients).
@@ -371,7 +371,7 @@ const PAUSE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 /// unbounded one when another session is actively playing.
 const SESSION_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// How often a live session's MAR-033 library grant is re-checked against
+/// How often a live session's library grant is re-checked against
 /// the DB. The re-check stays (revocation must cut an ongoing session off),
 /// but the indexed roundtrip — the only DB touch on the hottest serving
 /// path — runs at most once per window per session instead of once per
@@ -419,7 +419,7 @@ struct SessionEntry {
     /// from other tabs/devices are left alone. `None` for clients that don't
     /// send one (legacy/third-party) — those never cancel anything.
     client_id: Option<String>,
-    /// The party this session serves, when party-owned (MAR-049). Party
+    /// The party this session serves, when party-owned. Party
     /// presence supersedes the idle watchdog for the session's WHOLE life
     /// (live and completed — the room stays alive through the completed tail
     /// and teardown ends the session explicitly) and the serving gate accepts
@@ -441,7 +441,7 @@ struct SessionEntry {
     /// clock. Playlist polls never touch it, so a paused hls.js client
     /// (which keeps polling playlists) still gets suspended.
     last_segment_request: std::time::Instant,
-    /// When the MAR-033 library grant was last re-checked per REQUESTING USER
+    /// When the library grant was last re-checked per REQUESTING USER
     /// (sonic M6 — the serving route throttles the per-request DB roundtrip to
     /// this window). Keyed by user id because the re-check is per-user: a solo
     /// session has one key (its owner); a party-owned session has one key per
@@ -452,7 +452,7 @@ struct SessionEntry {
     last_grant_check: HashMap<String, std::time::Instant>,
 }
 
-/// Per-session start options (ADR-020: a cohesive parameter object instead
+/// Per-session start options (: a cohesive parameter object instead
 /// of a growing argument list).
 #[derive(Debug, Clone, Default)]
 pub struct HlsSessionOptions {
@@ -464,7 +464,7 @@ pub struct HlsSessionOptions {
     /// that client's previous session (quick back/forward navigation replaces
     /// the same tab's stream) but never touches other tabs/devices.
     pub client_id: Option<String>,
-    /// Marks the session party-owned (MAR-049): `PartyService` mints with
+    /// Marks the session party-owned: `PartyService` mints with
     /// this set. The HTTP route never sets it. Effect: the idle watchdog is
     /// superseded by party presence while the party is live, and the serving
     /// gate accepts any current party participant.
@@ -510,16 +510,16 @@ pub struct HlsService {
     /// Sessions by id — `end_session` cancels a specific transcode, and
     /// each session task deregisters itself when it exits. Completed sessions
     /// keep their entry for serving/ownership checks until the TTL cleanup;
-    /// `active_sessions()`/`is_item_active()` count only live (non-completed)
+    /// `active_sessions`/`is_item_active` count only live (non-completed)
     /// entries.
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
-    /// Party rooms (MAR-049). `None` (default, tests/embedded) keeps today's
+    /// Party rooms. `None` (default, tests/embedded) keeps today's
     /// single-owner semantics byte-for-byte; the binary wires the shared
     /// registry so party-owned sessions can resolve participant membership at
     /// serve time without a core-service cycle.
     party_registry: Option<PartyRegistry>,
     /// Source audio codecs whose bitstream the ladder copies instead of
-    /// re-encoding to AAC (`-c:a copy`, WI-6 / MAR-127). Config
+    /// re-encoding to AAC. Config
     /// `hls.audio_passthrough_codecs`; EMPTY by default since Issue 12 —
     /// ac3/eac3 passthrough is unplayable on desktop Chrome (MSE has no
     /// AC-3), so the feature is opt-in for clients that can carry it.
@@ -593,7 +593,7 @@ impl HlsService {
 
     /// Set whether AV1 sources may use the full-GPU ladder (Issue 19
     /// follow-up). The binary passes the boot per-codec decode probe's verdict
-    /// (`hardware::probe_codec_decode(..., "av1")`); the constructor defaults
+    /// (`hardware::probe_codec_decode.., "av1")`); the constructor defaults
     /// to true (static-allowlist behavior) for non-wired callers.
     pub fn with_av1_gpu_ladder(mut self, on: bool) -> Self {
         self.av1_gpu_ladder = on;
@@ -601,7 +601,7 @@ impl HlsService {
     }
 
     /// Set the source audio codecs whose bitstream the ladder copies instead
-    /// of re-encoding to AAC (WI-6 / MAR-127). Config
+    /// of re-encoding to AAC. Config
     /// `hls.audio_passthrough_codecs` — call with the resolved config; the
     /// constructor defaults to empty (Issue 12: Chrome can't play ac3/eac3 in
     /// MSE, so passthrough is opt-in for Safari/TV clients).
@@ -623,7 +623,7 @@ impl HlsService {
         self
     }
 
-    /// Attach the shared party registry (MAR-049): party-owned sessions
+    /// Attach the shared party registry: party-owned sessions
     /// resolve participant membership through it at serve time. `None`
     /// (default) keeps the single-owner serving gate unchanged.
     pub fn with_party_registry(mut self, registry: PartyRegistry) -> Self {
@@ -821,7 +821,7 @@ impl HlsService {
         encoder = hls::resolve_session_encoder(encoder, codec, self.av1_gpu_ladder);
 
         // Audio: AAC re-encode by default (required for wide HLS compatibility)
-        // — or bitstream passthrough (`-c:a copy`, WI-6 / MAR-127) when the
+        // — or bitstream passthrough when the
         // source's primary audio codec is in the configured whitelist (empty
         // by default since Issue 12 — Chrome can't play ac3/eac3 in TS MSE).
         let audio_enc = audio_encoder_for("aac")
@@ -1126,7 +1126,7 @@ impl HlsService {
 
         // Register the session so `end_session` can cancel it; the task
         // deregisters itself on any exit path. `library_id` is stored so the
-        // serving route can re-check the MAR-033 grant on every request.
+        // serving route can re-check the grant on every request.
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let transcode_pid = handle.pid();
         {
@@ -1159,7 +1159,7 @@ impl HlsService {
         // `acquire_per_user` resolved, so the cap is shared).
         let global_sem = self.semaphore.clone();
         let per_user_sem = self.per_user_semaphore(&permit_key).await;
-        // MAR-049: the resume arm consults the party registry so a party-
+        //  the resume arm consults the party registry so a party-
         // owned session only wakes its transcode while the room is playing.
         let party_registry = self.party_registry.clone();
 
@@ -1239,7 +1239,7 @@ impl HlsService {
                         // the session at end-of-play anyway; party sessions
                         // never DELETE, so this drop is what frees the slot the
                         // moment a party's item completes — its dir keeps
-                        // serving the buffered tail from disk (MAR-049).
+                        // serving the buffered tail from disk.
                         drop(user_permit.take());
                         drop(permit.take());
                         continue;
@@ -1250,7 +1250,7 @@ impl HlsService {
                         // life (live AND completed): a long pause with
                         // buffered players generates no requests, and must not
                         // kill a room whose seats are still connected
-                        // (MAR-049). Under 1S the room stays alive through the
+                        //  Under 1S the room stays alive through the
                         // completed tail (members keep control + serving from
                         // disk), so only a room that no longer exists may be
                         // reaped — teardown normally ends the session in the
@@ -1332,7 +1332,7 @@ impl HlsService {
                                     // channel can never yield again, so
                                     // disarm the arm: an always-Ready select
                                     // branch would busy-spin this loop, and
-                                    // `borrow()` on a closed channel panics.
+                                    // `borrow` on a closed channel panics.
                                     cancel_rx = None;
                                     None
                                 }
@@ -1401,7 +1401,7 @@ impl HlsService {
         ))
     }
 
-    /// Orchestrate a full playback-session start (ADR-022: the use case lives
+    /// Orchestrate a full playback-session start (: the use case lives
     /// in the service, not the handler): resolve the item metadata, clamp the
     /// start position, start the transcode (holding the slot), record the
     /// playback row, and publish the stream event — compensating by ending the
@@ -1438,7 +1438,7 @@ impl HlsService {
             .await?;
 
         // The library id is stored on the session so the serving route can
-        // re-check the MAR-033 grant on every segment/playlist request (a
+        // re-check the grant on every segment/playlist request (a
         // revoked grant must cut an ongoing session off, not just block new
         // ones). The item was just resolved above, so a failure here is a DB
         // race, not a missing row.
@@ -1649,7 +1649,7 @@ impl HlsService {
 
     /// Whether `user_id` may serve files from the session: the session's
     /// owner or an admin — or, for party-owned sessions, any current party
-    /// participant — AND the MAR-033 library grant is still in force for the
+    /// participant — AND the library grant is still in force for the
     /// requesting user. The serving route binds segment/playlist requests to
     /// the session so a leaked session UUID alone is not a bearer credential
     /// for content the requester couldn't watch (defense in depth — content
@@ -1685,7 +1685,7 @@ impl HlsService {
         // The registry lookup is a plain in-memory read — no DB. Membership is
         // resolvable for the whole life of a party-owned session: the room is
         // removed only by teardown, which ends the session in the same step
-        // (MAR-049 — the party ends by presence, never by encoder exit).
+        //
         if let Some(party_id) = party_id {
             let Some(registry) = &self.party_registry else {
                 // Party-owned session without a registry (broken wiring): deny.
@@ -1695,7 +1695,7 @@ impl HlsService {
                 return false;
             }
         }
-        // MAR-033: the grant can be revoked mid-session (admin UI) — a
+        //  the grant can be revoked mid-session (admin UI) — a
         // revoked user must not keep pulling segments. The re-check is
         // throttled to [`GRANT_RECHECK_INTERVAL`] PER REQUESTING USER (sonic
         // M6): the property holds within the window, and the indexed
@@ -1734,7 +1734,7 @@ impl HlsService {
         allowed
     }
 
-    /// The session's completion state, for the party sweep (MAR-049):
+    /// The session's completion state, for the party sweep:
     /// `Some(true)` = the transcode finished (end of item), `Some(false)` =
     /// still running, `None` = no such session (crashed/ended/never existed).
     pub async fn session_completed(&self, session_id: &str) -> Option<bool> {
@@ -1814,7 +1814,7 @@ impl HlsService {
     }
 }
 
-/// The per-user transcode-permit key a party's sessions hold (MAR-049): the
+/// The per-user transcode-permit key a party's sessions hold: the
 /// room's own key, so a shared session never consumes the starter's per-user
 /// cap. `MintSpec::client_key` (the same-client replacement id) uses the same
 /// value — a party session has one HLS identity, used for both.
@@ -1837,7 +1837,7 @@ async fn session_dir_idle(session_dir: &Path, idle: Duration) -> bool {
     }
 }
 
-/// Whether a suspended party-owned transcode may resume (MAR-049): only
+/// Whether a suspended party-owned transcode may resume: only
 /// while the room's timeline is playing. Segment requests alone are not the
 /// resume signal for a party — a member joining a PAUSED room fetches
 /// already-transcoded segments to render the frozen frame, and waking the
@@ -1905,7 +1905,7 @@ async fn resume_suspended_transcode(
     // SAFETY: `pid` is the transcode we spawned and just re-acquired the slot
     // for; SIGCONT is async-signal-safe and never blocks. ESRCH means the
     // process was killed externally — the completion path clears the pid
-    // under this lock. Justification: WI-2 (MAR-124) pause watchdog.
+    // under this lock. Justification: WI-2 pause watchdog.
     let rc = unsafe { libc::kill(pid as i32, libc::SIGCONT) };
     if rc == 0 {
         entry.paused = false;
@@ -1948,9 +1948,9 @@ async fn maybe_pause_transcode(
     // start); SIGSTOP is async-signal-safe and never blocks. ESRCH means the
     // process already exited — the completion path clears the pid, so this
     // is a race, not a real suspend target (the rc check skips it). The
-    // pid-reuse window is closed: the zombie holds the pid until `wait()`
+    // pid-reuse window is closed: the zombie holds the pid until `wait`
     // reaps it and the completion path clears `transcode_pid` immediately
-    // after, under the same lock (L13). Justification: WI-2 (MAR-124) pause
+    // after, under the same lock (L13). Justification: WI-2 pause
     // watchdog.
     let rc = unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
     if rc == 0 {
@@ -2326,7 +2326,7 @@ mod tests {
     }
 
     /// Same as [`register_test_session`] with an explicit party id — for the
-    /// MAR-049 serving-gate tests.
+    ///  serving-gate tests.
     async fn register_test_session_with_party(
         service: &HlsService,
         session_id: &str,
@@ -2483,7 +2483,7 @@ mod tests {
         );
     }
 
-    // ── Fix A: pause watchdog (WI-2 / MAR-124) ───────────────────────────
+    // ── Fix A: pause watchdog  ───────────────────────────
 
     /// The process state letter from `/proc/<pid>/stat` (Linux): `T` = stopped.
     #[cfg(target_os = "linux")]
@@ -2853,7 +2853,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_owner_rechecks_the_library_grant_after_revocation() {
-        // MAR-033 on the serving path: a revoked grant must cut an ongoing
+        //  on the serving path: a revoked grant must cut an ongoing
         // session off — the session UUID alone must not keep serving content
         // the user can no longer watch. The re-check is throttled to
         // GRANT_RECHECK_INTERVAL per session (sonic M6), so revocation lands
@@ -2947,7 +2947,7 @@ mod tests {
         // A party-owned session's suspended transcode resumes only while the
         // room's timeline is playing: a member joining a PAUSED room fetches
         // already-transcoded segments to render the frozen frame, and waking
-        // the encoder for that is pure waste (MAR-049).
+        // the encoder for that is pure waste.
         assert!(
             !party_resume_allowed(Some(false)),
             "paused room: transcode stays suspended"
@@ -2963,9 +2963,9 @@ mod tests {
 
     #[tokio::test]
     async fn party_session_serves_participants_and_rechecks_each_grants() {
-        // MAR-049 serving gate: a party-owned session serves any current
+        //  serving gate: a party-owned session serves any current
         // participant (not just the owner), denies non-participants, and the
-        // throttled MAR-033 re-check runs per REQUESTING participant — a
+        // throttled re-check runs per REQUESTING participant — a
         // revoked member is cut off while a still-granted one keeps serving,
         // and one member's fresh check never masks another's revoked grant
         // (the freshness cache is keyed by user, not by session).
@@ -3109,7 +3109,7 @@ mod tests {
 
     #[tokio::test]
     async fn completed_party_session_keeps_serving_while_the_room_is_alive() {
-        // MAR-049 1S: the party ends by presence, never by encoder exit — the
+        //  1S: the party ends by presence, never by encoder exit — the
         // room stays alive after the transcode completes, so membership stays
         // resolvable through the registry and the completed dir keeps serving
         // its tail to the members (a far seek into the final minutes leaves
@@ -3208,7 +3208,7 @@ mod tests {
                 .await,
             "member serves the completed tail while the room is alive"
         );
-        // ...and a granted-but-never-seated user never does.
+        // ..and a granted-but-never-seated user never does.
         assert!(
             !service
                 .session_owner(&db.pool, &session_id, &outsider.id, false)

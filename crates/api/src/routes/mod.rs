@@ -4,11 +4,11 @@
 //!
 //! # Sub-router convention
 //!
-//! Every resource module exposes its own `pub fn router() -> Router<AppState>`
+//! Every resource module exposes its own `pub fn router -> Router<AppState>`
 //! registering its full paths (identical to the `#[utoipa::path]` annotations,
 //! so the served route and the documented route can never drift). This file
 //! only composes them via [`Router::merge`] — adding a resource means adding a
-//! module and one `.merge()` line here, never a growing list of `.route()`
+//! module and one `.merge` line here, never a growing list of `.route`
 //! calls.
 
 pub mod browse;

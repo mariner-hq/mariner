@@ -155,7 +155,7 @@ pub async fn find_valid_with_user(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Delete a session by its opaque id. Idempotent — returns `Ok(())` even if
+/// Delete a session by its opaque id. Idempotent — returns `Ok()` even if
 /// the session did not exist.
 pub async fn delete_by_id(write_actor: &WriteActorHandle, id: SessionId) -> Result<(), ModelError> {
     let (tx, rx) = oneshot::channel();
@@ -220,7 +220,7 @@ pub async fn activate_pin_override(
         .ok_or(ModelError::InvalidCredentials)
 }
 
-/// Delete a session by token. Idempotent — returns `Ok(())` even if the
+/// Delete a session by token. Idempotent — returns `Ok()` even if the
 /// session did not exist.
 pub async fn delete(write_actor: &WriteActorHandle, token: &str) -> Result<(), ModelError> {
     let (tx, rx) = oneshot::channel();

@@ -113,7 +113,7 @@ pub async fn list_libraries(
     State(service): State<LibraryService>,
     auth: AuthUser,
 ) -> Result<Json<Vec<LibraryResponse>>, ApiError> {
-    // MAR-033: standard users only see their granted libraries.
+    //  standard users only see their granted libraries.
     let libraries = service.list_all(auth.is_admin(), &auth.id()).await?;
 
     let result = libraries
@@ -149,7 +149,7 @@ pub async fn get_library(
         auth.pin_override_active,
     );
     let lib_id = LibraryId::parse_str(&id)?;
-    // MAR-033: an ungranted standard user gets the same 404 as a missing
+    //  an ungranted standard user gets the same 404 as a missing
     // library — no existence leak.
     if !service
         .can_access(auth.is_admin(), &auth.id(), &lib_id)
@@ -170,7 +170,7 @@ pub async fn get_library(
 /// Get paginated media items in a library.
 ///
 /// Each item includes effective metadata (provider values with any manual
-/// overrides layered on top).  Items are ordered by path by default;
+/// overrides layered on top). Items are ordered by path by default;
 /// `?sort=added` orders by insert recency (newest first — the home screen's
 /// "Recently added" row).
 #[utoipa::path(
@@ -216,7 +216,7 @@ pub async fn get_library_items(
 ///
 /// An unknown or absent value falls back to title ascending — the historical
 /// default. The engine owns the ordering, so this is a naming boundary, not a
-/// second sort implementation (ADR-070).
+/// second sort implementation.
 fn library_sorts(sort: Option<&str>) -> Vec<SortKey> {
     let key = |field, direction| SortKey { field, direction };
     match sort {
@@ -962,7 +962,7 @@ mod tests {
         assert_eq!(item["year"], 2010);
         assert_eq!(item["runtime"], 120);
         assert_eq!(item["overview"], "Test overview");
-        // Artwork routes through the local image cache (ADR-068) — presence is
+        // Artwork routes through the local image cache  — presence is
         // the contract, not the origin URL.
         assert!(item["poster_url"]
             .as_str()
@@ -1774,7 +1774,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // MAR-033 grant enforcement (default-deny library access)
+    //  grant enforcement (default-deny library access)
     // ------------------------------------------------------------------
 
     #[tokio::test]

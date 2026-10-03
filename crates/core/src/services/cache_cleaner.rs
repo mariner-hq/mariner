@@ -1,4 +1,4 @@
-//! Shared server-owned cache cleanup (ADR-016).
+//! Shared server-owned cache cleanup.
 //!
 //! Owned (via a value clone) by both the item and library services so that a
 //! delete in either place removes the same per-item files. The directories are
@@ -48,8 +48,8 @@ impl CacheCleaner {
     }
 
     /// The per-item cache paths to remove: the download files (from their rows)
-    /// plus the per-item subtitle, trickplay, image (ADR-068), and remux
-    /// (WI-5 / MAR-119) dirs.
+    /// plus the per-item subtitle, trickplay, image, and remux
+    ///  dirs.
     ///
     /// Download file locations live in the `downloads` table, not under a root
     /// the cleaner owns, so the caller passes the rows in.
@@ -66,7 +66,7 @@ impl CacheCleaner {
     }
 
     /// Remove the given cache paths in a detached `spawn_blocking` pass
-    /// (ADR-016). Failures are logged, never propagated — a deletion already
+    ///  Failures are logged, never propagated — a deletion already
     /// committed; a rescan re-creates the caches.
     pub fn spawn_cleanup(&self, paths: Vec<PathBuf>) {
         tokio::task::spawn_blocking(move || {

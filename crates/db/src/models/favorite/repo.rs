@@ -99,7 +99,7 @@ pub async fn add(
 
 /// Remove a (user, media item) pair from the user's watchlist.
 ///
-/// Idempotent — returns `Ok(())` even if the pair was never favorited.
+/// Idempotent — returns `Ok()` even if the pair was never favorited.
 pub async fn remove(
     write_actor: &WriteActorHandle,
     user_id: UserId,

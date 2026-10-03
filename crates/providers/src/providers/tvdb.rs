@@ -84,7 +84,7 @@ struct TvdbLoginData {
 
 /// Top-level response wrapper for TVDb v4 endpoints.
 ///
-/// Most TVDb v4 endpoints return `{"data": ..., "status": "..."}`.
+/// Most TVDb v4 endpoints return `{"data":..., "status": "..."}`.
 #[derive(Debug, Deserialize)]
 struct TvdbApiResponse<T> {
     data: Option<T>,
@@ -92,7 +92,7 @@ struct TvdbApiResponse<T> {
     status: Option<String>,
 }
 
-/// Deserialize an explicitly-`null` JSON value as `T::default()`.
+/// Deserialize an explicitly-`null` JSON value as `T::default`.
 ///
 /// `#[serde(default)]` only covers a MISSING field; TVDb returns
 /// `"contentRatings": null` on some records (e.g. `movies/{id}/extended`),
@@ -387,7 +387,7 @@ struct TvdbTrailer {
 ///
 /// The artwork type comes either embedded on the record (`type: { id, name }`
 /// — some v4 response shapes) or as a bare `imageType` id resolved through
-/// `GET /artwork/types` (never hardcoded — decision A4, ADR-068).
+/// `GET /artwork/types`.
 /// Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
 #[derive(Debug, Deserialize)]
 struct TvdbArtwork {
@@ -499,7 +499,7 @@ pub struct TvdbMockBaseConfig {
     pub client: HttpClient,
     /// Pre-set bearer token.
     pub token: String,
-    /// Override API base URL (e.g. `mock_server.uri() + "/v4"`).
+    /// Override API base URL (e.g. `mock_server.uri + "/v4"`).
     pub base_url: String,
 }
 
@@ -820,7 +820,7 @@ impl TvdbProvider {
 
     /// Map a TVDb artwork type name ("Poster", "Background", "Fanart", …)
     /// onto Mariner's kind vocabulary. Unknown kinds are skipped — the caller
-    /// drops them (ADR-068 keeps only what the UI displays).
+    /// drops them.
     fn normalize_artwork_kind(name: &str) -> Option<&'static str> {
         match name.trim().to_ascii_lowercase().as_str() {
             "poster" => Some("poster"),
@@ -907,7 +907,7 @@ impl TvdbProvider {
             )));
         }
 
-        // TVDb v4 wraps data in a `{"data": ..., "status": "..."}` envelope.
+        // TVDb v4 wraps data in a `{"data":..., "status": "..."}` envelope.
         let envelope: TvdbApiResponse<T> = response.json().await.map_err(|e| {
             ProviderError::ProviderFailure(format!("failed to parse TVDb response: {e}"))
         })?;
@@ -1046,8 +1046,8 @@ impl MatchProvider for TvdbProvider {
                     .collect();
 
                 // Landscape artwork lives on the dedicated artworks endpoint —
-                // one lenient call (ADR-068; the detail `image` poster always
-                // survives even if it fails).
+                // one lenient call; the detail `image` poster always survives even if it
+                // fails).
                 let images = self.fetch_artworks(&format!("movies/{tvdb_id}")).await;
 
                 Ok(ProviderMetadata {
@@ -1270,8 +1270,8 @@ impl MatchProvider for TvdbProvider {
                     .collect();
 
                 // Landscape artwork lives on the dedicated artworks endpoint —
-                // one lenient call (ADR-068; the detail `image` poster always
-                // survives even if it fails).
+                // one lenient call; the detail `image` poster always survives even if it
+                // fails).
                 let images = self.fetch_artworks(&format!("series/{tvdb_id}")).await;
 
                 Ok(ProviderMetadata {
@@ -2041,7 +2041,7 @@ mod tests {
             .await;
 
         // The artwork-type map (id → name) is fetched once and cached — never
-        // once per artwork record (ADR-068, decision A4: ids are not stable).
+        // once per artwork record.
         Mock::given(method("GET"))
             .and(path("/v4/artwork/types"))
             .and(header("Authorization", "Bearer test-bearer-token"))
@@ -2066,7 +2066,7 @@ mod tests {
         assert_eq!(meta.title, "Inception");
 
         // Poster + backdrop harvested from `movies/{id}/artworks`; the banner
-        // (unknown type id 3) is dropped — ADR-068 keeps only what we display.
+        // (unknown type id 3) is dropped —  keeps only what we display.
         assert_eq!(meta.images.len(), 2);
         assert_eq!(
             meta.images[0],

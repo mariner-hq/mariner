@@ -6,7 +6,7 @@ use crate::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use sqlx::SqlitePool;
 
 /// Images attached to a media item (movies, music, and episode files).
-/// The art picker (ADR-068 Phase 5) lists every variant through this.
+/// The art picker lists every variant through this.
 pub async fn find_by_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -24,7 +24,7 @@ pub async fn find_by_item_id(
 }
 
 /// Images attached to a show.
-/// The Phase-5 art picker (ADR-068) lists every variant through this.
+/// The Phase-5 art picker lists every variant through this.
 #[allow(dead_code)]
 pub async fn find_by_show_id(
     pool: &SqlitePool,
@@ -43,7 +43,7 @@ pub async fn find_by_show_id(
 }
 
 /// Images attached to a season.
-/// The Phase-5 art picker (ADR-068) lists every variant through this.
+/// The Phase-5 art picker lists every variant through this.
 #[allow(dead_code)]
 pub async fn find_by_season_id(
     pool: &SqlitePool,
@@ -106,7 +106,7 @@ fn subject_column(table: TableName) -> Option<&'static str> {
 /// when enrichment degrades) + score 0 keep the row below any real provider
 /// row that arrives later; `UNIQUE(subject, kind, url)` makes concurrent
 /// first-serves idempotent. Writes go through the WriteActor like every
-/// other write (ADR-014).
+/// other write.
 pub async fn materialize_stored_artwork(
     wa: &WriteActorHandle,
     table: TableName,
@@ -199,7 +199,7 @@ pub async fn find_best_season_kind(
 }
 
 /// The best image of a kind for a person — the cache/proxy route's origin-URL
-/// source for people (headshots, ADR-068). People carry a single headshot
+/// source for people. People carry a single headshot
 /// today; the same best-of-kind ordering keeps future variant kinds working.
 pub async fn find_best_person_kind(
     pool: &SqlitePool,
@@ -222,7 +222,7 @@ pub async fn find_best_person_kind(
 }
 
 /// A media item's image row by row id — the art-picker variant routes verify
-/// the row belongs to the item before serving/promoting it (ADR-068 Phase 5).
+/// the row belongs to the item before serving/promoting it.
 pub async fn find_by_id_and_item(
     pool: &SqlitePool,
     image_id: ImageId,
@@ -243,7 +243,7 @@ pub async fn find_by_id_and_item(
 
 /// A cached row's content-type by table + row id — re-read after a
 /// concurrent cache fill whose write-actor update may not have landed yet
-/// (the image proxy's narrow race, ADR-068). Unknown tables yield `None`.
+///  Unknown tables yield `None`.
 pub async fn find_content_type(
     pool: &SqlitePool,
     table: TableName,
@@ -264,7 +264,7 @@ pub async fn find_content_type(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-// -- maintenance sweep reads (ADR-068 Phase 4) -------------------------------
+// -- maintenance sweep reads  -------------------------------
 //
 // `ImageMaintenance` reconstructs cache paths from (subject_id, kind) and needs
 // every cached row across the three tables — one projection query per table.
@@ -303,7 +303,7 @@ pub async fn find_cached_seasons(pool: &SqlitePool) -> Result<Vec<CachedImageRow
 }
 
 /// Every cached `people_images` row — the maintenance sweep's fourth table
-/// (headshots, ADR-068).
+///
 pub async fn find_cached_people(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
         "SELECT id, person_id AS subject_id, kind, cached_at, cached_size \

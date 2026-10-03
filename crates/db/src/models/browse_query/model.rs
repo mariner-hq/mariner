@@ -328,7 +328,7 @@ pub fn parse_sort_key(token: &str) -> Option<SortKey> {
 /// accepts, which value type each field carries, and how deep a tree may nest.
 /// The compiler calls this before emitting SQL and the smart-playlist service
 /// calls it at create/update time, so a bad rule is rejected before it is ever
-/// stored (ADR-014/022 — a repository builds queries, it does not own domain
+/// stored (/022 — a repository builds queries, it does not own domain
 /// invariants).
 pub fn validate_clause(
     field: FilterField,

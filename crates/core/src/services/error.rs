@@ -60,7 +60,7 @@ pub enum ServiceError {
 
     /// The single-writer `WriteActor` handle was not attached before a write
     /// was attempted. Indicates a wiring bug — every service that writes must
-    /// call `with_write_actor()` during construction.
+    /// call `with_write_actor` during construction.
     #[error("write actor is not configured")]
     WriteActorNotConfigured,
 

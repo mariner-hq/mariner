@@ -1,6 +1,6 @@
 //! Repository tests for smart playlists — persistence only.
 //!
-//! Evaluation moved to the shared browse engine (ADR-070), so these tests
+//! Evaluation moved to the shared browse engine, so these tests
 //! cover the store: insert/find/update/delete and the builder's name guard.
 //! Filter semantics are covered by the browse-query compiler tests and the
 //! API's evaluate tests.

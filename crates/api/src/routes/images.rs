@@ -1,4 +1,4 @@
-//! Local artwork serving routes (ADR-068) — the fetch-through proxy backed by
+//! Local artwork serving routes  — the fetch-through proxy backed by
 //! [`ImageService`].
 //!
 //! Each route resolves one artwork kind for a subject (item / show / season):
@@ -26,7 +26,7 @@ use crate::AppState;
 #[allow(unused_imports)]
 use crate::error::ErrorBody as _;
 
-/// Routes for the local artwork cache (ADR-068): the fetch-through kind
+/// Routes for the local artwork cache: the fetch-through kind
 /// routes plus the Phase-5 art picker (list variants / serve a variant /
 /// promote a variant to effective art).
 pub fn router() -> Router<AppState> {
@@ -171,7 +171,7 @@ async fn get_season_image(
     }
 }
 
-/// Serve a person's headshot (ADR-068 people art) — cached bytes when the
+/// Serve a person's headshot  — cached bytes when the
 /// cache holds them, otherwise a fill-through fetch or a 302 to the stored
 /// origin URL. People carry a single `headshot` kind today.
 #[utoipa::path(
@@ -331,7 +331,7 @@ async fn get_item_image_variant(
 /// Promote an artwork variant to the item's effective art for its kind — the
 /// picker's "use this one". Writes a metadata override (`poster_url` /
 /// `backdrop_url`) so the choice survives re-enrichment and is never pruned
-/// by the image maintenance pass (ADR-068 Phase 5).
+/// by the image maintenance pass.
 #[utoipa::path(
     put,
     path = "/api/v1/items/{id}/images/{image_id}/select",
@@ -429,8 +429,8 @@ mod tests {
 
     /// GET `uri` with the session cookie; `None` token = no cookie at all.
     ///
-    /// Takes `&Router<()>`: `Router::with_state` is generic, so the tests
-    /// build `router().with_state(state)` with the state type inferred to `()`
+    /// Takes `&Router<>`: `Router::with_state` is generic, so the tests
+    /// build `router.with_state(state)` with the state type inferred to ``
     /// — the only `Router` type that implements `Service` (and thus
     /// `tower::ServiceExt::oneshot`), same as every other route test.
     async fn get(app: &Router, uri: &str, token: Option<&str>) -> Response {
@@ -590,7 +590,7 @@ mod tests {
         assert_eq!(body["code"], "not_found");
     }
 
-    // -- ADR-068 Phase 5: the art picker (list / variant / select) ----------
+    // --  Phase 5: the art picker (list / variant / select) ----------
 
     #[tokio::test]
     async fn list_item_images_returns_variants_with_selection() {
@@ -924,7 +924,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
-    // -- people headshots (ADR-068 people art) ------------------------------
+    // -- people headshots  ------------------------------
 
     #[tokio::test]
     async fn get_person_headshot_serves_cached_bytes_after_first_request_fills_cache() {

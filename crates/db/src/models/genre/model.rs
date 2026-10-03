@@ -20,7 +20,7 @@ pub struct Genre {
 /// The pick is deterministic but arbitrary (a stable hash over the entry's id),
 /// so the card's art never shuffles between reloads. The subject is a typed id
 /// variant: "show" and "item" cannot be confused, and each id keeps its
-/// newtype (ADR-024/030).
+/// newtype.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GenreArtwork {
     /// A non-episode media item's poster.

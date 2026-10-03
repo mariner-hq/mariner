@@ -246,7 +246,7 @@ async fn list_own_sessions(
 }
 
 /// Revoke one of the caller's own sessions by its opaque id. A foreign id is
-/// a 404 — the caller cannot probe which session ids exist (ADR-071).
+/// a 404 — the caller cannot probe which session ids exist.
 #[utoipa::path(
     delete,
     path = "/api/v1/me/sessions/{id}",
@@ -559,7 +559,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["total_completed_items"], 1);
 
-        // The admin's own stats are empty — the handler only reads auth.id(),
+        // The admin's own stats are empty — the handler only reads auth.id,
         // and an id query parameter cannot redirect the query.
         let (status, body) = call(
             &app,

@@ -115,7 +115,7 @@ async fn generate_trickplay(
     )))
 }
 
-/// Validate a provider id before it flows into a provider URL path (ADR-057).
+/// Validate a provider id before it flows into a provider URL path.
 ///
 /// Provider ids are provider-scoped tokens: the gateway prefixes them with
 /// `{provider}-{type}-` and appends them to a fixed-host URL path, so the raw

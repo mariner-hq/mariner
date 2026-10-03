@@ -43,7 +43,7 @@ impl EventSubscriber for WebhookSubscriber {
         // Serialize once per event — each spawned delivery task receives a
         // clone of the JSON string rather than a clone of the Value tree
         // (which would force a second serde round-trip inside reqwest's
-        // .json() call).
+        //  json call).
         let payload_json = payload.to_string();
         let configs = match self
             .service
@@ -63,11 +63,11 @@ impl EventSubscriber for WebhookSubscriber {
         for config in configs {
             let service = self.service.clone();
             let json = payload_json.clone();
-            // Fire-and-forget: spawn one task per webhook URL. `deliver()`
+            // Fire-and-forget: spawn one task per webhook URL. `deliver`
             // contains its own errors (bounded retry with logging) and never
             // panics — the service tests cover the delivery path directly.
             // Dropping the JoinHandle is intentional: we do not block or
-            // double-spawn to log panics because `deliver()` has no panicking
+            // double-spawn to log panics because `deliver` has no panicking
             // paths.
             tokio::spawn(async move {
                 service.deliver(&config, &json).await;

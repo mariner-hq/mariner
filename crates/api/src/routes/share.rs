@@ -407,7 +407,7 @@ async fn get_share_item(
     tag = "share"
 )]
 // Axum extractor parameters — a params struct would need manual
-// `FromRequestParts` plumbing for no caller benefit (ADR-020 acknowledges the
+// `FromRequestParts` plumbing for no caller benefit (acknowledges the
 // ergonomics wart and accepts it here; same as `stream_item`).
 #[allow(clippy::too_many_arguments)]
 async fn guest_stream(

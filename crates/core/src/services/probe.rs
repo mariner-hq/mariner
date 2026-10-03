@@ -199,7 +199,7 @@ impl ProbeWorkerPool {
     /// current scan generation.
     ///
     /// The channel is **bounded** (`4× max_concurrent`): when workers are
-    /// saturated, `send().await` applies backpressure to the enqueuer instead
+    /// saturated, `send.await` applies backpressure to the enqueuer instead
     /// of letting the queue grow without bound on a huge first scan.
     pub async fn enqueue(&self, tasks: Vec<ProbeTask>) {
         if tasks.is_empty() {

@@ -5,7 +5,7 @@
 //! per-library recent items, continue-watching, favorites). This endpoint
 //! replaces those content calls with a single round trip. The composition and
 //! the "only presentable content" curation rules live in the core
-//! [`HomeService`](mariner_core::services::HomeService) (ADR-022/027); this
+//! [`HomeService`](mariner_core::services::HomeService); this
 //! handler maps the composed domain feed onto DTOs and resolves the
 //! episode → season → show poster fallback for the flat item lists
 //! (continue-watching, up next, favorites — `art_chain_resolved`), so the
@@ -330,7 +330,7 @@ mod tests {
             row["poster_url"],
             format!("/api/v1/shows/{show_id}/images/poster")
         );
-        // ADR-068 — the backdrop mirrors the resolved poster as its last resort.
+        //  — the backdrop mirrors the resolved poster as its last resort.
         assert_eq!(
             row["backdrop_url"],
             format!("/api/v1/shows/{show_id}/images/poster")

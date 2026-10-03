@@ -171,7 +171,7 @@ impl AuthService {
 
     /// Revoke one of the caller's own sessions. A foreign or unknown id is a
     /// not-found, not a forbidden — the owner cannot probe which session ids
-    /// exist (ADR-071).
+    /// exist.
     pub async fn revoke_owned_session(
         &self,
         id: SessionId,
@@ -201,7 +201,7 @@ impl AuthService {
     /// state (the PIN override handler re-reads a fresh user row).
     pub async fn validate_session(&self, token: &str) -> Result<ValidatedSession, ServiceError> {
         // Single JOIN lives in the session repo (`find_valid_with_user`) so
-        // the SQL is co-located with the tables it reads (ADR-014).
+        // the SQL is co-located with the tables it reads.
         let row = session::find_valid_with_user(&self.pool, token)
             .await?
             .ok_or(ServiceError::Repository(ModelError::InvalidCredentials))?;
@@ -217,7 +217,7 @@ impl AuthService {
         Ok(session::activate_pin_override(&self.pool, self.wa()?, token).await?)
     }
 
-    /// Destroy a session (logout). Idempotent — returns `Ok(())` even if
+    /// Destroy a session (logout). Idempotent — returns `Ok()` even if
     /// the token was already removed.
     pub async fn destroy_session(&self, token: &str) -> Result<(), ServiceError> {
         Ok(session::delete(self.wa()?, token).await?)

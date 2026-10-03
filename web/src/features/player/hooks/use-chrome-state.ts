@@ -5,7 +5,7 @@ import type { SettingsTab } from "@/features/player/hooks/use-player";
 /**
  * Player chrome state: the settings/chat drawers, the next-up card,
  * autoplay-next and the idle auto-hide timer. Split out of the provider
- * (ADR-033) so the provider owns the playback lifecycle, not the overlay UI.
+ *  so the provider owns the playback lifecycle, not the overlay UI.
  *
  * Autoplay-next is profile-backed: the provider passes the preference value
  * and a write callback; without them the hook falls back to local state (the

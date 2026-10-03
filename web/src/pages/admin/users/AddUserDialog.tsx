@@ -16,7 +16,7 @@ const KIND_OPTIONS = [
   { value: "grandparent", label: strings.profile.kinds.grandparent },
 ];
 
-/** Create-user dialog (MAR-033): username, password, display name, role, and
+/** Create-user dialog : username, password, display name, role, and
  *  persona/avatar. The form state is fresh on every open — a
  *  dismissed draft must not stick (the page resets it in the open handler). */
 export function AddUserDialog({

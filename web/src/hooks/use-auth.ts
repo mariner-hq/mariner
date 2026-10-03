@@ -43,7 +43,7 @@ export function useLogout() {
   });
 }
 
-/** First-run admin registration (MAR-032): succeeds only while no users exist. */
+/** First-run admin registration : succeeds only while no users exist. */
 export function useRegister() {
   const queryClient = useQueryClient();
   return useMutation<UserResponse, ApiErrorBody, RegisterRequest>({
@@ -57,7 +57,7 @@ export function useRegister() {
   });
 }
 
-/** First-run detection (MAR-032): the backend exposes no "zero users" signal,
+/** First-run detection : the backend exposes no "zero users" signal,
  *  so probe /auth/register with an invalid payload. The user-count check runs
  *  before password validation, so 422 means registration is still open and
  *  403 means it closed; validation runs before the insert, so the probe can

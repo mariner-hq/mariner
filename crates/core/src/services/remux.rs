@@ -1,4 +1,4 @@
-//! mkv→fMP4 remux (Direct Stream) capability — WI-5 / MAR-119.
+//! mkv→fMP4 remux (Direct Stream) capability —.
 //!
 //! One business capability: when the browser can play a source's **codecs**
 //! but not its **container** (e.g. h264/aac in matroska), remux the file into
@@ -15,7 +15,7 @@
 //! second-line eviction that bounds disk growth (a remuxed fMP4 is ~1× the
 //! source size).
 //!
-//! Concurrency: a semaphore bounds parallel ffmpeg processes (ADR-015
+//! Concurrency: a semaphore bounds parallel ffmpeg processes
 //! `remux.max_concurrent`); an in-flight map dedupes concurrent first-requests
 //! for the same target so two tabs on the same movie don't remux twice. A job
 //! spawns as a background task and returns a [`GrowingRemux`] handle
@@ -28,7 +28,7 @@
 //!
 //! Layer notes: the runner is injectable so tests substitute a stub without
 //! ffmpeg on `PATH` (the `TranscodeRunner`/`ProbeRunner` pattern). All file I/O
-//! is async (ADR-016). The ffmpeg subprocess writes a file (not a pipe), and
+//! is async. The ffmpeg subprocess writes a file (not a pipe), and
 //! stderr is captured for error reporting.
 
 use crate::ItemId;
@@ -150,7 +150,7 @@ impl GrowingRemux {
     /// stream-then-finalize contract (WI-5 v2). It ends when the job exits:
     /// cleanly on success (all bytes were flushed), or with an `io::Error`
     /// item on failure so the client's media element surfaces the retry
-    /// overlay instead of a silent stall. HTTP-agnostic (ADR-021 — no HTTP
+    /// overlay instead of a silent stall. HTTP-agnostic (— no HTTP
     /// types in core); the API layer wraps it in a response body.
     pub fn into_stream(
         self,
@@ -186,7 +186,7 @@ impl GrowingRemux {
                         return;
                     }
                     // While idling at EOF, a client disconnect is only
-                    // observable when we send — select on `tx.closed()` so a
+                    // observable when we send — select on `tx.closed` so a
                     // dropped receiver (disconnected client) frees the reader
                     // task and its fd immediately instead of at job exit.
                     tokio::select! {
@@ -217,7 +217,7 @@ const MAX_REMUX_ANCHORS_PER_ITEM: usize = 3;
 const RETRY_FAILED_AFTER: Duration = Duration::from_secs(3600);
 
 /// The receiver half of [`GrowingRemux::into_stream`] — a thin wrapper so the
-/// spawned task owns all the file I/O and the poll loop (ADR-016: no blocking
+/// spawned task owns all the file I/O and the poll loop (: no blocking
 /// in the poll path).
 struct GrowingRemuxStream {
     rx: tokio::sync::mpsc::Receiver<Result<Vec<u8>, std::io::Error>>,

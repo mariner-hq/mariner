@@ -1,4 +1,4 @@
-/** Party-mode constants (MAR-049). Values mirror the server's party module
+/** Party-mode constants . Values mirror the server's party module
  *  where the client must act on the same threshold (drift tolerance). */
 
 /** A follower self-corrects to the server anchor only when the local position
@@ -7,7 +7,7 @@
 export const PARTY_DRIFT_TOLERANCE_SECONDS = 2.5;
 
 /** How long the party-mode scrubber holds the click target after a seek while
- *  the server lands it (MAR-049). A far seek re-mints server-side and its
+ *  the server lands it . A far seek re-mints server-side and its
  *  transport arrives only once the new window's first segment exists — the
  *  hold covers that window plus slot-wait/retry bounds; when it expires the
  *  scrubber resumes live tracking (the seek was declined, failed, or
@@ -23,7 +23,7 @@ export const PARTY_SEEK_LAND_BAND_SECONDS = 1;
  *  unfocused. */
 export const PARTY_LIST_POLL_MS = 30_000;
 
-/** Poll cadence while at least one party IS visible (MAR-049): a room can be
+/** Poll cadence while at least one party IS visible : a room can be
  *  terminated by anyone (last member leaves, item completes) and non-members
  *  have no event channel — the poll is their only signal. 30 s of stale
  *  "party is going" after a termination is too long when the indicator is
@@ -31,7 +31,7 @@ export const PARTY_LIST_POLL_MS = 30_000;
 export const PARTY_LIST_POLL_ACTIVE_MS = 5_000;
 
 /** Detail poll while a MEMBER is parked on an already-LIVE room's lobby
- *  (MAR-049): the live lobby no longer opens the room SSE (a seat is armed
+ *  : the live lobby no longer opens the room SSE (a seat is armed
  *  only while its player is open — presence means watching), so the parked
  *  page learns seat changes, its own seat's grace eviction, and the room's
  *  teardown through a light detail poll instead. */

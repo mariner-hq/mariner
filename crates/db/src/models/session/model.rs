@@ -8,7 +8,7 @@ use crate::{SessionId, UserId};
 /// A server-side authentication session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
-    /// Opaque revocation id (UUID v7 — entity id per ADR-030). Exposed to
+    /// Opaque revocation id. Exposed to
     /// admins; never used as a bearer credential.
     pub id: SessionId,
     /// UUID v4 token (string — UNIQUE in the sessions table; the hot

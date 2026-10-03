@@ -86,7 +86,7 @@ pub struct ScanReport {
 /// Produce the current Unix time in seconds, or a `ScanError::DatabaseError`
 /// if the system clock is before the epoch (practically impossible).
 ///
-/// This duplicates `crate::util::now_secs()` because the scanner maps to its
+/// This duplicates `crate::util::now_secs` because the scanner maps to its
 /// own `ScanError` domain type, not `ModelError`. Adding a `From<ModelError>`
 /// impl for `ScanError` would couple these modules unnecessarily for a
 /// one-line helper — the duplication is intentional and bounded.
@@ -260,7 +260,7 @@ impl ScannerService {
     where
         F: FnMut(ScanWalkProgress) + Send + 'static,
     {
-        // Validate the root path — `is_dir()` already implies existence.
+        // Validate the root path — `is_dir` already implies existence.
         if !root_path.is_dir() {
             let reason = if root_path.exists() {
                 "not a directory"
@@ -798,7 +798,7 @@ mod tests {
         .expect("insert metadata");
 
         // Simulate a re-encode: rewrite the file with different content.
-        // We touch() again which changes mtime, and write more content for
+        // We touch again which changes mtime, and write more content for
         // a different size.
         touch_with_size(&movie_path, 2048);
 

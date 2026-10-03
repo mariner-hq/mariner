@@ -30,7 +30,7 @@ export function qualityOptions(levels: Level[]): QualityOption[] {
   return options;
 }
 
-/** Bitrate labels for the fixed rendition ladder (MAR-031: 1080p/720p/480p
+/** Bitrate labels for the fixed rendition ladder (: 1080p/720p/480p
  *  at 5000/2800/1400 kbps). Only used before hls.js parses the master
  *  playlist — LEVELS_UPDATED replaces the list with the real measured
  *  values. */

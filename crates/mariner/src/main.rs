@@ -259,7 +259,7 @@ async fn main() {
             }
         }
     }
-    // The HLS ladder's output codec (WI-7 / MAR-128): `h264` by default;
+    // The HLS ladder's output codec: `h264` by default;
     // `hevc`/`av1` are hardware-only and per-codec-probed below. A codec the
     // selected mechanism can't encode (no hardware, or e.g. AV1 on QSV/
     // VideoToolbox) falls back to the H.264 ladder — the always-available
@@ -479,7 +479,7 @@ async fn main() {
     // Attach the runtime config store to the hot-read services.
     state.auth_service = state.auth_service.with_config_store(config_store.clone());
 
-    // Skip intro/credits marker service (MAR-045). Null when disabled by
+    // Skip intro/credits marker service. Null when disabled by
     // config — the markers endpoints then return 503 (trickplay contract).
     if config.markers.enabled {
         let marker_svc =
@@ -489,7 +489,7 @@ async fn main() {
         tracing::info!("markers disabled by config");
     }
 
-    // Phase 2B: per-season analysis service + worker pool (MAR-045). Built
+    // Phase 2B: per-season analysis service + worker pool. Built
     // only when markers are enabled — the pool lives for the server's
     // lifetime (workers exit when it drops). Fed exactly like trickplay:
     // on-demand (the GET-markers read-side self-heal) + the manual admin
@@ -630,15 +630,15 @@ async fn main() {
     }
 
     // Wire the HLS service with the configured cache dir + TTL and the
-    // resolved `[hardware]` encoder (the AppState default is ./data/hls,
+    // resolved `[hardware]` encoder (the AppState default is./data/hls,
     // software-only).
     state = state.with_hls(wire_hls_service(&config, hls_encoder, av1_hw_decode));
 
     // Wire the remux (Direct Stream) service from `[remux]` — the AppState
-    // default is ./data/remux with the stock concurrency/TTL.
+    // default is./data/remux with the stock concurrency/TTL.
     state = state.with_remux(wire_remux_service(&config));
 
-    // Wire the local artwork cache (ADR-068) — the fetch-through proxy routes
+    // Wire the local artwork cache  — the fetch-through proxy routes
     // and the enrichment prefetch hook. A client-build failure here means the
     // TLS backend is broken — the process cannot serve anything anyway.
     {
@@ -660,7 +660,7 @@ async fn main() {
             "images configured"
         );
         state = state.with_images(image_svc.clone());
-        // Freshly enriched items prefetch their artwork (ADR-068) so first
+        // Freshly enriched items prefetch their artwork so first
         // render is offline-safe instead of waiting for a first view.
         if let Some(svc) = state.enrichment_service.take() {
             state.enrichment_service = if config.images.prefetch {
@@ -670,11 +670,11 @@ async fn main() {
             };
         }
 
-        // Image cache maintenance (ADR-068 Phase 4): a startup pass + a daily
+        // Image cache maintenance: a startup pass + a daily
         // sweep — size-cap LRU eviction (the max_cache_mb budget), orphan-file
         // removal, and cache-state self-healing. Same driver pattern as the
         // download/subtitle/activity-feed loops below; the MaintenanceTask
-        // trait is the seam the scheduled-jobs runner (MAR-101) will iterate.
+        // trait is the seam the scheduled-jobs runner will iterate.
         {
             use mariner_core::services::{ImageMaintenance, MaintenanceTask};
             let maintenance = ImageMaintenance::new(
@@ -819,7 +819,7 @@ async fn main() {
     // Party presence events (`party.created`/`party.ended`) ride the global
     // SSE fan-out: re-point the party service at the LIVE broadcast channel
     // (with_hls ran before this replacement and captured the AppState
-    // default sender, which no client ever reads — MAR-049).
+    // default sender, which no client ever reads —).
     state.party_service = state
         .party_service
         .with_presence_events(state.event_broadcast.clone());
@@ -908,7 +908,7 @@ async fn main() {
         state = state.with_schedule_service(schedule_service);
     }
 
-    // Party background tasks (MAR-049): the 1 Hz transport heartbeat keeps a
+    // Party background tasks: the 1 Hz transport heartbeat keeps a
     // Live party's followers in drift-corrected sync; the 15 s sweep evicts
     // seats past the disconnect grace, tears down empty rooms, and recovers a
     // Live room's crashed shared session (1S: a completed session leaves the
@@ -981,7 +981,7 @@ async fn main() {
     let router = create_router(state, config.server.trusted_proxies.clone());
 
     // Direct TLS is not implemented yet — the config fields exist and are
-    // documented, so fail loud (ADR-015) instead of silently serving
+    // documented, so fail loud instead of silently serving
     // plaintext to an operator who believes they are on HTTPS.
     if config.server.tls_cert_path.is_some() || config.server.tls_key_path.is_some() {
         tracing::error!(
@@ -1275,7 +1275,7 @@ async fn build_trickplay_service(
     }
 
     // Create the cache directory on startup so the first generation doesn't
-    // fail on a missing parent. std::fs is fine here — we're in main(), not
+    // fail on a missing parent. std::fs is fine here — we're in main, not
     // an async handler.
     if let Err(e) = std::fs::create_dir_all(&config.trickplay.cache_dir) {
         tracing::warn!(
@@ -1361,7 +1361,7 @@ async fn build_trickplay_service(
     Some((service, worker_pool))
 }
 
-// ── Marker analysis service builder (MAR-045, phase 2B) ────────────────────
+// ── Marker analysis service builder  ────────────────────
 
 /// Build the per-season analysis service + worker pool. Returns `None` when
 /// markers are disabled (the 503 contract). The thresholds are initial guesses

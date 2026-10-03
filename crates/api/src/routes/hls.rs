@@ -123,7 +123,7 @@ async fn start_hls_session(
     );
 
     // The use case (resolve → clamp → transcode → playback row → event,
-    // with slot compensation) lives in the service (ADR-022).
+    // with slot compensation) lives in the service.
     let started = hls
         .start_playback_session(
             &stream,
@@ -326,7 +326,7 @@ fn mime_for_path(path: &str) -> &'static str {
         "video/mp2t"
     } else if path.ends_with(".m4s") {
         // Forward-looking: fMP4 segments not yet produced (ffmpeg uses
-        // `-hls_segment_type mpegts` for .ts in v1). This arm exists so
+        // `-hls_segment_type mpegts` for.ts in v1). This arm exists so
         // the code is ready when fMP4 is enabled.
         "video/iso.segment"
     } else {
@@ -338,7 +338,7 @@ fn mime_for_path(path: &str) -> &'static str {
 ///
 /// The resolved path must be a descendant of `session_dir`. Runs on the async
 /// filesystem API so the hot serving path never blocks the runtime on
-/// `std::fs` (ADR-016); the traversal guard itself is unchanged.
+/// `std::fs`; the traversal guard itself is unchanged.
 async fn normalize_hls_path(
     session_dir: &std::path::Path,
     file_path: &str,
@@ -473,7 +473,7 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
         // Any well-formed UUID parses — session ids are v4, but the validator
-        // accepts any version; ItemId::new() is a convenient v7 uuid string.
+        // accepts any version; ItemId::new is a convenient v7 uuid string.
         let session = mariner_core::ItemId::new().to_string();
 
         let res = app

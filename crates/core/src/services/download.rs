@@ -149,7 +149,7 @@ impl DownloadService {
     }
 
     /// Request a download for a media item — transcode, cache, and track.
-    /// `is_admin` gates the MAR-033 grant check: an ungranted standard user
+    /// `is_admin` gates the grant check: an ungranted standard user
     /// gets the same 404 as a missing item.
     pub async fn request_download(
         &self,
@@ -329,8 +329,8 @@ impl DownloadService {
             .map_err(DownloadServiceError::from)?;
 
         let path = PathBuf::from(&download.file_path);
-        // Async stat — a blocking `Path::exists()` would stall an async
-        // worker per request (ADR-016); `try_exists` is the same syscall
+        // Async stat — a blocking `Path::exists` would stall an async
+        // worker per request; `try_exists` is the same syscall
         // without the runtime stall.
         if tokio::fs::try_exists(&path).await.unwrap_or(false) {
             tokio::fs::remove_file(&path)
@@ -404,7 +404,7 @@ impl DownloadService {
         input: &Path,
         output: &Path,
     ) -> Result<i64, DownloadServiceError> {
-        // Arc::clone is required by acquire_owned() which takes Arc<Self>.
+        // Arc::clone is required by acquire_owned which takes Arc<Self>.
         let _permit =
             self.semaphore.clone().acquire_owned().await.map_err(|_| {
                 DownloadServiceError::Internal("download semaphore closed".to_owned())

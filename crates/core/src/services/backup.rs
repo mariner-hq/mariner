@@ -112,7 +112,7 @@ impl BackupService {
     }
 
     /// Create a backup: snapshot the live DB into `{backups_dir}/...` and
-    /// record the row. Blocking fs work runs in `spawn_blocking` (ADR-016).
+    /// record the row. Blocking fs work runs in `spawn_blocking`.
     pub async fn create(&self, admin_id: UserId) -> Result<Backup, BackupError> {
         let id = BackupId::new();
         let now = crate::util::now_secs()?;
@@ -136,7 +136,7 @@ impl BackupService {
         // The canonical absolute path is what gets persisted — a relative
         // `backups_dir` (the `./data/backups` default) would otherwise break
         // delete/restore/download if the process CWD ever changes. All the
-        // blocking fs work is one `spawn_blocking` pass (ADR-016).
+        // blocking fs work is one `spawn_blocking` pass.
         let (size_bytes, file_path) =
             tokio::task::spawn_blocking(move || -> Result<(i64, String), BackupError> {
                 std::fs::create_dir_all(&backups_dir)?;
@@ -192,7 +192,7 @@ impl BackupService {
     pub async fn delete(&self, id: BackupId) -> Result<(), BackupError> {
         let backup = backup::find_by_id(&self.pool, id.clone()).await?;
         let path = PathBuf::from(&backup.file_path);
-        // Blocking fs work in one spawn_blocking pass (ADR-016).
+        // Blocking fs work in one spawn_blocking pass.
         tokio::task::spawn_blocking(move || -> Result<(), BackupError> {
             if path.is_file() {
                 std::fs::remove_file(&path)?;
@@ -218,7 +218,7 @@ impl BackupService {
         let backup = backup::find_by_id(&self.pool, id.clone()).await?;
         let path = PathBuf::from(&backup.file_path);
         let marker = self.backups_dir.join("restore.pending");
-        // Blocking fs work + DB validation in one spawn_blocking pass (ADR-016).
+        // Blocking fs work + DB validation in one spawn_blocking pass.
         tokio::task::spawn_blocking(move || -> Result<(), BackupError> {
             if !path.is_file() {
                 return Err(BackupError::RestoreFailed(format!(

@@ -193,7 +193,7 @@ impl CompanySummary {
     }
 }
 
-/// One artwork variant of an item — the art picker's grid (ADR-068 Phase 5).
+/// One artwork variant of an item — the art picker's grid.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ImageVariantResponse {
     pub id: String,
@@ -1012,7 +1012,7 @@ impl ItemResponse {
             year: meta.and_then(|m| m.year),
             runtime: meta.and_then(|m| m.runtime),
             overview: meta.and_then(|m| m.overview.clone()),
-            // Artwork is served through the local image cache (ADR-068): the
+            // Artwork is served through the local image cache: the
             // route serves cached bytes, fills itself on miss, and chains to
             // the origin URL when there is nothing cached. Presence here means
             // "art exists", not "this is the origin URL".
@@ -1095,7 +1095,7 @@ impl ItemResponse {
     /// gets that row's artwork-cache route, and the client is told the chain
     /// is resolved so it never walks it again (single-request home contract).
     /// The backdrop mirrors the resolved poster when nothing better exists
-    /// (ADR-068 — the poster is the universal fallback).
+    ///
     pub fn with_resolved_episode_art(mut self, source: Option<&EpisodeArtSource>) -> Self {
         self.art_chain_resolved = true;
         let route = match source {
@@ -1463,7 +1463,7 @@ impl ShowResponse {
             title: show.title.clone(),
             provider_id: show.provider_id.clone(),
             provider: show.provider.clone(),
-            // Artwork is served through the local image cache (ADR-068); see
+            // Artwork is served through the local image cache; see
             // `ItemResponse::from_item` for the route contract.
             poster_url: show
                 .poster_url
@@ -1499,7 +1499,7 @@ impl SeasonResponse {
             show_id: season.show_id.to_string(),
             season_number: season.season_number,
             provider_id: season.provider_id.clone(),
-            // Artwork is served through the local image cache (ADR-068); see
+            // Artwork is served through the local image cache; see
             // `ItemResponse::from_item` for the route contract.
             poster_url: season
                 .poster_url
@@ -1984,7 +1984,7 @@ pub struct TrickplayManifestResponse {
     pub interval_seconds: i64,
     /// Total number of thumbnail frames.
     pub frame_count: i64,
-    /// Per-frame entries: `[{ "t": seconds, "x": px, "y": px }, ...]`.
+    /// Per-frame entries: `[{ "t": seconds, "x": px, "y": px },...]`.
     pub frames: serde_json::Value,
 }
 
@@ -2028,7 +2028,7 @@ pub struct TrickplayFailureResponse {
     pub error: String,
 }
 
-/// One media marker (chapter / intro / credits segment) — MAR-045.
+/// One media marker (chapter / intro / credits segment) —.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MarkerDto {
     /// Marker row id.
@@ -2172,7 +2172,7 @@ impl FailedMarkerAnalysisDto {
     }
 }
 
-/// Marker analysis worker pool status (API response, MAR-045 phase 2B) — the
+/// Marker analysis worker pool status  — the
 /// trickplay-status contract: pool counters + the failed per-show/season rows.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MarkerStatusResponse {
@@ -2301,7 +2301,7 @@ pub struct TrickplayGenerateResponse {
 }
 
 impl TrickplayGenerateResponse {
-    /// Map a service pass report onto the wire format (ADR-019 — handlers
+    /// Map a service pass report onto the wire format (— handlers
     /// never hand-roll the struct literal).
     pub fn from_report(library_id: Option<String>, report: &TrickplayGenerateReport) -> Self {
         Self {
@@ -2491,7 +2491,7 @@ pub struct SystemInfoResponse {
 impl SystemInfoResponse {
     // DTO-assembly convenience: all eight values come from one `SystemService`
     // snapshot at the single call site; a context struct would add a type
-    // for one caller (deliberate ADR-020 exception for DTO constructors).
+    // for one caller.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         version: String,
@@ -2891,7 +2891,7 @@ pub struct HealthGroupResponse {
 }
 
 impl HealthGroupResponse {
-    /// `count` is the true bucket total — it may exceed `items.len()` when
+    /// `count` is the true bucket total — it may exceed `items.len` when
     /// the item list is capped.
     pub fn new(count: i64, items: Vec<HealthItemResponse>) -> Self {
         HealthGroupResponse { count, items }
@@ -3473,7 +3473,7 @@ impl HlsSessionResponse {
     }
 }
 
-// ── Party mode (MAR-049) ────────────────────────────────────────────────────
+// ── Party mode  ────────────────────────────────────────────────────
 
 /// A party participant as shown in seat lists and transport events.
 #[derive(Debug, Clone, Serialize, ToSchema)]

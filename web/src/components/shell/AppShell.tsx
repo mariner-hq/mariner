@@ -32,7 +32,7 @@ function AppShellChrome() {
   const { data: user } = useCurrentUser();
   const profile = useCurrentProfile();
   const logout = useLogout();
-  // Party presence events (MAR-049): near-instant discovery/removal of rooms
+  // Party presence events : near-instant discovery/removal of rooms
   // on the nav indicator and item-page join affordance for non-members — the
   // global SSE feed is mounted with the shell so every shell page observes it.
   usePartyPresenceSync();
@@ -127,7 +127,7 @@ function AppShellChrome() {
                 boundary would replace the WHOLE app (chrome included) with the
                 fallback while a chunk loads — a full-screen flash on every
                 navigation into a lazy page. Here the top bar/rail stay put and
-                only the content column shows the skeleton (MAR-049). */}
+                only the content column shows the skeleton. */}
             <Suspense fallback={<RouteFallback />}>
               <Outlet />
             </Suspense>

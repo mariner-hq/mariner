@@ -79,7 +79,7 @@ pub async fn find_by_id(
 
 /// Find an artist by its id, scoped to the viewer: an artist with no track the
 /// viewer may see is reported as `ArtistNotFound` — the same no-existence-leak
-/// result as a missing id (ADR-061).
+/// result as a missing id.
 pub async fn find_by_id_visible(
     pool: &SqlitePool,
     id: ArtistId,

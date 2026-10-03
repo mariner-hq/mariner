@@ -1,4 +1,4 @@
-//! Multiprovider ID registry (ADI-001 / ADR-067).
+//! Multiprovider ID registry.
 //!
 //! A single polymorphic store mapping `(entity_type, provider, provider_key)`
 //! → an internal entity id. This is what lets the same show, person, or genre
@@ -48,10 +48,10 @@ pub struct NewProviderId {
     /// The internal entity id this row references — a uuid v7 id from
     /// media_items / tv_shows / tv_seasons / people / genres / companies.
     /// Music (artists/albums) has NO registry entity; the entity_type CHECK is
-    /// the source of truth. Bare `String` is a deliberate ADR-024/030
+    /// the source of truth. Bare `String` is a deliberate /030
     /// exception: the column is polymorphic (it references whatever table
     /// `entity_type` names), so a typed newtype cannot exist here — recorded in
-    /// ADR-067.
+    ///
     pub entity_id: String,
     /// e.g. `"tvdb"`, `"tmdb"`, `"imdb"`, `"eidr"`.
     pub provider: String,
@@ -195,8 +195,8 @@ pub async fn find_entity_ids_by_keys_on(
 }
 
 /// Build the `QueryBuilder` for the dynamic `SELECT entity_id, provider,
-/// provider_key ... WHERE entity_type = ? AND (provider, provider_key) IN
-/// ((?, ?), ...)`. The row-value IN keeps the expression-tree depth constant
+/// provider_key... WHERE entity_type = ? AND (provider, provider_key) IN
+/// ((?, ?),...)`. The row-value IN keeps the expression-tree depth constant
 /// however many candidates are bound — the old per-candidate OR chain grew
 /// ~3 nodes per term, defeating the `idx_provider_ids_key` index and, for a
 /// big movie's 500-700 cast/crew/genre/company ids, exceeding SQLite's

@@ -83,7 +83,7 @@ pub async fn upsert(
     Ok(())
 }
 
-/// Delete a preference. Idempotent — `Ok(())` whether or not a row existed.
+/// Delete a preference. Idempotent — `Ok()` whether or not a row existed.
 pub async fn delete(
     write_actor: &WriteActorHandle,
     profile_id: ProfileId,

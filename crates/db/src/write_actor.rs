@@ -1171,7 +1171,7 @@ impl WriteActor {
         )) // air_date ≈ release date.
         // A movie's still_url is meaningless (backdrops live in backdrop_url)
         // and lone episodes have no still on this path — keep it NULL
-        // (ADR-068 A5: the old "still_url ≈ backdrop/poster" binding is gone).
+        //
         .bind(None::<&str>)
         .bind(metadata.tagline.as_deref())
         .bind(metadata.budget)
@@ -1184,7 +1184,7 @@ impl WriteActor {
         .execute(&mut self.conn)
         .await?;
 
-        // Artwork variants (ADR-068) — the same single-statement upsert the
+        // Artwork variants  — the same single-statement upsert the
         // full path uses; music poster + lone-episode art land here.
         self.insert_images(
             TableName::MediaItemImages,
@@ -1498,7 +1498,7 @@ impl WriteActor {
 
         // Exact (season_number, episode_number) → local media_items row. A
         // provider may number episodes differently from the local files
-        // (season offsets, specials folded into a numbered season, ...), so
+        // (season offsets, specials folded into a numbered season,...), so
         // an exact miss is not always a missing file: TVDb's season-agnostic
         // `absolute_number` maps onto the 1-based position of the sorted
         // local episode sequence.
@@ -1597,11 +1597,11 @@ impl WriteActor {
                 .await?;
 
                 // Show-level genres + companies attach to every episode
-                // (MAR-019 convention: join tables live at the media_item_id
+                // (convention: join tables live at the media_item_id
                 // level, so a show's tags are duplicated across its episodes —
                 // that is how genre/person browse derives show membership).
                 // The show's own `characters[]`/`credits` cast+crew are a
-                // recorded deferral (ADR-067): no show-level cast/crew join
+                // recorded deferral: no show-level cast/crew join
                 // tables exist yet, so the mappers' harvest is not persisted
                 // (re-derivable from the episode tags; not silently dropped).
                 self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
@@ -1609,7 +1609,7 @@ impl WriteActor {
                 self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
                     .await?;
 
-                // The episode's still is an artwork variant too (ADR-068) —
+                // The episode's still is an artwork variant too  —
                 // one row per still, idempotent on (item, kind, url), so the
                 // image cache can serve episode stills (Next-Up backdrops).
                 if let Some(still) = ep.still_url.as_deref().filter(|s| !s.is_empty()) {
@@ -1664,7 +1664,7 @@ impl WriteActor {
         )
         .await?;
 
-        // 6. Show-level artwork variants (ADR-068) — poster + backdrop rows
+        // 6. Show-level artwork variants  — poster + backdrop rows
         //    keyed by `tv_shows.id`, same single-statement upsert shape.
         self.insert_images(
             TableName::TvShowImages,
@@ -1684,7 +1684,7 @@ impl WriteActor {
     /// was written, `false` when the existing row was preserved.
     ///
     /// One statement: fresh insert when no row exists; on conflict the `WHERE`
-    /// guard preserves verified/NFO rows (update skipped, `rows_affected() ==
+    /// guard preserves verified/NFO rows (update skipped, `rows_affected ==
     /// 0`). The existing row's id is never replaced (overrides keep pointing at
     /// it), and `needs_review` is cleared on write — definitive show-tree data
     /// never needs review.
@@ -1750,7 +1750,7 @@ impl WriteActor {
     }
 
     /// Enrich a single movie/music/episode item with the FULL provider metadata
-    /// set (the no-waste path — ADR-067 D8): upsert `media_metadata` with the
+    /// set: upsert `media_metadata` with the
     /// extended fields, record provider ids, and persist trailers.
     ///
     /// Runs inside the actor's single-connection transaction like every other
@@ -1779,7 +1779,7 @@ impl WriteActor {
         //    the existing row's nullable extended fields. `ON CONFLICT` on the
         //    standard columns preserves identity; `metadata_overrides` (user
         //    edits) are a separate table and are never touched here. The
-        //    `DO UPDATE ... WHERE` guard (M7) mirrors `upsert_episode_metadata_guarded`:
+        //    `DO UPDATE... WHERE` guard (M7) mirrors `upsert_episode_metadata_guarded`:
         //    a row is only refreshed when it is absent (plain INSERT), flagged
         //    `needs_review`, or a `fallback` title — never clobber a verified row.
         let backdrop_url = Self::best_backdrop_url(&metadata.images);
@@ -1827,7 +1827,7 @@ impl WriteActor {
         )) // air_date ≈ release date.
         // A movie's still_url is meaningless (backdrops live in backdrop_url)
         // and lone episodes have no still on this path — keep it NULL
-        // (ADR-068 A5: the old "still_url ≈ backdrop/poster" binding is gone).
+        //
         .bind(None::<&str>)
         .bind(metadata.tagline.as_deref())
         .bind(metadata.budget)
@@ -1841,7 +1841,7 @@ impl WriteActor {
         .await?;
         result.items_written = 1;
 
-        // 1b. Artwork variants (ADR-068) — poster + backdrop rows, idempotent
+        // 1b. Artwork variants  — poster + backdrop rows, idempotent
         //     on (media_item_id, kind, url). Cache state is untouched here.
         self.insert_images(
             TableName::MediaItemImages,
@@ -2009,7 +2009,7 @@ impl WriteActor {
     /// Upsert provider-returned image variants into one of the image tables
     /// (`media_item_images` / `tv_show_images` / `tv_season_images` /
     /// `people_images`) — they share one column shape; only the owner key
-    /// column differs (ADR-068). All entries go in ONE multi-row upsert
+    /// column differs. All entries go in ONE multi-row upsert
     /// (conflict on `(owner, kind, url)`), so a whole artwork set is a single
     /// statement on the serial writer. Cache state (`content_type` /
     /// `cached_at` / `cached_size`) is deliberately NOT touched here — it
@@ -2081,7 +2081,7 @@ impl WriteActor {
     }
 
     /// The best backdrop variant from a provider's image list — highest
-    /// scored, then highest-resolution "backdrop" (ADR-068). The poster URL is
+    /// scored, then highest-resolution "backdrop". The poster URL is
     /// written to `poster_url` separately and stays the universal fallback.
     fn best_backdrop_url(images: &[ProviderImage]) -> Option<String> {
         images
@@ -2573,7 +2573,7 @@ impl WriteActor {
     /// media items, in FK order. Mirrors `library::delete_cascade`.
     async fn execute_delete_library(&mut self, library_id: &LibraryId) -> Result<(), WriteError> {
         let statements = [
-            // provider_ids has no SQL FK (polymorphic entity_id, ADI-001/ADR-067):
+            // provider_ids has no SQL FK:
             // delete its rows for every item/show/season in the library here.
             "DELETE FROM provider_ids WHERE entity_id IN \
                  (SELECT id FROM media_items WHERE library_id = ?1) \
@@ -2620,7 +2620,7 @@ impl WriteActor {
     /// in FK order, inside one transaction.
     ///
     /// Most item-scoped FKs are `ON DELETE RESTRICT` (initial schema +
-    /// MAR-036), so the RESTRICT rows must go first, in dependency order:
+    /// ), so the RESTRICT rows must go first, in dependency order:
     /// `share_tokens` (item scope), `metadata_overrides`, `media_metadata`,
     /// then the `media_items` row itself — its CASCADE children
     /// (favorites, playback_state, collection_items, genres, cast/crew,
@@ -2630,7 +2630,7 @@ impl WriteActor {
     async fn execute_delete_item(&mut self, item_id: &ItemId) -> Result<(), WriteError> {
         let statements = [
             // provider_ids is polymorphic (no FK): an item is a movie or an
-            // episode, so clear both entity types (ADI-001/ADR-067).
+            // episode, so clear both entity types.
             "DELETE FROM provider_ids WHERE entity_type IN ('movie','episode') AND entity_id = ?1",
             "DELETE FROM share_tokens WHERE item_id = ?1",
             "DELETE FROM metadata_overrides WHERE media_item_id = ?1",
@@ -3559,7 +3559,7 @@ impl WriteActor {
             qb.build().execute(&mut self.conn).await?;
         }
 
-        // Headshot rows + the people fast-path column (ADR-068 people art):
+        // Headshot rows + the people fast-path column:
         // every member that carries an image URL gets a `people_images` row —
         // the cache index for the people headshot route — and
         // `people.headshot_url` is refreshed, including REUSED people, whose
@@ -3582,7 +3582,7 @@ impl WriteActor {
             // route and the DTO fast-path must agree. Rows whose URL is
             // unchanged survive, preserving their row id + cached bytes (and
             // pre-existing duplicates from older runs self-heal). One statement
-            // via a VALUES CTE + EXISTS (no UPDATE ... FROM, so it runs on
+            // via a VALUES CTE + EXISTS (no UPDATE... FROM, so it runs on
             // SQLite < 3.33 too).
             let mut prune = sqlx::QueryBuilder::<sqlx::Sqlite>::new("WITH nh(person_id, url) AS (");
             prune.push_values(headshots.iter(), |mut b, (person_id, url)| {
@@ -3618,7 +3618,7 @@ impl WriteActor {
     /// headshotted persons above. One statement via a VALUES CTE; the
     /// `updated_at` guard skips rows whose value is unchanged, so
     /// re-enrichment never churns `updated_at` on no-op runs. Uses a scalar
-    /// subquery instead of `UPDATE ... FROM`, so it runs on system-linked
+    /// subquery instead of `UPDATE... FROM`, so it runs on system-linked
     /// SQLite < 3.33 too.
     async fn refresh_person_headshot_urls(
         &mut self,
@@ -4287,7 +4287,7 @@ mod tests {
             .unwrap();
 
         // Then send high-prio with the SAME id.
-        // drain() pulls high_prio first → high-prio is earlier in batch.
+        // drain pulls high_prio first → high-prio is earlier in batch.
         let (tx_high, rx_high) = oneshot::channel();
         handle
             .send_high(WriteCommand::GenericInsert {
@@ -4497,7 +4497,7 @@ mod tests {
         assert_eq!(result.unwrap(), 1, "should delete 1 row");
     }
 
-    /// MAR-024/ADR-067 genre dedup: two providers spelling the same genre
+    /// / genre dedup: two providers spelling the same genre
     /// differently ("Science Fiction" vs "Science-Fiction") reconcile to ONE
     /// `genres` row via the normalized-name fallback, and both provider ids
     /// are recorded on it — so later id-first lookups chain to the same row.
@@ -4847,7 +4847,7 @@ mod tests {
     /// D3-absolute fallback: a provider episode whose `(season_number,
     /// episode_number)` has no local file may still correspond to a real local
     /// file under the provider's own numbering (season offsets, specials
-    /// folded into a numbered season, ...). TVDb's season-agnostic
+    /// folded into a numbered season,...). TVDb's season-agnostic
     /// `absolute_number` maps onto the 1-based position of the sorted local
     /// episode sequence, so the metadata lands on the right local file instead
     /// of being skipped. Episodes with no local file at all still warn + skip

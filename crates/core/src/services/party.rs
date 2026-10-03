@@ -1,4 +1,4 @@
-//! Server-authoritative watch-together parties (MAR-049).
+//! Server-authoritative watch-together parties.
 //!
 //! A party is an in-memory room: one item, a set of participant seats, and a
 //! server-owned playback timeline. The server is the clock — it broadcasts
@@ -281,7 +281,7 @@ pub struct Party {
     chat_cooldowns: HashMap<UserId, Instant>,
     /// Per-party async lock serializing every shared-session replacement
     /// (Start, control-driven re-mints, the sweep's crash recovery, and
-    /// teardown) across their ops awaits — see `session_op()`. The party has
+    /// teardown) across their ops awaits — see `session_op`. The party has
     /// ONE authoritative session; two concurrent re-mints must never both
     /// end the old session and mint over each other.
     session_op: Arc<Mutex<()>>,
@@ -464,7 +464,7 @@ pub struct PartyRegistry {
 
 impl PartyRegistry {
     /// Whether the room currently exists — the HLS session task's idle-arm
-    /// liveness probe (MAR-049): a party-owned session is reaped only once its
+    /// liveness probe: a party-owned session is reaped only once its
     /// room is gone, because presence supersedes the idle watchdog for the
     /// session's whole life. Sync in-memory read, never held across an await
     /// by callers.
@@ -487,7 +487,7 @@ impl PartyRegistry {
     /// Whether the room's timeline is currently playing — `Some(playing)`
     /// once the room is Live with a shared session, `None` when the room is
     /// gone or still in its Lobby. The HLS pause-watchdog resume gate
-    /// consults this (MAR-049): a PAUSED room's suspended transcode must stay
+    /// consults this: a PAUSED room's suspended transcode must stay
     /// suspended even when segment requests arrive — a member joining a
     /// paused party only renders the frozen frame from already-transcoded
     /// segments, and waking the encoder for that is pure waste. Same sync
@@ -564,7 +564,7 @@ impl PartySessionOps for HlsService {
 // Service
 // ---------------------------------------------------------------------------
 
-/// Who is acting (ADR-020): the authenticated user plus the restriction
+/// Who is acting: the authenticated user plus the restriction
 /// derived from their auth session (PIN override included) — exactly what the
 /// stream/HLS routes build from `AuthUser`.
 #[derive(Debug, Clone)]
@@ -618,7 +618,7 @@ pub struct PartyService {
     registry: PartyRegistry,
     ops: Arc<dyn PartySessionOps>,
     /// Presence-only lifecycle events on the GLOBAL `/api/v1/events` fan-out
-    /// (MAR-049): `party.created` on create, `party.ended` on every room
+    ///  `party.created` on create, `party.ended` on every room
     /// removal. Discovery is for non-members — members have the per-party
     /// room channel — so the payloads carry party id/item/state only, never
     /// transport. `None` (default: tests, embedded use) disables the events.
@@ -727,7 +727,7 @@ impl PartyService {
             // "Watching" count for discovery surfaces (nav indicator, item-page
             // join affordance): CONNECTED seats only. A seat is connected while
             // its player's room SSE is open — members parked on a live room's
-            // lobby no longer arm it (MAR-049), so an away/limbo seat never
+            // lobby no longer arm it, so an away/limbo seat never
             // inflates the number.
             seat_count: party.seats.iter().filter(|s| s.connected()).count(),
             created_by_name: party.created_by_name.clone(),
@@ -801,7 +801,7 @@ impl PartyService {
 
     // -- Access ---------------------------------------------------------------
 
-    /// The shared single-item gate: exists + not missing + MAR-033 grant +
+    /// The shared single-item gate: exists + not missing +  grant +
     /// parental restriction — the same semantics the stream routes apply
     /// (`resolve_metadata` minus the technical-info fetch parties don't
     /// need). Restricted/ungranted/missing items report `ItemUnavailable`
@@ -1089,7 +1089,7 @@ impl PartyService {
     /// snapshot would overwrite the room with the pre-mint state (a pause
     /// during crash recovery or a far-seek re-mint snapping the room back to
     /// playing).
-    // (gauntlet M8: no such ADR-020 allowance exists — the stream routes'
+    // (gauntlet M8: no such allowance exists — the stream routes'
     // long signatures are Axum extractor contracts, not a private-service
     // precedent; the collaborator trio is threaded as-is and kept honest by
     // the module's own lock discipline).
@@ -1181,7 +1181,7 @@ impl PartyService {
     // -- Public use cases ------------------------------------------------------
 
     /// Create a party for an item in a Lobby state — or return the EXISTING
-    /// room for the same item (MAR-049: two people clicking "watch together"
+    /// room for the same item (: two people clicking "watch together"
     /// on one item at the same time must end up in ONE room — the second
     /// creator lands in the first room's lobby as a non-member and joins). No
     /// HLS session is minted — minting is lazy at Start, so an open lobby
@@ -2184,7 +2184,7 @@ impl PartyService {
             let Some(session_id) = health else { continue };
             match self.ops.session_completed(&session_id).await {
                 // End of item: the transcode finished, but the party is NOT
-                // over (MAR-049 1S — the party ends by presence, never by
+                // over (1S — the party ends by presence, never by
                 // encoder exit). Members keep control (pause/resume/seek
                 // together) through the completed tail, served from disk, and
                 // each client's media `ended` fires normally into its own
@@ -2578,7 +2578,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, PartyError::ItemUnavailable(_)), "got {err:?}");
 
-        // ... but not after a grant.
+        // .. but not after a grant.
         mariner_db::models::user_library::grant(&ctx.handle, standard.id.clone(), lib.id.clone())
             .await
             .expect("grant");
@@ -2653,7 +2653,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_for_the_same_item_returns_the_existing_room() {
-        // MAR-049: two people agreeing to watch the same movie at the same
+        //  two people agreeing to watch the same movie at the same
         // time must end up in ONE room. A second create for the same item
         // returns the first room (the second creator lands in its lobby as a
         // non-member and joins) — never a duplicate room racing the first.
@@ -2684,7 +2684,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_and_teardown_publish_presence_events() {
-        // MAR-049 presence: room creation and every room removal publish
+        //  presence: room creation and every room removal publish
         // `party.created` / `party.ended` on the global fan-out channel
         // (non-member discovery — nav indicator, item-page join affordance).
         // The payload is presence-only: party id / item id / state.
@@ -2718,7 +2718,7 @@ mod tests {
     async fn registry_room_exists_tracks_room_lifecycle() {
         // The HLS session task's idle arm consults `room_exists` before
         // reaping a party-owned session: the room's presence supersedes the
-        // idle watchdog for the session's whole life (MAR-049 1S).
+        // idle watchdog for the session's whole life.
         let ctx = ctx().await;
         let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
         let (_lib, item) = seed_item(&ctx, "/movies/exists.mkv").await;
@@ -2744,7 +2744,7 @@ mod tests {
 
     #[tokio::test]
     async fn summary_seat_count_counts_connected_watchers_only() {
-        // MAR-049: "N watching" on the discovery surfaces (nav indicator,
+        //  "N watching" on the discovery surfaces (nav indicator,
         // item-page join affordance) counts CONNECTED seats — people whose
         // player (or pre-live lobby) room SSE is open. A seat that is merely
         // registered (away within its grace, or a member parked on a live
@@ -3373,7 +3373,7 @@ mod tests {
 
     #[tokio::test]
     async fn far_seek_into_the_final_second_mints_with_end_runway() {
-        // MAR-049: a re-mint anchored in the very last second of content
+        //  a re-mint anchored in the very last second of content
         // produces zero segments (the encoder hits EOF before the first) and
         // "completes" instantly, stalling every member at loading — the bug
         // that showed as endless loading after a near-end forward seek. Solo
@@ -3516,7 +3516,7 @@ mod tests {
 
     #[tokio::test]
     async fn sweep_keeps_the_party_alive_when_the_item_completes() {
-        // MAR-049 1S: the party ends by presence, never by encoder exit. A
+        //  1S: the party ends by presence, never by encoder exit. A
         // completed session (end of item) is a NORMAL state — the room stays,
         // members keep control (pause/seek — including a far seek that
         // re-mints) through the tail served from disk, and teardown is left
@@ -4278,7 +4278,7 @@ mod tests {
 
     #[tokio::test]
     async fn registry_transport_playing_tracks_the_room_timeline() {
-        // The HLS resume gate's view of the room (MAR-049): `Some(playing)`
+        // The HLS resume gate's view of the room: `Some(playing)`
         // once Live with a session, `None` for Lobby rooms and gone rooms —
         // a paused room must report paused so a join never wakes its
         // suspended transcode.

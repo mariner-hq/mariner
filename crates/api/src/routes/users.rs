@@ -273,7 +273,7 @@ async fn delete_user(
     let target_id = UserId::parse_str(&id)?;
 
     // Self-deletion is refused server-side (the frontend hides the button,
-    // but the frontend is not a security boundary — ADR-061). The service
+    // but the frontend is not a security boundary —). The service
     // additionally refuses deleting the last admin.
     if target_id == auth.id() {
         return Err(ApiError::Conflict(

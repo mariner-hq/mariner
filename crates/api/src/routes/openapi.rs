@@ -20,7 +20,7 @@ pub fn router() -> Router<crate::AppState> {
 /// Returns the full OpenAPI 3.1.0 spec as a JSON document.
 pub async fn serve_spec() -> Result<Json<Value>, ApiError> {
     // The spec is a compile-time constant, so serialization is infallible in
-    // practice — mapped to a 500 rather than a panic (ADR-006).
+    // practice — mapped to a 500 rather than a panic.
     serde_json::to_value(ApiDoc::openapi())
         .map(Json)
         .map_err(|e| ApiError::Internal(format!("failed to serialize OpenAPI spec: {e}")))

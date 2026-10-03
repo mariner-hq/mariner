@@ -1,9 +1,8 @@
-//! Pure intro/credits detection algorithm (MAR-045).
+//! Pure intro/credits detection algorithm.
 //!
 //! Consumes plain per-episode audio fingerprints and returns content-time
 //! intervals; no I/O, no database. The ffmpeg PCM/black-run extraction lives
-//! in the media layer, and core maps intervals to persisted markers (ADR-073,
-//! E9).
+//! in the media layer, and core maps intervals to persisted markers.
 
 use mariner_types::ItemId;
 
@@ -213,8 +212,8 @@ pub struct Complex {
     pub im: f64,
 }
 
-/// Iterative radix-2 Cooley–Tukey FFT, in place. `buffer.len()` must be a
-/// power of two. Internal and dependency-free (ADR-062): the transform is a
+/// Iterative radix-2 Cooley–Tukey FFT, in place. `buffer.len` must be a
+/// power of two. Internal and dependency-free: the transform is a
 /// fixed 512-point frame — a crate would be unjustified weight for that, and
 /// the whole fingerprint is prototype/replaceable anyway (D-9).
 pub fn fft_radix2(buffer: &mut [Complex]) {
@@ -771,7 +770,7 @@ pub struct SimilarityDetector {
     pub min_season_coverage: f64,
     /// Minimum agreeing-run length for consensus (D-3 conservatism vs short
     /// recurring non-intro content). The corpus A/B knob: production builds
-    /// via `new()` and keeps `MIN_RUN_LEN` (15 since 2026-09-02 — BB's
+    /// via `new` and keeps `MIN_RUN_LEN` (15 since 2026-09-02 — BB's
     /// 16–17 s title cards recovered, FP-guard shows clean); the eval
     /// harness overrides with `with_min_run_len` to A/B against other
     /// floors.

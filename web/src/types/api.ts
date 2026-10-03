@@ -599,7 +599,7 @@ export interface paths {
         /**
          * List the viewer's favorited media items for a compound query.
          * @description Flat `ItemResponse` entries — favorites are file-level, so episodes surface
-         *     directly rather than rolling up into their show (ADR-066).
+         *     directly rather than rolling up into their show.
          */
         post: operations["browse_favorites"];
         delete?: never;
@@ -1126,7 +1126,7 @@ export interface paths {
          * Promote an artwork variant to the item's effective art for its kind — the
          *     picker's "use this one". Writes a metadata override (`poster_url` /
          *     `backdrop_url`) so the choice survives re-enrichment and is never pruned
-         *     by the image maintenance pass (ADR-068 Phase 5).
+         *     by the image maintenance pass.
          */
         put: operations["select_item_image"];
         post?: never;
@@ -1467,7 +1467,7 @@ export interface paths {
         /**
          * Get paginated media items in a library.
          * @description Each item includes effective metadata (provider values with any manual
-         *     overrides layered on top).  Items are ordered by path by default;
+         *     overrides layered on top). Items are ordered by path by default;
          *     `?sort=added` orders by insert recency (newest first — the home screen's
          *     "Recently added" row).
          */
@@ -1704,7 +1704,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke one of the caller's own sessions by its opaque id. A foreign id is
-         *     a 404 — the caller cannot probe which session ids exist (ADR-071).
+         *     a 404 — the caller cannot probe which session ids exist.
          */
         delete: operations["revoke_own_session"];
         options?: never;
@@ -1986,7 +1986,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Serve a person's headshot (ADR-068 people art) — cached bytes when the
+         * Serve a person's headshot — cached bytes when the
          *     cache holds them, otherwise a fill-through fetch or a 302 to the stored
          *     origin URL. People carry a single `headshot` kind today.
          */
@@ -3268,7 +3268,7 @@ export interface components {
              */
             up_next: components["schemas"]["ItemResponse"][];
         };
-        /** @description One artwork variant of an item — the art picker's grid (ADR-068 Phase 5). */
+        /** @description One artwork variant of an item — the art picker's grid. */
         ImageVariantResponse: {
             /** @description Whether a cached copy is on disk right now. */
             cached: boolean;
@@ -3527,7 +3527,7 @@ export interface components {
             password: string;
             username: string;
         };
-        /** @description One media marker (chapter / intro / credits segment) — MAR-045. */
+        /** @description One media marker (chapter / intro / credits segment). */
         MarkerDto: {
             /**
              * Format: double
@@ -3557,7 +3557,7 @@ export interface components {
             start_seconds: number;
         };
         /**
-         * @description Marker analysis worker pool status (API response, MAR-045 phase 2B) — the
+         * @description Marker analysis worker pool status — the
          *     trickplay-status contract: pool counters + the failed per-show/season rows.
          */
         MarkerStatusResponse: {

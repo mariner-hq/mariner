@@ -242,9 +242,9 @@ impl CollectionService {
     /// (already-member) add is a no-op success — the collection toggle-button
     /// UX, same reasoning as the idempotent favorite add. A missing or foreign
     /// collection, a missing target, an ungranted library, and a target above
-    /// the parental ceiling all yield a 404 (ADR-061: no existence leak).
+    /// the parental ceiling all yield a 404.
     /// Membership carries no ordering: the page is ordered by the caller's
-    /// sort tokens (ADR-070).
+    /// sort tokens.
     pub async fn add_item(
         &self,
         id: CollectionId,

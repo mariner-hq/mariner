@@ -3,7 +3,7 @@
 //! Config is resolved from three layers, in increasing precedence order
 //! (later layers override earlier ones):
 //!
-//! 1. **Built-in defaults** — hardcoded in [`Config::default()`] via
+//! 1. **Built-in defaults** — hardcoded in [`Config::default`] via
 //!    `Default` impls on each struct and field.
 //! 2. **TOML config file** — optional. If no explicit path is given,
 //!    `mariner.toml` in the current working directory is tried; if that
@@ -72,7 +72,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use thiserror::Error;
 
-// The media leaf owns its config sections (ADR-073 §3); re-exported here so
+// The media leaf owns its config sections; re-exported here so
 // `crate::config::HlsConfig` and friends keep resolving inside core.
 pub use mariner_media::config::default_hls_audio_passthrough_codecs;
 pub use mariner_media::config::{
@@ -203,7 +203,7 @@ impl std::fmt::Display for LogFormat {
 /// Server binding and remote-access configuration.
 ///
 /// Controls the address, port, TLS, and reverse-proxy behaviour of the
-/// HTTP server.  Fields related to remote access (TLS, trusted proxies,
+/// HTTP server. Fields related to remote access (TLS, trusted proxies,
 /// public URL) are all optional — omitting them keeps the simple
 /// plain-HTTP loopback default.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -232,7 +232,7 @@ pub struct ServerConfig {
     /// Path to a PEM-encoded TLS certificate file.
     ///
     /// When **both** `tls_cert_path` and `tls_key_path` are set the
-    /// server binds with HTTPS (rustls).  Setting only one of the pair
+    /// server binds with HTTPS (rustls). Setting only one of the pair
     /// is a configuration error.
     ///
     /// Default: `None` (plain HTTP).
@@ -254,7 +254,7 @@ pub struct ServerConfig {
     ///
     /// When a request arrives from one of these IPs the server resolves
     /// the real client IP, original scheme, and original host from the
-    /// forwarded headers.  Headers from any other IP are silently
+    /// forwarded headers. Headers from any other IP are silently
     /// ignored (secure-by-default).
     ///
     /// Default: empty (no forwarded headers are trusted).
@@ -266,7 +266,7 @@ pub struct ServerConfig {
     /// Externally-visible base URL of this server.
     ///
     /// Used to construct absolute URLs in API responses (stream URLs,
-    /// poster URLs, OIDC redirect URIs, …).  When `None` the server
+    /// poster URLs, OIDC redirect URIs, …). When `None` the server
     /// falls back to the connection-level information.
     ///
     /// Default: `None`.
@@ -431,7 +431,7 @@ const fn default_false() -> bool {
 // Marker (skip intro/credits) configuration
 // ---------------------------------------------------------------------------
 
-/// Skip intro/credits markers configuration (MAR-045).
+/// Skip intro/credits markers configuration.
 ///
 /// The embedded-chapter extraction (part of every probe) and the manual
 /// admin override endpoints are always available when `enabled`; the
@@ -665,7 +665,7 @@ const fn default_blackdetect_pix_th() -> f64 {
 // Image cache configuration
 // ---------------------------------------------------------------------------
 
-/// Artwork image cache configuration (ADR-068).
+/// Artwork image cache configuration.
 ///
 /// Mariner serves artwork (posters, backdrops, stills) through a local
 /// fetch-through cache instead of hotlinking provider CDNs: the DB keeps the
@@ -992,11 +992,11 @@ pub struct Config {
     #[serde(default)]
     pub trickplay: TrickplayConfig,
 
-    /// Skip intro/credits markers configuration (MAR-045).
+    /// Skip intro/credits markers configuration.
     #[serde(default)]
     pub markers: MarkersConfig,
 
-    /// Artwork image cache configuration (ADR-068).
+    /// Artwork image cache configuration.
     #[serde(default)]
     pub images: ImagesConfig,
 
@@ -1072,7 +1072,7 @@ pub struct SettingDef {
     pub key: &'static str,
     pub kind: SettingKind,
     /// The env var that can also set this value — used for provenance
-    /// (`source() == Env`).
+    /// (`source == Env`).
     pub env_var: Option<&'static str>,
     /// True = the change applies immediately; false = restart required.
     pub hot: bool,
@@ -1751,7 +1751,7 @@ impl Config {
     ///
     /// Because serde fills every field (using `Default` for anything
     /// absent from the file), this is a straightforward copy — `*self = other`
-    /// is equivalent to a field-by-field assignment.  Env-var overrides
+    /// is equivalent to a field-by-field assignment. Env-var overrides
     /// applied *after* this call ensure the env layer always wins.
     ///
     /// We intentionally use whole-struct assignment rather than manual
@@ -2319,7 +2319,7 @@ impl Config {
             self.hls.max_sessions_per_user = n;
         }
 
-        // ── remux (mkv→fMP4 Direct Stream cache, WI-5 / MAR-119) ──
+        // ── remux  ──
         if let Ok(val) = std::env::var("MARINER_REMUX__CACHE_DIR") {
             self.remux.cache_dir = PathBuf::from(val);
         }
@@ -2488,7 +2488,7 @@ impl Config {
             self.trickplay.enabled = b;
         }
 
-        // ── markers (skip intro/credits, MAR-045) ──
+        // ── markers  ──
         if let Ok(val) = std::env::var("MARINER_MARKERS__ENABLED") {
             let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_MARKERS__ENABLED".into(),
@@ -2686,7 +2686,7 @@ impl Config {
             self.markers.blackdetect_pix_th = f;
         }
 
-        // ── images (artwork cache, ADR-068) ──
+        // ── images  ──
         if let Ok(val) = std::env::var("MARINER_IMAGES__CACHE_DIR") {
             self.images.cache_dir = PathBuf::from(val);
         }
@@ -2934,7 +2934,7 @@ mod tests {
 
     /// All `MARINER_` env vars that the config system reads.
     ///
-    /// Kept in sync with `apply_env_overrides()`. Every path in that function
+    /// Kept in sync with `apply_env_overrides`. Every path in that function
     /// that calls `std::env::var("MARINER_...")` must have a corresponding
     /// entry here so that `with_clean_env` / `with_env_var` can save/restore
     /// it. If you add a new env var, add it here — see AGENTS.md.
@@ -3543,7 +3543,7 @@ port = 8080
         });
     }
 
-    // ── 6e. Remux env vars (WI-5 / MAR-119) ──
+    // ── 6e. Remux env vars  ──
 
     #[test]
     fn test_remux_env_vars() {
@@ -4172,7 +4172,7 @@ field_enrichers = [{ name = "wikipedia" }]
                 "trickplay.hwaccel_recovery_grace_secs should come from the [trickplay] section"
             );
 
-            // [markers] fields — the test catches structural drift (ADR-015):
+            // [markers] fields — the test catches structural drift:
             // every field must load from TOML, not defaults.
             assert!(
                 !config.markers.enabled,
@@ -4223,7 +4223,7 @@ field_enrichers = [{ name = "wikipedia" }]
                 "markers.analysis_backoff_base_seconds should come from the [markers] section"
             );
 
-            // [images] fields (ADR-068).
+            // [images] fields.
             assert_eq!(
                 config.images.cache_dir,
                 PathBuf::from("./data/images"),

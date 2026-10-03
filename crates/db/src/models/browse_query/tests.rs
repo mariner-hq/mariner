@@ -713,7 +713,7 @@ async fn collection_scope_covers_direct_show_and_episode_memberships() {
     );
 }
 
-/// A numeric field rejects a value that is not a number (ADR-057) — the shape
+/// A numeric field rejects a value that is not a number  — the shape
 /// the API must reject before any SQL binds it.
 #[tokio::test]
 async fn numeric_fields_reject_non_numeric_values() {

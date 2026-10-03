@@ -3,8 +3,8 @@
 //! One business capability: decide how to serve a media file — direct play,
 //! remux (Direct Stream), or transcode — plus the supporting metadata work:
 //! item lookup, missing-file guard, content-type resolution, and Range-header
-//! parsing. The decision is the service's (ADR-022); file I/O and HTTP response
-//! construction stay in the API handler (ADR-021 — no HTTP types in core).
+//! parsing. The decision is the service's; file I/O and HTTP response
+//! construction stay in the API handler.
 //!
 //! # Content-type resolution order
 //!
@@ -68,7 +68,7 @@ pub enum ParseRangeResult {
 
 /// The resolved way to serve a media item — the handler maps this to an HTTP
 /// response. Deciding WHICH path (and the fallbacks) is the service's job
-/// (ADR-022); only the transport mechanics — headers, Range responses, body
+///  only the transport mechanics — headers, Range responses, body
 /// streaming — belong to the handler.
 #[derive(Debug)]
 pub enum MediaServePlan {
@@ -96,7 +96,7 @@ pub enum MediaServePlan {
     },
 }
 
-/// Inputs to the serving decision — one cohesive domain concept (ADR-020):
+/// Inputs to the serving decision — one cohesive domain concept:
 /// everything the decision layer needs to pick direct / remux / transcode.
 pub struct ServingRequest<'a> {
     /// The item being streamed (the remux cache key's item component).
@@ -198,7 +198,7 @@ impl StreamService {
     /// a database error occurs. The returned [`StreamMetadata`] is used by
     /// the handler to open the file and construct the HTTP response.
     /// `restriction` reports restricted items as not found.
-    /// `viewer`/`is_admin` enforce the MAR-033 grants model: an ungranted
+    /// `viewer`/`is_admin` enforce the grants model: an ungranted
     /// standard user gets the same 404 as a missing item. `viewer` is `None`
     /// for guest share-token flows, which are authorized by their token scope
     /// instead.
@@ -245,7 +245,7 @@ impl StreamService {
     }
 
     /// Decide how to serve a media item: direct play, remux (Direct Stream),
-    /// or transcode — the three-way decision layer (ADR-022: the decision is
+    /// or transcode — the three-way decision layer (: the decision is
     /// the service's; the handler only maps the returned plan to an HTTP
     /// response).
     ///
@@ -638,7 +638,7 @@ mod tests {
 
     #[test]
     fn content_type_extension_takes_priority() {
-        // .mp4 files should resolve to video/mp4 even when probe says matroska,webm
+        //  mp4 files should resolve to video/mp4 even when probe says matroska,webm
         let mime = resolve_content_type(Some("matroska,webm"), "/movies/test.mp4");
         assert_eq!(mime, "video/mp4");
     }
@@ -1030,7 +1030,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // serving_plan — the three-way serving decision (ADR-022: the decision is
+    // serving_plan — the three-way serving decision (: the decision is
     // the service's; the handler only maps the plan to HTTP)
     // ------------------------------------------------------------------
 

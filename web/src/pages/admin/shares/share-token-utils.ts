@@ -13,7 +13,7 @@ export const STATUS_VARIANT = {
 } as const satisfies Record<TokenStatus, "accent" | "muted" | "destructive">;
 
 /** Derive a token's status from its rows: revocation wins over expiry; an
- *  unrevoked token with a past `expires_at` is expired (MAR-036). */
+ *  unrevoked token with a past `expires_at` is expired . */
 export function tokenStatus(token: ShareTokenResponse, now = Date.now()): TokenStatus {
   if (token.revoked_at != null) return "revoked";
   if (token.expires_at != null && token.expires_at * 1000 <= now) return "expired";
@@ -41,7 +41,7 @@ export const SCOPE_OPTIONS = [
 ] as const;
 export type ScopeType = (typeof SCOPE_OPTIONS)[number]["value"];
 
-/** Narrow a raw select value to the scope union (ADR-057: validated, not cast). */
+/** Narrow a raw select value to the scope union . */
 export function isScope(value: string): value is ScopeType {
   return SCOPE_OPTIONS.some((option) => option.value === value);
 }

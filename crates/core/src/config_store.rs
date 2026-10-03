@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 /// Adapter exposing the config store's hot `u32` overrides to the media
-/// layer, so `mariner-media` needs no knowledge of the store (ADR-073 §3).
+/// layer, so `mariner-media` needs no knowledge of the store.
 pub struct TrickplayConfigOverrides {
     store: Arc<ConfigStore>,
 }
@@ -48,7 +48,7 @@ pub enum Source {
 }
 
 /// The hot side-effect hook: runs after a hot setting is applied. Today only
-/// the binary's tracing reload uses it (ADR-021 keeps subscriber types out of
+/// the binary's tracing reload uses it (keeps subscriber types out of
 /// core).
 type ApplyHook = dyn Fn(&SettingDef, &Value) + Send + Sync;
 
@@ -65,7 +65,7 @@ pub struct ConfigStore {
     db_overrides: Arc<RwLock<HashMap<String, AppSetting>>>,
     /// Side-effect hook for hot settings (today: the tracing reload for
     /// `log_level`). Injected by the binary crate — keeps tracing-subscriber
-    /// types out of core (ADR-021).
+    /// types out of core.
     on_apply: Arc<RwLock<Option<Arc<ApplyHook>>>>,
 }
 
@@ -103,7 +103,7 @@ impl ConfigStore {
     /// Build the store from the fully-resolved config.
     ///
     /// `config` is the effective config (DB overrides already applied);
-    /// `base` is config before the DB layer; `defaults` is `Config::default()`.
+    /// `base` is config before the DB layer; `defaults` is `Config::default`.
     pub fn new(
         config: Config,
         base: Config,
@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn source_is_default_when_nothing_set() {
-        // source() checks the setting's env var; hold the lock and clear the
+        // source checks the setting's env var; hold the lock and clear the
         // relevant vars so a concurrent config test can't pollute this read
         // (Env has priority over File/Default in the provenance order).
         let _guard = crate::config::ENV_LOCK.lock().unwrap();
@@ -248,7 +248,7 @@ mod tests {
     fn source_is_file_when_base_differs_from_default() {
         let _guard = crate::config::ENV_LOCK.lock().unwrap();
         // Clear the env var for the key under test so the passive env read in
-        // source() can't report a concurrent test's value as Env over File.
+        // source can't report a concurrent test's value as Env over File.
         unsafe {
             std::env::remove_var("MARINER_LOGGING__FORMAT");
         }

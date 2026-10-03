@@ -32,7 +32,7 @@ pub struct UpdateOverrideParams {
 }
 
 /// The set of valid field names for manual metadata overrides.
-/// `backdrop_url` joined the set for the artwork picker (ADR-068 Phase 5):
+/// `backdrop_url` joined the set for the artwork picker:
 /// promoting a backdrop writes an override, so it survives re-enrichment and
 /// is never pruned by the image maintenance pass.
 pub const OVERRIDE_FIELDS: &[&str] = &[
@@ -77,7 +77,7 @@ pub struct EffectiveMetadata {
     pub overview: Option<String>,
     /// Overridable: effective poster URL (provider or overridden).
     pub poster_url: Option<String>,
-    /// Non-overridable: effective landscape artwork (ADR-068) — provider
+    /// Non-overridable: effective landscape artwork  — provider
     /// pass-through only; the poster remains the universal fallback.
     pub backdrop_url: Option<String>,
     /// Non-overridable: the external provider's item ID.

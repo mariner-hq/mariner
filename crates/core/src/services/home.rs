@@ -2,7 +2,7 @@
 //!
 //! One business capability: composing everything the home page renders into a
 //! single round trip. It is where the "only presentable content" curation
-//! rules live (ADR-022 — use cases belong in services, not handlers): the
+//! rules live: the
 //! handler below it only maps the composed domain snapshot onto DTOs.
 //!
 //! Rules enforced here:
@@ -23,7 +23,7 @@
 //! The composition deliberately spans several capability services — library,
 //! browse, playback, favorites — because the feed is a read-model aggregate of
 //! them, never a new source of truth. Each underlying query stays owned by its
-//! own service (ADR-027).
+//! own service.
 
 use std::collections::HashMap;
 
@@ -139,7 +139,7 @@ impl HomeService {
     /// Compose the full home feed for a viewer.
     ///
     /// Every rail is scoped by the same `Viewer` the browse surfaces use — the
-    /// parental ceiling and the MAR-033 library grants — so the home screen can
+    /// parental ceiling and the library grants — so the home screen can
     /// never show a card the corresponding listing would hide.
     pub async fn compose(&self, viewer: &Viewer) -> Result<HomeFeed, ServiceError> {
         let user_id =

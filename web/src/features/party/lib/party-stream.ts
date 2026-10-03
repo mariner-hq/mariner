@@ -4,10 +4,10 @@ import { parsePartyRoomEvent, partyEventsUrl, PARTY_EVENT_NAMES } from "@/featur
 import type { PartyEventName, PartyRoomEvent } from "@/features/party/lib/party-types";
 
 /**
- * The party room channel (MAR-049): ONE `EventSource` per party id on
+ * The party room channel : ONE `EventSource` per party id on
  * `/api/v1/parties/{id}/events`, ref-counted across every subscriber in the
  * tab, with event-name routing on the `event:` field — the per-party sibling
- * of `use-event-source.ts` (ADR-046). The global domain-event source stays
+ * of `use-event-source.ts` . The global domain-event source stays
  * untouched; this channel is separate because it is membership-scoped and
  * carries the room's control/sync events.
  *

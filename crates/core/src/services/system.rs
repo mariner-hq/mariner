@@ -132,7 +132,7 @@ pub struct CacheDir {
 }
 
 /// The server-owned directories the storage report measures — one cohesive
-/// parameter object for [`SystemService::new`] (ADR-020).
+/// parameter object for [`SystemService::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageDirs {
     /// Parent of the main DB file — the disk-usage target.
@@ -167,7 +167,7 @@ impl StorageDirs {
 /// Server introspection: version, uptime, counts, storage, OIDC status.
 ///
 /// The filesystem probes (`crate::system::{disk_usage, dir_size}`) are
-/// blocking — API handlers must run them inside `spawn_blocking` (ADR-016);
+/// blocking — API handlers must run them inside `spawn_blocking`;
 /// this service only supplies the paths and the async DB halves.
 #[derive(Debug, Clone)]
 pub struct SystemService {

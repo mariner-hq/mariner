@@ -1,7 +1,7 @@
 //! System endpoints — server identity, counters, and storage footprint.
 //!
 //! All admin-gated. The filesystem probes (`dir_size`, `disk_usage`) are
-//! blocking, so they run inside `spawn_blocking` (ADR-016).
+//! blocking, so they run inside `spawn_blocking`.
 
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
@@ -42,7 +42,7 @@ async fn get_system_info(
     let counts = service.counts().await?;
     let hostname = match std::env::var("HOSTNAME").ok().filter(|h| !h.is_empty()) {
         Some(h) => h,
-        // Async read — never block the runtime on a filesystem hit (ADR-016).
+        // Async read — never block the runtime on a filesystem hit.
         None => tokio::fs::read_to_string("/etc/hostname")
             .await
             .ok()
@@ -86,7 +86,7 @@ async fn get_system_storage(
     let total_present_bytes = libraries.iter().map(|l| l.present_bytes).sum();
     let total_missing_items = libraries.iter().map(|l| l.missing_count).sum();
 
-    // Blocking fs work in one spawn_blocking pass (ADR-016): cache dir sizes
+    // Blocking fs work in one spawn_blocking pass: cache dir sizes
     // + disk usage for the data dir. Never per-directory blocking stats
     // inside the async handler.
     let fs_result = tokio::task::spawn_blocking(move || {
@@ -271,7 +271,7 @@ mod tests {
 
         // Concurrent: two storage probes + one instant request must not be
         // meaningfully worse than the sequential baseline — the blocking fs
-        // walk runs on the blocking pool, not the async runtime (ADR-016).
+        // walk runs on the blocking pool, not the async runtime.
         // Allow a small tolerance so a busy CI runner doesn't flake on a
         // strict `<` (the two probes dominate both timings; the ping is
         // near-instant), while still catching a genuine stall.

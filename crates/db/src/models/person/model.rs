@@ -113,7 +113,7 @@ pub struct CrewWithPerson {
 /// A cast member aggregated across a show's or season's episodes — deduped by
 /// person and ordered by episode-appearance count (the rollup's "star" signal;
 /// per-episode billing order cannot survive aggregation). Read-only
-/// presentation: no show-level cast tables exist (ADR-067 deferral), so the
+/// presentation: no show-level cast tables exist, so the
 /// show/season detail rolls the episode credits up.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AggregatedCast {

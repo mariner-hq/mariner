@@ -5,7 +5,7 @@
 //! deleted in FK order); server-owned caches (downloads, subtitles, trickplay)
 //! are collected and removed by a DETACHED background task. Media files on disk
 //! are never touched. The background cleanup never shapes the public method
-//! signatures (`Result<(), ServiceError>`) — it runs fire-and-forget after the
+//! signatures (`Result<, ServiceError>`) — it runs fire-and-forget after the
 //! DB commit so a slow/unavailable filesystem can't block the delete request.
 
 use crate::services::{CacheCleaner, ServiceError};

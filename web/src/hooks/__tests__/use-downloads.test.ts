@@ -16,7 +16,7 @@ const mocks = createClientMocksFromRef(clientRef);
 
 const downloadsListMock = mocks("downloads.list.get");
 
-/** Real `DownloadResponse` rows (MAR-046): id / file_size / expires_at. */
+/** Real `DownloadResponse` rows : id / file_size / expires_at. */
 const DOWNLOADS = [
   {
     id: "dl-1",

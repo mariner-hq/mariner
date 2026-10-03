@@ -105,7 +105,7 @@ const REMUXABLE_PAIRS: Record<string, string[]> = {
 const REMUXABLE_CONTAINERS = ["matroska", "webm", "avi", "flv"];
 
 /** Whether the source codecs+container are a pair the server can stream-copy
- *  into a browser-playable mp4 (Direct Stream, WI-5 / MAR-119). Mirrors
+ *  into a browser-playable mp4 . Mirrors
  *  `TranscodeService::can_remux`: the container guard (mp4/mov sources are
  *  direct-play's job) AND the codec-pair check (video-only sources included,
  *  matching the server's `remuxable_pair`). */

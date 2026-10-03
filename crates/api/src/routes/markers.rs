@@ -1,4 +1,4 @@
-//! Media marker endpoints (skip intro/credits, MAR-045).
+//! Media marker endpoints.
 //!
 //! `GET` returns an item's markers (chapters / intro / credits) in player
 //! precedence order (manual > detection > embedded). `PUT` lets an admin set

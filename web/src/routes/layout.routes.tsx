@@ -12,7 +12,7 @@ export const rootRoute = createRootRoute({
   // Root Suspense boundary for lazy FULL-BLEED routes (player, remote, meta/
   // guest pages — nothing chrome-bearing lives here). Shell pages (party
   // lobby, 404) are covered by AppShell's inner boundary, which keeps the
-  // top bar/rail mounted while a chunk loads (MAR-049) — a root-only
+  // top bar/rail mounted while a chunk loads  — a root-only
   // boundary flashed the whole app dark on every lazy navigation.
   component: () => (
     <Suspense fallback={<RouteFallback />}>

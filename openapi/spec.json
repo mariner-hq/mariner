@@ -1614,7 +1614,7 @@
           "browse"
         ],
         "summary": "List the viewer's favorited media items for a compound query.",
-        "description": "Flat `ItemResponse` entries — favorites are file-level, so episodes surface\ndirectly rather than rolling up into their show (ADR-066).",
+        "description": "Flat `ItemResponse` entries — favorites are file-level, so episodes surface\ndirectly rather than rolling up into their show.",
         "operationId": "browse_favorites",
         "requestBody": {
           "content": {
@@ -3236,7 +3236,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Promote an artwork variant to the item's effective art for its kind — the\npicker's \"use this one\". Writes a metadata override (`poster_url` /\n`backdrop_url`) so the choice survives re-enrichment and is never pruned\nby the image maintenance pass (ADR-068 Phase 5).",
+        "summary": "Promote an artwork variant to the item's effective art for its kind — the\npicker's \"use this one\". Writes a metadata override (`poster_url` /\n`backdrop_url`) so the choice survives re-enrichment and is never pruned\nby the image maintenance pass.",
         "operationId": "select_item_image",
         "parameters": [
           {
@@ -4692,7 +4692,7 @@
           "libraries"
         ],
         "summary": "Get paginated media items in a library.",
-        "description": "Each item includes effective metadata (provider values with any manual\noverrides layered on top).  Items are ordered by path by default;\n`?sort=added` orders by insert recency (newest first — the home screen's\n\"Recently added\" row).",
+        "description": "Each item includes effective metadata (provider values with any manual\noverrides layered on top). Items are ordered by path by default;\n`?sort=added` orders by insert recency (newest first — the home screen's\n\"Recently added\" row).",
         "operationId": "get_library_items",
         "parameters": [
           {
@@ -5523,7 +5523,7 @@
         "tags": [
           "me"
         ],
-        "summary": "Revoke one of the caller's own sessions by its opaque id. A foreign id is\na 404 — the caller cannot probe which session ids exist (ADR-071).",
+        "summary": "Revoke one of the caller's own sessions by its opaque id. A foreign id is\na 404 — the caller cannot probe which session ids exist.",
         "operationId": "revoke_own_session",
         "parameters": [
           {
@@ -6435,7 +6435,7 @@
         "tags": [
           "people"
         ],
-        "summary": "Serve a person's headshot (ADR-068 people art) — cached bytes when the\ncache holds them, otherwise a fill-through fetch or a 302 to the stored\norigin URL. People carry a single `headshot` kind today.",
+        "summary": "Serve a person's headshot — cached bytes when the\ncache holds them, otherwise a fill-through fetch or a 302 to the stored\norigin URL. People carry a single `headshot` kind today.",
         "operationId": "get_person_image",
         "parameters": [
           {
@@ -10302,7 +10302,7 @@
       },
       "ImageVariantResponse": {
         "type": "object",
-        "description": "One artwork variant of an item — the art picker's grid (ADR-068 Phase 5).",
+        "description": "One artwork variant of an item — the art picker's grid.",
         "required": [
           "id",
           "kind",
@@ -10940,7 +10940,7 @@
       },
       "MarkerDto": {
         "type": "object",
-        "description": "One media marker (chapter / intro / credits segment) — MAR-045.",
+        "description": "One media marker (chapter / intro / credits segment).",
         "required": [
           "id",
           "kind",
@@ -10985,7 +10985,7 @@
       },
       "MarkerStatusResponse": {
         "type": "object",
-        "description": "Marker analysis worker pool status (API response, MAR-045 phase 2B) — the\ntrickplay-status contract: pool counters + the failed per-show/season rows.",
+        "description": "Marker analysis worker pool status — the\ntrickplay-status contract: pool counters + the failed per-show/season rows.",
         "required": [
           "queue_depth",
           "total_processed",

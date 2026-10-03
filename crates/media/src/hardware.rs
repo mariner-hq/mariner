@@ -90,7 +90,7 @@ impl Mechanism {
     }
 }
 
-/// The HLS ladder's output video codec (WI-7 / MAR-128).
+/// The HLS ladder's output video codec.
 ///
 /// H.264 is the always-available default; HEVC/AV1 are hardware-only (the
 /// artifact's software HEVC/AV1 encoders are far too slow for a live
@@ -181,7 +181,7 @@ pub struct LadderEncoder {
     /// per-encoder option and belongs in [`flags`](Self::flags).
     pub input_flags: Vec<String>,
     /// Whether the HLS pipeline also decodes the SOURCE on hardware:
-    /// `decode_flags()` emits a `-hwaccel` arg before `-i` unless this is
+    /// `decode_flags` emits a `-hwaccel` arg before `-i` unless this is
     /// false. Disabled when the startup decode probe fails (a broken decoder
     /// must not cost every session a failed spawn + software retry) or for
     /// software encoding. The per-session software fallback in the HLS
@@ -585,7 +585,7 @@ pub fn detected_render_nodes() -> Vec<std::path::PathBuf> {
 ///
 /// The underlying scan is a handful of cheap filesystem reads (`read_dir` +
 /// existence checks), but it runs on the async executor when called from an
-/// async context, so it is dispatched via `spawn_blocking` (ADR-016: no
+/// async context, so it is dispatched via `spawn_blocking` (: no
 /// blocking `std::fs` on the tokio worker). Returns a stable `String` (sorted,
 /// deduped) so callers can compare by equality.
 pub async fn device_fingerprint() -> String {
@@ -842,7 +842,7 @@ fn scan_render_nodes(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 /// Probe that the encoder can initialize on this machine by encoding one
-/// frame to null. Returns `Ok(())` when the probe succeeds, or a human
+/// frame to null. Returns `Ok()` when the probe succeeds, or a human
 /// reason when the mechanism is compiled in but not usable (GPU/driver
 /// mismatch). When `LadderEncoder` is software there is nothing to probe.
 ///
@@ -923,7 +923,7 @@ pub async fn probe_ladder_encoder(encoder: &LadderEncoder, probe: bool) -> Resul
 /// decode failures can't be predicted here; the per-session software
 /// fallback in `HlsService::start_session` covers those.
 ///
-/// Returns `Ok(())` when there is nothing to probe (software mechanism, or
+/// Returns `Ok()` when there is nothing to probe (software mechanism, or
 /// `probe` disabled) or the decode succeeds.
 pub async fn probe_h264_decode(
     mechanism: Mechanism,
@@ -973,7 +973,7 @@ pub async fn probe_codec_decode(
 
 /// The `-vf` filter graph for the startup probe, or `None` when the encoder
 /// takes CPU frames directly (then a `-pix_fmt yuv420p` override is applied).
-/// `filter_suffix()` is comma-led because it appends to the HLS ladder's
+/// `filter_suffix` is comma-led because it appends to the HLS ladder's
 /// scale/format chain; a standalone `-vf` needs its own base filter, else the
 /// leading comma creates an empty filter (`No such filter: ''`).
 fn probe_upload_graph(encoder: &LadderEncoder) -> Option<String> {
@@ -1069,7 +1069,7 @@ mod tests {
 
     #[test]
     fn decode_flags_map_mechanism_to_hwaccel_and_respect_disabled() {
-        // MAR-121: the HLS pipeline decodes the source with the same
+        //  the HLS pipeline decodes the source with the same
         // mechanism that encodes; software and probe-failed encoders emit
         // nothing.
         assert_eq!(
@@ -1187,7 +1187,7 @@ mod tests {
         assert_eq!(probe_upload_graph(&LadderEncoder::software()), None);
     }
 
-    // ── WI-7 (MAR-128): output video codec selection ──
+    // ── WI-7: output video codec selection ──
 
     #[test]
     fn output_codec_parse_accepts_known_names_case_insensitively() {

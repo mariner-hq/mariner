@@ -56,7 +56,7 @@ pub fn drop_file_page_cache(_path: &Path) {}
 /// Best-effort page-cache drop for every file under `dir`: the HLS session's
 /// segment files' pages stay counted against the container until the dir is
 /// unlinked, so drop them at teardown right before `remove_dir_all`. The walk
-/// is async (`tokio::fs`, ADR-016); the per-file fadvise is async-signal-safe
+/// is async; the per-file fadvise is async-signal-safe
 /// and never blocks. Missing dirs and read errors are ignored — best-effort
 /// by design.
 pub async fn drop_dir_page_cache(dir: &Path) {

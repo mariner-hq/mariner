@@ -10,15 +10,15 @@
 //! UUID v7 is time-ordered (millisecond timestamp + monotonic counter),
 //! which gives B-tree write locality during bulk scanner inserts and makes
 //! `ORDER BY id` creation order for free. Callers never rely on the database
-//! to mint ids: every INSERT binds an explicit `XxxId::new()`.
+//! to mint ids: every INSERT binds an explicit `XxxId::new`.
 //!
 //! The inner field is **private**: the only construction paths are
-//! `XxxId::new()` (fresh UUID v7) and `XxxId::parse_str()` (validates and
+//! `XxxId::new` (fresh UUID v7) and `XxxId::parse_str` (validates and
 //! canonicalizes any recognised UUID string format to hyphenated lowercase),
 //! so a non-UUID value is never representable.
 //!
 //! The wrappers are `Clone` value types that transparently delegate to SQLite
-//! TEXT for sqlx (Type / Encode / Decode), so existing `.bind(...)` calls
+//! TEXT for sqlx (Type / Encode / Decode), so existing `.bind..)` calls
 //! and `#[derive(sqlx::FromRow)]` structs keep working unchanged.
 
 use std::fmt;
@@ -47,17 +47,17 @@ macro_rules! id_type {
     ($name:ident, $doc:literal) => {
         #[doc = $doc]
         ///
-        /// This type deliberately has no `Default` impl — see [`new()`].
+        /// This type deliberately has no `Default` impl — see [`new`].
         /// Serde `Deserialize` is derived for internal use (sqlx, domain
         /// events), but it does **not** validate UUID format: request ids
-        /// must go through [`parse_str()`] / `FromStr` which reject
+        /// must go through [`parse_str`] / `FromStr` which reject
         /// non-UUID input.
         #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
         pub struct $name(String);
 
-        // No `Default` impl by design: `XxxId::default()` would mint a fresh
+        // No `Default` impl by design: `XxxId::default` would mint a fresh
         // random UUID on every call, so two "defaults" would silently differ —
-        // an easy bug. Callers must use `XxxId::new()` explicitly.
+        // an easy bug. Callers must use `XxxId::new` explicitly.
         #[allow(clippy::new_without_default)]
         impl $name {
             /// Generate a fresh time-ordered UUID v7 identifier.
@@ -126,8 +126,8 @@ macro_rules! id_type {
             }
         }
 
-        // Decode trusts the database: every write goes through new() or
-        // parse_str() which guarantee canonical 36-char lowercase-hyphenated
+        // Decode trusts the database: every write goes through new or
+        // parse_str which guarantee canonical 36-char lowercase-hyphenated
         // UUID v7. A corrupt TEXT value here would produce a silent garbage
         // id. In dev/test builds a `debug_assert!` validates the UUID format;
         // in release we skip the per-row cost because the write paths

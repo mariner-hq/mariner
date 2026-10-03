@@ -56,7 +56,7 @@ pub struct UpNextRecommendation {
     pub season_number: i64,
 }
 
-/// Per-session start options (ADR-020: a cohesive parameter object instead
+/// Per-session start options (: a cohesive parameter object instead
 /// of a growing argument list — mirroring [`crate::services::HlsSessionOptions`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlaybackSessionOptions {
@@ -118,7 +118,7 @@ impl PlaybackService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// MAR-033 grant + parental gate for an item, mirroring every other
+    ///  grant + parental gate for an item, mirroring every other
     /// content surface (browse/stream/subtitle/download): an ungranted or
     /// restricted item reports as not found so the caller never learns it
     /// exists. Returns the item so callers reuse the fetch.
@@ -159,7 +159,7 @@ impl PlaybackService {
     /// Rejects a non-positive duration or a negative position (client errors)
     /// before any write. A `restriction` reports restricted items as not
     /// found; `is_admin`/the library grant gate ungranted items the same way
-    /// (MAR-033).
+    ///
     pub async fn update_position(
         &self,
         user_id: UserId,
@@ -238,7 +238,7 @@ impl PlaybackService {
     /// Streaming tasks call this before playback to tell the player where to
     /// resume. A `restriction` reports restricted items as not found;
     /// `is_admin`/the library grant gate ungranted items the same way
-    /// (MAR-033).
+    ///
     pub async fn get_state(
         &self,
         user_id: UserId,
@@ -262,7 +262,7 @@ impl PlaybackService {
     /// Repeated calls reset the position (upsert on the (user, item) pair;
     /// `created_at` is preserved from the first call). A `restriction`
     /// reports restricted items as not found; `is_admin`/the library grant
-    /// gate ungranted items the same way (MAR-033).
+    /// gate ungranted items the same way.
     pub async fn start_session(
         &self,
         user_id: UserId,
@@ -350,7 +350,7 @@ impl PlaybackService {
     /// Completed rows are excluded — they live on the "next up" surface
     /// instead, which is distinct. `restriction` excludes restricted items at
     /// the query layer; `is_admin`/the library grant filter out rows for
-    /// libraries the user is no longer granted (MAR-033).
+    /// libraries the user is no longer granted.
     pub async fn continue_watching(
         &self,
         user_id: UserId,
@@ -437,7 +437,7 @@ impl PlaybackService {
     /// the caller). A `restriction` reports a restricted starting item as not
     /// found and suppresses a restricted next episode (returns `None`, as if
     /// the show had ended). `is_admin`/the library grant gate ungranted
-    /// starting items the same way (MAR-033).
+    /// starting items the same way.
     pub async fn next_up(
         &self,
         user_id: UserId,
@@ -1266,7 +1266,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // MAR-033 grants — ungranted items report as not found
+    //  grants — ungranted items report as not found
     // -------------------------------------------------------------------
 
     #[tokio::test]

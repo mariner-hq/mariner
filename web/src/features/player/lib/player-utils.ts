@@ -25,7 +25,7 @@ export function attemptPlay(video: HTMLVideoElement): Promise<void> | undefined 
  *  the session exists: the server clamps/backs off a near-end request (skip
  *  credits, a scrub into the last seconds) to where real video still exists,
  *  and mapping media time against the REQUESTED anchor would overshoot the
- *  true end — the counter keeps running past the seek-bar total (MAR-049
+ *  true end — the counter keeps running past the seek-bar total (
  *  round-7 follow-up). While the session mints (nothing plays yet) the
  *  requested start stands in; party mode feeds the room's shared anchor
  *  through `requestedStartSeconds` already (its solo session is shadowed). */
@@ -55,7 +55,7 @@ export function isServableSubtitleFormat(format: string | undefined): boolean {
 /** Validate a parsed localStorage value against the SubtitleStyle shape — a
  *  stale app version, a manual edit, or another app's key collision must
  *  never inject an invalid value. Unknown fields fall back per-field instead
- *  of casting (ADR-057: no type assertions as a substitute for runtime
+ *  of casting (: no type assertions as a substitute for runtime
  *  validation). */
 export function sanitizeSubtitleStyle(value: unknown): SubtitleStyle {
   if (typeof value !== "object" || value === null) return DEFAULT_SUBTITLE_STYLE;

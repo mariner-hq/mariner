@@ -1,11 +1,11 @@
-//! Local artwork cache (ADR-068) — the fetch-through proxy behind the image
+//! Local artwork cache  — the fetch-through proxy behind the image
 //! routes and the enrichment prefetch hook.
 //!
 //! The DB image rows are the source of truth (origin URLs); the cache is
 //! derived data at the deterministic path `{cache_dir}/{subject_id}/{kind}`.
 //! A cache hit serves the file; a miss fetches the origin URL (bounded by a
 //! semaphore, reusing the shared `HttpClient`), stores it, and marks the row
-//! cached via the WriteActor (ADR-014: writes stay in `write_actor.rs`).
+//! cached via the WriteActor.
 
 use crate::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use mariner_db::models::media_image::{self, MediaImage};
@@ -68,7 +68,7 @@ pub enum ImageResolution {
     NotFound,
 }
 
-/// The fetch-through artwork cache (ADR-068).
+/// The fetch-through artwork cache.
 #[derive(Clone)]
 pub struct ImageService {
     pool: SqlitePool,
@@ -99,7 +99,7 @@ impl ImageService {
         })
     }
 
-    /// Attach the WriteActor (ADR-014) for cache-state updates.
+    /// Attach the WriteActor for cache-state updates.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
@@ -301,7 +301,7 @@ impl ImageService {
 
     // -- shared resolution ----------------------------------------------------
 
-    /// Resolve a person's headshot through the cache (ADR-068 people art).
+    /// Resolve a person's headshot through the cache.
     ///
     /// The headshot row is authoritative; when no row exists yet (a person
     /// seeded before the people image table, or never reconciled), the
@@ -698,7 +698,7 @@ mod tests {
     /// service could synthesize.
     const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nmariner-artwork-test";
     /// Path the origin mock is mounted at; the image row's `url` is
-    /// `server.uri() + ORIGIN_PATH`.
+    /// `server.uri + ORIGIN_PATH`.
     const ORIGIN_PATH: &str = "/artwork/poster.png";
 
     /// Start a wiremock origin serving [`PNG_BYTES`] as `image/png`, expected
@@ -746,7 +746,7 @@ mod tests {
             other => panic!("expected Cached, got {other:?}"),
         };
         assert_eq!(cached.content_type, "image/png");
-        // Per-row cache path (ADR-068): {cache_dir}/{item_id}/{kind}/{row_id}.
+        // Per-row cache path: {cache_dir}/{item_id}/{kind}/{row_id}.
         assert!(cached
             .path
             .starts_with(cache_dir.path().join(item_id.to_string()).join("poster")));
@@ -1190,7 +1190,7 @@ mod tests {
         }
     }
 
-    // -- people headshots (ADR-068 people art) ------------------------------
+    // -- people headshots  ------------------------------
 
     #[tokio::test]
     async fn person_headshot_caches_and_serves_without_refetching() {

@@ -695,7 +695,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // can_remux (mkv→fMP4 Direct Stream, WI-5 / MAR-119)
+    // can_remux
     // ------------------------------------------------------------------
 
     fn mp4_profile(video: &str, audio: &str) -> TranscodeProfile {

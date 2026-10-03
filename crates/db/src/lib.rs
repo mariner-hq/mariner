@@ -1,7 +1,7 @@
 //! Mariner database layer: models, repositories, the single-writer actor, and
 //! pool initialization/migrations.
 //!
-//! The leaf below core in the ADR-073 graph. Repositories are `pub` here (the
+//! The leaf below core in the graph. Repositories are `pub` here (the
 //! crate graph plus core's re-export allowlist is the enforcement); services
 //! are the only public entry point for most callers.
 

@@ -110,7 +110,7 @@ impl SettingsService {
     /// Full snapshot: every editable setting with provenance, plus the
     /// read-only display values (bind/port, TLS, cache dirs, providers, and
     /// the detected acceleration devices). The device scan is filesystem I/O
-    /// (ADR-016 — never `std::fs` on the async executor), so it runs via
+    ///  so it runs via
     /// `spawn_blocking`, mirroring `hardware::device_fingerprint`.
     pub async fn get_all(&self) -> SettingsSnapshot {
         let editable = self
@@ -225,7 +225,7 @@ impl SettingsService {
         ];
 
         // The device scan (`read_dir` over /proc + /dev + sysfs) is blocking
-        // filesystem I/O — ADR-016 requires spawn_blocking in async handlers.
+        // filesystem I/O —  requires spawn_blocking in async handlers.
         // The scan is cheap (sub-ms on real machines), but the rule is
         // unconditional; the same pattern as `hardware::device_fingerprint`.
         let devices = tokio::task::spawn_blocking(mariner_media::hardware::detect_devices)

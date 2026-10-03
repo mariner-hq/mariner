@@ -12,7 +12,7 @@ import type { components } from "@/types/api";
 type SettingValueResponse = components["schemas"]["SettingValueResponse"];
 
 /** Stable empty snapshot — `data?.editable ?? …` must not mint a new array
- *  per render or the section lookups churn (ADR-041). */
+ *  per render or the section lookups churn . */
 const NO_EDITABLE: SettingValueResponse[] = [];
 
 /** The non-technical settings view — a curated, plain-language subset of the

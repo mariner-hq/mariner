@@ -6,7 +6,7 @@ import type { components } from "@/types/api";
 type TrailerSummary = components["schemas"]["TrailerSummary"];
 
 /** A single \"Trailer\" button in the hero actions row (next to Play), opening
- *  the best stored trailer link (ADR-067 no-waste): the first official one,
+ *  the best stored trailer link : the first official one,
  *  else the first playable one. Hidden when no trailer has a URL. */
 export function TrailersSection({ trailers }: { trailers: TrailerSummary[] }) {
   const primary = trailers.find((t) => t.url && t.is_official) ?? trailers.find((t) => t.url);

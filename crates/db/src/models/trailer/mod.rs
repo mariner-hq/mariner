@@ -1,5 +1,5 @@
 //! Trailer read model — provider-returned trailer/video links persisted by the
-//! enrichment write path (ADR-067 no-waste). Read-only: all writes go through
+//! enrichment write path. Read-only: all writes go through
 //! the WriteActor's `insert_trailers`.
 
 mod model;

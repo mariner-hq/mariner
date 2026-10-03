@@ -3,7 +3,7 @@
 //! A request names a scope, an optional filter tree, and an ordered sort list;
 //! the response is a page of structured library entries (movies/music/TV with
 //! their subtrees) plus the matching total. Favorites keep their flat,
-//! file-level shape (ADR-066) on the sibling endpoint.
+//! file-level shape on the sibling endpoint.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -78,7 +78,7 @@ pub async fn browse_entries(
 /// List the viewer's favorited media items for a compound query.
 ///
 /// Flat `ItemResponse` entries — favorites are file-level, so episodes surface
-/// directly rather than rolling up into their show (ADR-066).
+/// directly rather than rolling up into their show.
 #[utoipa::path(
     post,
     path = "/api/v1/browse/favorites",

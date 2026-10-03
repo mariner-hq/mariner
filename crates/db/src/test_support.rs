@@ -8,7 +8,7 @@
 //!
 //! Every test that needs a library, media item, or other domain entity should
 //! use the factory functions below instead of constructing `NewLibrary` /
-//! `NewMediaItem` / ... by hand. When a schema field is added, only the
+//! `NewMediaItem` /... by hand. When a schema field is added, only the
 //! factory changes — no test call site needs updating.
 
 use sqlx::SqlitePool;
@@ -44,7 +44,7 @@ pub async fn test_pool() -> SqlitePool {
 /// `TestDb` is dropped at the end of the test — the directory, pool, and
 /// actor are all cleaned up automatically.
 ///
-/// `SqlitePool` is `Arc`-backed — `db.pool.clone()` is cheap.
+/// `SqlitePool` is `Arc`-backed — `db.pool.clone` is cheap.
 #[cfg(any(test, feature = "test-utils"))]
 pub struct TestDb {
     pub pool: SqlitePool,
@@ -219,8 +219,8 @@ pub async fn seed_movie_library(
 }
 
 /// Options for [`seed_media_item_with`] — every field defaults to the
-/// factory's sensible values; tests override only what they need (ADR-013:
-/// one canonical factory, no inline `NewMediaItem::builder()` literals).
+/// factory's sensible values; tests override only what they need (:
+/// one canonical factory, no inline `NewMediaItem::builder` literals).
 #[derive(Debug, Clone)]
 pub struct SeedMediaItemOptions {
     pub size: i64,
@@ -1021,7 +1021,7 @@ pub async fn seed_playback_state(
 /// Seed an authentication session for a user.
 ///
 /// `token` defaults to a fresh UUID v4 string. `created_at` defaults to
-/// `now_secs()`. `expires_at` defaults to `created_at + 86400` (24 hours).
+/// `now_secs`. `expires_at` defaults to `created_at + 86400` (24 hours).
 pub async fn seed_session(
     handle: &crate::write_actor::WriteActorHandle,
     user_id: &UserId,
@@ -1231,7 +1231,7 @@ pub async fn seed_activity_feed_entry(
 /// Seed a download record.
 ///
 /// `id` is auto-generated (UUID v7, matching the cache file stem convention).
-/// `created_at` defaults to `now_secs()`.
+/// `created_at` defaults to `now_secs`.
 #[allow(clippy::too_many_arguments)]
 pub async fn seed_download(
     handle: &crate::write_actor::WriteActorHandle,
@@ -1262,7 +1262,7 @@ pub async fn seed_download(
 
 /// Seed a webhook configuration.
 ///
-/// `id` is auto-generated (UUID v7). `created_at` defaults to `now_secs()`.
+/// `id` is auto-generated (UUID v7). `created_at` defaults to `now_secs`.
 /// The repo always inserts `enabled = 1` — no additional `enabled` field
 /// exists on the input struct.
 pub async fn seed_webhook_config(

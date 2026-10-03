@@ -144,7 +144,7 @@ pub struct HlsTranscodeHandle {
     /// The retained tail of ffmpeg's stderr plus a completion flag — written
     /// by the drain task spawned in [`start_hls_transcode`].
     stderr: Arc<tokio::sync::Mutex<StderrCapture>>,
-    /// True once `wait()`/`try_wait()` observed the process exit. The child
+    /// True once `wait`/`try_wait` observed the process exit. The child
     /// was reaped, so `drop` must not `start_kill` it — that errors and logs
     /// a spurious warning on every naturally-completed transcode.
     reaped: bool,
@@ -226,7 +226,7 @@ impl Drop for HlsTranscodeHandle {
     fn drop(&mut self) {
         // A reaped child is already gone — `start_kill` would error and log a
         // spurious warning on every naturally-completed transcode (the
-        // success path awaited `wait()`, which reaped it).
+        // success path awaited `wait`, which reaped it).
         if self.reaped {
             return;
         }
@@ -298,7 +298,7 @@ fn encoder_preset_args(video_encoder: &str) -> &'static [&'static str] {
 /// Build and spawn an ffmpeg process that produces HLS segmented output.
 ///
 /// # Arguments
-/// How the HLS ladder handles audio (WI-6 / MAR-127).
+/// How the HLS ladder handles audio.
 ///
 /// The default re-encodes every variant's audio (AAC — the wide-compatibility
 /// choice for HLS). Passthrough stream-copies the source's primary audio
@@ -604,7 +604,7 @@ fn tier_filter_chain(
 }
 
 // One param per command knob; bundling them would hide per-knob semantics at
-// every call site (deliberate ADR-020-style exception, same as
+// every call site (deliberate style exception, same as
 // `TrickplayService::new`).
 #[allow(clippy::too_many_arguments)]
 fn build_hls_command(
@@ -704,7 +704,7 @@ fn build_hls_command(
             cmd.arg(format!("-flags:v:{i}")).arg("+cgop");
         }
         cmd.arg("-map").arg("0:a:0");
-        // Audio per variant (WI-6 / MAR-127): passthrough copies the source's
+        // Audio per variant: passthrough copies the source's
         // primary audio bitstream into every variant (`-c:a copy` — the HLS
         // muxer accepts the same input stream copied per variant, verified on
         // ffmpeg 8/9, and the auto-generated master playlist's CODECS reports
@@ -761,7 +761,7 @@ fn build_hls_command(
     cmd.arg("-hls_time").arg("6");
     cmd.arg("-hls_list_size").arg("0"); // keep all segments in playlist
     cmd.arg("-hls_flags").arg("independent_segments");
-    cmd.arg("-hls_segment_type").arg("mpegts"); // .ts segments
+    cmd.arg("-hls_segment_type").arg("mpegts"); //  ts segments
 
     // var_stream_map: one variant per (video, audio) pair, each NAMED after
     // its tier so that ffmpeg's `%v` in the segment/playlist filename patterns
@@ -954,7 +954,7 @@ pub async fn touch_session_dir(session_dir: &Path) -> Result<(), HlsError> {
     })?;
     // `set_times` is a std-only API; `into_std` hands the open handle over
     // for a single utimensat call (sub-microsecond, no content write). This
-    // is the ADR-016 carve-out for a trivial stateless syscall — no
+    // is the carve-out for a trivial stateless syscall — no
     // spawn_blocking wrapper is warranted for one utimensat.
     file.into_std()
         .await
@@ -1251,7 +1251,7 @@ mod tests {
                 variant_pl.display()
             );
 
-            // At least one .ts segment should exist.
+            // At least one.ts segment should exist.
             let mut has_segments = false;
             let mut entries = tokio::fs::read_dir(&vdir).await.unwrap();
             while let Ok(Some(entry)) = entries.next_entry().await {
@@ -1276,7 +1276,7 @@ mod tests {
 
     #[tokio::test]
     async fn hls_transcode_passthrough_preserves_ac3_in_the_ladder() {
-        // WI-6 / MAR-127 acceptance (ffmpeg-gated): an ac3 source through the
+        //  acceptance (ffmpeg-gated): an ac3 source through the
         // passthrough mode must (a) transcode successfully — the muxer
         // accepts the same audio input copied into every variant — and (b)
         // produce variants whose CODECS + segments carry ac3, not AAC.
@@ -1412,7 +1412,7 @@ mod tests {
 
     #[test]
     fn build_hls_command_passthrough_copies_audio_per_variant() {
-        // WI-6 / MAR-127: a whitelisted source audio codec (ac3/eac3) is
+        //  a whitelisted source audio codec (ac3/eac3) is
         // stream-copied into EVERY variant — the TS muxer accepts the same
         // input stream copied per variant (verified against ffmpeg 8/9), and
         // the per-variant bitrate arg is meaningless for copy so it is
@@ -2175,7 +2175,7 @@ mod tests {
 
     #[test]
     fn build_hls_command_emits_hwaccel_decode_before_input_for_hardware() {
-        // MAR-121: a hardware encoder also decodes the source on the GPU —
+        //  a hardware encoder also decodes the source on the GPU —
         // `-hwaccel <mech>` must precede `-i` (decode flags are global/input
         // options), before the device-init flags.
         let enc = crate::hardware::LadderEncoder {

@@ -63,7 +63,7 @@ export function SeekBar({ duration, position, buffered, sessionStart, disabled, 
   // Preserve the thumb aspect ratio: scale the whole sprite to the preview
   // height, then the frame offsets scale by the same factor. A corrupt
   // manifest (non-finite/zero geometry) degrades to a time-only preview
-  // (ADR-057).
+  // .
   const geometry = trickplay ? trickplayPreviewGeometry(trickplay) : null;
   const previewScale = geometry ? PREVIEW_HEIGHT / geometry.thumbHeight : 0;
   const previewWidth = geometry ? Math.round(geometry.thumbWidth * previewScale) : 0;

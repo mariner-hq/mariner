@@ -13,7 +13,7 @@ pub struct ActivityFeedEntry {
     pub created_at: i64,
     /// The user the event belongs to (`NULL` for system events such as
     /// scans) — extracted from the payload at insert time so standard users
-    /// can be scoped to their own activity (MAR-033).
+    /// can be scoped to their own activity.
     pub user_id: Option<String>,
 }
 

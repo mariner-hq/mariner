@@ -97,7 +97,7 @@ pub async fn find_for_user(
 
 /// Whether the (user, library) grant row exists — an indexed point lookup.
 /// Callers that only need one library's answer (e.g. the HLS serving route's
-/// per-request MAR-033 re-check) use this instead of materialising the
+/// per-request re-check) use this instead of materialising the
 /// user's whole grant set.
 pub async fn exists(
     pool: &SqlitePool,

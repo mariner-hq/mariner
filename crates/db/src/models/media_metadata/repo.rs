@@ -212,7 +212,7 @@ pub async fn count_fallback_metadata(pool: &SqlitePool) -> Result<i64, ModelErro
     Ok(row.0)
 }
 
-/// Delete media metadata by media item id. Idempotent — returns `Ok(())`
+/// Delete media metadata by media item id. Idempotent — returns `Ok()`
 /// even if no row exists.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]

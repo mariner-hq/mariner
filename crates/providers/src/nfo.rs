@@ -162,7 +162,7 @@ fn detect_root_element(xml: &str) -> Result<(), NfoError> {
 /// Derive the NFO file path from a media item's path.
 ///
 /// The NFO file is placed in the same directory as the media file, with the
-/// same base name and the `.nfo` extension.  This is deterministic and does
+/// same base name and the `.nfo` extension. This is deterministic and does
 /// **not** depend on any metadata content, making it safe against path
 /// injection through NFO file content.
 ///
@@ -630,7 +630,7 @@ mod tests {
     #[test]
     fn export_path_derived_from_media_path_not_metadata() {
         // The export path is supplied by the caller; the point is that
-        // nfo_path_for does not consult the metadata at all.  Confirm
+        // nfo_path_for does not consult the metadata at all. Confirm
         // that nfo_path_for uses the media path alone.
         let media_path = Path::new("/some/library/Avatar (2009).mkv");
         let derived = nfo_path_for(media_path);

@@ -14,12 +14,12 @@ pub struct CachedImageRow {
 
 /// An artwork/image variant — the shared row shape of the three image tables
 /// (`media_item_images` / `tv_show_images` / `tv_season_images`); only the
-/// subject key column differs (the ADR-067 trailer precedent).
+/// subject key column differs.
 ///
 /// The row is both the variant record (origin URL, dimensions, language,
 /// provider score) and the cache index: `cached_at`/`cached_size`/
 /// `content_type` describe the derived file at the deterministic path
-/// `{images.cache_dir}/{subject_id}/{kind}` (ADR-068 — cache is derived data;
+/// `{images.cache_dir}/{subject_id}/{kind}` (— cache is derived data;
 /// the URL is the source of truth).
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaImage {

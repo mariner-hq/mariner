@@ -28,7 +28,7 @@ interface FoldersStepProps {
 
 /**
  * Wizard step 2 (P15.2/P11.2): folder input with a type chip row, the
- * detected-and-manual folder list, and the Continue action (MAR-101).
+ * detected-and-manual folder list, and the Continue action .
  *
  * Owns the ephemeral input state (`folder` + `folderType`); delegates
  * the persisted list and creation orchestration to the parent wizard.

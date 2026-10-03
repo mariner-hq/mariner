@@ -110,7 +110,7 @@ pub struct ProbedTechnicalInfo {
 
 impl Default for ProbedTechnicalInfo {
     /// An empty probe (no optional data, no tracks) — the base most fixtures
-    /// and tests start from via `..ProbedTechnicalInfo::default()`.
+    /// and tests start from via `..ProbedTechnicalInfo::default`.
     fn default() -> Self {
         ProbedTechnicalInfo {
             container: None,

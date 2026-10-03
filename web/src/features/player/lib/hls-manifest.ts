@@ -37,7 +37,7 @@ export async function waitForManifestReady(
 
   while (!options.signal?.aborted) {
     try {
-      // parseAs text — an m3u8 is a text media format, not JSON (ADR-044:
+      // parseAs text — an m3u8 is a text media format, not JSON (:
       // media-plane requests still go through the generated client). The
       // endpoint declares no error schema for text bodies, so readiness is
       // judged by the HTTP status, not an error member.

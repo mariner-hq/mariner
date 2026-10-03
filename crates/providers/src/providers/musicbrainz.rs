@@ -21,7 +21,7 @@
 //! # User-Agent
 //!
 //! Every request carries the header:
-//! `Mariner/0.1.0 ( https://github.com/nouralhadi/mariner )`
+//! `Mariner/0.1.0 (https://github.com/nouralhadi/mariner)`
 //!
 //! This overrides the generic `Mariner/0.1.0` that [`build_http_client`] sets,
 //! because MusicBrainz's policy requires a contact URL so the team can reach
@@ -57,7 +57,7 @@ const MB_API_BASE: &str = "https://musicbrainz.org/ws/2";
 
 /// User-Agent header value required by MusicBrainz policy.
 ///
-/// Format: `Application name/<version> ( contact-url )`
+/// Format: `Application name/<version> (contact-url)`
 /// Source: <https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting>
 const MB_USER_AGENT: &str = "Mariner/0.1.0 ( https://github.com/nouralhadi/mariner )";
 
@@ -857,7 +857,7 @@ mod tests {
     #[tokio::test]
     async fn mb_user_agent_header_is_sent_on_every_request() {
         // The `mock_setup` helper already includes a wiremock matcher for the
-        // exact User-Agent header.  If this test succeeds, the header was sent.
+        // exact User-Agent header. If this test succeeds, the header was sent.
         // We use a dedicated mock here with an explicit `expect` to make the
         // assertion unambiguous.
         let mock_server = MockServer::start().await;
@@ -885,7 +885,7 @@ mod tests {
         let _ = provider.search("nevermind", &LibraryType::Music).await;
 
         // wiremock verifies `.expect(1..)` during drop — if the mock wasn't
-        // matched, it will panic.  Dropping the guard here confirms the header.
+        // matched, it will panic. Dropping the guard here confirms the header.
         drop(mock_guard);
     }
 

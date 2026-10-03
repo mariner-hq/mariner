@@ -384,7 +384,7 @@ pub async fn effective_metadata(
 /// Read effective metadata for multiple media items in a single round-trip.
 ///
 /// Fetches all `media_metadata` rows and all `metadata_overrides` for the
-/// given IDs in 2 queries (not 2 × N).  Items with no metadata row are
+/// given IDs in 2 queries (not 2 × N). Items with no metadata row are
 /// omitted from the returned map.
 ///
 /// Returns an empty `HashMap` when `ids` is empty — no queries are executed.
@@ -420,7 +420,7 @@ pub async fn effective_metadata_batch(
     Ok(result)
 }
 
-/// Delete a metadata override row. Idempotent — returns `Ok(())` even if
+/// Delete a metadata override row. Idempotent — returns `Ok()` even if
 /// the row does not exist.
 pub async fn delete(
     write_actor: &WriteActorHandle,

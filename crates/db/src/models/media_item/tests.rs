@@ -658,7 +658,7 @@ async fn delete_happy() {
 async fn delete_sad_nonexistent() {
     let db = test_support::test_db().await;
 
-    // Deleting an id that never existed should still return Ok(()).
+    // Deleting an id that never existed should still return Ok().
     delete(&db.handle, ItemId::new())
         .await
         .expect("delete of nonexistent id should return Ok");

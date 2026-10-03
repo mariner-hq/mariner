@@ -5,7 +5,7 @@ import { guestKeys } from "@/lib/query-keys";
 /** The guest grid slice — one computation, not a per-render slice. */
 const GUEST_ITEMS = mockItems.slice(0, 8);
 
-/** Guest library grid (token-scoped browse, MAR-036). */
+/** Guest library grid . */
 export function useGuestLibraryItems() {
   return useQuery({
     queryKey: guestKeys.items,

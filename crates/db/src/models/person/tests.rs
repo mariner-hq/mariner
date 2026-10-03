@@ -105,7 +105,7 @@ async fn seed_tv_episode(
     .expect("insert episode")
 }
 
-/// The show/season cast+crew rollup (ADR-067 read-only presentation): cast is
+/// The show/season cast+crew rollup: cast is
 /// deduped by person and ordered by episode-appearance count with distinct
 /// character names merged; crew is deduped by (person, job).
 #[tokio::test]

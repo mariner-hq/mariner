@@ -35,7 +35,7 @@ describe("SeekBar", () => {
 
     // The preview shows the sprite tile for the hovered second, plus the time.
     expect(screen.getByText("00:40")).toBeInTheDocument();
-    // The sprite is driven through custom properties (cssVars, ADR-050) — the
+    // The sprite is driven through custom properties  — the
     // preview element carries the sprite URL in --sprite-url, not inline styles.
     const preview = screen.getByText("00:40").parentElement?.querySelector("[style*='--sprite-url']");
     expect(preview).not.toBeNull();

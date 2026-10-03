@@ -1,4 +1,4 @@
-//! MAR-045 phase 2A validation tool: run the prototype detector against a
+//!  phase 2A validation tool: run the prototype detector against a
 //! real season of episode files and print the detected intro/credits
 //! intervals for a human eyeball pass.
 //!
@@ -7,7 +7,7 @@
 //! fingerprint → `SimilarityDetector` consensus. It exists so the algorithm
 //! can be validated against a real corpus (plan B.2A) before 2B
 //! productionization. It lives in `mariner-bench` with the other dev
-//! tooling (ADR-001 amendment) — never part of the shipped server binary.
+//! tooling  — never part of the shipped server binary.
 //!
 //! Usage:
 //! ```text
@@ -115,7 +115,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 const MIN_EPISODE_DURATION: f64 = 60.0;
 /// Structural pass defaults — mirrored from the server config (`[markers]`,
-/// ADR-015 four-place sync).
+///  four-place sync).
 const STRUCT_MIN_RUN: f64 = 25.0;
 const STRUCT_END_ANCHOR: f64 = 120.0;
 const STRUCT_SCAN_FPS: f64 = 1.0;
@@ -135,7 +135,7 @@ const STRUCT_PIX_TH: f64 = 0.10;
 const EVAL_TOLERANCES: [f64; 2] = [5.0, 10.0];
 
 /// The scan parameters the lab runs with — defaults mirror the server's
-/// `[markers]` config (ADR-015 four-place sync).
+/// `[markers]` config.
 #[derive(Clone, Copy)]
 struct ScanParams {
     consensus_ratio: f64,
@@ -582,7 +582,7 @@ struct FfprobeFormatBasics {
 // --eval — corpus scoring (B.11 step 1)
 // ---------------------------------------------------------------------------
 
-/// Ground-truth JSON: `{"seasons": [{"dir": ..., "episodes": [{"file": ...,
+/// Ground-truth JSON: `{"seasons": [{"dir":..., "episodes": [{"file":...,
 /// "intro": [s, e]?, "credits": [s, e]?, "class": "..."?}]}]}`. Intervals
 /// are optional (absent/null = none expected). `class` names a
 /// failure-taxonomy bucket when the inferred one (intro at_start/shifted/none,

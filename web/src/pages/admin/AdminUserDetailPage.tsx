@@ -17,7 +17,7 @@ import { asPersonaKind } from "@/features/personas/lib/persona";
 
 type TabId = "parental" | "access" | "screen-time" | "stats";
 
-/** Edit user — parental controls, library access, screen time, stats (MAR-033/034). */
+/** Edit user — parental controls, library access, screen time, stats . */
 export function AdminUserDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/admin/users/$id" });
   // Keyed by id: the route is reused across users, so the tabs' form state

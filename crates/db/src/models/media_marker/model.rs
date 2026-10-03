@@ -1,7 +1,7 @@
 //! Media marker data model — one row per chapter / intro / credits segment.
 //!
 //! `media_markers` is a platform primitive (D-1): `chapter` rows serve
-//! MAR-070 (chapter jump) and `intro`/`credits` rows serve MAR-045 (skip).
+//!  (chapter jump) and `intro`/`credits` rows serve  (skip).
 //! Sources layer non-destructively (D-2): embedded (from the file's
 //! chapters), detection (cross-episode audio analysis), manual (admin
 //! override) — precedence for the player is manual > detection > embedded.

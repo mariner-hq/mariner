@@ -3,10 +3,10 @@ import { lazyPage } from "@/lib/lazy";
 import { authGuardRoute } from "./layout.routes";
 
 // Video player (designs area 07) — full-bleed, outside the app shell.
-// Lazy-loaded (ADR-033 §8): the player is a big, rarely-opened chunk.
+// Lazy-loaded : the player is a big, rarely-opened chunk.
 const PlayerPage = lazyPage(() => import("@/features/player/PlayerPage").then((m) => ({ default: m.PlayerPage })));
 
-/** Player search params. `party` = watch-together mode (MAR-049): the player
+/** Player search params. `party` = watch-together mode : the player
  *  attaches to the party's shared HLS session instead of minting its own. */
 export interface PlayerSearch {
   party?: string;

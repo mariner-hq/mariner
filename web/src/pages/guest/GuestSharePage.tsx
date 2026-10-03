@@ -11,7 +11,7 @@ import { strings } from "@/lib/strings";
 
 const DEMO_TOKEN = "demo";
 
-/** Public token-scoped guest landing → browse (13, MAR-036). No session. */
+/** Public token-scoped guest landing → browse . No session. */
 export function GuestSharePage() {
   const { token } = useParams({ from: "/share/$token" });
   const [entered, setEntered] = useState(false);

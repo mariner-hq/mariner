@@ -210,7 +210,7 @@ impl MatchProvider for ItunesProvider {
 
         let poster_url = result.artwork_url.as_deref().map(Self::poster_url);
 
-        // Square cover art only — no landscape variant exists (ADR-068).
+        // Square cover art only — no landscape variant exists.
         let images = poster_url
             .as_deref()
             .map(|p| vec![crate::ProviderImage::new(p, "poster")])

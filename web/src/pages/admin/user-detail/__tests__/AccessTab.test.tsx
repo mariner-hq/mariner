@@ -134,7 +134,7 @@ describe("AccessTab", () => {
 
     // The grants query refetches mid-save and the server snapshot still only
     // grants Movies. The draft must survive the refetch — the toggled switch
-    // stays on (ADR-042: no prop-sync effects for editable state).
+    // stays on .
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: adminUserKeys.settings("u-1") });
     });

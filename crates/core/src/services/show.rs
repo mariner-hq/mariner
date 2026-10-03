@@ -72,7 +72,7 @@ impl ShowService {
     /// `limit` caps the result before any further processing so truncated rows
     /// are never counted (related-shows rows on detail pages).
     /// `allowed` restricts the cross-library listing to the viewer's granted
-    /// libraries (MAR-033) — `None` (admins) is unrestricted.
+    /// libraries  — `None` (admins) is unrestricted.
     pub async fn list_shows(
         &self,
         library_id: Option<LibraryId>,
@@ -108,7 +108,7 @@ impl ShowService {
     /// Fetch a show with its seasons (ordered by season number).
     ///
     /// Returns `ModelError::TvShowNotFound` for a nonexistent show.
-    /// `viewer`/`is_admin` enforce the MAR-033 grants model: an
+    /// `viewer`/`is_admin` enforce the grants model: an
     /// ungranted standard user gets the same 404 as a missing show.
     pub async fn get_show(
         &self,
@@ -147,7 +147,7 @@ impl ShowService {
     /// cast/crew rollup.
     ///
     /// Returns `ModelError::TvSeasonNotFound` for a nonexistent season.
-    /// `viewer`/`is_admin` enforce the MAR-033 grants model (see [`Self::get_show`]).
+    /// `viewer`/`is_admin` enforce the grants model (see [`Self::get_show`]).
     pub async fn get_season(
         &self,
         id: SeasonId,
@@ -180,7 +180,7 @@ impl ShowService {
     /// List every episode of a show (across all seasons), paginated and fully
     /// enriched, ordered by season number then episode number. `restriction`
     /// excludes restricted items at the query layer. `viewer`/`is_admin`
-    /// enforce the MAR-033 grants model (see [`Self::get_show`]).
+    /// enforce the grants model (see [`Self::get_show`]).
     pub async fn list_show_items(
         &self,
         show_id: ShowId,
@@ -218,7 +218,7 @@ impl ShowService {
 
     /// List a season's episodes, paginated and fully enriched, ordered by
     /// episode number. `restriction` excludes restricted items at the query
-    /// layer. `viewer`/`is_admin` enforce the MAR-033 grants model
+    /// layer. `viewer`/`is_admin` enforce the grants model
     /// (see [`Self::get_show`]).
     pub async fn list_season_items(
         &self,

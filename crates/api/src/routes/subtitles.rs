@@ -434,7 +434,7 @@ mod tests {
     async fn serve_sidecar_srt_converts_to_webvtt() {
         let (app, item_id, token, _dir, _db) = test_app().await;
         let tracks = list_tracks(&app, &item_id, &token).await;
-        // The .en.srt sidecar (language en) — must be converted on serve.
+        // The.en.srt sidecar (language en) — must be converted on serve.
         let srt = tracks
             .iter()
             .find(|t| t["source"] == "external" && t["format"] == "srt")

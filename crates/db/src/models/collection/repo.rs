@@ -186,7 +186,7 @@ pub async fn add_item(
 
 /// Remove a media item from a collection by its id.
 ///
-/// Idempotent — returns `Ok(())` even if the row does not exist.
+/// Idempotent — returns `Ok()` even if the row does not exist.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn remove_item(

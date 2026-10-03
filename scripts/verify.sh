@@ -104,9 +104,9 @@ if [ "$has_rust" = "0" ] && [ "$has_web" = "0" ] && [ "$has_web_lite" = "0" ]; t
 fi
 
 total=0
-[ "$has_rust" = "1" ] && total=$((total + 8))
-[ "$has_web" = "1" ] && total=$((total + 2))
-[ "$has_web_lite" = "1" ] && total=$((total + 1))
+[ "$has_rust" = "1" ] && total=$((total + 9))
+[ "$has_web" = "1" ] && total=$((total + 3))
+[ "$has_web_lite" = "1" ] && total=$((total + 2))
 n=0
 
 # --- cargo gates (rust scope) ----------------------------------------------
@@ -133,6 +133,15 @@ if [ "$has_rust" = "1" ]; then
     n=$((n + 1)); echo "[$n/$total] crate graph check (ADR-073)..."
     bash scripts/check-crate-graph.sh
     echo "OK - crate graph enforced"
+
+    n=$((n + 1)); echo "[$n/$total] Rust comment-citation guard (ADR-012)..."
+    comment_hits=$(grep -rInE '^[[:space:]]*(///|//!|//|/\*|\{/\*).*(ADR-[0-9]{3}|MAR-[0-9]{3})' crates/ 2>/dev/null || true)
+    if [ -n "$comment_hits" ]; then
+      echo "ERROR: ADR-/MAR- references in code comments (ADR-012):" >&2
+      echo "$comment_hits" >&2
+      exit 1
+    fi
+    echo "OK - no ADR-/MAR- references in Rust comments"
 
     n=$((n + 1)); echo "[$n/$total] cargo clippy..."
     cargo clippy --workspace --all-targets -- -D warnings
@@ -186,6 +195,15 @@ if [ "$has_web" = "1" ] || [ "$has_web_lite" = "1" ]; then
     n=$((n + 1)); echo "[$n/$total] web typecheck + lint..."
     ( cd web && pnpm run typecheck && pnpm run lint )
     echo "OK - web typecheck + lint clean"
+
+    n=$((n + 1)); echo "[$n/$total] web comment-citation guard (ADR-012)..."
+    web_comment_hits=$(grep -rInE '^[[:space:]]*(///|//|/\*|\{/\*|\*).*(ADR-[0-9]{3}|MAR-[0-9]{3})' web/src 2>/dev/null | grep -v 'types/api.ts' || true)
+    if [ -n "$web_comment_hits" ]; then
+      echo "ERROR: ADR-/MAR- references in web comments (ADR-012):" >&2
+      echo "$web_comment_hits" >&2
+      exit 1
+    fi
+    echo "OK - no ADR-/MAR- references in web comments"
 
     if [ "$has_web" = "1" ]; then
       n=$((n + 1)); echo "[$n/$total] web test + build..."

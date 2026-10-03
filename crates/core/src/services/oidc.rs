@@ -178,7 +178,7 @@ impl OidcService {
         code: String,
         nonce: Nonce,
     ) -> Result<OidcCallbackResult, ServiceError> {
-        // Clone owned values before any .await — the borrows must be 'static
+        // Clone owned values before any.await — the borrows must be 'static
         // for Axum's Send-bound requirement on handler futures.
         let pool = self.pool.clone();
         let wa = self.wa()?.clone();
@@ -262,7 +262,7 @@ impl OidcService {
                 })
                 .unwrap_or_else(|| format!("oidc_{}", subject_suffix(&subject)));
 
-            // TODO: extract display_name from claims.name() — the
+            // TODO: extract display_name from claims.name — the
             // LocalizedClaim API requires non-trivial locale-aware extraction.
             let display_name: Option<String> = None;
 
@@ -308,7 +308,7 @@ impl OidcService {
 
 /// Async HTTP client for the openidconnect crate — reuses a shared reqwest::Client.
 /// First up-to-8 *characters* of `s`, used to derive stable suffixes from the
-/// OIDC `sub` claim. A byte-indexed slice (`s[..s.len().min(8)]`) would panic
+/// OIDC `sub` claim. A byte-indexed slice (`s[..s.len.min(8)]`) would panic
 /// on a multibyte UTF-8 boundary — OIDC Core does not restrict `sub` to ASCII,
 /// and a custom/enterprise IdP can emit any Unicode string.
 fn subject_suffix(s: &str) -> String {

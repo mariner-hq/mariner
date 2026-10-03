@@ -60,7 +60,7 @@ describe("AppShell", () => {
     FakeLocalStorage.reset();
     vi.stubGlobal("localStorage", FakeLocalStorage);
     // The shell subscribes to the global event feed for party presence
-    // (MAR-049) — jsdom has no EventSource.
+    //  — jsdom has no EventSource.
     FakeEventSource.instances = [];
     vi.stubGlobal("EventSource", FakeEventSource);
     // Default to an admin session; the settings-visibility tests override it.

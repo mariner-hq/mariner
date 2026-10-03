@@ -5,7 +5,7 @@
 //!
 //! 1. **Discovery** (first `GET /items/{id}/subtitles`): enumerate embedded
 //!    subtitle streams via ffprobe and co-located sidecar files
-//!    (.srt/.ass/.vtt matching the media filename). Rows persist in the
+//!    srt/.ass/.vtt matching the media filename). Rows persist in the
 //!    `subtitles` table, so discovery runs once per item — never during
 //!    scanning or enrichment.
 //! 2. **Extraction** (first serve of an embedded track): ffmpeg extracts the
@@ -124,7 +124,7 @@ pub struct SubtitleService {
     cache_dir: PathBuf,
     semaphore: Arc<Semaphore>,
     /// Per-item discovery locks — serializes first-request discovery so two
-    /// concurrent `list()` calls for the same undiscovered item cannot both
+    /// concurrent `list` calls for the same undiscovered item cannot both
     /// spawn ffprobe. See [`SubtitleService::acquire_discovery_lock`].
     discovery_locks: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
@@ -199,7 +199,7 @@ impl SubtitleService {
     ///
     /// Rejects items that are not found or marked missing by the scanner. A
     /// `restriction` reports restricted items as not found. `viewer`/`is_admin`
-    /// enforce the MAR-033 grants model: an ungranted standard user gets the
+    /// enforce the grants model: an ungranted standard user gets the
     /// same 404 as a missing item (`viewer` is `None` for guest share tokens,
     /// which are authorized by their token scope).
     pub async fn list(
@@ -318,7 +318,7 @@ impl SubtitleService {
     ///   listed at discovery but rejected here with
     ///   [`SubtitleServiceError::UnsupportedFormat`].
     ///   A `restriction` reports restricted items as not found. `viewer`/`is_admin`
-    ///   enforce the MAR-033 grants model (see [`Self::list`]).
+    ///   enforce the grants model (see [`Self::list`]).
     pub async fn serve(
         &self,
         item_id: ItemId,
@@ -468,7 +468,7 @@ impl SubtitleService {
     /// The on-disk path for an extracted embedded track:
     /// `{cache_dir}/{item_id}/{track_id}.{native_ext}`.
     ///
-    /// `serve()` rejects [`SubtitleFormat::Unsupported`] before calling this,
+    /// `serve` rejects [`SubtitleFormat::Unsupported`] before calling this,
     /// so the error branch is unreachable in practice — but returning a
     /// `Result` keeps that invariant explicit instead of silently falling
     /// back to "srt" if the guard is ever moved.

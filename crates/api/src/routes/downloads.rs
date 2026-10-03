@@ -209,7 +209,7 @@ async fn list_admin_downloads(
 
     let downloads = service.list_all_admin().await?;
     // One stat pass over all listed rows — never per-row blocking stats
-    // inside the async handler (ADR-016).
+    // inside the async handler.
     let paths: Vec<std::path::PathBuf> = downloads
         .iter()
         .map(|d| std::path::PathBuf::from(&d.file_path))

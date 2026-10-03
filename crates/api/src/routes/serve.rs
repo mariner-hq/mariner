@@ -1,7 +1,7 @@
 //! Shared file-serving helper with Range support.
 //!
 //! Extracted from the downloads route when backups gained a second consumer
-//! (ADR-059: two consumers justify the extraction). Both consumers serve
+//!  Both consumers serve
 //! attachment-style files with byte-range support.
 
 use crate::error::ApiError;

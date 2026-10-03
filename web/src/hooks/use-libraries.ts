@@ -42,7 +42,7 @@ export function useLibrary(id: string) {
 }
 
 /** Media folders detected for the setup wizard and the library form's
- *  "Detect folders" helper (MAR-101).
+ *  "Detect folders" helper .
  *
  *  `path` (optional) scopes the probe to that folder's subdirectories — the
  *  library form passes the typed path so suggestions follow the entered

@@ -276,7 +276,7 @@ impl WebhookService {
     ///
     /// Returns `true` on first success, `false` if every attempt failed.
     /// Runs inside a `tokio::spawn`'d task so the publisher never waits on
-    /// outbound HTTP.  The payload is a pre-serialized JSON string so the
+    /// outbound HTTP. The payload is a pre-serialized JSON string so the
     /// subscriber serializes once per event (not once per config) and delivery
     /// avoids a second serde round-trip.
     pub async fn deliver(&self, config: &WebhookConfig, payload_json: &str) -> bool {
@@ -378,7 +378,7 @@ async fn check_ssrf_safe(url: &reqwest::Url) -> Result<(), String> {
         .host_str()
         .ok_or_else(|| "webhook URL has no host".to_owned())?;
 
-    // Literal IP: parse directly (no resolver round-trip). `host_str()`
+    // Literal IP: parse directly (no resolver round-trip). `host_str`
     // keeps the brackets for IPv6, so strip them before parsing.
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = bare.parse::<std::net::IpAddr>() {

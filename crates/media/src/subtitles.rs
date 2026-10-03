@@ -467,7 +467,7 @@ struct FfprobeTags {
 }
 
 /// Stream dispositions as reported by ffprobe's `-show_streams` output
-/// (e.g. `"disposition": { "default": 1, "forced": 0, ... }`).
+/// (e.g. `"disposition": { "default": 1, "forced": 0,... }`).
 #[derive(Debug, Default, Deserialize)]
 struct FfprobeDisposition {
     #[serde(default)]

@@ -513,7 +513,7 @@ mod tests {
 
         // Insert a token whose expiry is already in the past (repo-level
         // insert bypasses the service's floor — the service decides validity
-        // at validate() time).
+        // at validate time).
         let now = test_support::now_secs();
         let expired = share_token::insert(
             &db.handle,

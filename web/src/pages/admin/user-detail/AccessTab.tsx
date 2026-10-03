@@ -35,7 +35,7 @@ export function AccessTab({ userId, user }: AccessTabProps) {
 
   // Seed the draft from the server grants when they arrive — but only while
   // the draft is untouched. Once the admin edits, an in-flight save's refetch
-  // must never clobber the switches mid-edit (ADR-042: no prop-sync effects
+  // must never clobber the switches mid-edit (: no prop-sync effects
   // for editable state).
   useEffect(() => {
     if (grants && !dirty) setLibraryIds(grants);

@@ -66,7 +66,7 @@ export function usePlayerQuality({
       const deadline = Date.now() + QUALITY_SWITCH_WAIT_MS;
       for (;;) {
         try {
-          // Tier playlist through the generated client (ADR-044); parseAs
+          // Tier playlist through the generated client ; parseAs
           // text — m3u8 is a text media format, not JSON.
           const res = await client.streaming.hls.path.get(
             session.sessionId,

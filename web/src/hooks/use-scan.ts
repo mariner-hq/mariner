@@ -7,7 +7,7 @@ import { INITIAL_SCAN_STATE, scanReducer, type ScanProgressState } from "@/hooks
 import { loadScanProgress, saveScanProgress } from "@/hooks/scan-persistence";
 
 /**
- * Live scan-pipeline hooks (MAR-101).
+ * Live scan-pipeline hooks .
  *
  * With the async pool architecture the scan completes immediately after the
  * filesystem walk. Enrichment (metadata) and probing (ffprobe) run as

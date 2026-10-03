@@ -168,7 +168,7 @@ impl HwAccel {
                 }
             };
             let result = self.decode_probe_clip(ffmpeg, device, &clip, false).await;
-            // Async unlink (ADR-016): never block the async runtime on fs IO.
+            // Async unlink: never block the async runtime on fs IO.
             if let Err(e) = tokio::fs::remove_file(&clip).await {
                 tracing::debug!(error = %e, "failed to clean up hwaccel probe clip");
             }
@@ -197,7 +197,7 @@ impl HwAccel {
     /// device can't surface-decode must start on the CPU chain instead of
     /// paying a guaranteed startup failure + fallback (Issue 19 follow-up).
     ///
-    /// Returns `Ok(())` when nothing is to probe (no mechanism) or the codec
+    /// Returns `Ok()` when nothing is to probe (no mechanism) or the codec
     /// decodes; a failed clip ENCODE (missing software encoder) is treated as
     /// "cannot verify" — an un-runnable arm, conservative-false.
     pub async fn validate_codec(
@@ -223,7 +223,7 @@ impl HwAccel {
             }
         };
         let result = self.decode_probe_clip(ffmpeg, device, &clip, true).await;
-        // Async unlink (ADR-016): never block the async runtime on fs IO.
+        // Async unlink: never block the async runtime on fs IO.
         if let Err(e) = tokio::fs::remove_file(&clip).await {
             tracing::debug!(error = %e, "failed to clean up hwaccel probe clip");
         }
@@ -231,7 +231,7 @@ impl HwAccel {
     }
 
     /// Decode the given probe clip with this mechanism's runtime hwaccel
-    /// flags. Returns `Ok(())` when the decode succeeds, else the trimmed
+    /// flags. Returns `Ok()` when the decode succeeds, else the trimmed
     /// ffmpeg stderr.
     ///
     /// `hw_output` requests the device-surface shape
@@ -361,7 +361,7 @@ async fn encode_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
     match run_probe(ffmpeg, &args, HwAccel::PROBE_TIMEOUT).await {
         Ok(()) => Ok(clip),
         Err(e) => {
-            // A killed/hung encode can leave a partial .mp4 — remove it so a
+            // A killed/hung encode can leave a partial.mp4 — remove it so a
             // failed boot probe never leaks a stray file in the private dir.
             let _ = tokio::fs::remove_file(&clip).await;
             Err(format!("failed to encode hwaccel probe clip: {e}"))
@@ -713,7 +713,7 @@ impl FfmpegTrickplayRunner {
     /// only for the **first** degrade — subsequent items proceed silently.
     /// Records the current device-set fingerprint (`fingerprint` — computed
     /// by the async caller via [`crate::hardware::device_fingerprint`] so no
-    /// blocking `std::fs` runs on the async worker, ADR-016) so a later
+    /// blocking `std::fs` runs on the async worker,) so a later
     /// device change can be detected ([`Self::can_attempt_hw`]) and the
     /// breaker re-armed instead of staying stuck on software.
     fn degrade(&self, cause: &str, fingerprint: &str) -> bool {
@@ -747,7 +747,7 @@ impl FfmpegTrickplayRunner {
         }
         // Degraded: re-check the device set cheaply (once per item while
         // degraded, not per frame). If unchanged, stay on software. The live
-        // scan runs off the async executor (spawn_blocking, ADR-016).
+        // scan runs off the async executor.
         let live = crate::hardware::device_fingerprint().await;
         let recorded = self.degraded_device.lock().unwrap().clone();
         if !recorded.is_empty() && live == recorded {
@@ -1238,7 +1238,7 @@ pub struct TrickplayFrame {
 /// Build the manifest JSON from generation parameters.
 ///
 /// Pure computation — no I/O. The manifest is a JSON array of
-/// `[{ "t": seconds, "x": px, "y": px }, ...]` mapping each frame index
+/// `[{ "t": seconds, "x": px, "y": px },...]` mapping each frame index
 /// to its timestamp and grid position.
 ///
 /// Parameters:

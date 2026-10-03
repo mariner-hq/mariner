@@ -12,7 +12,7 @@ import {
 import type { PartyChatMessage } from "@/features/party/lib/party-types";
 
 /**
- * Room-chat state for the player (MAR-049/chat): the message feed + the
+ * Room-chat state for the player : the message feed + the
  * send/reaction intents.
  *
  * The feed reads the `partyKeys.chat` cache — written by `usePartyRoom` on

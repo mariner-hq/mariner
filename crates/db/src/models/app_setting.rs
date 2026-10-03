@@ -65,7 +65,7 @@ pub async fn upsert(
     Ok(())
 }
 
-/// Delete an override. Idempotent — `Ok(())` whether or not a row existed.
+/// Delete an override. Idempotent — `Ok()` whether or not a row existed.
 pub async fn delete(write_actor: &WriteActorHandle, key: &str) -> Result<(), ModelError> {
     let (tx, rx) = oneshot::channel();
     write_actor
