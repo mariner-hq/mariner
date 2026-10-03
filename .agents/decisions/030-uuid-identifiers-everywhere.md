@@ -103,3 +103,7 @@ served by the dedicated `idx_marker_analysis_season_id` index (migration
 20260830000004). The feature's other new table, `media_markers`, keeps a
 UUID v7 `MediaMarkerId` PK like everything else — only `marker_analysis`
 deviates.
+
+**Amendment (2026-10-03):** the count of `id_type!` newtypes is no longer
+"30" as stated above; it is 38 at this date (`ProfileId` and peers were
+added by MAR-155). The rule itself is unchanged.

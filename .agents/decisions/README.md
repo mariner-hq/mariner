@@ -6,36 +6,36 @@ Read the founding premise first, then ADR-011 (*Human-in-the-loop*), ADR-012 (*D
 |---|---|---|---|
 | [founding premise](founding-premise.md) | Mariner is a WIP — quality and architecture above all | process | governing premise |
 | [ADR-000](000-toolchain-convention.md) | Toolchain convention | process |  |
-| [ADR-001](001-workspace-structure.md) | Workspace structure | backend | Amended (2026-09-02) |
+| [ADR-001](001-workspace-structure.md) | Workspace structure | backend | Amended (2026-09-02, 2026-10-03) |
 | [ADR-002](002-web-framework-axum.md) | Web framework -- Axum | backend |  |
 | [ADR-003](003-database-sqlite-via-sqlx.md) | Database -- SQLite via sqlx | backend |  |
 | [ADR-004](004-direct-play-first-scope.md) | Direct-play-first scope | backend |  |
 | [ADR-005](005-metadata-providers-as-a-pluggable-interface.md) | Metadata providers as a pluggable interface | backend |  |
-| [ADR-006](006-error-handling.md) | Error handling | backend |  |
+| [ADR-006](006-error-handling.md) | Error handling | backend | Amended (2026-10-03) |
 | [ADR-007](007-licensing-dual-mit-apache-2-0.md) | Licensing -- dual MIT / Apache-2.0 | release |  |
 | [ADR-008](008-donations-not-paywalls.md) | Donations, not paywalls | process |  |
 | [ADR-009](009-benchmarking-discipline.md) | Benchmarking discipline | process |  |
 | [ADR-010](010-model-provider.md) | Model provider | process |  |
-| [ADR-011](011-human-in-the-loop.md) | Human-in-the-loop | process |  |
-| [ADR-012](012-documentation.md) | Documentation | docs | Amended (2026-08-16) |
+| [ADR-011](011-human-in-the-loop.md) | Human-in-the-loop | process | Amended (2026-10-03) |
+| [ADR-012](012-documentation.md) | Documentation | docs | Amended (2026-08-16, 2026-10-03) |
 | [ADR-013](013-testing-is-mandatory.md) | Testing is mandatory | process |  |
-| [ADR-014](014-repository-pattern-on-top-of-sqlx.md) | Repository pattern on top of sqlx | backend |  |
+| [ADR-014](014-repository-pattern-on-top-of-sqlx.md) | Repository pattern on top of sqlx | backend | Amended (2026-10-03) |
 | [ADR-015](015-maintaining-config-integrity.md) | Maintaining config integrity | backend |  |
 | [ADR-016](016-blocking-work-in-async-handlers.md) | Blocking work in async handlers | backend |  |
 | [ADR-017](017-response-dtos-live-in-dedicated-dto-modules.md) | Response DTOs live in dedicated `dto` modules | api |  |
-| [ADR-018](018-cross-crate-test-infrastructure-via-test-utils.md) | Cross-crate test infrastructure via `test-utils` feature | process | Amended (2026-08-17) |
+| [ADR-018](018-cross-crate-test-infrastructure-via-test-utils.md) | Cross-crate test infrastructure via `test-utils` feature | process | Amended (2026-08-17, 2026-10-03) |
 | [ADR-019](019-response-dtos-have-constructors-not-manual-struct.md) | Response DTOs have constructors, not manual struct literals in handlers | api |  |
 | [ADR-020](020-prefer-cohesive-parameter-objects-over-long.md) | Prefer cohesive parameter objects over long parameter lists | backend |  |
-| [ADR-021](021-dependency-direction.md) | Dependency direction | process |  |
+| [ADR-021](021-dependency-direction.md) | Dependency direction | process | Amended (2026-10-03) |
 | [ADR-022](022-business-logic-belongs-in-services.md) | Business logic belongs in services | backend |  |
-| [ADR-023](023-module-encapsulation.md) | Module encapsulation | backend |  |
+| [ADR-023](023-module-encapsulation.md) | Module encapsulation | backend | Amended (2026-10-03) |
 | [ADR-024](024-domain-specific-types-over-primitives.md) | Domain-specific types over primitives | backend |  |
 | [ADR-025](025-domain-events-for-side-effects.md) | Domain events for side effects | backend |  |
 | [ADR-026](026-constructors-represent-invariants.md) | Constructors represent invariants | backend |  |
 | [ADR-027](027-services-own-one-business-capability.md) | Services own one business capability | backend |  |
 | [ADR-028](028-api-documentation-integrity.md) | API documentation integrity | docs |  |
 | [ADR-029](029-release-packaging-two-deliberate-distribution-paths.md) | Release & packaging -- two deliberate distribution paths | release |  |
-| [ADR-030](030-uuid-identifiers-everywhere.md) | UUID identifiers everywhere | backend | Amended (2026-09-02) |
+| [ADR-030](030-uuid-identifiers-everywhere.md) | UUID identifiers everywhere | backend | Amended (2026-09-02, 2026-10-03) |
 | [ADR-031](031-web-ui-react-spa-with-generated-api-types.md) | Web UI --- React SPA with generated API types | frontend |  |
 | [ADR-032](032-monorepo-verification-is-change-scoped.md) | Monorepo verification is change-scoped | process |  |
 
@@ -83,8 +83,10 @@ Read the founding premise first, then ADR-011 (*Human-in-the-loop*), ADR-012 (*D
 | [ADR-065](065-large-features-live-in-feature-folders.md) | Large features live in feature folders | frontend |  |
 | [ADR-066](066-libraryitem-browse-surfaces-return-structured.md) | `LibraryItem` — browse surfaces return structured, tagged entries | backend | Amended (2026-09-11) |
 | [ADR-067](067-multiprovider-ids-no-waste-multi-source-enrichment.md) | Multiprovider IDs & no-waste multi-source enrichment | backend | Amended (2026-08-29) |
-| [ADR-068](068-artwork-variants-first-class-local-image-cache.md) | Artwork variants + first-class local image cache | backend |  |
+| [ADR-068](068-artwork-variants-first-class-local-image-cache.md) | Artwork variants + first-class local image cache | backend | Amended (2026-10-03) |
 | [ADR-069](069-playback-serving-three-way-plan-remux-cache-hls.md) | Playback serving — three-way plan, remux cache, HLS session lifecycle, audio passthrough & output codec | backend |  |
 | [ADR-070](070-one-compound-browse-query-engine-behind-every.md) | One compound browse-query engine behind every listing | backend |  |
 | [ADR-071](071-user-owned-resources-are-private-to-their-owner.md) | User-owned resources are private to their owner | backend |  |
-| [ADR-072](072-profiles-own-viewer-persona-and-preferences.md) | Profiles own viewer persona and preferences | backend |  |
+| [ADR-072](072-profiles-own-viewer-persona-and-preferences.md) | Profiles own viewer persona and preferences | backend | Amended (2026-10-03) |
+| [ADR-073](073-workspace-crate-boundaries.md) | Workspace crate boundaries | backend |  |
+| [ADR-074](074-data-lifecycle-restrict-by-default.md) | Data lifecycle -- RESTRICT by default, CASCADE exceptions, explicit retention | backend |  |

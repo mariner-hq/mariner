@@ -54,3 +54,9 @@ ceiling, and the preference registry.
   gate is security-sensitive and separate.
 - **Server-side subtitle selection** — the resolver is client-side until
   burn-in (MAR-111) needs the same rule server-side.
+
+**Amendment (2026-10-03):** the refactor in ADR-073 relocates the profile
+types and validators (`profile.rs`, `preferences.rs`, `services/profile.rs`,
+`models/profile/*`, `models/profile_preference.rs`) across the new
+`mariner-types`/`mariner-db`/`mariner-core` boundaries. The decision is
+otherwise unchanged.

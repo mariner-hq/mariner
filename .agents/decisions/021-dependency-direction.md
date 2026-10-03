@@ -33,3 +33,8 @@ Rules:
 - Business logic must remain reusable outside HTTP (CLI, tests, future gRPC, etc.).
 
 Any exception requires a dedicated ADR.
+
+**Amendment (2026-10-03):** the coarse inner/outer layer rule above is
+superseded by the explicit, machine-checked crate edge table in ADR-073.
+The direction principle is unchanged; the edges are now enumerated and
+verified by `scripts/check-crate-graph.sh`.

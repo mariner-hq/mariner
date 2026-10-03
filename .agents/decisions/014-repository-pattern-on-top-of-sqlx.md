@@ -25,3 +25,9 @@ targets, idempotency rules, and error mapping -- and the service/handler
 still calls the repository function. This deliberately relaxes the "no SQL
 outside `models/`" wording above for the **write path only**; reads remain
 unchanged on `SqlitePool`. See `docs/plans/archive/write-actor.md`.
+
+**Amendment (2026-10-03):** the "each built on `sqlx::query_as!`" wording
+is stale -- the code uses runtime `sqlx::query`/`query_as`/`query_scalar`
+with no compile-time query macros, no `.sqlx` directory, and no
+`DATABASE_URL`. Separately, pool init, migrations, and `DbError` move from
+`crates/mariner/src/db.rs` into `mariner-db` (ADR-073).

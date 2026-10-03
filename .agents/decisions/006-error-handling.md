@@ -28,3 +28,7 @@ a uniform JSON body:
 
 See `.agents/context.md` for the full HTTP-status-to-error-code mapping
 table. The table must be kept in sync with the enum match arms.
+
+**Amendment (2026-10-03):** each leaf crate owns its own `thiserror` error
+enum; core maps leaf errors and re-exports the ones `ApiError` converts
+(ADR-073). The `ApiError` exhaustiveness guard above is unchanged.

@@ -36,3 +36,11 @@ the workspace, every workspace build then re-exports the repo layer as
 `pub`; the production-mode `cargo check -p api` gate (ADR-032) is the
 accepted mitigation and the API surface is verified against it on every
 change. This is the single sanctioned exception.
+
+**Amendment (2026-10-03):** `test-utils` becomes per-crate: db owns the
+seed factories, media owns subprocess fixtures, and core's feature forwards
+to both as the single facade. Pool init and migrations move into
+`mariner-db`. The 2026-08-17 bench exception is retired: with repos
+unconditionally `pub` inside db (ADR-073), the release bench binary reaches
+repositories without `test-utils`, and its `#[cfg(test)]` seeds use db's
+`test-utils` from `[dev-dependencies]`.

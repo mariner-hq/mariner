@@ -11,7 +11,7 @@ is derived data.
   `backdrop_url` on `media_metadata`/`tv_shows`/`tv_seasons` stay the
   denormalized read fast-path (list DTOs never pay a group-join); the write
   path updates them from the best row per kind. `ON DELETE RESTRICT`, added
-  to the FK-order cascades (ADR-011).
+  to the FK-order cascades (ADR-074).
 - **Deterministic cache path** (`{cache_dir}/{owner_id}/{kind}/{image_id}`,
   no extension; content-type from the row) so cleanup is one
   `remove_dir_all` per item via the existing `CacheCleaner`. Eviction =

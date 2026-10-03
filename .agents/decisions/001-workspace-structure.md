@@ -25,3 +25,9 @@ length floor. It shares `mariner-core`'s detection code but is NOT part of
 the distribution (`scripts/release.sh` ships only `--bin mariner`) and
 never runs in the server path. The `mariner` package itself keeps exactly
 one binary — the server; no lab binary may live there.
+
+**Amendment (2026-10-03):** the workspace grows beyond the three crates
+above to the leaf-crate graph in ADR-073: `crates/db`, `crates/providers`,
+`crates/media`, `crates/markers`, `crates/naming`, and `crates/types` join
+`crates/core`. `crates/core` remains the orchestration crate. The
+single-binary rule still holds.
