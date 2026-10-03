@@ -4,10 +4,10 @@ use sqlx::SqlitePool;
 use super::*;
 use crate::models::{LibraryType, NewMediaItem, NewTvSeason, NewTvShow};
 use crate::parental::ContentRestriction;
-use crate::probe::ProbedTechnicalInfo;
 use crate::test_support;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
 use crate::{AlbumId, ItemId, LibraryId, SeasonId, ShowId};
+use mariner_media::probe::ProbedTechnicalInfo;
 
 #[tokio::test]
 async fn insert_media_item_linked_to_library() {

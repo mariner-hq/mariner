@@ -12,9 +12,9 @@ use crate::models::media_item;
 use crate::models::technical_info;
 use crate::models::trickplay::{self as trickplay_repo, TrickplayData, TrickplaySpriteResult};
 use crate::services::ServiceError;
-use crate::trickplay::{self as trickplay_mod, TrickplayFrame};
 use crate::write_actor::WriteActorHandle;
 use crate::{ItemId, LibraryId};
+use mariner_media::trickplay::{self as trickplay_mod, TrickplayFrame};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -1118,11 +1118,11 @@ mod tests {
     use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::technical_info;
-    use crate::probe::ProbedTechnicalInfo;
     use crate::test_support::{now_secs, test_db, test_pool};
-    use crate::trickplay::TrickplayRunner;
     use crate::{ItemId, LibraryId};
     use async_trait::async_trait;
+    use mariner_media::probe::ProbedTechnicalInfo;
+    use mariner_media::trickplay::TrickplayRunner;
     use sqlx::SqlitePool;
     use std::path::Path;
     use tempfile::TempDir;
@@ -1139,7 +1139,7 @@ mod tests {
             _input: &Path,
             output_path: &Path,
             _tile_rows: u32,
-        ) -> Result<bool, crate::trickplay::TrickplayError> {
+        ) -> Result<bool, mariner_media::trickplay::TrickplayError> {
             // Write a minimal valid JPEG (1×1 pixel, ~631 bytes).
             // This is a real JPEG for the file-existence check in get_sprite_path.
             let minimal_jpeg: &[u8] = &[
@@ -1169,7 +1169,7 @@ mod tests {
                 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0xd2, 0xcf, 0x20, 0xff, 0xd9,
             ];
             std::fs::write(output_path, minimal_jpeg)
-                .map_err(|e| crate::trickplay::TrickplayError::SpawnError(e.to_string()))?;
+                .map_err(|e| mariner_media::trickplay::TrickplayError::SpawnError(e.to_string()))?;
             Ok(false)
         }
 
@@ -1354,7 +1354,7 @@ mod tests {
             .expect("generate")
             .expect("new data");
 
-        let frames: Vec<crate::trickplay::TrickplayFrame> =
+        let frames: Vec<mariner_media::trickplay::TrickplayFrame> =
             serde_json::from_str(&result.manifest_json).expect("parse manifest");
         assert_eq!(frames.len(), 3);
         assert_eq!(frames[0].timestamp, 0.0);
@@ -1627,11 +1627,10 @@ mod tests {
                 _input: &Path,
                 _output: &Path,
                 _tile_rows: u32,
-            ) -> Result<bool, crate::trickplay::TrickplayError> {
-                let _permit =
-                    self.gate.acquire().await.map_err(|_| {
-                        crate::trickplay::TrickplayError::SpawnError("closed".into())
-                    })?;
+            ) -> Result<bool, mariner_media::trickplay::TrickplayError> {
+                let _permit = self.gate.acquire().await.map_err(|_| {
+                    mariner_media::trickplay::TrickplayError::SpawnError("closed".into())
+                })?;
                 Ok(false)
             }
             fn uses_hwaccel(&self) -> bool {
@@ -1716,11 +1715,10 @@ mod tests {
                 _input: &Path,
                 _output: &Path,
                 _tile_rows: u32,
-            ) -> Result<bool, crate::trickplay::TrickplayError> {
-                let _permit =
-                    self.gate.acquire().await.map_err(|_| {
-                        crate::trickplay::TrickplayError::SpawnError("closed".into())
-                    })?;
+            ) -> Result<bool, mariner_media::trickplay::TrickplayError> {
+                let _permit = self.gate.acquire().await.map_err(|_| {
+                    mariner_media::trickplay::TrickplayError::SpawnError("closed".into())
+                })?;
                 Ok(false)
             }
             fn uses_hwaccel(&self) -> bool {
@@ -1812,11 +1810,10 @@ mod tests {
                 _input: &Path,
                 _output: &Path,
                 _tile_rows: u32,
-            ) -> Result<bool, crate::trickplay::TrickplayError> {
-                let _permit =
-                    self.gate.acquire().await.map_err(|_| {
-                        crate::trickplay::TrickplayError::SpawnError("closed".into())
-                    })?;
+            ) -> Result<bool, mariner_media::trickplay::TrickplayError> {
+                let _permit = self.gate.acquire().await.map_err(|_| {
+                    mariner_media::trickplay::TrickplayError::SpawnError("closed".into())
+                })?;
                 Ok(false)
             }
             fn uses_hwaccel(&self) -> bool {
@@ -1903,7 +1900,7 @@ mod tests {
                 _input: &Path,
                 _output: &Path,
                 _tile_rows: u32,
-            ) -> Result<bool, crate::trickplay::TrickplayError> {
+            ) -> Result<bool, mariner_media::trickplay::TrickplayError> {
                 self.calls.fetch_add(1, Ordering::SeqCst);
                 Ok(false)
             }
@@ -1991,7 +1988,7 @@ mod tests {
                 _input: &Path,
                 _output: &Path,
                 _tile_rows: u32,
-            ) -> Result<bool, crate::trickplay::TrickplayError> {
+            ) -> Result<bool, mariner_media::trickplay::TrickplayError> {
                 self.calls.fetch_add(1, Ordering::SeqCst);
                 Ok(false)
             }
@@ -2087,12 +2084,11 @@ mod tests {
                 _input: &Path,
                 _output: &Path,
                 _tile_rows: u32,
-            ) -> Result<bool, crate::trickplay::TrickplayError> {
+            ) -> Result<bool, mariner_media::trickplay::TrickplayError> {
                 self.calls.fetch_add(1, Ordering::SeqCst);
-                let _permit =
-                    self.gate.acquire().await.map_err(|_| {
-                        crate::trickplay::TrickplayError::SpawnError("closed".into())
-                    })?;
+                let _permit = self.gate.acquire().await.map_err(|_| {
+                    mariner_media::trickplay::TrickplayError::SpawnError("closed".into())
+                })?;
                 Ok(false)
             }
             fn uses_hwaccel(&self) -> bool {

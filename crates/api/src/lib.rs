@@ -37,7 +37,6 @@ use axum::Json;
 use axum::Router;
 use mariner_core::config_store::ConfigStore;
 use mariner_core::events::EventBus;
-use mariner_core::hardware::Mechanism;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
@@ -49,6 +48,7 @@ use mariner_core::services::{
     SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool, UserService,
     WebhookService,
 };
+use mariner_core::Mechanism;
 use sqlx::SqlitePool;
 use std::net::IpAddr;
 use std::path::Path;
@@ -938,8 +938,8 @@ impl AppState {
         if let Some(mech) = mechanism {
             Self {
                 transcode_service: TranscodeService::with_hardware(
-                    Arc::new(mariner_core::transcode::FfmpegRunner::new()),
-                    Arc::new(mariner_core::transcode::FfmpegRunner::new()),
+                    Arc::new(mariner_core::FfmpegRunner::new()),
+                    Arc::new(mariner_core::FfmpegRunner::new()),
                     mech,
                     device,
                 ),

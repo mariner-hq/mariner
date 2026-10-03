@@ -77,8 +77,8 @@ mod tests {
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::technical_info;
-    use mariner_core::probe::{ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo};
     use mariner_core::test_support::now_secs;
+    use mariner_core::{ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo};
     use tower::util::ServiceExt;
 
     #[tokio::test]

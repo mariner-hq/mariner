@@ -15,7 +15,6 @@ use crate::models::{
     user::NewUser,
     LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker,
 };
-use crate::probe::{ProbedChapterExt, ProbedTechnicalInfo};
 use crate::profile::ProfileKind;
 use crate::util::normalize_genre_name;
 use crate::{
@@ -25,6 +24,7 @@ use crate::{
     ProviderIdRowId, SeasonId, ShowId, TrailerId, UserId,
 };
 use futures_util::FutureExt;
+use mariner_media::probe::{ProbedChapterExt, ProbedTechnicalInfo};
 use mariner_providers::{
     ProviderCastMember, ProviderCompany, ProviderCrewMember, ProviderEpisode, ProviderGenre,
     ProviderImage, ProviderMetadata, ProviderRemoteId, ProviderTrailer,

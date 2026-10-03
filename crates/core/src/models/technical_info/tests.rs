@@ -1,9 +1,9 @@
 use crate::models::library::{Library, LibraryType};
 use crate::models::media_item::{self, NewMediaItem};
-use crate::probe::{ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo};
 use crate::test_support;
 use crate::test_support::{now_secs, test_db, write_fake_ffprobe};
 use crate::{ItemId, LibraryId};
+use mariner_media::probe::{ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo};
 use std::path::Path;
 
 use super::*;
@@ -377,9 +377,10 @@ async fn probe_and_store_end_to_end_with_mocked_ffprobe() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let fake = write_fake_ffprobe(tmp.path(), &format!("cat <<'EOF'\n{fixture}\nEOF"));
 
-    let probed = crate::probe::probe_file_with_ffprobe(&fake, Path::new("/media/movie.mkv"))
-        .await
-        .expect("probe with mocked ffprobe");
+    let probed =
+        mariner_media::probe::probe_file_with_ffprobe(&fake, Path::new("/media/movie.mkv"))
+            .await
+            .expect("probe with mocked ffprobe");
 
     store_probe_result(&pool, &db.handle, item_id.clone(), &probed)
         .await

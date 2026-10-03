@@ -321,10 +321,10 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::technical_info;
-    use mariner_core::probe::{ProbedChapter, ProbedTechnicalInfo};
     use mariner_core::test_support::{
         seed_library, seed_media_item, seed_media_item_with, SeedMediaItemOptions, TestDb,
     };
+    use mariner_core::{ProbedChapter, ProbedTechnicalInfo};
     use tower::util::ServiceExt;
 
     /// A movie item in its own library (delegates to the shared seeder).
@@ -802,8 +802,8 @@ mod tests {
     #[tokio::test]
     async fn analyze_markers_sweeps_eligible_seasons() {
         use mariner_core::models::{tv_season, tv_show};
-        use mariner_core::probe::ProbedTechnicalInfo;
         use mariner_core::services::{MarkerAnalysisService, MarkerWorkerPool};
+        use mariner_core::ProbedTechnicalInfo;
 
         let (mut state, token, db) = authenticated_test_state().await;
 
@@ -910,8 +910,8 @@ mod tests {
         // (D-10) and reports a polling state so the player refetches; once
         // the season resolves, subsequent reads are terminal.
         use mariner_core::models::{tv_season, tv_show};
-        use mariner_core::probe::ProbedTechnicalInfo;
         use mariner_core::services::{MarkerAnalysisService, MarkerWorkerPool};
+        use mariner_core::ProbedTechnicalInfo;
 
         let (mut state, token, db) = authenticated_test_state().await;
 

@@ -228,7 +228,7 @@ impl SettingsService {
         // filesystem I/O — ADR-016 requires spawn_blocking in async handlers.
         // The scan is cheap (sub-ms on real machines), but the rule is
         // unconditional; the same pattern as `hardware::device_fingerprint`.
-        let devices = tokio::task::spawn_blocking(crate::hardware::detect_devices)
+        let devices = tokio::task::spawn_blocking(mariner_media::hardware::detect_devices)
             .await
             .unwrap_or_default();
         read_only.push(ReadOnlySettingInfo {

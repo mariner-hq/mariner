@@ -24,12 +24,12 @@ use crate::models::subtitle::{self, NewSubtitle, Subtitle, SubtitleSource};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
-use crate::subtitles::{
+use crate::write_actor::WriteActorHandle;
+use crate::{ItemId, SubtitleId, UserId};
+use mariner_media::subtitles::{
     format_from_codec, format_from_extension, format_from_string, format_label, match_sidecar_stem,
     native_extension, SubtitleError, SubtitleFormat, SubtitleRunner,
 };
-use crate::write_actor::WriteActorHandle;
-use crate::{ItemId, SubtitleId, UserId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -135,7 +135,7 @@ impl SubtitleService {
     pub fn new(pool: sqlx::SqlitePool) -> Self {
         Self::with_runner_and_cache_dir(
             pool,
-            Arc::new(crate::subtitles::FfmpegSubtitleRunner::new()),
+            Arc::new(mariner_media::subtitles::FfmpegSubtitleRunner::new()),
             PathBuf::from(DEFAULT_SUBTITLES_CACHE_DIR),
         )
     }
@@ -151,7 +151,7 @@ impl SubtitleService {
     pub fn with_cache_dir(pool: sqlx::SqlitePool, cache_dir: PathBuf) -> Self {
         Self::with_runner_and_cache_dir(
             pool,
-            Arc::new(crate::subtitles::FfmpegSubtitleRunner::new()),
+            Arc::new(mariner_media::subtitles::FfmpegSubtitleRunner::new()),
             cache_dir,
         )
     }
@@ -546,9 +546,11 @@ mod tests {
     use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::subtitle::{self, SubtitleSource};
-    use crate::subtitles::{ProbedSubtitleStream, RecordingSubtitleRunner, StubSubtitleRunner};
     use crate::test_support;
     use crate::{ItemId, SubtitleId};
+    use mariner_media::subtitles::{
+        ProbedSubtitleStream, RecordingSubtitleRunner, StubSubtitleRunner,
+    };
 
     struct TestContext {
         #[allow(dead_code)]

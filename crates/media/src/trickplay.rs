@@ -29,6 +29,16 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use thiserror::Error;
 
+/// Source of hot-reloadable trickplay overrides.
+///
+/// Implemented by the composition root so `mariner-media` never depends on
+/// the config store. Looked up on every access, so a hot-reloaded value takes
+/// effect on the next generation job without re-creating the runner.
+pub trait TrickplayOverrideSource: Send + Sync {
+    /// The current override for one `trickplay.*` u32 key, if any.
+    fn get_u32(&self, key: &str) -> Option<u32>;
+}
+
 /// The ffmpeg binary name resolved from `PATH` by default.
 pub const FFMPEG: &str = "ffmpeg";
 
@@ -575,7 +585,7 @@ pub trait TrickplayRunner: Send + Sync {
 }
 
 /// Default [`TrickplayRunner`]: resolves `ffmpeg` from `PATH`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct FfmpegTrickplayRunner {
     ffmpeg: String,
     interval_seconds: u32,
@@ -593,9 +603,10 @@ pub struct FfmpegTrickplayRunner {
     /// software decodes from each spawning a thread per core and thrashing
     /// the host.
     pool_parallelism: usize,
-    /// Runtime config store — when present, the hot `trickplay.jpeg_quality`
-    /// override is read for every generation job.
-    config_store: Option<std::sync::Arc<crate::config_store::ConfigStore>>,
+    /// Source of hot-reloadable overrides — when present, the hot
+    /// `trickplay.*` overrides are read for every generation job. Injected by
+    /// the composition root so media stays free of the config store.
+    overrides: Option<std::sync::Arc<dyn TrickplayOverrideSource>>,
     /// Shared circuit-breaker state: `HW_GRADED` / `HW_DEGRADED`. Set once a
     /// hwaccel job fails (or is pathologically slow) so every subsequent item
     /// skips the hwaccel attempt and goes straight to software. Shared via
@@ -645,7 +656,7 @@ impl FfmpegTrickplayRunner {
             hwaccel,
             hwaccel_device,
             pool_parallelism,
-            config_store: None,
+            overrides: None,
             degraded: Arc::new(AtomicU8::new(HW_GRADED)),
             degraded_device: Arc::new(std::sync::Mutex::new(String::new())),
             degraded_at: Arc::new(std::sync::Mutex::new(None)),
@@ -654,13 +665,13 @@ impl FfmpegTrickplayRunner {
         }
     }
 
-    /// Attach the runtime config store — enables the hot jpeg-quality
-    /// override. Called from the binary crate.
-    pub fn with_config_store(
+    /// Attach the hot-override source — enables the hot jpeg-quality and
+    /// frame-geometry overrides. Called from the binary crate.
+    pub fn with_overrides(
         mut self,
-        store: std::sync::Arc<crate::config_store::ConfigStore>,
+        overrides: std::sync::Arc<dyn TrickplayOverrideSource>,
     ) -> Self {
-        self.config_store = Some(store);
+        self.overrides = Some(overrides);
         self
     }
 
@@ -776,11 +787,9 @@ impl FfmpegTrickplayRunner {
     /// The effective jpeg quality at this moment: the hot DB override when
     /// present, otherwise the construction-time value.
     pub fn effective_jpeg_quality(&self) -> u32 {
-        if let Some(store) = &self.config_store {
-            if let Some(def) = crate::config::find_setting_def("trickplay.jpeg_quality") {
-                if let Some(q) = store.get(def).as_u64() {
-                    return q as u32;
-                }
+        if let Some(overrides) = &self.overrides {
+            if let Some(q) = overrides.get_u32("trickplay.jpeg_quality") {
+                return q;
             }
         }
         self.jpeg_quality
@@ -846,11 +855,9 @@ impl FfmpegTrickplayRunner {
     /// Read one hot u32 override from the config store, falling back to the
     /// construction-time value when the store is absent or the key unknown.
     fn effective_u32(&self, key: &str, fallback: u32) -> u32 {
-        if let Some(store) = &self.config_store {
-            if let Some(def) = crate::config::find_setting_def(key) {
-                if let Some(v) = store.get(def).as_u64() {
-                    return v as u32;
-                }
+        if let Some(overrides) = &self.overrides {
+            if let Some(v) = overrides.get_u32(key) {
+                return v;
             }
         }
         fallback
@@ -884,7 +891,7 @@ impl FfmpegTrickplayRunner {
             // Test constructor: no call sites size a pool, so auto threading
             // assumes a single job (full core budget, capped at 4).
             pool_parallelism: 1,
-            config_store: None,
+            overrides: None,
             degraded: Arc::new(AtomicU8::new(HW_GRADED)),
             degraded_device: Arc::new(std::sync::Mutex::new(String::new())),
             degraded_at: Arc::new(std::sync::Mutex::new(None)),
@@ -1014,7 +1021,7 @@ impl FfmpegTrickplayRunner {
             }
         }
         // Software path (or a degraded/failed hwaccel fallback): create a
-        // software-only copy and run. `config_store` / `degraded` fields stay
+        // software-only copy and run. `overrides` / `degraded` fields stay
         // shared via the clone (Arc), so the breaker state is consistent.
         let sw_runner = Self {
             hwaccel: HwAccel::None,
@@ -1424,13 +1431,17 @@ mod tests {
 
     // ── Part 1: representative decode probe ────────────────────────────────
 
-    /// A unique per-test temp dir (core avoids `tempfile` outside tests).
+    /// A unique per-call temp dir. Uses an atomic counter (not the thread
+    /// name, which the test harness may leave unset) so two tests can never
+    /// share a stub path — a shared path races `write` against a concurrent
+    /// `exec`, which the kernel rejects with `ETXTBSY`.
     fn test_tmp(tag: &str) -> PathBuf {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "mariner_trickplay_test_{}_{}_{}",
+            "mariner_trickplay_test_{}_{}_{n}",
             tag,
             std::process::id(),
-            std::thread::current().name().unwrap_or("t").to_owned()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1511,6 +1522,7 @@ esac
 
     #[tokio::test]
     async fn decode_probe_encodes_then_decodes_with_hwaccel_flags() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // Encode succeeds, hwaccel decode succeeds → validate is OK.
         let dir = test_tmp("probe_ok");
         let log = dir.join("log");
@@ -1535,6 +1547,7 @@ esac
 
     #[tokio::test]
     async fn decode_probe_fails_closed_when_hwaccel_decode_fails() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // The amdgpu `os_same_file_description` case: encode succeeds but the
         // hwaccel decode fails → the probe must fail (so the pipeline fails
         // closed to software before any item work).
@@ -1551,6 +1564,7 @@ esac
 
     #[tokio::test]
     async fn decode_probe_skips_when_software() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         let dir = test_tmp("probe_none");
         let stub = write_stub_ffmpeg(&dir, &dir.join("log"), "ok");
         // No hwaccel → nothing to probe.
@@ -1559,6 +1573,7 @@ esac
 
     #[tokio::test]
     async fn validate_codec_probes_surface_decode_shape_for_vaapi() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // The HLS GPU-ladder gate must probe the device-surface shape
         // (`-hwaccel_output_format vaapi`): the auto-download form
         // false-positived for AV1 on VCN-2 (the boot probe claimed
@@ -1598,6 +1613,7 @@ esac
 
     #[tokio::test]
     async fn generate_sprite_with_codec_maps_the_probed_video_stream_by_absolute_index() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // Cover-track file (a still MJPEG first, the real av1 later): ffmpeg's
         // default "best video" selection (highest resolution) picks the cover
         // and the sprite comes out EMPTY. The codec-aware runner must map the
@@ -1671,6 +1687,7 @@ esac
 
     #[tokio::test]
     async fn av1_sprite_generation_tries_keyframe_fast_path_first() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // Test-drive 7: `-skip_frame nokey` works on well-formed AV1, so the
         // AV1 path must ATTEMPT the keyframe-only fast path first (instead of
         // always decoding fully).
@@ -1713,6 +1730,7 @@ esac
 
     #[tokio::test]
     async fn av1_sprite_generation_retries_full_decode_when_keyframe_skip_is_empty() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // Test-drive 7 (NAS-verified): some real-world AV1 files are
         // keyframe-less (av1an chunk-concat remuxes — Doctor Strange is
         // all-INTER), so `-skip_frame nokey` decodes ZERO frames and ffmpeg
@@ -1806,6 +1824,7 @@ esac
 
     #[tokio::test]
     async fn empty_sprite_output_fails_instead_of_storing_a_phantom_row() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // A successful exit that produces NO output file (the zero-frame case
         // — e.g. a still cover track, or a keyframe-less stream on the
         // keyframe path) must fail the generation — the post-exit guard turns
@@ -1857,6 +1876,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
 
     #[tokio::test]
     async fn runner_degrades_after_first_hwaccel_failure_and_skips_next() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         let dir = test_tmp("breaker");
         let log = dir.join("log");
         let stub = write_stub_ffmpeg(&dir, &log, "fail");
@@ -1906,6 +1926,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
 
     #[tokio::test]
     async fn runner_reset_rearms_the_circuit_breaker() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         let dir = test_tmp("breaker_reset");
         let log = dir.join("log");
         let stub = write_stub_ffmpeg(&dir, &log, "fail");
@@ -1938,6 +1959,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
 
     #[tokio::test]
     async fn slow_hwaccel_exceeding_budget_degrades_the_pipeline() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // The pathological-slowness guard: a hwaccel job that *succeeds* but
         // runs past the budget still fails closed (the AMD/VAAPI case —
         // unusably slow, not hard-failing).
@@ -1975,6 +1997,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
 
     #[tokio::test]
     async fn zero_budget_disables_the_slowness_guard() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // `with_hwaccel_time_budget(0)` = "never degrade on slowness" — the
         // slow hwaccel completes and, even past a would-be budget, the
         // breaker must NOT flip (hard errors still degrade).
@@ -2011,6 +2034,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
 
     #[tokio::test]
     async fn degraded_runner_stays_degraded_when_device_set_is_unchanged() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // Part 2.2: a degraded breaker must NOT re-arm per item — it only
         // re-probes when the device set actually changed. In this sandbox
         // `/dev/dri` is absent and no NVIDIA device exists, so the live
@@ -2060,6 +2084,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
 
     #[tokio::test]
     async fn auto_heal_reprobes_after_grace_even_with_unchanged_device() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // B1: with the recovery grace configured, a degraded breaker re-probes
         // after the grace elapses even when the device set never changed — so
         // a one-off driver/GPU hiccup can't stick trickplay on software
@@ -2119,6 +2144,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
 
     #[tokio::test]
     async fn auto_heal_rearms_and_retries_hwaccel_after_grace() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         // B1 happy path: a stub that fails the FIRST hwaccel call then
         // succeeds. After the recovery grace, the runner re-probes, the probe
         // passes, the breaker re-arms, and the next item runs on hwaccel

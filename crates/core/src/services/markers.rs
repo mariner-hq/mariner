@@ -3892,8 +3892,8 @@ mod tests {
         use crate::models::library::LibraryType;
         use crate::models::media_item::{self, NewMediaItem};
         use crate::models::{tv_season, tv_show};
-        use crate::probe::ProbedTechnicalInfo;
         use crate::test_support::{now_secs, seed_library};
+        use mariner_media::probe::ProbedTechnicalInfo;
 
         let lib = seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
         db.handle

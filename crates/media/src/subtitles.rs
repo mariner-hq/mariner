@@ -6,7 +6,7 @@
 //! talks to the subprocesses and parses their output — it has no database
 //! knowledge. The on-demand orchestration (discover once, extract once,
 //! convert once, serve the cached file) lives in
-//! [`crate::services::subtitle::SubtitleService`].
+//! the on-demand orchestration lives in the core subtitle service.
 //!
 //! # Host dependency
 //!

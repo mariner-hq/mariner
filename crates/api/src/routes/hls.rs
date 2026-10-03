@@ -264,7 +264,7 @@ async fn serve_hls_file(
     let resolved = normalize_hls_path(&session_dir, &file_path).await?;
 
     // Touch the session directory to update its mtime (keeps the session alive).
-    if let Err(e) = mariner_core::hls::touch_session_dir(&session_dir).await {
+    if let Err(e) = mariner_core::touch_session_dir(&session_dir).await {
         tracing::warn!(
             session_id = %session_id,
             error = %e,
@@ -507,9 +507,9 @@ mod tests {
     )> {
         use mariner_core::models::library::LibraryType;
         use mariner_core::models::technical_info::store_probe_result;
-        use mariner_core::probe::ProbedTechnicalInfo;
         use mariner_core::services::HlsService;
         use mariner_core::test_support;
+        use mariner_core::ProbedTechnicalInfo;
 
         let has_ffmpeg = tokio::process::Command::new("ffmpeg")
             .arg("-version")

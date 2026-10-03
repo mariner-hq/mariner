@@ -8,12 +8,9 @@
 //! NVENC hardware-acceleration fallback.
 
 use crate::events::{EventBus, StreamStarted};
-use crate::hardware::LadderEncoder;
-use crate::hls::{self, HlsError, RenditionTier};
 use crate::models::error::ModelError;
 use crate::models::{media_item, technical_info};
 use crate::parental::ContentRestriction;
-use crate::probe;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
 use crate::services::party::PartyRegistry;
@@ -24,6 +21,9 @@ use crate::services::{
 };
 use crate::PartyId;
 use crate::{ItemId, LibraryId, UserId};
+use mariner_media::hardware::LadderEncoder;
+use mariner_media::hls::{self, HlsError, RenditionTier};
+use mariner_media::probe;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -652,7 +652,7 @@ impl HlsService {
     /// tests that want the hardware path without constructing a profile).
     pub fn with_nvenc(mut self) -> Self {
         use crate::config::HardwareAccelSelection;
-        self.encoder = crate::hardware::h264_encoder(&HardwareAccelSelection {
+        self.encoder = mariner_media::hardware::h264_encoder(&HardwareAccelSelection {
             enabled: true,
             device: "nvenc:0".into(),
         });
@@ -1370,7 +1370,7 @@ impl HlsService {
                           // Fix B: evict the segment files' pages BEFORE unlink so the
                           // container's counted memory drops immediately (the pages were
                           // reclaimable but nothing was dropping them).
-            crate::util::drop_dir_page_cache(&bg_session_dir).await;
+            mariner_media::util::drop_dir_page_cache(&bg_session_dir).await;
             if let Err(e) = tokio::fs::remove_dir_all(&bg_session_dir).await {
                 if e.kind() != std::io::ErrorKind::NotFound {
                     tracing::warn!(
@@ -1384,7 +1384,7 @@ impl HlsService {
             // its pages from the cgroup's file cache so an evening of
             // playback doesn't leave multi-GB of reclaimable-but-counted
             // memory behind (same rationale as the probe/trickplay drops).
-            crate::util::drop_file_page_cache(&bg_file_path);
+            mariner_media::util::drop_file_page_cache(&bg_file_path);
             sessions_registry.lock().await.remove(&bg_session_id);
         });
 
@@ -1633,7 +1633,7 @@ impl HlsService {
         // win the race). A missing dir means the task's own teardown already
         // removed it.
         if let Some(dir) = self.session_dir(session_id) {
-            crate::util::drop_dir_page_cache(&dir).await;
+            mariner_media::util::drop_dir_page_cache(&dir).await;
             if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
                 if e.kind() != std::io::ErrorKind::NotFound {
                     tracing::warn!(

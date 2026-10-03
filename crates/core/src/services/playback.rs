@@ -857,14 +857,14 @@ mod tests {
         // threshold math must use the probed duration — 40s of a 5000s item
         // is below the 5% floor and must never be treated as 95% of a 30s
         // "duration" (the old bug that marked long movies completed).
-        let probed = crate::probe::ProbedTechnicalInfo {
+        let probed = mariner_media::probe::ProbedTechnicalInfo {
             container: Some("matroska,webm".to_string()),
             video_codec: Some("h264".to_string()),
             audio_codec: Some("aac".to_string()),
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(5000.0),
-            ..crate::probe::ProbedTechnicalInfo::default()
+            ..mariner_media::probe::ProbedTechnicalInfo::default()
         };
         technical_info::store_probe_result(&ctx.pool, &ctx.handle, item_id.clone(), &probed)
             .await

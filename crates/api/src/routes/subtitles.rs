@@ -139,9 +139,9 @@ mod tests {
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::services::SubtitleService;
-    use mariner_core::subtitles::{ProbedSubtitleStream, RecordingSubtitleRunner};
     use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::ItemId;
+    use mariner_core::{ProbedSubtitleStream, RecordingSubtitleRunner};
     use std::sync::Arc;
     use tower::util::ServiceExt;
 

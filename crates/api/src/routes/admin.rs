@@ -1228,8 +1228,8 @@ mod tests {
     #[tokio::test]
     async fn generate_trickplay_enqueues_probed_items_missing_sprites() {
         use mariner_core::models::library::LibraryType;
-        use mariner_core::probe::ProbedTechnicalInfo;
-        use mariner_core::trickplay::TrickplayRunner;
+        use mariner_core::ProbedTechnicalInfo;
+        use mariner_core::TrickplayRunner;
 
         let db = mariner_core::test_support::test_db().await;
         let lib =
@@ -1264,7 +1264,7 @@ mod tests {
                 _input: &std::path::Path,
                 _output: &std::path::Path,
                 _tile_rows: u32,
-            ) -> Result<bool, mariner_core::trickplay::TrickplayError> {
+            ) -> Result<bool, mariner_core::TrickplayError> {
                 Ok(false)
             }
             fn uses_hwaccel(&self) -> bool {

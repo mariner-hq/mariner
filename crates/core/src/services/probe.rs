@@ -14,10 +14,10 @@
 
 use crate::events::{EventBus, ProbeBatchProgress};
 use crate::models;
-use crate::probe::{FfprobeRunner, ProbeRunner};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use crate::{ItemId, LibraryId};
 use futures_util::FutureExt;
+use mariner_media::probe::{FfprobeRunner, ProbeRunner};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::Path;
@@ -611,7 +611,7 @@ async fn probe_one(
     // ffprobe read the file (header/partial pass); drop its pages so a
     // full-library probe pass doesn't leave file-backed cache behind in the
     // cgroup (cgroup memory accounting counts it; see util::drop_file_page_cache).
-    crate::util::drop_file_page_cache(Path::new(&input.path));
+    mariner_media::util::drop_file_page_cache(Path::new(&input.path));
 
     match probe_result {
         Ok(Ok(probed)) => {
@@ -674,10 +674,10 @@ impl ProbeRunner for OkProbeRunner {
     async fn probe(
         &self,
         _path: &Path,
-    ) -> Result<crate::probe::ProbedTechnicalInfo, crate::probe::ProbeError> {
+    ) -> Result<mariner_media::probe::ProbedTechnicalInfo, mariner_media::probe::ProbeError> {
         use std::sync::atomic::Ordering;
         self.calls.fetch_add(1, Ordering::SeqCst);
-        Ok(crate::probe::ProbedTechnicalInfo {
+        Ok(mariner_media::probe::ProbedTechnicalInfo {
             container: Some("matroska,webm".into()),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -690,7 +690,7 @@ impl ProbeRunner for OkProbeRunner {
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(5400.0),
-            audio_tracks: vec![crate::probe::ProbedAudioTrack {
+            audio_tracks: vec![mariner_media::probe::ProbedAudioTrack {
                 track_index: 1,
                 codec: Some("aac".into()),
                 language: Some("ara".into()),
@@ -712,8 +712,10 @@ impl ProbeRunner for FailingProbeRunner {
     async fn probe(
         &self,
         _path: &Path,
-    ) -> Result<crate::probe::ProbedTechnicalInfo, crate::probe::ProbeError> {
-        Err(crate::probe::ProbeError::FfprobeNotFound("ffprobe".into()))
+    ) -> Result<mariner_media::probe::ProbedTechnicalInfo, mariner_media::probe::ProbeError> {
+        Err(mariner_media::probe::ProbeError::FfprobeNotFound(
+            "ffprobe".into(),
+        ))
     }
 }
 
@@ -728,8 +730,8 @@ mod tests {
     use crate::models::media_item;
     use crate::models::LibraryType;
     use crate::models::{library, PipelineStatus};
-    use crate::probe::{ProbeError, ProbedTechnicalInfo};
     use crate::test_support;
+    use mariner_media::probe::{ProbeError, ProbedTechnicalInfo};
     use std::sync::atomic::AtomicUsize;
     use std::sync::Arc;
     use std::time::Duration;

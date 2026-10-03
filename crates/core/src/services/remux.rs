@@ -31,9 +31,9 @@
 //! is async (ADR-016). The ffmpeg subprocess writes a file (not a pipe), and
 //! stderr is captured for error reporting.
 
-use crate::transcode::{anchored_input, TRANSCODER};
 use crate::ItemId;
 use async_trait::async_trait;
+use mariner_media::transcode::{anchored_input, TRANSCODER};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -93,8 +93,8 @@ pub enum RemuxRunError {
 /// Runs one remux subprocess: `ffmpeg -ss <anchor>? -c copy <input> → <output>`.
 ///
 /// Abstracted so the service is testable without ffmpeg on `PATH` — the same
-/// injection style as [`crate::transcode::TranscodeRunner`] and
-/// [`crate::probe::ProbeRunner`].
+/// injection style as [`mariner_media::transcode::TranscodeRunner`] and
+/// [`mariner_media::probe::ProbeRunner`].
 #[async_trait]
 pub trait RemuxRunner: Send + Sync {
     /// Remux `input` into `output` (a fragmented MP4), anchored at

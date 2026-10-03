@@ -34,7 +34,7 @@ pub const TRANSCODER: &str = "ffmpeg";
 /// (a library path like `-media/movies` is legal today). Anchor such paths
 /// with `./`; absolute paths are already unambiguous. Mirrors the HLS
 /// command's `input_arg`.
-pub(crate) fn anchored_input(input: &Path) -> String {
+pub fn anchored_input(input: &Path) -> String {
     let s = input.to_string_lossy();
     if !input.is_absolute() && s.starts_with('-') {
         format!("./{s}")
@@ -182,7 +182,7 @@ impl TranscodeRunner for FfmpegRunner {
 /// Do NOT call `into_stdout(self)` — that would consume the session and
 /// kill ffmpeg before any bytes are streamed.
 pub struct TranscodeSession {
-    pub(crate) child: tokio::process::Child,
+    pub child: tokio::process::Child,
 }
 
 impl std::fmt::Debug for TranscodeSession {

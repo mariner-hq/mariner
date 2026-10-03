@@ -471,20 +471,17 @@ async fn build_transcode_response(
     Ok(response)
 }
 
-/// A stream that holds a [`mariner_core::transcode::TranscodeSession`]
+/// A stream that holds a [`mariner_core::TranscodeSession`]
 /// alive while its stdout is being read. When the stream is dropped
 /// (client disconnects or the stream finishes), the session is dropped
 /// and the child process is killed.
 struct TranscodeBodyStream {
-    _session: mariner_core::transcode::TranscodeSession,
+    _session: mariner_core::TranscodeSession,
     inner: ReaderStream<tokio::process::ChildStdout>,
 }
 
 impl TranscodeBodyStream {
-    fn new(
-        session: mariner_core::transcode::TranscodeSession,
-        stdout: tokio::process::ChildStdout,
-    ) -> Self {
+    fn new(session: mariner_core::TranscodeSession, stdout: tokio::process::ChildStdout) -> Self {
         Self {
             _session: session,
             inner: ReaderStream::with_capacity(stdout, 64 * 1024),
@@ -942,14 +939,14 @@ mod tests {
             .expect("insert item");
 
         // mkv container + browser-playable codecs → the remux candidate.
-        let probe = mariner_core::probe::ProbedTechnicalInfo {
+        let probe = mariner_core::ProbedTechnicalInfo {
             container: Some("matroska,webm".into()),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(120.0),
-            ..mariner_core::probe::ProbedTechnicalInfo::default()
+            ..mariner_core::ProbedTechnicalInfo::default()
         };
         mariner_core::models::technical_info::store_probe_result(
             &db.pool,
@@ -1425,14 +1422,14 @@ mod tests {
             .expect("insert item");
 
         // Insert probe data: mkv container, h264, aac
-        let probe = mariner_core::probe::ProbedTechnicalInfo {
+        let probe = mariner_core::ProbedTechnicalInfo {
             container: Some("matroska,webm".into()),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(120.0),
-            ..mariner_core::probe::ProbedTechnicalInfo::default()
+            ..mariner_core::ProbedTechnicalInfo::default()
         };
         mariner_core::models::technical_info::store_probe_result(
             &db.pool,
@@ -1513,14 +1510,14 @@ mod tests {
             .expect("insert item");
 
         // Insert incompatible probe data to force transcode.
-        let probe = mariner_core::probe::ProbedTechnicalInfo {
+        let probe = mariner_core::ProbedTechnicalInfo {
             container: Some("matroska,webm".into()),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(120.0),
-            ..mariner_core::probe::ProbedTechnicalInfo::default()
+            ..mariner_core::ProbedTechnicalInfo::default()
         };
         mariner_core::models::technical_info::store_probe_result(
             &db.pool,
@@ -1597,14 +1594,14 @@ mod tests {
             .await
             .expect("insert item");
 
-        let probe = mariner_core::probe::ProbedTechnicalInfo {
+        let probe = mariner_core::ProbedTechnicalInfo {
             container: Some("matroska,webm".into()),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
             resolution_width: None,
             resolution_height: None,
             duration_seconds: Some(60.0),
-            ..mariner_core::probe::ProbedTechnicalInfo::default()
+            ..mariner_core::ProbedTechnicalInfo::default()
         };
         mariner_core::models::technical_info::store_probe_result(
             &db.pool,

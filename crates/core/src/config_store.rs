@@ -14,6 +14,26 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
+/// Adapter exposing the config store's hot `u32` overrides to the media
+/// layer, so `mariner-media` needs no knowledge of the store (ADR-073 §3).
+pub struct TrickplayConfigOverrides {
+    store: Arc<ConfigStore>,
+}
+
+impl TrickplayConfigOverrides {
+    /// Wrap a config store as a trickplay override source.
+    pub fn new(store: Arc<ConfigStore>) -> Self {
+        Self { store }
+    }
+}
+
+impl mariner_media::trickplay::TrickplayOverrideSource for TrickplayConfigOverrides {
+    fn get_u32(&self, key: &str) -> Option<u32> {
+        let def = find_setting_def(key)?;
+        self.store.get(def).as_u64().map(|v| v as u32)
+    }
+}
+
 /// Where the effective value of a setting came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {

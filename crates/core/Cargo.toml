@@ -13,12 +13,14 @@ test-utils = [
     "sqlx/migrate",
     "sqlx/macros",
     "mariner-providers/test-utils",
+    "mariner-media/test-utils",
 ]
 
 [dependencies]
 mariner-types = { path = "../types", features = ["sqlx"] }
 mariner-naming = { path = "../naming" }
 mariner-providers = { path = "../providers" }
+mariner-media = { path = "../media" }
 argon2 = { version = "0.5", features = ["std"] }
 async-trait = "0.1"
 http = "1"

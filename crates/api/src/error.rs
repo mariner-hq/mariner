@@ -17,7 +17,7 @@ use mariner_core::services::{
     MarkerServiceError, PartyError, RemuxError, ScheduleError, ServiceError, SettingsError,
     StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
 };
-use mariner_core::transcode::TranscodeError;
+use mariner_core::TranscodeError;
 use mariner_core::{GatewayError, ProviderError};
 use serde::Serialize;
 use thiserror::Error;
@@ -953,7 +953,7 @@ mod tests {
     #[tokio::test]
     async fn subtitle_runner_error_maps_to_500_with_generic_message() {
         let err = ApiError::from(SubtitleServiceError::Runner(
-            mariner_core::subtitles::SubtitleError::FfmpegNotFound("ffmpeg".into()),
+            mariner_core::SubtitleError::FfmpegNotFound("ffmpeg".into()),
         ));
         let (status, body) = response_for(err).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);

@@ -71,12 +71,12 @@ pub trait ProbedChapterExt {
     /// position-based inference. Returns `None` (a plain chapter) for
     /// non-matching titles and for chapters without an `end_time` (no skip
     /// target). False negatives are fine (no pill); false positives are not.
-    fn classify(&self) -> Option<crate::models::MarkerKind>;
+    fn classify(&self) -> Option<mariner_types::MarkerKind>;
 }
 
 impl ProbedChapterExt for ProbedChapter {
-    fn classify(&self) -> Option<crate::models::MarkerKind> {
-        use crate::models::MarkerKind;
+    fn classify(&self) -> Option<mariner_types::MarkerKind> {
+        use mariner_types::MarkerKind;
         let title = self.title.as_deref()?;
         self.end_seconds?;
         let normalized = normalize_chapter_title(title);
@@ -579,6 +579,7 @@ mod tests {
 
     #[tokio::test]
     async fn probe_file_with_ffprobe_runs_binary_and_parses_output() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         let tmp = tempfile::tempdir().expect("tempdir");
         let fake = write_fake_ffprobe(tmp.path(), &movie_fixture_json());
 
@@ -594,6 +595,7 @@ mod tests {
 
     #[tokio::test]
     async fn probe_file_with_ffprobe_unprobeable_file_returns_named_error() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         let tmp = tempfile::tempdir().expect("tempdir");
         // Fake ffprobe that fails like a real one would on a corrupt/missing file.
         let fake = write_fake_ffprobe(
@@ -609,6 +611,7 @@ mod tests {
 
     #[tokio::test]
     async fn probe_file_with_ffprobe_missing_binary_returns_named_error() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         let missing = Path::new("/nonexistent/ffprobe");
         let err = probe_file_with_ffprobe(missing, Path::new("/media/movie.mkv"))
             .await
@@ -618,6 +621,7 @@ mod tests {
 
     #[tokio::test]
     async fn video_stream_duration_reads_the_first_video_stream() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         let tmp = tempfile::tempdir().expect("tempdir");
         // The near-end anchor helper queries `stream=duration` of `v:0` only;
         // the fake prints the shape that invocation expects.
@@ -634,6 +638,7 @@ mod tests {
 
     #[tokio::test]
     async fn video_stream_duration_returns_none_when_the_probe_fails() {
+        let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
         let tmp = tempfile::tempdir().expect("tempdir");
         let fake = write_fake_ffprobe(tmp.path(), "echo boom >&2\nexit 1");
 
@@ -690,7 +695,7 @@ mod tests {
 
     #[test]
     fn classify_uses_conservative_phrase_matching() {
-        use crate::models::MarkerKind;
+        use mariner_types::MarkerKind;
 
         let chapter = |start: f64, end: Option<f64>, title: Option<&str>| ProbedChapter {
             start_seconds: start,

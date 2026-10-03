@@ -978,7 +978,7 @@ mod tests {
 
     #[tokio::test]
     async fn technical_info_returns_stored_probe_summary() {
-        use crate::probe::{ProbedAudioTrack, ProbedTechnicalInfo};
+        use mariner_media::probe::{ProbedAudioTrack, ProbedTechnicalInfo};
 
         let db = test_support::test_db().await;
         let pool = db.pool.clone();

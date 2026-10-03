@@ -1448,6 +1448,7 @@ dependencies = [
  "futures-util",
  "http",
  "libc",
+ "mariner-media",
  "mariner-naming",
  "mariner-providers",
  "mariner-types",
@@ -1468,6 +1469,24 @@ dependencies = [
  "tracing",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "mariner-media"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "filetime",
+ "futures-util",
+ "libc",
+ "mariner-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

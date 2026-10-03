@@ -7,9 +7,9 @@
 //! The runner is injectable so tests can substitute a stub without a real
 //! ffmpeg on `PATH` — the same pattern as `ProbeService` / `ProbeRunner`.
 
-use crate::hardware::Mechanism;
 use crate::models::technical_info::MediaTechnicalInfo;
-use crate::transcode::{TranscodeError, TranscodeRunner, TranscodeSession};
+use mariner_media::hardware::Mechanism;
+use mariner_media::transcode::{TranscodeError, TranscodeRunner, TranscodeSession};
 use std::path::Path;
 use std::sync::Arc;
 use thiserror::Error;
@@ -173,7 +173,7 @@ impl TranscodeService {
     /// Create a service using the default ffmpeg runner from `PATH`
     /// (software-only — used when NVENC detection fails at startup).
     pub fn with_default_runner() -> Self {
-        Self::new(Arc::new(crate::transcode::FfmpegRunner::new()))
+        Self::new(Arc::new(mariner_media::transcode::FfmpegRunner::new()))
     }
 
     /// Decide whether the probed source can be served directly to a client
@@ -461,7 +461,7 @@ pub(crate) fn hardware_encoder_for(
             vaapi_video_encoder_for(sw_encoder)?,
             vec![
                 "-vaapi_device".into(),
-                crate::hardware::vaapi_device(device),
+                mariner_media::hardware::vaapi_device(device),
             ],
             vec!["-vf".into(), "format=nv12,hwupload".into()],
         ),
@@ -537,8 +537,8 @@ fn build_extra_flags<'a>(
 mod tests {
     use super::*;
     use crate::models::technical_info::MediaTechnicalInfo;
-    use crate::transcode::{StubTranscodeRunner, TranscodeRunner, TranscodeSession};
     use async_trait::async_trait;
+    use mariner_media::transcode::{StubTranscodeRunner, TranscodeRunner, TranscodeSession};
     #[allow(unused_imports)]
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -1094,7 +1094,7 @@ mod tests {
             input_flags,
             vec![
                 "-vaapi_device".to_string(),
-                crate::hardware::vaapi_device(3)
+                mariner_media::hardware::vaapi_device(3)
             ]
         );
         assert_eq!(
