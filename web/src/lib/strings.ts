@@ -715,6 +715,8 @@ export const strings = {
       isAdmin: "Admin account",
       create: "Create user",
       creating: "Creating…",
+      persona: "Persona",
+      avatar: "Example Title",
       parental: "Parental controls",
       libraryAccess: "Library access",
       screenTime: "Screen-time limits",

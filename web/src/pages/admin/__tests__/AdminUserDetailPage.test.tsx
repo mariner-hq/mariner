@@ -109,6 +109,7 @@ describe("AdminUserDetailPage", () => {
         is_admin: true,
         max_content_rating: "PG-13",
         pin: "1234",
+        kind: "standard",
       }),
     );
     expect(await screen.findByText(strings.admin.users.saved)).toBeInTheDocument();

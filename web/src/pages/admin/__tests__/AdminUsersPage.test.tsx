@@ -130,6 +130,7 @@ describe("AdminUsersPage", () => {
         password: "secret123",
         display_name: "Bobby",
         is_admin: false,
+        kind: "standard",
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
