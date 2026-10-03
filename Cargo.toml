@@ -5,6 +5,7 @@ members = [
     "crates/naming",
     "crates/providers",
     "crates/media",
+    "crates/markers",
     "crates/core",
     "crates/api",
     "crates/mariner",

@@ -21,6 +21,7 @@ mariner-types = { path = "../types", features = ["sqlx"] }
 mariner-naming = { path = "../naming" }
 mariner-providers = { path = "../providers" }
 mariner-media = { path = "../media" }
+mariner-markers = { path = "../markers" }
 argon2 = { version = "0.5", features = ["std"] }
 async-trait = "0.1"
 http = "1"

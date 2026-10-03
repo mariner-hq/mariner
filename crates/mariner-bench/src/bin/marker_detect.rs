@@ -28,9 +28,11 @@
 //! shared intro exists at all.
 
 use mariner_core::services::markers::{
-    fuse_credits, window_pair, CreditsMethod, DetectionOutcome, EpisodeSignals,
-    FfmpegMarkerAnalysisRunner, Interval, IntroCreditsDetector, MarkerAnalysisRunner,
-    RejectionReason, SimilarityDetector,
+    fuse_credits, window_pair, CreditsMethod, FfmpegMarkerAnalysisRunner, MarkerAnalysisRunner,
+};
+use mariner_markers::{
+    DetectionOutcome, EpisodeSignals, Interval, IntroCreditsDetector, RejectionReason,
+    SimilarityDetector,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -1267,7 +1269,7 @@ fn print_totals(report: &EvalReport) {
 
 /// The production fingerprint (current 47-bit prototype, D-9).
 fn fingerprint(pcm: &[u8]) -> Vec<u64> {
-    mariner_core::services::markers::fingerprint_pcm(pcm)
+    mariner_markers::fingerprint_pcm(pcm)
 }
 
 /// `--lab` mode (class-1 intro fix investigation, D-9): extract two windows,
@@ -1460,7 +1462,7 @@ fn lab_longest_run(ha: &[u128], hb: &[u128], d: i64, tol: u32) -> (usize, usize)
 
 /// Current 47-bit hash (reference): slope-back 23 + temporal-1 24.
 fn hash_slope_back(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     let mut hashes = Vec::new();
     let mut prev: Option<&Vec<f64>> = None;
     for l in frames {
@@ -1485,7 +1487,7 @@ fn hash_slope_back(frames: &[Vec<f64>]) -> Vec<u128> {
 
 /// Spectral shape only — is the fragility in the temporal half?
 fn hash_slope_back_only(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     frames
         .iter()
         .map(|l| {
@@ -1502,7 +1504,7 @@ fn hash_slope_back_only(frames: &[Vec<f64>]) -> Vec<u128> {
 
 /// Chromaprint-classic shape: slope both directions (b vs b−1 AND b vs b+1).
 fn hash_slope_both(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     frames
         .iter()
         .map(|l| {
@@ -1524,7 +1526,7 @@ fn hash_slope_both(frames: &[Vec<f64>]) -> Vec<u128> {
 
 /// Slope-both + temporal-1 (the chromaprint 2D difference grid, 70 bits).
 fn hash_slope_both_temporal(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     let mut hashes = Vec::new();
     let mut prev: Option<&Vec<f64>> = None;
     for l in frames {
@@ -1555,7 +1557,7 @@ fn hash_slope_both_temporal(frames: &[Vec<f64>]) -> Vec<u128> {
 /// Slope-back + curvature — both spectral-robust, 45 bits total (v5: the
 /// candidate production hash; the temporal half is the fragile one, B.11).
 fn hash_slope_curvature(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     frames
         .iter()
         .map(|l| {
@@ -1580,7 +1582,7 @@ fn hash_slope_curvature(frames: &[Vec<f64>]) -> Vec<u128> {
 /// Second-order: slope of the SLOPE — the sign of (l[b]−l[b−1]) vs
 /// (l[b+1]−l[b]) — curvature, invariant to per-band constant offsets.
 fn hash_second_order(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     frames
         .iter()
         .map(|l| {
@@ -1600,7 +1602,7 @@ fn hash_second_order(frames: &[Vec<f64>]) -> Vec<u128> {
 /// Per-frame log band energies — the shared grid all lab hash variants build
 /// on (D-9: the prototype hash is a swappable function of these).
 fn energies(pcm: &[u8]) -> Vec<Vec<f64>> {
-    mariner_core::services::markers::frame_log_energies(pcm)
+    mariner_markers::frame_log_energies(pcm)
 }
 
 /// `--offsets` mode (B.11 alignment diagnosis): print the pairwise alignment
@@ -1863,7 +1865,7 @@ async fn pair_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn fmt_interval(i: &mariner_core::services::markers::Interval) -> String {
+fn fmt_interval(i: &mariner_markers::Interval) -> String {
     format!("[{:.0}s → {:.0}s]", i.start_seconds, i.end_seconds)
 }
 

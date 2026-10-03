@@ -1431,6 +1431,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "mariner-core",
+ "mariner-markers",
  "serde",
  "serde_json",
  "sqlx",
@@ -1448,6 +1449,7 @@ dependencies = [
  "futures-util",
  "http",
  "libc",
+ "mariner-markers",
  "mariner-media",
  "mariner-naming",
  "mariner-providers",
@@ -1469,6 +1471,14 @@ dependencies = [
  "tracing",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "mariner-markers"
+version = "0.1.0"
+dependencies = [
+ "mariner-types",
+ "serde",
 ]
 
 [[package]]
