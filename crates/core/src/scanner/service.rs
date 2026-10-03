@@ -15,11 +15,11 @@
 //! does not contend with other tasks.
 
 use crate::events::{EventBus, LibraryScanned, ScanWalkProgress};
-use crate::filename_parser;
 use crate::models::{Library, LibraryType, NewMediaItem, ScanPreload};
 use crate::scanner::walker;
 use crate::write_actor::WriteActorHandle;
 use crate::{ItemId, LibraryId, SeasonId};
+use mariner_naming as filename_parser;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

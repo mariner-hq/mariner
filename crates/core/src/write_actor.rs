@@ -4,7 +4,6 @@
 //!
 //! See `docs/plans/archive/write-actor.md` for the full design rationale.
 
-use crate::filename_parser::ParsedFilename;
 use crate::metadata::{
     ProviderCastMember, ProviderCompany, ProviderCrewMember, ProviderEpisode, ProviderGenre,
     ProviderImage, ProviderMetadata, ProviderRemoteId, ProviderTrailer,
@@ -30,6 +29,7 @@ use crate::{
     ProviderIdRowId, SeasonId, ShowId, TrailerId, UserId,
 };
 use futures_util::FutureExt;
+use mariner_types::ParsedFilename;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::ConnectOptions;
 use sqlx::SqliteConnection;

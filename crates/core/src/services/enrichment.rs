@@ -8,7 +8,6 @@
 //! This is wired as a distinct operation — not auto-chained to scanning.
 
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
-use crate::filename_parser::{self, ParsedFilename};
 use crate::metadata::gateway::Gateway;
 use crate::metadata::{
     GatewayError, NfoError, ProviderError, ProviderMetadata, ProviderSearchResult,
@@ -21,6 +20,8 @@ use crate::models::media_metadata::UpsertMetadata;
 use crate::models::{genre, person};
 use crate::models::{tv_season, tv_show, LibraryType, ModelError};
 use crate::{ItemId, LibraryId, MediaMetadataId, ShowId};
+use mariner_naming as filename_parser;
+use mariner_types::ParsedFilename;
 // Tests reference items via `models::Foo`.
 #[cfg(test)]
 use crate::models;

@@ -5,9 +5,9 @@
 //! happens here. This module is not part of the scanner's public API —
 //! `ScannerService` is the only entry point.
 
-use crate::filename_parser::parse_season_from_dir;
 use crate::models::LibraryType;
 use crate::scanner::service::{ScanIssue, ScanReport};
+use mariner_naming::parse_season_from_dir;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 

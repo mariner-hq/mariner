@@ -6,7 +6,7 @@
 //! pipeline — before any network call, the filename is parsed to build the
 //! provider search query.
 
-use crate::models::LibraryType;
+use mariner_types::LibraryType;
 use std::path::Path;
 
 pub use mariner_types::ParsedFilename;
@@ -672,7 +672,7 @@ fn try_nxmm(input: &str) -> Option<(&str, i64, Vec<i64>)> {
 ///   - "Season03", "Season.1", "Season_1"
 ///   - "Series 1", "Series 01"
 ///   - "s01", "S01", "s1", "S.4", "s01 - Something"
-pub(crate) fn parse_season_from_dir(dir_name: &str) -> Option<i64> {
+pub fn parse_season_from_dir(dir_name: &str) -> Option<i64> {
     let lower = dir_name.to_lowercase();
 
     // Try word prefixes first ("season", "series") — longer prefixes

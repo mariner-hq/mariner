@@ -21,12 +21,12 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::filename_parser::ParsedFilename;
 use crate::metadata::error::{GatewayError, ProviderError};
 use crate::metadata::pacing::RateLimiter;
 use crate::metadata::traits::{FieldEnricher, MatchProvider, RateLimit};
 use crate::metadata::types::{ProviderMetadata, ProviderSearchResult};
 use crate::models::LibraryType;
+use mariner_types::ParsedFilename;
 
 // ── Gateway ─────────────────────────────────────────────────────────────────
 
