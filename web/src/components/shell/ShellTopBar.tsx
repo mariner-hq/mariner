@@ -11,6 +11,7 @@ import {
   PanelLeftOpen,
   Search,
   Settings,
+  User,
 } from "lucide-react";
 import { ActivityList } from "@/components/activity/ActivityList";
 import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
@@ -29,6 +30,8 @@ export interface ShellTopBarProps {
   activity: ActivityEntry[];
   onMarkAllRead: () => void;
   onSignOut: () => void;
+  /** Open the caller's own profile page. */
+  onOpenProfile: () => void;
   displayName: string;
   username: string;
   easyReading: boolean;
@@ -79,6 +82,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   activity,
   onMarkAllRead,
   onSignOut,
+  onOpenProfile,
   displayName,
   username,
   easyReading,
@@ -212,6 +216,10 @@ export const ShellTopBar = memo(function ShellTopBar({
             <p className="text-xs text-on-surface-variant">{strings.shell.atUsername(username)}</p>
           </div>
           <div className="mx-2 h-px bg-outline-variant/30" />
+          <DropdownMenuItem onSelect={onOpenProfile}>
+            <User className="h-4 w-4" />
+            {strings.shell.profile.openProfile}
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={onSignOut} destructive>
             <LogOut className="h-4 w-4" />
             {strings.shell.profile.signOut}
