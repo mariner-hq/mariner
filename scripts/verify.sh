@@ -104,7 +104,7 @@ if [ "$has_rust" = "0" ] && [ "$has_web" = "0" ] && [ "$has_web_lite" = "0" ]; t
 fi
 
 total=0
-[ "$has_rust" = "1" ] && total=$((total + 7))
+[ "$has_rust" = "1" ] && total=$((total + 8))
 [ "$has_web" = "1" ] && total=$((total + 2))
 [ "$has_web_lite" = "1" ] && total=$((total + 1))
 n=0
@@ -129,6 +129,10 @@ if [ "$has_rust" = "1" ]; then
     n=$((n + 1)); echo "[$n/$total] cargo fmt check..."
     cargo fmt --all -- --check
     echo "OK - formatting clean"
+
+    n=$((n + 1)); echo "[$n/$total] crate graph check (ADR-073)..."
+    bash scripts/check-crate-graph.sh
+    echo "OK - crate graph enforced"
 
     n=$((n + 1)); echo "[$n/$total] cargo clippy..."
     cargo clippy --workspace --all-targets -- -D warnings
