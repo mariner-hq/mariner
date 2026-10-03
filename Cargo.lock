@@ -1431,7 +1431,12 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "mariner-core",
+ "mariner-db",
  "mariner-markers",
+ "mariner-media",
+ "mariner-naming",
+ "mariner-providers",
+ "mariner-types",
  "serde",
  "serde_json",
  "sqlx",

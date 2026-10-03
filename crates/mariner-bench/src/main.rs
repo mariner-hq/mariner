@@ -21,14 +21,12 @@ use mariner_core::config::Config;
 use mariner_core::events::{
     BulkEnrichmentProgress, DomainEvent, EventBus, EventSubscriber, ProbeBatchProgress,
 };
-use mariner_core::models::{library, media_item};
 use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
 use mariner_core::services::{EnrichmentReport, EnrichmentService};
-use mariner_core::write_actor::{WriteActor, WriteActorHandle};
-use mariner_core::LibraryId;
-use mariner_core::MatchProvider;
-use mariner_core::StubProvider;
-use mariner_core::{Library, LibraryType, NewLibrary};
+use mariner_db::models::{library, media_item, Library, NewLibrary};
+use mariner_db::write_actor::{WriteActor, WriteActorHandle};
+use mariner_providers::{MatchProvider, StubProvider};
+use mariner_types::{LibraryId, LibraryType};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -215,7 +213,7 @@ async fn ensure_library(
             );
             Ok(lib)
         }
-        Err(mariner_core::ModelError::LibraryNotFound(_)) => {
+        Err(mariner_db::models::ModelError::LibraryNotFound(_)) => {
             let now = now_secs();
             let new_lib = NewLibrary {
                 name: target.name.clone(),
@@ -657,7 +655,7 @@ fn build_stub_enrichment_service(
     lib_name: &str,
     wa: WriteActorHandle,
 ) -> EnrichmentService {
-    use mariner_core::Gateway;
+    use mariner_providers::Gateway;
     let stub = Arc::new(StubProvider::new());
     let gateway = Gateway::new()
         .with_match_providers(LibraryType::Movie, vec![stub.clone()])
@@ -677,9 +675,9 @@ fn build_live_enrichment_service(
     lib_name: &str,
     wa: WriteActorHandle,
 ) -> EnrichmentService {
-    use mariner_core::Gateway;
-    use mariner_core::LibraryType;
-    use mariner_core::{ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider};
+    use mariner_providers::Gateway;
+    use mariner_providers::{ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider};
+    use mariner_types::LibraryType;
     use std::collections::HashMap;
 
     fn resolve_key(config: &Config, name: &str) -> Option<String> {
@@ -975,7 +973,7 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mariner_core::test_support::test_db;
+    use mariner_db::test_support::test_db;
     use std::fs;
     use tempfile::TempDir;
 
@@ -997,7 +995,7 @@ mod tests {
         create_test_file(dir.path(), "README.txt", b"not a media file");
 
         let lib =
-            mariner_core::test_support::seed_library(&handle, "Bench Test", LibraryType::Movie, "")
+            mariner_db::test_support::seed_library(&handle, "Bench Test", LibraryType::Movie, "")
                 .await;
 
         let report = ScannerService::new(pool.clone())
@@ -1021,7 +1019,7 @@ mod tests {
 
         create_test_file(dir.path(), "movie.mp4", &[0u8; 100]);
 
-        let lib = mariner_core::test_support::seed_library(
+        let lib = mariner_db::test_support::seed_library(
             &handle,
             "Incremental Test",
             LibraryType::Movie,
@@ -1055,8 +1053,7 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let lib =
-            mariner_core::test_support::seed_library(&handle, "Empty", LibraryType::Movie, "")
-                .await;
+            mariner_db::test_support::seed_library(&handle, "Empty", LibraryType::Movie, "").await;
 
         let report = ScannerService::new(pool.clone())
             .with_write_actor(handle.clone())

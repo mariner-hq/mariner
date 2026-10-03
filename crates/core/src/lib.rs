@@ -1,6 +1,12 @@
 //! Mariner core: scanning, metadata, library domain model
 
 pub mod config;
+
+/// Binary-only boot surface (ADR-073 §5). `api` must never reference this.
+pub mod boot {
+    pub use mariner_db::models::app_setting;
+    pub use mariner_db::write_actor::WriteActorHandle;
+}
 pub mod config_store;
 #[cfg(test)]
 mod db_init_tests;

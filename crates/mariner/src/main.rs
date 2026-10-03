@@ -14,8 +14,8 @@ use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, RemuxService,
     ServiceError, TrickplayService, TrickplayWorkerPool, WebhookService,
 };
-use mariner_core::write_actor::{WriteActor, WriteActorHandle};
 use mariner_core::{LadderEncoder, Mechanism};
+use mariner_core::{WriteActor, WriteActorHandle};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -111,7 +111,7 @@ async fn main() {
     // value and provenance explains why) — apply it before any service is
     // constructed so restart-required settings take effect at boot.
     let config_store = {
-        use mariner_core::app_setting;
+        use mariner_core::boot::app_setting;
         use mariner_core::config_store::ConfigStore;
         let base = config.clone();
         let overrides = app_setting::find_all(&pool).await.unwrap_or_else(|e| {
@@ -1079,7 +1079,7 @@ async fn build_enrichment_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     events: &EventBus,
-    write_actor: mariner_core::write_actor::WriteActorHandle,
+    write_actor: mariner_core::WriteActorHandle,
 ) -> Option<EnrichmentService> {
     use mariner_core::Gateway;
     use mariner_core::LibraryType;
@@ -1446,7 +1446,7 @@ fn wire_download_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
-    write_actor: mariner_core::write_actor::WriteActorHandle,
+    write_actor: mariner_core::WriteActorHandle,
 ) -> DownloadService {
     if let Err(e) = std::fs::create_dir_all(&config.downloads.cache_dir) {
         tracing::warn!(

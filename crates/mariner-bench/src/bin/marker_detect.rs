@@ -316,7 +316,7 @@ async fn scan_season(
         // a season contains a skip.
         ep.signal_index = Some(signals.len());
         signals.push(EpisodeSignals {
-            item_id: mariner_core::ItemId::new(),
+            item_id: mariner_types::ItemId::new(),
             duration_seconds: duration,
             opening,
             closing,
