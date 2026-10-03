@@ -13,6 +13,7 @@ import { isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
 import { episodeContextLabel, itemDisplayTitle } from "@/lib/item-title";
 import { POSTER_ASPECTS } from "@/lib/constants";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
+import { asPersonaKind } from "@/features/personas/lib/persona";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -39,14 +40,14 @@ function readTourDone(): boolean {
 
 /** Hero meta line — year · rating; runtime only for playable items (TV
  *  shows carry no runtime). */
-function heroMeta(entry: LibraryItemResponse): string {
+function heroMeta(entry: LibraryItemResponse, hideRating: boolean): string {
   if (isTvEntry(entry)) {
     const show = entry.show;
-    return strings.detail.yearAndRating(show.year, show.content_rating);
+    return strings.detail.yearAndRating(show.year, hideRating ? null : show.content_rating);
   }
   const item = entry.item;
   return [
-    strings.detail.yearAndRating(item.year, item.content_rating),
+    strings.detail.yearAndRating(item.year, hideRating ? null : item.content_rating),
     item.runtime ? strings.detail.runtime(item.runtime) : null,
   ]
     .filter(Boolean)
@@ -57,14 +58,14 @@ function heroMeta(entry: LibraryItemResponse): string {
  *  the show (not an episode) and are not directly playable; movie/music
  *  entries unwrap to the playable item. The server guarantees poster +
  *  backdrop art for every featured entry, so the backdrop is the art. */
-function buildHeroSlides(entries: LibraryItemResponse[]): CinemaHeroSlide[] {
+function buildHeroSlides(entries: LibraryItemResponse[], hideRating: boolean): CinemaHeroSlide[] {
   return entries.slice(0, HERO_SLIDES).map((entry) => {
     if (isTvEntry(entry)) {
       const show = entry.show;
       return {
         id: show.id,
         title: show.title,
-        meta: heroMeta(entry),
+        meta: heroMeta(entry, hideRating),
         overview: show.overview ?? null,
         artUrl: show.backdrop_url ?? show.poster_url,
         playable: false,
@@ -75,7 +76,7 @@ function buildHeroSlides(entries: LibraryItemResponse[]): CinemaHeroSlide[] {
       id: item.id,
       title: itemDisplayTitle(item),
       eyebrow: item.genres[0]?.name,
-      meta: heroMeta(entry),
+      meta: heroMeta(entry, hideRating),
       overview: item.overview ?? null,
       artUrl: item.backdrop_url ?? item.poster_url,
       playable: true,
@@ -131,7 +132,10 @@ export function HomePage() {
   const libraries = useMemo(() => feedData?.libraries ?? [], [feedData]);
   const totalItems = libraries.reduce((n, library) => n + library.item_count, 0);
 
-  const heroSlides = useMemo(() => buildHeroSlides(featured), [featured]);
+  const heroSlides = useMemo(
+    () => buildHeroSlides(featured, asPersonaKind(user?.profile.kind) === "kid"),
+    [featured, user?.profile.kind],
+  );
   // The ambient backdrop echoes the hero's art by default — card hovers take
   // over from there.
   const defaultWash = heroSlides.find((slide) => slide.artUrl)?.artUrl ?? null;

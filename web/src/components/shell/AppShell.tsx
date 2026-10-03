@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { Suspense } from "react";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { ShellBottomNav } from "@/components/shell/ShellBottomNav";
-import { ShellRail } from "@/components/shell/ShellRail";
 import { ShellTopBar } from "@/components/shell/ShellTopBar";
 import { RouteFallback } from "@/components/ui/RouteFallback";
 import { PosterHoverProvider } from "@/components/media/PosterHoverProvider";
@@ -10,16 +9,22 @@ import { useActivityEntries } from "@/hooks/use-activity";
 import { useCurrentUser, useLogout } from "@/hooks/use-auth";
 import { useRailCollapsed } from "@/hooks/use-rail-collapsed";
 import { usePartyPresenceSync } from "@/features/party/hooks/use-party-presence";
+import { useCurrentProfile } from "@/features/profile/hooks/use-profile";
+import { useEasyReading } from "@/features/profile/hooks/use-easy-reading";
+import { asPersonaKind } from "@/features/personas/lib/persona";
+import { PersonaShell } from "@/features/personas/PersonaShell";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 /** App shell — glass top bar + full-height collapsible left rail + mobile
  *  bottom nav. The rail-dock collapse state lives here: the rail width, the
  *  top bar offset, and the content column's left padding all derive from it
- *  and must animate in sync (§11). */
+ *  and must animate in sync (§11). The profile's persona picks the navigation
+ *  shell and the [data-persona] token overrides (MAR-155). */
 export function AppShell() {
   const navigate = useNavigate();
   const { data: user } = useCurrentUser();
+  const profile = useCurrentProfile();
   const logout = useLogout();
   // Party presence events (MAR-049): near-instant discovery/removal of rooms
   // on the nav indicator and item-page join affordance for non-members — the
@@ -28,16 +33,23 @@ export function AppShell() {
   // Read state lives in the query cache (useActivityEntries), so the bell and
   // the activity page share one "mark all read" source.
   const { entries: feed, markAllRead } = useActivityEntries();
-  const [easyReading, setEasyReading] = useState(false);
+  const easyReading = useEasyReading();
   const [railCollapsed, toggleRail] = useRailCollapsed();
+
+  const persona = asPersonaKind(profile?.kind);
+  // Persona rails are always expanded — the dock toggle is a standard-only
+  // affordance, so the content padding must not follow `railCollapsed` there.
+  const effectiveCollapsed = persona === "standard" ? railCollapsed : false;
+  // Grandparent mode forces the larger type/contrast treatment on.
+  const readingOn = easyReading.enabled || persona === "grandparent";
 
   // Grandparent / easy-reading mode: scales all rem text globally (16).
   useEffect(() => {
-    document.documentElement.dataset.reading = easyReading ? "on" : "off";
+    document.documentElement.dataset.reading = readingOn ? "on" : "off";
     return () => {
       delete document.documentElement.dataset.reading;
     };
-  }, [easyReading]);
+  }, [readingOn]);
 
   // Command palette shortcut: Cmd/Ctrl+K opens the search overlay from
   // anywhere in the shell (the palette itself closes on Escape).
@@ -77,14 +89,15 @@ export function AppShell() {
     void navigate({ to: "/profile" });
   }, [navigate]);
 
-  const onToggleEasyReading = useCallback(() => setEasyReading((value) => !value), []);
+  const toggleEasyReading = easyReading.toggle;
+  const onToggleEasyReading = useCallback(() => toggleEasyReading(), [toggleEasyReading]);
 
   // Stable slice so the memoized top bar doesn't re-render when the shell does.
   const activity = useMemo(() => feed.slice(0, 3), [feed]);
 
   return (
     <PosterHoverProvider>
-      <div className="min-h-screen">
+      <div data-persona={persona} className="min-h-screen">
         <a
           href="#main-content"
           className="sr-only z-50 rounded-md bg-surface-container-high px-4 py-2 text-sm text-on-surface focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
@@ -99,18 +112,18 @@ export function AppShell() {
           onOpenProfile={onOpenProfile}
           displayName={displayName}
           username={user?.username ?? ""}
-          easyReading={easyReading}
+          easyReading={easyReading.enabled}
           onToggleEasyReading={onToggleEasyReading}
           isAdmin={isAdmin}
           railCollapsed={railCollapsed}
           onToggleRail={toggleRail}
         />
-        <ShellRail isAdmin={isAdmin} collapsed={railCollapsed} />
+        <PersonaShell kind={persona} isAdmin={isAdmin} collapsed={railCollapsed} />
         <main
           id="main-content"
           className={cn(
             "pb-24 pt-24 transition-padding duration-300 ease-out",
-            railCollapsed ? "lg:pl-28" : "lg:pl-72",
+            effectiveCollapsed ? "lg:pl-28" : "lg:pl-72",
           )}
         >
           <div className="content-main px-gutter-mobile md:px-gutter-desktop">

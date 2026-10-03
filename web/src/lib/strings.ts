@@ -94,6 +94,10 @@ export const strings = {
     fallbackName: "there",
     atUsername: (username: string) => `@${username}`,
   },
+  persona: {
+    kidNav: "Kids navigation",
+    grandparentNav: "Main navigation",
+  },
   profile: {
     title: "Your profile",
     subtitle: "Your name, look, playback preferences, and security.",
