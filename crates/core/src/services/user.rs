@@ -8,6 +8,7 @@ use crate::domain::{LibraryId, UserId};
 use crate::models::download;
 use crate::models::error::ModelError;
 use crate::models::profile::{self, Profile};
+use crate::models::session;
 use crate::models::user::{self, NewUser, User};
 use crate::models::user_library;
 use crate::profile::{validate_avatar_key, ProfileKind};
@@ -52,7 +53,7 @@ pub enum PinCheck {
 }
 
 /// Inputs for creating an account together with its profile.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CreateUserParams {
     pub username: String,
     pub password: String,
@@ -67,7 +68,7 @@ pub struct CreateUserParams {
 /// `display_name`, `is_admin`, `max_content_rating`, and `pin` are full-replace.
 /// `kind` and `avatar_key` **preserve** the current value when `None`; the owner
 /// clears an avatar from `/profile`, not here.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct UpdateUserParams {
     pub display_name: Option<String>,
     pub is_admin: bool,
@@ -210,6 +211,9 @@ impl UserService {
         }
 
         Self::validate_password(password)?;
+        // Bound the resolved viewer name too — the username fallback must not
+        // bypass the length cap.
+        crate::profile::validate_display_name(display_name.unwrap_or(username))?;
 
         let now = util::now_secs()?;
         let password_hash = Self::hash_password(password).await?;
@@ -320,9 +324,11 @@ impl UserService {
         params: CreateUserParams,
     ) -> Result<(User, Profile), ServiceError> {
         Self::validate_password(&params.password)?;
-        if let Some(name) = params.display_name.as_deref() {
-            crate::profile::validate_display_name(name)?;
-        }
+        let display_name = params
+            .display_name
+            .clone()
+            .unwrap_or_else(|| params.username.clone());
+        crate::profile::validate_display_name(&display_name)?;
         if let Some(key) = params.avatar_key.as_deref() {
             validate_avatar_key(key)?;
         }
@@ -363,8 +369,9 @@ impl UserService {
 
     /// Change an account's password. The caller proves possession of the
     /// current password; the new one is validated and hashed like any other.
-    /// Existing sessions are deliberately left intact — the change is made by
-    /// the account owner, so there is no hijack to cut off.
+    /// Callers that own the session boundary should use
+    /// [`Self::change_password_and_revoke_sessions`] to also evict the
+    /// account's other devices.
     pub async fn change_password(
         &self,
         id: UserId,
@@ -386,6 +393,24 @@ impl UserService {
 
         tracing::info!(user_id = %id, "password changed");
         Ok(())
+    }
+
+    /// Change the password **and** revoke the account's other sessions,
+    /// keeping `keep_token` signed in. The whole use case lives here so the
+    /// "a password change evicts your other devices" rule is owned by the
+    /// service, not the transport layer (ADR-022). Returns how many sessions
+    /// were revoked.
+    pub async fn change_password_and_revoke_sessions(
+        &self,
+        id: UserId,
+        current_password: &str,
+        new_password: &str,
+        keep_token: &str,
+    ) -> Result<u64, ServiceError> {
+        self.change_password(id.clone(), current_password, new_password)
+            .await?;
+        let revoked = session::delete_for_user_except(self.wa()?, id, keep_token).await?;
+        Ok(revoked)
     }
 
     // ------------------------------------------------------------------
@@ -421,7 +446,12 @@ impl UserService {
             .into_iter()
             .map(|user| {
                 let profile = by_user.remove(&user.id).ok_or_else(|| {
-                    ServiceError::Repository(ModelError::ProfileNotFound(user.id.to_string()))
+                    // A missing profile for an existing account is an internal
+                    // invariant breach (ADR-072), not a client 404.
+                    ServiceError::Repository(ModelError::DatabaseError(format!(
+                        "account {} is missing its profile",
+                        user.id
+                    )))
                 })?;
                 Ok((user, profile))
             })
@@ -551,9 +581,6 @@ impl UserService {
             None => None,
         };
 
-        if let Some(name) = params.display_name.as_deref() {
-            crate::profile::validate_display_name(name)?;
-        }
         if let Some(pin) = params.pin.as_deref() {
             Self::validate_pin(pin)?;
         }
@@ -572,6 +599,9 @@ impl UserService {
             .display_name
             .clone()
             .unwrap_or_else(|| existing.username.clone());
+        // Validate the resolved name too — the username fallback must not
+        // bypass the length cap.
+        crate::profile::validate_display_name(&profile_display_name)?;
         let kind = params.kind.unwrap_or(existing_profile.kind);
         let avatar_key = params
             .avatar_key
@@ -950,9 +980,10 @@ mod tests {
     }
 
     /// ADR-016: Argon2 runs on the blocking pool, so concurrent verifications
-    /// cannot starve the async workers.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn concurrent_password_verifications_do_not_starve_the_runtime() {
+    /// overlap instead of serializing on the async worker. On a single-worker
+    /// runtime, four concurrent runs must beat four sequential runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn argon2_offload_overlaps_on_one_worker() {
         let db = test_support::test_db().await;
         let svc = std::sync::Arc::new(
             UserService::new(db.pool.clone()).with_write_actor(db.handle.clone()),
@@ -961,6 +992,15 @@ mod tests {
             .await
             .expect("register admin");
 
+        let sequential_start = std::time::Instant::now();
+        for _ in 0..4 {
+            svc.verify_credentials("admin", "password")
+                .await
+                .expect("verify");
+        }
+        let sequential = sequential_start.elapsed();
+
+        let concurrent_start = std::time::Instant::now();
         let mut handles = Vec::new();
         for _ in 0..4 {
             let svc = svc.clone();
@@ -971,6 +1011,15 @@ mod tests {
         for handle in handles {
             assert!(handle.await.expect("task joins").is_ok());
         }
+        let concurrent = concurrent_start.elapsed();
+
+        // Offloaded to the blocking pool the four verifications overlap; on the
+        // single async worker they would serialize and `concurrent` would be at
+        // least `sequential`.
+        assert!(
+            concurrent < sequential,
+            "argon2 is not off the async runtime: concurrent {concurrent:?} >= sequential {sequential:?}"
+        );
     }
 
     #[tokio::test]

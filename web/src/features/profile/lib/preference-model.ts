@@ -37,12 +37,7 @@ export interface PreferenceOption {
  *  come from the server (`PreferenceValueResponse.options`); this only maps
  *  them to copy, falling back to the raw token when unknown. */
 const TOKEN_LABELS: Record<string, string> = {
-  ask: "Ask every time",
-  resume: "Resume automatically",
-  restart: "Restart from the beginning",
-  off: "Off",
-  always: "Always on",
-  foreign_audio: "For foreign audio only",
+  ...strings.profile.preferences.tokenLabels,
 };
 
 /** Build the select options for a `oneof` preference from the server's
@@ -52,24 +47,15 @@ export function oneOfOptions(tokens: readonly string[] | undefined): PreferenceO
   return (tokens ?? []).map((token) => ({ value: token, label: TOKEN_LABELS[token] ?? token }));
 }
 
-/** Common ISO 639-1 codes for the preferred-subtitle-language select. */
+/** Common ISO 639-1 codes for the preferred-subtitle-language select, with
+ *  labels sourced from the strings module. */
+const LANGUAGE_CODES = [
+  "en", "es", "fr", "de", "it", "pt", "nl", "pl", "sv", "ru", "ar", "hi", "ja", "ko", "zh",
+] as const;
+
 export const LANGUAGE_OPTIONS: PreferenceOption[] = [
-  { value: "", label: "No preference" },
-  { value: "en", label: "English" },
-  { value: "es", label: "Spanish" },
-  { value: "fr", label: "French" },
-  { value: "de", label: "German" },
-  { value: "it", label: "Italian" },
-  { value: "pt", label: "Portuguese" },
-  { value: "nl", label: "Dutch" },
-  { value: "pl", label: "Polish" },
-  { value: "sv", label: "Swedish" },
-  { value: "ru", label: "Russian" },
-  { value: "ar", label: "Arabic" },
-  { value: "hi", label: "Hindi" },
-  { value: "ja", label: "Japanese" },
-  { value: "ko", label: "Korean" },
-  { value: "zh", label: "Chinese" },
+  { value: "", label: strings.profile.languages.none },
+  ...LANGUAGE_CODES.map((code) => ({ value: code, label: strings.profile.languages[code] })),
 ];
 
 const LABELS: Record<string, string> = {

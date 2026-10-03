@@ -162,7 +162,7 @@ export function ProfilePage() {
                     : null;
                 return (
                   <PreferenceRow
-                    key={preference.key}
+                    key={`${preference.key}:${String(preference.value)}`}
                     preference={preference}
                     onChange={(key, value) => setPreference.mutate({ key, value })}
                     onReset={(key) => resetPreference.mutate(key)}

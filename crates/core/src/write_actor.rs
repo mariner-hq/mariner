@@ -364,6 +364,14 @@ pub enum WriteCommand {
         keep_token: String,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+    /// Revoke every session of one user except the one bearing `keep_token` —
+    /// a self-service password change evicting the caller's other devices,
+    /// scoped to that account only.
+    DeleteUserSessionsExcept {
+        user_id: UserId,
+        keep_token: String,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
     DeleteLibrary {
         library_id: LibraryId,
         reply: oneshot::Sender<Result<u64, WriteError>>,
@@ -977,6 +985,14 @@ impl WriteActor {
                 .map(CommandOutcome::Rows),
             WriteCommand::DeleteAllSessionsExcept { keep_token, .. } => self
                 .execute_delete_all_sessions_except(keep_token)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::DeleteUserSessionsExcept {
+                user_id,
+                keep_token,
+                ..
+            } => self
+                .execute_delete_user_sessions_except(user_id, keep_token)
                 .await
                 .map(CommandOutcome::Rows),
             WriteCommand::DeleteLibrary { library_id, .. } => self
@@ -2530,6 +2546,22 @@ impl WriteActor {
         Ok(r.rows_affected())
     }
 
+    /// Revoke every session of one user except `keep_token` — the self-service
+    /// password change. Scoped by `user_id`, so it never touches another
+    /// account's sessions.
+    async fn execute_delete_user_sessions_except(
+        &mut self,
+        user_id: &UserId,
+        keep_token: &str,
+    ) -> Result<u64, WriteError> {
+        let r = sqlx::query("DELETE FROM sessions WHERE user_id = ?1 AND token != ?2")
+            .bind(user_id)
+            .bind(keep_token)
+            .execute(&mut self.conn)
+            .await?;
+        Ok(r.rows_affected())
+    }
+
     /// Delete a library and every database row that references it or its
     /// media items, in FK order. Mirrors `library::delete_cascade`.
     async fn execute_delete_library(&mut self, library_id: &LibraryId) -> Result<(), WriteError> {
@@ -2747,7 +2779,7 @@ impl WriteActor {
         let is_admin: i64 = if is_admin { 1 } else { 0 };
         let now = crate::util::now_secs()?;
 
-        sqlx::query(
+        let users = sqlx::query(
             "UPDATE users SET display_name = ?1, is_admin = ?2, pin_hash = ?3, updated_at = ?4 \
              WHERE id = ?5",
         )
@@ -2758,8 +2790,13 @@ impl WriteActor {
         .bind(user_id)
         .execute(&mut self.conn)
         .await?;
+        if users.rows_affected() == 0 {
+            return Err(WriteError::Repository(ModelError::UserNotFound(
+                user_id.to_string(),
+            )));
+        }
 
-        sqlx::query(
+        let profiles = sqlx::query(
             "UPDATE profiles SET display_name = ?1, kind = ?2, avatar_key = ?3, \
                  max_content_rating = ?4, updated_at = ?5 \
              WHERE id = ?6",
@@ -2772,6 +2809,11 @@ impl WriteActor {
         .bind(profile_id)
         .execute(&mut self.conn)
         .await?;
+        if profiles.rows_affected() == 0 {
+            return Err(WriteError::Repository(ModelError::ProfileNotFound(
+                profile_id.to_string(),
+            )));
+        }
 
         Ok(2)
     }
@@ -3978,6 +4020,7 @@ impl WriteActor {
             | WriteCommand::ActivatePinOverride { reply, .. }
             | WriteCommand::DeleteExpiredSessions { reply, .. }
             | WriteCommand::DeleteAllSessionsExcept { reply, .. }
+            | WriteCommand::DeleteUserSessionsExcept { reply, .. }
             | WriteCommand::DeleteLibrary { reply, .. }
             | WriteCommand::DeleteItem { reply, .. }
             | WriteCommand::CreateUserWithProfile { reply, .. }

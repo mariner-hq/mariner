@@ -32,19 +32,18 @@ struct State {
     last_evict: Instant,
 }
 
-/// Hard cap on tracked keys. Reached only under a deliberate key-flood; the
-/// map is then cleared (bounding memory) rather than growing without limit.
+/// Hard cap on tracked keys. At the cap a *new* key is refused (fail closed)
+/// rather than the map being cleared — clearing would reset live counters and
+/// bypass the very throttling the limiter provides.
 const MAX_KEYS: usize = 100_000;
-
-/// How many keys may accumulate before an out-of-cycle sweep runs.
-const EVICT_THRESHOLD: usize = 1_024;
 
 impl RateLimiter {
     /// A limiter allowing up to `max_attempts` hits per `window` per key.
     pub fn new(window: Duration, max_attempts: u32) -> Self {
         Self {
             window,
-            max_attempts,
+            // A zero budget would make the first check fail-open/panic; clamp.
+            max_attempts: max_attempts.max(1),
             state: Mutex::new(State {
                 hits: HashMap::new(),
                 last_evict: Instant::now(),
@@ -59,13 +58,10 @@ impl RateLimiter {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let cutoff = now - self.window;
 
-        // Evict keys with no live hits: at most once per window, or sooner if
-        // the map has grown enough to warrant it. This bounds memory against a
-        // key-flood (a fresh username/IP per request) instead of leaking a
-        // permanent entry per unseen key.
-        let due = now.duration_since(state.last_evict) >= self.window
-            || state.hits.len() > EVICT_THRESHOLD;
-        if due {
+        // Evict keys with no live hits, at most once per window — so a
+        // key-flood (a fresh username/IP per request) cannot leak memory and
+        // the sweep is amortised O(1) per request, never O(keys).
+        if now.duration_since(state.last_evict) >= self.window {
             state.hits.retain(|_, queue| {
                 while queue.front().is_some_and(|t| *t < cutoff) {
                     queue.pop_front();
@@ -74,23 +70,20 @@ impl RateLimiter {
             });
             state.last_evict = now;
         }
-        // Emergency bound: a sustained flood that outruns the sweep cannot grow
-        // memory without limit.
-        if state.hits.len() > MAX_KEYS {
-            tracing::warn!(
-                keys = state.hits.len(),
-                "rate-limiter key cap hit; resetting"
-            );
-            state.hits.clear();
-        }
 
         let State { hits, .. } = &mut *state;
+        if !hits.contains_key(key) && hits.len() >= MAX_KEYS {
+            // Fail closed at the cap: deny the new key rather than clear the
+            // existing buckets (which would reset the attacker's own counter).
+            return Err(self.window.as_secs().max(1));
+        }
+
         let queue = hits.entry(key.to_owned()).or_default();
         while queue.front().is_some_and(|t| *t < cutoff) {
             queue.pop_front();
         }
         if queue.len() >= self.max_attempts as usize {
-            let oldest = *queue.front().expect("len >= max means non-empty");
+            let oldest = queue.front().copied().unwrap_or(now);
             let retry_after = (oldest + self.window - now).as_secs();
             return Err(retry_after.max(1));
         }
@@ -187,10 +180,17 @@ mod tests {
         for i in 0..1_500 {
             assert!(limiter.check(&format!("k{i}")).is_ok());
         }
-        assert!(limiter.len() > EVICT_THRESHOLD);
+        assert_eq!(limiter.len(), 1_500, "all live within the window");
         std::thread::sleep(Duration::from_millis(40));
-        // The next check is past the window, so the sweep drops the stale keys.
+        // Past the window, the next check sweeps the stale keys (once).
         assert!(limiter.check("fresh").is_ok());
         assert_eq!(limiter.len(), 1, "only the fresh key survives");
+    }
+
+    #[test]
+    fn zero_budget_is_clamped_to_one() {
+        let limiter = RateLimiter::new(Duration::from_secs(60), 0);
+        assert!(limiter.check("a").is_ok());
+        assert!(limiter.check("a").is_err());
     }
 }
