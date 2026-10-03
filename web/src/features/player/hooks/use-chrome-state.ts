@@ -6,14 +6,33 @@ import type { SettingsTab } from "@/features/player/hooks/use-player";
  * Player chrome state: the settings/chat drawers, the next-up card,
  * autoplay-next and the idle auto-hide timer. Split out of the provider
  * (ADR-033) so the provider owns the playback lifecycle, not the overlay UI.
+ *
+ * Autoplay-next is profile-backed: the provider passes the preference value
+ * and a write callback; without them the hook falls back to local state (the
+ * pre-MAR-155 behaviour the unit test pins).
  */
-export function useChromeState() {
+export interface ChromeStateOptions {
+  autoplayNext?: boolean;
+  onAutoplayNextChange?: (value: boolean) => void;
+}
+
+export function useChromeState(options: ChromeStateOptions = {}) {
   const [idle, setIdle] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("quality");
   const [chatOpen, setChatOpen] = useState(false);
   const [nextUpVisible, setNextUpVisible] = useState(false);
-  const [autoplayNext, setAutoplayNext] = useState(true);
+  const [autoplayNextLocal, setAutoplayNextLocal] = useState(true);
+
+  const autoplayNext = options.autoplayNext ?? autoplayNextLocal;
+  const onAutoplayNextChange = options.onAutoplayNextChange;
+  const setAutoplayNext = useCallback(
+    (value: boolean) => {
+      setAutoplayNextLocal(value);
+      onAutoplayNextChange?.(value);
+    },
+    [onAutoplayNextChange],
+  );
 
   /* Chrome auto-hide after 2.5s idle (design 07 main controls). */
   const poke = useCallback(() => setIdle(false), []);

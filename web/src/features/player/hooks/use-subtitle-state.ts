@@ -2,10 +2,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DEFAULT_SUBTITLE_STYLE, type SubtitleStyle } from "@/features/player/hooks/use-player";
 import { SUBTITLE_STYLE_KEY } from "@/features/player/lib/player-constants";
-import { isServableSubtitleFormat, sanitizeSubtitleStyle } from "@/features/player/lib/player-utils";
+import { sanitizeSubtitleStyle } from "@/features/player/lib/player-utils";
+import {
+  selectSubtitleTrack,
+  type SubtitlePreferenceMode,
+} from "@/features/player/lib/subtitle-preference";
 import type { components } from "@/types/api";
 
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
+
+/** The profile subtitle preferences that steer the initial track. */
+export interface SubtitleSelectionPreference {
+  mode?: SubtitlePreferenceMode;
+  preferredLanguage?: string;
+  preferForced?: boolean;
+  audioLanguage?: string | null;
+}
 
 /**
  * Subtitle state: the selected track, the sync offset and the appearance
@@ -13,7 +25,17 @@ type SubtitleResponse = components["schemas"]["SubtitleResponse"];
  * Split out of the provider (ADR-033) so the provider owns the playback
  * lifecycle, not the subtitle UI.
  */
-export function useSubtitleState(activeItemId: string, subtitleTracks: SubtitleResponse[] | undefined) {
+export function useSubtitleState(
+  activeItemId: string,
+  subtitleTracks: SubtitleResponse[] | undefined,
+  preference: SubtitleSelectionPreference = {},
+) {
+  const {
+    mode = "always",
+    preferredLanguage = "",
+    preferForced = false,
+    audioLanguage = null,
+  } = preference;
   const [subtitle, setSubtitleState] = useState<string | null>(null);
   const [subtitleOffset, setSubtitleOffsetState] = useState(0);
   /* Subtitle appearance — a rendering preference, persisted per browser
@@ -38,15 +60,20 @@ export function useSubtitleState(activeItemId: string, subtitleTracks: SubtitleR
     setSubtitleOffsetState(0);
   }, [activeItemId]);
 
-  /* Auto-select the default subtitle track once tracks arrive, unless the
-     user has already chosen (including choosing Off). */
+  /* Auto-select the initial track once tracks arrive, unless the user has
+     already chosen (including choosing Off). The profile preferences decide
+     which track (ADR-056 pure resolver). */
   useEffect(() => {
     if (subtitleChosenRef.current || subtitle !== null) return;
-    const defaultTrack = subtitleTracks?.find(
-      (track) => track.is_default && isServableSubtitleFormat(track.format),
+    const track = selectSubtitleTrack(
+      subtitleTracks ?? [],
+      mode,
+      preferredLanguage,
+      preferForced,
+      audioLanguage,
     );
-    if (defaultTrack) setSubtitleState(defaultTrack.id);
-  }, [subtitleTracks, subtitle]);
+    if (track) setSubtitleState(track.id);
+  }, [subtitleTracks, subtitle, mode, preferredLanguage, preferForced, audioLanguage]);
 
   const setSubtitle = useCallback((id: string | null) => {
     subtitleChosenRef.current = true;
