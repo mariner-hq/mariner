@@ -92,7 +92,7 @@ async fn get_markers(
     // session (viewability is orthogonal to library membership).
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
-        auth.user.max_content_rating.as_deref(),
+        auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     mariner_core::services::parental::assert_item_viewable(

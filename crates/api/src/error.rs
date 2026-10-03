@@ -120,6 +120,10 @@ impl From<ServiceError> for ApiError {
         match e {
             ServiceError::Repository(inner) => ApiError::Model(inner),
             ServiceError::Provider(inner) => ApiError::Provider(inner),
+            // Profile persona/avatar and preference validation are client
+            // mistakes — 422, matching the setting-validation precedent.
+            ServiceError::Profile(inner) => ApiError::UnprocessableEntity(inner.to_string()),
+            ServiceError::Preference(inner) => ApiError::UnprocessableEntity(inner.to_string()),
             ServiceError::LibraryPathInvalid { .. } => ApiError::UnprocessableEntity(e.to_string()),
             ServiceError::LibraryPathLocked { .. } => ApiError::Conflict(e.to_string()),
             ServiceError::Enrichment(inner) => map_enrichment_error(inner),
@@ -434,6 +438,7 @@ impl IntoResponse for ApiError {
                 | ModelError::CompanyNotFound(_)
                 | ModelError::PersonNotFound(_)
                 | ModelError::UserNotFound(_)
+                | ModelError::ProfileNotFound(_)
                 | ModelError::UserFavoriteNotFound(_)
                 | ModelError::SmartPlaylistNotFound(_)
                 | ModelError::PlaybackStateNotFound(_)
@@ -461,6 +466,8 @@ impl IntoResponse for ApiError {
                 ModelError::DuplicateLibrary(_) => (StatusCode::CONFLICT, "conflict"),
                 // A user with the same username already exists.
                 ModelError::DuplicateUser(_) => (StatusCode::CONFLICT, "conflict"),
+                // An account already has a profile.
+                ModelError::DuplicateProfile(_) => (StatusCode::CONFLICT, "conflict"),
                 // Demoting/deleting the last admin would brick the server.
                 ModelError::LastAdminLocked(_) => (StatusCode::CONFLICT, "conflict"),
                 // Invalid share tokens — unknown, expired, and revoked are all

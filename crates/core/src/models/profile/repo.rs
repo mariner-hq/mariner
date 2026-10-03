@@ -76,6 +76,19 @@ pub async fn find_by_id(pool: &SqlitePool, id: ProfileId) -> Result<Profile, Mod
     .ok_or_else(|| ModelError::ProfileNotFound(id.to_string()))
 }
 
+/// Every profile.
+pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Profile>, ModelError> {
+    sqlx::query_as::<_, ProfileRow>(
+        "SELECT id, user_id, display_name, kind, avatar_key, max_content_rating, \
+                created_at, updated_at \
+         FROM profiles",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map(|rows| rows.into_iter().map(Profile::from).collect())
+}
+
 /// Find the profile owned by an account.
 pub async fn find_by_user_id(pool: &SqlitePool, user_id: UserId) -> Result<Profile, ModelError> {
     sqlx::query_as::<_, ProfileRow>(

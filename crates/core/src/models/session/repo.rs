@@ -1,7 +1,7 @@
 //! Session repository — typed database access for the sessions table.
 
 use super::model::{NewSession, Session, SessionWithUser};
-use crate::domain::{SessionId, UserId};
+use crate::domain::{ProfileId, SessionId, UserId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
@@ -87,36 +87,47 @@ pub async fn find_by_id(pool: &SqlitePool, id: SessionId) -> Result<Option<Sessi
     .map(|opt| opt.map(Into::into))
 }
 
-/// A validated session JOINed with the user row the middleware needs — the
-/// single-lookup hot path for every authenticated request. `password_hash`
-/// and PIN state are deliberately excluded (see `AuthService::validate_session`).
+/// A validated session JOINed with the user row and profile the middleware
+/// needs — the single-lookup hot path for every authenticated request.
+/// `password_hash` and PIN state are deliberately excluded (see
+/// `AuthService::validate_session`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ValidatedSessionRow {
     pub id: UserId,
     pub username: String,
     pub display_name: Option<String>,
     pub is_admin: bool,
-    pub max_content_rating: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    pub profile_id: ProfileId,
+    pub profile_display_name: String,
+    pub profile_kind: String,
+    pub profile_avatar_key: Option<String>,
+    pub max_content_rating: Option<String>,
+    pub profile_created_at: i64,
+    pub profile_updated_at: i64,
     pub pin_override_active: bool,
 }
 
-/// Find the session's user row by bearer token (single JOIN), excluding
-/// expired sessions. `Ok(None)` when the token is unknown or expired —
-/// callers treat both as invalid credentials.
+/// Find the session's user and profile by bearer token (single JOIN),
+/// excluding expired sessions. `Ok(None)` when the token is unknown or
+/// expired — callers treat both as invalid credentials.
 pub async fn find_valid_with_user(
     pool: &SqlitePool,
     token: &str,
 ) -> Result<Option<ValidatedSessionRow>, ModelError> {
     sqlx::query_as::<_, ValidatedSessionRow>(
         "SELECT u.id, u.username, u.display_name, u.is_admin, \
-                u.max_content_rating, \
                 u.created_at, u.updated_at, \
+                p.id AS profile_id, p.display_name AS profile_display_name, \
+                p.kind AS profile_kind, p.avatar_key AS profile_avatar_key, \
+                p.max_content_rating, \
+                p.created_at AS profile_created_at, p.updated_at AS profile_updated_at, \
                 CASE WHEN s.pin_override_expires_at IS NOT NULL \
                       AND s.pin_override_expires_at > unixepoch() \
                      THEN 1 ELSE 0 END AS pin_override_active \
          FROM sessions s JOIN users u ON s.user_id = u.id \
+         JOIN profiles p ON p.user_id = u.id \
          WHERE s.token = ?1 AND s.expires_at > unixepoch()",
     )
     .bind(token)

@@ -44,9 +44,10 @@ use mariner_core::services::{
     DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, HomeService,
     ImageService, ItemService, LibraryService, MarkerService, MusicService, OidcService,
     OverrideService, PartyRegistry, PartyService, PersonService, PlaybackService, ProbeService,
-    ProbeWorkerPool, RemuxService, ScheduleService, SearchService, SettingsService, ShareService,
-    ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
-    TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
+    ProbeWorkerPool, ProfileService, RemuxService, ScheduleService, SearchService, SettingsService,
+    ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService,
+    SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool, UserService,
+    WebhookService,
 };
 use sqlx::SqlitePool;
 use std::net::IpAddr;
@@ -441,6 +442,8 @@ pub struct AppState {
     pub auth_service: AuthService,
     /// User account management: CRUD, password hashing, library grants.
     pub user_service: UserService,
+    /// Viewer profiles: persona, avatar, and per-profile preferences.
+    pub profile_service: ProfileService,
     /// Guest sharing: admin-issued, time-limited share tokens scoped to one
     /// library or one item, plus guest scope resolution.
     pub share_service: ShareService,
@@ -623,6 +626,7 @@ impl AppState {
             playback_service,
             auth_service: AuthService::with_expiry(pool.clone(), expiry),
             user_service: UserService::new(pool.clone()),
+            profile_service: ProfileService::new(pool.clone()),
             share_service: ShareService::new(pool.clone()),
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
@@ -793,6 +797,7 @@ impl AppState {
         self.scan_orchestrator = self.scan_orchestrator.clone().with_write_actor(h.clone());
         self.webhook_service = self.webhook_service.with_write_actor(h.clone());
         self.user_service = self.user_service.with_write_actor(h.clone());
+        self.profile_service = self.profile_service.with_write_actor(h.clone());
         self.playback_service = self.playback_service.with_write_actor(h.clone());
         self.collection_service = self.collection_service.with_write_actor(h.clone());
         self.favorite_service = self.favorite_service.with_write_actor(h.clone());

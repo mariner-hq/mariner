@@ -7,6 +7,7 @@
 use crate::domain::{LibraryId, UserId};
 use crate::models::download;
 use crate::models::error::ModelError;
+use crate::models::profile::{self, UpdateAdminProfile};
 use crate::models::user::{self, NewUser, UpdateUser, User};
 use crate::models::user_library;
 use crate::services::ServiceError;
@@ -381,29 +382,14 @@ impl UserService {
         }
 
         let max_content_rating = match max_content_rating {
-            Some(raw) => {
-                let trimmed = raw.trim();
-                if trimmed.is_empty() {
-                    return Err(ServiceError::Repository(ModelError::InvalidFieldValue {
+            Some(raw) => Some(crate::parental::validate_max_content_rating(raw).map_err(
+                |message| {
+                    ServiceError::Repository(ModelError::InvalidFieldValue {
                         field_name: "max_content_rating".into(),
-                        message: "max_content_rating must not be empty".into(),
-                    }));
-                }
-                if crate::parental::rating_level(trimmed).is_none() {
-                    let valid = crate::parental::RATING_LEVELS
-                        .iter()
-                        .map(|(rating, _)| *rating)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    return Err(ServiceError::Repository(ModelError::InvalidFieldValue {
-                        field_name: "max_content_rating".into(),
-                        message: format!(
-                            "unknown content rating: {trimmed} (valid values: {valid})"
-                        ),
-                    }));
-                }
-                Some(trimmed.to_owned())
-            }
+                        message,
+                    })
+                },
+            )?),
             None => None,
         };
 
@@ -415,6 +401,25 @@ impl UserService {
             None => None,
         };
 
+        // The content ceiling lives on the profile; preserve its kind and
+        // avatar, and mirror the admin-provided name onto the viewer name.
+        let existing_profile = profile::find_by_user_id(&self.pool, id.clone()).await?;
+        let profile_display_name = display_name
+            .map(str::to_owned)
+            .unwrap_or_else(|| existing.username.clone());
+        profile::update_admin(
+            &self.pool,
+            self.wa()?,
+            existing_profile.id,
+            &UpdateAdminProfile {
+                display_name: profile_display_name,
+                kind: existing_profile.kind,
+                avatar_key: existing_profile.avatar_key,
+                max_content_rating,
+            },
+        )
+        .await?;
+
         let user = user::update(
             &self.pool,
             self.wa()?,
@@ -422,7 +427,6 @@ impl UserService {
                 id: id.clone(),
                 display_name: display_name.map(str::to_owned),
                 is_admin,
-                max_content_rating,
                 pin_hash,
             },
         )
@@ -915,7 +919,6 @@ mod tests {
             .await
             .expect("update should succeed");
 
-        assert_eq!(updated.max_content_rating.as_deref(), Some("PG-13"));
         assert!(
             updated.pin_hash.is_some(),
             "pin should be stored as a hash, not cleartext"
@@ -926,9 +929,14 @@ mod tests {
             "pin must never be stored in cleartext"
         );
 
+        // The ceiling lives on the profile.
+        let profile = crate::models::profile::find_by_user_id(&db.pool, user.id.clone())
+            .await
+            .expect("profile");
+        assert_eq!(profile.max_content_rating.as_deref(), Some("PG-13"));
+
         // Round-trips through the DB.
         let fetched = svc.find_by_id(user.id).await.expect("fetch");
-        assert_eq!(fetched.max_content_rating.as_deref(), Some("PG-13"));
         assert_eq!(fetched.pin_hash, updated.pin_hash);
     }
 
@@ -950,11 +958,14 @@ mod tests {
             .expect("set restriction");
 
         let cleared = svc
-            .update_user(user.id, None, false, None, None)
+            .update_user(user.id.clone(), None, false, None, None)
             .await
             .expect("clear restriction");
-        assert_eq!(cleared.max_content_rating, None);
         assert_eq!(cleared.pin_hash, None);
+        let profile = crate::models::profile::find_by_user_id(&db.pool, user.id)
+            .await
+            .expect("profile");
+        assert_eq!(profile.max_content_rating, None);
     }
 
     #[tokio::test]
