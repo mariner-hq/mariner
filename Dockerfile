@@ -39,6 +39,12 @@ WORKDIR /build
 # builds (BuildKit cache, exported via `type=gha` in the publish workflow),
 # so a lockfile-unchanged rebuild skips the download entirely.
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
+COPY crates/types/Cargo.toml crates/types/Cargo.toml
+COPY crates/naming/Cargo.toml crates/naming/Cargo.toml
+COPY crates/providers/Cargo.toml crates/providers/Cargo.toml
+COPY crates/media/Cargo.toml crates/media/Cargo.toml
+COPY crates/markers/Cargo.toml crates/markers/Cargo.toml
+COPY crates/db/Cargo.toml crates/db/Cargo.toml
 COPY crates/core/Cargo.toml crates/core/Cargo.toml
 COPY crates/api/Cargo.toml crates/api/Cargo.toml
 COPY crates/mariner/Cargo.toml crates/mariner/Cargo.toml
@@ -46,9 +52,15 @@ COPY crates/mariner-bench/Cargo.toml crates/mariner-bench/Cargo.toml
 
 # Dummy sources so `cargo fetch` can resolve the workspace (cargo requires
 # at least one target per package); overwritten by the real COPY below.
-RUN mkdir -p crates/core/src crates/api/src crates/mariner/src crates/mariner-bench/src \
-    && touch crates/core/src/lib.rs crates/api/src/lib.rs \
-           crates/mariner/src/main.rs crates/mariner-bench/src/main.rs
+# Library crates get a lib.rs, the two binary crates a main.rs.
+RUN mkdir -p crates/types/src crates/naming/src crates/providers/src crates/media/src \
+             crates/markers/src crates/db/src crates/core/src crates/api/src \
+             crates/mariner/src crates/mariner-bench/src \
+    && touch crates/types/src/lib.rs crates/naming/src/lib.rs \
+             crates/providers/src/lib.rs crates/media/src/lib.rs \
+             crates/markers/src/lib.rs crates/db/src/lib.rs \
+             crates/core/src/lib.rs crates/api/src/lib.rs \
+             crates/mariner/src/main.rs crates/mariner-bench/src/main.rs
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo fetch --locked
@@ -61,8 +73,8 @@ COPY migrations/ ./migrations/
 # --locked: Cargo.lock is committed — reproducible builds.
 # --bin mariner: only the server binary, not the bench harness.
 # The /build/target cache mount is the big one: cargo only recompiles the
-# workspace crates (core/api/mariner) on a source change — the ~200
-# dependency crates stay compiled across builds. Without it, every commit
+# workspace crates on a source change — the ~200 dependency crates stay
+# compiled across builds. Without it, every commit
 # triggers a full cold rebuild (~7 min in the publish workflow). The binary
 # is copied to a non-mounted path so COPY --from always sees it.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
