@@ -12,7 +12,6 @@ use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
 use crate::services::party::PartyRegistry;
-use crate::services::transcode::{audio_encoder_for, video_encoder_for};
 use crate::services::{
     PlaybackService, PlaybackSessionOptions, ServiceError, StreamError, StreamMetadata,
     StreamService,
@@ -24,6 +23,7 @@ use mariner_db::models::{media_item, technical_info};
 use mariner_media::hardware::LadderEncoder;
 use mariner_media::hls::{self, HlsError, RenditionTier};
 use mariner_media::probe;
+use mariner_media::transcode::{audio_encoder_for, video_encoder_for};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

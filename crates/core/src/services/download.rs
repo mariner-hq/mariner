@@ -2,7 +2,6 @@ use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
-use crate::services::transcode::{audio_encoder_for, container_args, video_encoder_for};
 use crate::services::ServiceError;
 use crate::{DownloadId, ItemId, UserId};
 use mariner_db::models::download::{self, Download, DownloadWithUser, NewDownload};
@@ -23,10 +22,6 @@ use tokio::sync::Semaphore;
 const MAX_CONCURRENT_DOWNLOAD_JOBS: usize = 2;
 
 /// The fixed download rendition profile: 720p, h264+AAC, mp4.
-const DOWNLOAD_WIDTH: u32 = 1280;
-const DOWNLOAD_HEIGHT: u32 = 720;
-const DOWNLOAD_VIDEO_BITRATE: &str = "2800k";
-const DOWNLOAD_AUDIO_BITRATE: &str = "128k";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -410,66 +405,21 @@ impl DownloadService {
                 DownloadServiceError::Internal("download semaphore closed".to_owned())
             })?;
 
-        let video_enc = video_encoder_for("h264")
-            .ok_or_else(|| DownloadServiceError::Internal("no encoder for h264".to_owned()))?;
-        let audio_enc = audio_encoder_for("aac")
-            .ok_or_else(|| DownloadServiceError::Internal("no encoder for aac".to_owned()))?;
-        let (container_fmt, _base_flags) = container_args("mp4")
-            .ok_or_else(|| DownloadServiceError::Internal("no container for mp4".to_owned()))?;
-
-        let mut cmd = tokio::process::Command::new("ffmpeg");
-        cmd.arg("-hide_banner")
-            .arg("-loglevel")
-            .arg("error")
-            .arg("-i")
-            .arg(input)
-            .arg("-c:v")
-            .arg(video_enc)
-            .arg("-b:v")
-            .arg(DOWNLOAD_VIDEO_BITRATE)
-            .arg("-c:a")
-            .arg(audio_enc)
-            .arg("-b:a")
-            .arg(DOWNLOAD_AUDIO_BITRATE)
-            .arg("-vf")
-            .arg(format!(
-                "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2",
-                DOWNLOAD_WIDTH, DOWNLOAD_HEIGHT, DOWNLOAD_WIDTH, DOWNLOAD_HEIGHT
-            ))
-            .arg("-f")
-            .arg(container_fmt)
-            .arg("-movflags")
-            .arg("frag_keyframe+empty_moov")
-            .arg("-y")
-            .arg(output)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-
-        let child = cmd.spawn().map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => DownloadServiceError::TranscoderNotFound,
-            _ => DownloadServiceError::TranscodeFailed(e.to_string()),
-        })?;
-
-        let output_result = child.wait_with_output().await.map_err(|e| {
-            DownloadServiceError::TranscodeFailed(format!("ffmpeg wait failed: {}", e))
-        })?;
-
-        if !output_result.status.success() {
-            let stderr = String::from_utf8_lossy(&output_result.stderr);
-            let _ = tokio::fs::remove_file(output).await;
-            return Err(DownloadServiceError::TranscodeFailed(format!(
-                "ffmpeg exited with {}: {}",
-                output_result.status,
-                stderr.lines().last().unwrap_or("no stderr output")
-            )));
-        }
-
-        let metadata = tokio::fs::metadata(output)
+        mariner_media::transcode::transcode_download_rendition(input, output)
             .await
-            .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;
-        Ok(metadata.len() as i64)
+            .map_err(|e| match e {
+                mariner_media::transcode::TranscodeError::TranscoderNotFound(_) => {
+                    DownloadServiceError::TranscoderNotFound
+                }
+                mariner_media::transcode::TranscodeError::TranscodeFailed { status, stderr } => {
+                    DownloadServiceError::TranscodeFailed(format!(
+                        "ffmpeg exited with {status}: {stderr}"
+                    ))
+                }
+                mariner_media::transcode::TranscodeError::SpawnError(e) => {
+                    DownloadServiceError::TranscodeFailed(e)
+                }
+            })
     }
 }
 
