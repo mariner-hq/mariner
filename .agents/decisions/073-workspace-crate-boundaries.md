@@ -98,12 +98,14 @@ makes subtitle conversion native; until then subtitles stay split between
 core (discovery, sidecar parsing) and `mariner-media` (ffmpeg
 extract/convert).
 
-**Amendment (2026-10-04, process halves):** until the 6b cut lands, the marker
-audio/black-run extraction (`crates/core/src/services/markers.rs`), the HLS
-ffprobe sanity check (`crates/core/src/services/hls.rs`), and the download
-ffmpeg mux (`crates/core/src/services/download.rs`) stay in `core` — a recorded
-temporary exception to rule 4. Moving them (with a media-owned extractor error
-type) is the remaining 6b follow-up.
+**Amendment (2026-10-04, process halves landed):** the 6b cut is complete. The
+marker audio/black-run extractor now lives in `mariner-media::markers`, the HLS
+playable-content ffprobe probe in `mariner-media::hls`, the download rendition
+mux in `mariner-media::transcode`, and the ffmpeg encoder/container name maps in
+`mariner-media::transcode`. `core` no longer spawns any subprocess in production;
+`mariner-media` is the sole process owner, so the rule-4 exception is retired.
+`BlackRun`, `refine_run_start`, and the `START_REFINE_*` constants live in
+`mariner-types` (shared by the detector and the extractor).
 
 **Amendment (2026-10-04, types helpers):** rule 9's "no logic beyond
 constructors" is relaxed to permit small, dependency-free pure helpers that
