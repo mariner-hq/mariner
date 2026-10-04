@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Image, Play } from "lucide-react";
+import { ArrowLeft, Captions, Image, Play } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -19,7 +19,7 @@ import { GenreChips } from "./components/GenreChips";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
 import { TrailersSection } from "./components/TrailersSection";
 import { WatchTogetherButton } from "@/features/party/components/WatchTogetherButton";
-import { SubtitleManager } from "@/features/subtitles/components/SubtitleManager";
+import { SubtitlePickerDialog } from "@/features/subtitles/components/SubtitlePickerDialog";
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
 import { extractYear } from "@/lib/format";
@@ -46,6 +46,7 @@ export function ItemDetailPage() {
   const [castExpanded, setCastExpanded] = useState(false);
   const [crewExpanded, setCrewExpanded] = useState(false);
   const [artOpen, setArtOpen] = useState(false);
+  const [subtitlesOpen, setSubtitlesOpen] = useState(false);
   const pinPoster = usePosterPin();
   // The continue-watching row (if any) — powers the Resume button's launch
   // hint. Called unconditionally (hooks must not follow early returns).
@@ -129,6 +130,27 @@ export function ItemDetailPage() {
             {/* Watch together — video items only (music tracks can't
                 be watched in a shared session server-side). */}
             {item.album_id == null && <WatchTogetherButton itemId={item.id} />}
+            {/* Subtitle picker — video items only (music tracks have no subs);
+                download is a user action, playback selection stays in the player. */}
+            {item.album_id == null && (
+              <>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label={strings.subtitles.heading}
+                  title={strings.subtitles.heading}
+                  onClick={() => setSubtitlesOpen(true)}
+                >
+                  <Captions className="h-4 w-4" aria-hidden="true" />
+                </Button>
+                <SubtitlePickerDialog
+                  itemId={item.id}
+                  itemTitle={itemDisplayTitle(item) ?? item.id}
+                  open={subtitlesOpen}
+                  onClose={() => setSubtitlesOpen(false)}
+                />
+              </>
+            )}
             <FavoriteButton item={item} />
             {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
             {/* Trailer sits in the actions row, next to Play. */}
@@ -202,7 +224,6 @@ export function ItemDetailPage() {
               />
             </section>
           )}
-          {item.album_id == null && <SubtitleManager itemId={item.id} />}
         </div>
 
         <ItemDetailSidebar item={item} technical={technical?.summary ?? null} year={effectiveYear} runtimeMinutes={runtimeMinutes} />

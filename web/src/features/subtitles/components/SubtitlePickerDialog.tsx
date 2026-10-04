@@ -1,0 +1,164 @@
+import { useState } from "react";
+
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { displayLanguage } from "@/lib/format";
+import { strings } from "@/lib/strings";
+import {
+  useDownloadSubtitle,
+  usePreviewSubtitle,
+  useSearchSubtitles,
+  useSubtitleTracks,
+} from "../hooks/use-subtitles";
+
+export interface SubtitlePickerDialogProps {
+  itemId: string;
+  /** The item's display title — the dialog's accessible description. */
+  itemTitle: string;
+  open: boolean;
+  onClose: () => void;
+}
+
+function trackLabel(language: string | null | undefined, title: string | null | undefined): string {
+  return title ?? displayLanguage(language) ?? language ?? strings.player.default;
+}
+
+/**
+ * Subtitle picker modal (opened from the item-detail actions row, like the
+ * artwork picker): the tracks already available for an item, plus an on-demand
+ * provider search whose results can be previewed and downloaded. Downloading
+ * is a user action only (never automatic). Playback selection stays in the
+ * player.
+ */
+export function SubtitlePickerDialog({
+  itemId,
+  itemTitle,
+  open,
+  onClose,
+}: SubtitlePickerDialogProps) {
+  const tracks = useSubtitleTracks(itemId, open);
+  const search = useSearchSubtitles(itemId);
+  const download = useDownloadSubtitle(itemId);
+  const preview = usePreviewSubtitle(itemId);
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
+
+  const candidates = search.data ?? [];
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title={strings.subtitles.heading}
+      description={itemTitle}
+      className="max-w-2xl"
+    >
+      <div className="max-h-[65vh] space-y-4 overflow-y-auto pr-1">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-label-md uppercase tracking-wider text-on-surface-variant">
+            {strings.subtitles.available}
+          </h3>
+          <Button variant="outline" onClick={() => search.mutate()} disabled={search.isPending}>
+            {search.isPending ? strings.subtitles.searching : strings.subtitles.findOnline}
+          </Button>
+        </div>
+
+        {tracks.data && tracks.data.length > 0 ? (
+          <ul className="space-y-1">
+            {tracks.data.map((track) => (
+              <li
+                key={track.id}
+                className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-container px-3 py-2 text-sm text-on-surface"
+              >
+                <span className="truncate">{trackLabel(track.language, track.title)}</span>
+                {track.language && (
+                  <span className="text-xs text-on-surface-variant">{track.language}</span>
+                )}
+                <Badge variant="muted">{track.format}</Badge>
+                {track.forced && <Badge variant="muted">{strings.subtitles.forced}</Badge>}
+                {track.hearing_impaired && <Badge variant="muted">{strings.subtitles.sdH}</Badge>}
+                {!track.servable && (
+                  <span className="text-xs text-on-surface-variant">
+                    {strings.subtitles.notSupported}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-body-md text-on-surface-variant">{strings.subtitles.none}</p>
+        )}
+
+        {search.isError && (
+          <p role="alert" className="text-label-md text-error">
+            {strings.subtitles.searchFailed}
+          </p>
+        )}
+
+        {candidates.length > 0 && (
+          <ul className="space-y-1">
+            {candidates.map((candidate) => {
+              const key = `${candidate.provider}:${candidate.provider_file_id}`;
+              const busy =
+                download.isPending &&
+                download.variables.provider_file_id === candidate.provider_file_id;
+              return (
+                <li
+                  key={key}
+                  className="flex flex-wrap items-center gap-2 rounded-lg border border-outline-variant/40 px-3 py-2 text-sm"
+                >
+                  <span className="min-w-0 flex-1 truncate text-on-surface">
+                    {candidate.release_name ??
+                      candidate.title ??
+                      displayLanguage(candidate.language) ??
+                      candidate.language ??
+                      candidate.provider}
+                  </span>
+                  {candidate.language && <Badge variant="muted">{candidate.language}</Badge>}
+                  {candidate.forced && <Badge variant="muted">{strings.subtitles.forced}</Badge>}
+                  {candidate.hearing_impaired && (
+                    <Badge variant="muted">{strings.subtitles.sdH}</Badge>
+                  )}
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setPreviewKey(key);
+                      preview.mutate(candidate);
+                    }}
+                  >
+                    {strings.subtitles.preview}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => download.mutate(candidate)}
+                    disabled={busy}
+                  >
+                    {busy ? strings.subtitles.downloading : strings.subtitles.download}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {previewKey && preview.isError && (
+          <p role="alert" className="text-label-md text-error">
+            {strings.subtitles.previewFailed}
+          </p>
+        )}
+        {previewKey && preview.data && (
+          <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-surface-container p-3 text-xs text-on-surface-variant">
+            {preview.data}
+          </pre>
+        )}
+        {download.isError && (
+          <p role="alert" className="text-label-md text-error">
+            {strings.subtitles.downloadFailed}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}

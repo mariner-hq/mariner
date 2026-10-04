@@ -1599,6 +1599,7 @@ export const strings = {
   },
   subtitles: {
     heading: "Subtitles",
+    available: "Available tracks",
     findOnline: "Find subtitles online",
     searching: "Searching…",
     none: "No subtitle tracks for this title yet.",

@@ -9,11 +9,11 @@ export type SubtitleTrack = components["schemas"]["SubtitleResponse"];
 export type SubtitleCandidate = components["schemas"]["SubtitleCandidateResponse"];
 
 /** Discoverable subtitle tracks for one media item. */
-export function useSubtitleTracks(itemId: string) {
+export function useSubtitleTracks(itemId: string, enabled = true) {
   return useQuery({
     queryKey: subtitleKeys.list(itemId),
     queryFn: async () => assertOk(await client.subtitles.items.subtitles.get(itemId)),
-    enabled: itemId.length > 0,
+    enabled: enabled && itemId.length > 0,
   });
 }
 
