@@ -11,17 +11,17 @@ test-utils = []
 
 [dependencies]
 mariner-types = { path = "../types" }
-async-trait = "0.1"
-futures-util = { version = "0.3", default-features = false }
-quick-xml = { version = "0.41", features = ["serialize"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-thiserror = "2"
-tokio = { version = "1", default-features = false, features = ["time", "sync", "macros"] }
-tracing = "0.1"
+async-trait = { workspace = true }
+futures-util = { workspace = true }
+quick-xml = { workspace = true, features = ["serialize"] }
+reqwest = { workspace = true, features = ["json", "rustls-tls"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["time", "sync", "macros"] }
+tracing = { workspace = true }
 
 [dev-dependencies]
-tempfile = "3"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time"] }
 wiremock = "0.6"

@@ -1462,7 +1462,6 @@ dependencies = [
  "mariner-types",
  "openidconnect",
  "password-hash",
- "quick-xml",
  "rand_core 0.6.4",
  "reqwest",
  "rusqlite",
@@ -1483,11 +1482,9 @@ dependencies = [
 name = "mariner-db"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "futures-util",
  "mariner-media",
  "mariner-types",
- "rusqlite",
  "serde",
  "serde_json",
  "sqlx",
@@ -1512,7 +1509,6 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "filetime",
- "futures-util",
  "libc",
  "mariner-types",
  "serde",

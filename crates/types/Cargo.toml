@@ -11,10 +11,10 @@ license.workspace = true
 sqlx = ["dep:sqlx"]
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-thiserror = "2"
-uuid = { version = "1", features = ["v4", "v7"] }
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7"] }
 sqlx = { workspace = true, optional = true }
 
 [dev-dependencies]
-serde_json = "1"
+serde_json = { workspace = true }
