@@ -21,8 +21,6 @@ use tokio::sync::Semaphore;
 /// Maximum concurrent download transcode jobs.
 const MAX_CONCURRENT_DOWNLOAD_JOBS: usize = 2;
 
-/// The fixed download rendition profile: 720p, h264+AAC, mp4.
-
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------

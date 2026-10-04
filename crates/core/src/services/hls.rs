@@ -21,10 +21,10 @@ use crate::{ItemId, LibraryId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::{media_item, technical_info};
 use mariner_media::hardware::LadderEncoder;
+use mariner_media::hls::session_has_playable_content;
 use mariner_media::hls::{self, HlsError, RenditionTier};
-use mariner_media::hls::{
-    first_positive_segment, session_has_playable_content, session_has_playable_content_with_ffprobe,
-};
+#[cfg(test)]
+use mariner_media::hls::{first_positive_segment, session_has_playable_content_with_ffprobe};
 use mariner_media::probe;
 use mariner_media::transcode::{audio_encoder_for, video_encoder_for};
 use std::collections::HashMap;
