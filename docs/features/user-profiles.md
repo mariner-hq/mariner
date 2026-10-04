@@ -42,7 +42,7 @@ web, which falls back to initials. `null`/missing renders initials.
 
 ## Preferences
 
-`crates/core/src/preferences.rs` declares every key a profile may store —
+`crates/core/src/profile/preferences.rs` declares every key a profile may store —
 type, default, and section. The same table drives validation (an unknown key
 or bad value is a 422 before any write), the defaults returned when a
 profile has no override, and the UI grouping. The registry is the contract,

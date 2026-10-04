@@ -209,12 +209,12 @@ misplaced TOML keys, and env-var test pollution is a real failure mode:
    `mariner.toml.example`; fields that belong in a section
    (`[server]`, `[database]`, `[providers]`, …) MUST go inside it.
 2. **Env-var cleanup list** -- every `MARINER_…` env var read by
-   `apply_env_overrides()` in `crates/core/src/config.rs` MUST be added
+   `apply_env_overrides()` in `crates/core/src/config/` MUST be added
    to the `MARINER_ENV_VARS` constant, which test helpers use to
    save/restore state. Missing entries cause env vars to bleed between
    parallel tests.
 3. **Test coverage** -- the `test_example_toml_structure` test in
-   `config.rs` must be updated or extended to prove the new field lands
+   `config/tests.rs` must be updated or extended to prove the new field lands
    in the correct struct field through the TOML parser, not just via
    env-var override.
 

@@ -18,7 +18,7 @@ There is no host role with operational power. "Creator" is nominal
 (attribution/UI only) — which is what makes hostless survival free: nothing
 depends on a specific member staying.
 
-## Room model (`crates/core/src/services/party.rs`)
+## Room model (`crates/core/src/services/social/party/`)
 
 Parties are **in-memory only** (restart-safe by design, same posture as the
 HLS session registry). A `Party` holds its item, seat list, state
@@ -406,7 +406,7 @@ bus, so it cannot leak into the activity feed or webhooks).
   client stalls at loading (the skip-credits / near-end-forward-seek
   reports, solo AND party). Two server-side guards cover it: a best-effort
   clamp of near-end anchors against the file's video-stream duration when
-  ffprobe reports one (`clamp_session_start`, `services/hls.rs`), and the
+  ffprobe reports one (`clamp_session_start`, `services/media/hls.rs`), and the
   authoritative **zero-content anchor retry** — when a freshly spawned
   session's transcode exits within the startup window having produced no
   real (positive-duration) segment, the anchor is backed off by

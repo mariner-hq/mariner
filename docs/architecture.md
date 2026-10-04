@@ -978,7 +978,7 @@ Key architectural decisions:
   `[enrichment].probe_enabled = false`. The probe executable is injectable
   via the `ProbeRunner` trait for tests.
 - **ProbeService extraction (2026-08-01):** Probing is now a dedicated
-  service (`crates/core/src/services/probe.rs`, ADR-027) rather than a
+  service (`crates/core/src/services/media/probe.rs`, ADR-027) rather than a
   private method of `EnrichmentService`. `enrich_library` collects probe
   inputs during its metadata phase, then hands them to
   `ProbeService::probe_batch` as a parallel batch — a `Semaphore(N)` gates

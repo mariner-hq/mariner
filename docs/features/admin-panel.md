@@ -25,7 +25,7 @@ management, feature backends, wire-up, new pages, cleanup) — plan at
 
 ## Settings subsystem (config management)
 
-A registry (`crates/core/src/config.rs`, `EDITABLE_SETTINGS`) defines every
+A registry (`crates/core/src/config/`, `EDITABLE_SETTINGS`) defines every
 admin-editable setting: key, `SettingKind` (String/Bool/U64/U32/U8/Usize/
 LogLevel/LogFormat), its env var, whether it is **hot** (applies instantly via
 an injection point) or restart-required, and its settings card. `validate_setting`
@@ -38,7 +38,7 @@ keys: `hardware.encoding.enabled`/`device` and `hardware.decoding.enabled`/
 `device`, all restart-required — the mechanisms are resolved and probed once
 at startup).
 
-`ConfigStore` (`crates/core/src/config_store.rs`) layers values: default →
+`ConfigStore` (`crates/core/src/config/store.rs`) layers values: default →
 file → env → **DB** (the `app_settings` table is the top layer, so the admin UI
 shows and controls the effective value — provenance is always visible).
 `SettingsService` applies hot values at their injection points (`main.rs`:
@@ -84,7 +84,7 @@ that card's restart-required options — fields themselves never show it.
 
 ## New backend features
 
-- **Backups (`crates/core/src/services/backup.rs` + `models/backup.rs`).**
+- **Backups (`crates/core/src/services/ops/backup.rs` + `models/backup.rs`).**
   SQLite online backup via the rusqlite backup API (no `VACUUM INTO`).
   `database.backups_dir` (default `./data/backups`, auto-created).
   Restore writes a `restore.pending` marker; `apply_pending_restore` swaps
@@ -113,7 +113,7 @@ that card's restart-required options — fields themselves never show it.
 ## New events
 
 `settings.updated`, `session.revoked`, `backup.created`,
-`backup.restored`, `scan_schedule.updated` (see `crates/core/src/events.rs`
+`backup.restored`, `scan_schedule.updated` (see `crates/core/src/events/mod.rs`
 for the exact `EVENT_NAME` constants) — published on the same EventBus as
 the existing scan/enrichment/stream events.
 

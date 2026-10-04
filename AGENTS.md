@@ -220,14 +220,14 @@ When adding or changing a config field:
    in a section (`[server]`, `[database]`, …) MUST go inside it. Naming
    the wrong section or nesting a top-level key under a section causes
    serde to silently drop it.
-2. **Env-var cleanup list** -- In `crates/core/src/config.rs`, the
+2. **Env-var cleanup list** -- In `crates/core/src/config/tests.rs`, the
    `MARINER_ENV_VARS` constant (used by `with_clean_env` / `with_env_var`
    to save/restore state in parallel tests) MUST include every env var
    that `apply_env_overrides()` reads. Adding a `std::env::var("MARINER_…")`
    call there without adding a matching entry to `MARINER_ENV_VARS` will
    cause test pollution (env var bleeds between tests).
 3. **Test coverage** -- The test `test_example_toml_structure` in
-   `config.rs` must be updated or extended to cover the new field. This
+   `config/tests.rs` must be updated or extended to cover the new field. This
    proves the field lands in the correct struct field through the TOML
    parser, not just through env-var override. If both a top-level and
    a nested-section path exist for the same field (impossible in the

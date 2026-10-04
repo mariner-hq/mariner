@@ -447,7 +447,7 @@ warning**, not silently misbuilt.
 # ffmpeg/ffprobe must be on PATH (see below)
 ./mariner                      # uses ./mariner.toml if present, else defaults
 ./mariner /path/to/mariner.toml
-# config also via MARINER_* env vars -- see crates/core/src/config.rs
+# config also via MARINER_* env vars -- see crates/core/src/config/
 ```
 
 The web UI is served at `/` automatically when `web/dist/` sits next to the

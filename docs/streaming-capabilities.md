@@ -91,9 +91,9 @@ with a long tail of shorter clips.
 3. **Direct play by default:** when the browser reports it can play the
    source's container+codecs, the player streams the **original file** via
    `GET /api/v1/items/{id}/stream` (HTTP Range, RFC 7233: 200/206/416) —
-   **zero transcode, zero CPU** (`crates/api/src/routes/stream.rs`). No probe
+   **zero transcode, zero CPU** (`crates/api/src/routes/media/stream.rs`). No probe
    data → direct play is the safe default
-   (`TranscodeService::can_direct_play`, `crates/core/src/services/transcode.rs`:
+   (`TranscodeService::can_direct_play`, `crates/core/src/services/media/transcode.rs`:
    exact case-insensitive match on container token + video + audio codec).
 4. **Remux (Direct Stream):** when the browser can't play the **container**
    but the codecs are fMP4-remuxable, the player probes `video/mp4; codecs=…`
