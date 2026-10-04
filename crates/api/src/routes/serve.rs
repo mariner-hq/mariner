@@ -1,8 +1,7 @@
 //! Shared file-serving helper with Range support.
 //!
-//! Extracted from the downloads route when backups gained a second consumer
-//!  Both consumers serve
-//! attachment-style files with byte-range support.
+//! Extracted from the downloads route when backups gained a second consumer.
+//! Both consumers serve attachment-style files with byte-range support.
 
 use super::content_disposition;
 use crate::error::ApiError;
@@ -12,10 +11,6 @@ use axum::response::Response;
 use mariner_core::services::stream::{ByteRange, ParseRangeResult, StreamService};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
-
-/// Build a `Content-Disposition` value that survives non-ASCII filenames
-/// (audit finding L31): the ASCII `filename` fallback plus the RFC 5987
-/// percent-encoded `filename*` form. A raw non-ASCII name would fail
 
 /// Serve `path` as an attachment with Range support.
 ///
