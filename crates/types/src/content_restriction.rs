@@ -54,11 +54,6 @@ pub fn rating_level(rating: &str) -> Option<u8> {
         .map(|(_, level)| *level)
 }
 
-/// Severity level of the user's max rating string (case-insensitive).
-pub fn max_rating_level(max_rating: &str) -> Option<u8> {
-    rating_level(max_rating)
-}
-
 /// Validate an admin-provided maximum content rating, returning the trimmed
 /// value. Rejects empty strings and ratings outside [`RATING_LEVELS`] so a
 /// write never silently disables or weakens enforcement.

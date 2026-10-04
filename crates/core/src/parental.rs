@@ -6,6 +6,5 @@
 //! for the workspace.
 
 pub use mariner_types::content_restriction::{
-    allowed_ratings, max_rating_level, rating_level, validate_max_content_rating,
-    ContentRestriction, RATING_LEVELS,
+    allowed_ratings, rating_level, validate_max_content_rating, ContentRestriction, RATING_LEVELS,
 };

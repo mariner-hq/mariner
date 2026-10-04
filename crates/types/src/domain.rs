@@ -162,7 +162,7 @@ id_type!(GenreId, "A genre's unique identifier.");
 id_type!(CompanyId, "A company's unique identifier.");
 id_type!(
     ProviderIdRowId,
-    "A provider-id registry row's unique identifier (ADI-001/ADR-067)."
+    "A provider-id registry row's unique identifier."
 );
 id_type!(PersonId, "A person's unique identifier.");
 id_type!(ShowId, "A TV show's unique identifier.");
@@ -206,7 +206,7 @@ id_type!(
 );
 id_type!(
     ImageId,
-    "A media-item artwork/image variant row's unique identifier (ADR-068)."
+    "A media-item artwork/image variant row's unique identifier."
 );
 id_type!(
     MediaAudioTrackId,
@@ -220,10 +220,7 @@ id_type!(UserFavoriteId, "A user favorite row's unique identifier.");
 id_type!(PlaybackStateId, "A playback state row's unique identifier.");
 id_type!(SubtitleId, "A subtitle track row's unique identifier.");
 id_type!(TrickplayId, "A trickplay data row's unique identifier.");
-id_type!(
-    MediaMarkerId,
-    "A media marker row's unique identifier (MAR-045)."
-);
+id_type!(MediaMarkerId, "A media marker row's unique identifier.");
 id_type!(DownloadId, "A download record's unique identifier.");
 id_type!(BackupId, "A database backup row's unique identifier.");
 id_type!(ScanScheduleId, "A scan schedule row's unique identifier.");
@@ -235,10 +232,7 @@ id_type!(
     WebhookConfigId,
     "A webhook configuration row's unique identifier."
 );
-id_type!(
-    PartyId,
-    "A watch-together party's unique identifier (MAR-049)."
-);
+id_type!(PartyId, "A watch-together party's unique identifier.");
 
 #[cfg(test)]
 mod tests {

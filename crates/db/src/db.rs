@@ -123,6 +123,15 @@ pub async fn init_event_pool(path: &Path) -> Result<SqlitePool, DbError> {
             .map_err(DbError::PoolError)?;
     }
 
+    // The migration declares this index but never runs against events.db;
+    // without it the hourly prune and the newest-first list full-scan.
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_activity_feed_created_at ON activity_feed(created_at)",
+    )
+    .execute(&pool)
+    .await
+    .map_err(DbError::PoolError)?;
+
     Ok(pool)
 }
 

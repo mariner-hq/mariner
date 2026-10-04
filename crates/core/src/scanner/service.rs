@@ -19,7 +19,7 @@ use crate::scanner::walker;
 use crate::{ItemId, LibraryId, SeasonId};
 use mariner_db::models::{Library, LibraryType, NewMediaItem, ScanPreload};
 use mariner_db::write_actor::WriteActorHandle;
-use mariner_naming as filename_parser;
+use mariner_naming::parse_filename;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -184,9 +184,7 @@ impl ScannerService {
         let mut seen: HashSet<(String, i64)> = HashSet::new();
         let mut entries: Vec<(String, i64, String)> = Vec::new();
         for sf in scanned_files {
-            if let Some(parsed) =
-                filename_parser::parse_filename(Path::new(&sf.db_path), &LibraryType::Tv)
-            {
+            if let Some(parsed) = parse_filename(Path::new(&sf.db_path), &LibraryType::Tv) {
                 if let Some(season_num) = parsed.season {
                     let key = (normalize_name(&parsed.title), season_num);
                     if seen.insert(key.clone()) {
@@ -354,7 +352,7 @@ impl ScannerService {
             } else {
                 // New file.
                 let (season_id, episode_number) = if library.r#type == LibraryType::Tv {
-                    filename_parser::parse_filename(Path::new(&sf.db_path), &LibraryType::Tv)
+                    parse_filename(Path::new(&sf.db_path), &LibraryType::Tv)
                         .and_then(|parsed| {
                             let key = (normalize_name(&parsed.title), parsed.season?);
                             tv_seasons

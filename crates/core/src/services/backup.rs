@@ -188,10 +188,28 @@ impl BackupService {
         Ok(backup::find_by_id(&self.pool, id).await?)
     }
 
+    /// Resolve a stored backup file path, refusing anything outside
+    /// `backups_dir` (defense in depth against a tampered row).
+    fn contained_path(&self, file_path: &str) -> Result<PathBuf, BackupError> {
+        let base = self
+            .backups_dir
+            .canonicalize()
+            .map_err(|e| BackupError::RestoreFailed(format!("backups dir unavailable: {e}")))?;
+        let resolved = PathBuf::from(file_path)
+            .canonicalize()
+            .map_err(|e| BackupError::RestoreFailed(format!("backup file unavailable: {e}")))?;
+        if !resolved.starts_with(&base) {
+            return Err(BackupError::RestoreFailed(
+                "backup path escapes backups_dir".into(),
+            ));
+        }
+        Ok(resolved)
+    }
+
     /// Delete a backup row and its file. Idempotent.
     pub async fn delete(&self, id: BackupId) -> Result<(), BackupError> {
         let backup = backup::find_by_id(&self.pool, id.clone()).await?;
-        let path = PathBuf::from(&backup.file_path);
+        let path = self.contained_path(&backup.file_path)?;
         // Blocking fs work in one spawn_blocking pass.
         tokio::task::spawn_blocking(move || -> Result<(), BackupError> {
             if path.is_file() {
@@ -208,7 +226,7 @@ impl BackupService {
     /// Absolute path to a backup file (download attachment target).
     pub async fn file_path(&self, id: BackupId) -> Result<PathBuf, BackupError> {
         let backup = backup::find_by_id(&self.pool, id).await?;
-        Ok(PathBuf::from(backup.file_path))
+        self.contained_path(&backup.file_path)
     }
 
     /// Request a restore: verify the file exists and is a valid SQLite

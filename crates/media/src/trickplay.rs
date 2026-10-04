@@ -251,7 +251,12 @@ impl HwAccel {
         clip: &Path,
         hw_output: bool,
     ) -> Result<(), String> {
-        let mut args: Vec<String> = vec!["-hwaccel".into(), self.ffmpeg_flag().to_owned()];
+        let mut args: Vec<String> = Vec::new();
+        let hwaccel_flag = self.ffmpeg_flag();
+        if !hwaccel_flag.is_empty() {
+            args.push("-hwaccel".into());
+            args.push(hwaccel_flag.to_owned());
+        }
         for flag in &self.extra_flags(device) {
             args.push(flag.clone());
         }
@@ -297,7 +302,7 @@ impl HwAccel {
     /// The ffmpeg `-hwaccel` flag value.
     fn ffmpeg_flag(&self) -> &str {
         match self {
-            HwAccel::None => unreachable!(),
+            HwAccel::None => "",
             HwAccel::Nvenc => "cuda",
             HwAccel::Vaapi => "vaapi",
             HwAccel::VideoToolbox => "videotoolbox",
@@ -722,8 +727,12 @@ impl FfmpegTrickplayRunner {
             .compare_exchange(HW_GRADED, HW_DEGRADED, Ordering::Relaxed, Ordering::Relaxed)
             .is_ok();
         if first {
-            *self.degraded_device.lock().unwrap() = fingerprint.to_owned();
-            *self.degraded_at.lock().unwrap() = Some(std::time::Instant::now());
+            *self
+                .degraded_device
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = fingerprint.to_owned();
+            *self.degraded_at.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(std::time::Instant::now());
             tracing::warn!(
                 hwaccel = ?self.hwaccel,
                 cause,
@@ -749,7 +758,11 @@ impl FfmpegTrickplayRunner {
         // degraded, not per frame). If unchanged, stay on software. The live
         // scan runs off the async executor.
         let live = crate::hardware::device_fingerprint().await;
-        let recorded = self.degraded_device.lock().unwrap().clone();
+        let recorded = self
+            .degraded_device
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if !recorded.is_empty() && live == recorded {
             // Device set unchanged — auto-heal: a transient driver/GPU
             // hiccup must not stick the pipeline on software forever. Re-probe

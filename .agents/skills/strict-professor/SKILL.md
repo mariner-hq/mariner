@@ -31,7 +31,7 @@ report. Do not merge, summarize, or "triage away" anything.
 
 Read, in full:
 
-1. `.agents/decisions/` — every ADR (ADR-000 through ADR-064). This is the syllabus.
+1. `.agents/decisions/` — every ADR (ADR-000 through ADR-074). This is the syllabus.
 2. `.agents/context.md` — current codebase state: what was recently shipped, known
    issues, gotchas.
 3. `AGENTS.md` — the "Conventions — non-negotiable" section is effectively part of the

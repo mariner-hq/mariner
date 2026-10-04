@@ -350,17 +350,23 @@ impl WebhookService {
 fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
             v4.is_private()
                 || v4.is_loopback()
                 || v4.is_link_local()
                 || v4.is_broadcast()
                 || v4.is_documentation()
                 || v4.is_unspecified()
+                || (o[0] == 100 && (64..=127).contains(&o[1])) // 100.64.0.0/10 CGNAT
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0) // 192.0.0.0/24
+                || (o[0] == 198 && (18..=19).contains(&o[1])) // 198.18.0.0/15
         }
         std::net::IpAddr::V6(v6) => {
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_unique_local()
+                || (v6.segments()[0] & 0xffc0) == 0xfe80 // fe80::/10
+                || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 0x0db8) // 2001:db8::/32
                 // IPv4-mapped IPv6 (e.g. `[::ffff:127.0.0.1]`) must be
                 // checked against the embedded v4 address too.
                 || v6
@@ -373,7 +379,7 @@ fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
 /// Resolve the URL's host and reject it when any resolved address is
 /// blocked. Literal-IP URLs resolve to themselves; hostnames resolve via
 /// the system resolver. `Err` when the host cannot be resolved or is blocked.
-async fn check_ssrf_safe(url: &reqwest::Url) -> Result<(), String> {
+pub(crate) async fn check_ssrf_safe(url: &reqwest::Url) -> Result<(), String> {
     let host = url
         .host_str()
         .ok_or_else(|| "webhook URL has no host".to_owned())?;

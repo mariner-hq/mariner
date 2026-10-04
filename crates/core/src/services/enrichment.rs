@@ -16,7 +16,7 @@ use mariner_db::models::media_metadata::UpsertMetadata;
 #[cfg(test)]
 use mariner_db::models::{genre, person};
 use mariner_db::models::{tv_season, tv_show, LibraryType, ModelError};
-use mariner_naming as filename_parser;
+use mariner_naming::parse_filename;
 use mariner_providers::gateway::Gateway;
 use mariner_providers::{
     GatewayError, NfoError, ProviderError, ProviderMetadata, ProviderSearchResult,
@@ -1170,7 +1170,7 @@ impl EnrichmentService {
         })?;
 
         // 2. Parse filename for search query.
-        let parsed = match filename_parser::parse_filename(Path::new(&item.path), &library_type) {
+        let parsed = match parse_filename(Path::new(&item.path), &library_type) {
             Some(parsed) => parsed,
             None => {
                 // Unparseable name — still surface a human-readable title (the
@@ -1419,8 +1419,8 @@ impl EnrichmentService {
 
         // The filename parse drives TV season linkage; an unparsable name still
         // applies the metadata, only the linkage is skipped.
-        let parsed = filename_parser::parse_filename(Path::new(&item.path), &library_type)
-            .unwrap_or_else(|| ParsedFilename {
+        let parsed = parse_filename(Path::new(&item.path), &library_type).unwrap_or_else(|| {
+            ParsedFilename {
                 title: String::new(),
                 year: None,
                 season: None,
@@ -1428,7 +1428,8 @@ impl EnrichmentService {
                 album_hint: None,
                 artist_hint: None,
                 track_number: None,
-            });
+            }
+        });
 
         let metadata = self
             .gateway
@@ -1692,7 +1693,7 @@ impl EnrichmentService {
             EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
         })?;
 
-        let parsed = match filename_parser::parse_filename(Path::new(&item.path), &library_type) {
+        let parsed = match parse_filename(Path::new(&item.path), &library_type) {
             Some(parsed) => parsed,
             None => {
                 // Same presentation fallback as `enrich_item`: surface a

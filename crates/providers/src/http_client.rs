@@ -50,6 +50,21 @@ pub fn build_http_client() -> Result<HttpClient, ProviderError> {
         .map_err(|e| ProviderError::ProviderFailure(format!("failed to build HTTP client: {e}")))
 }
 
+/// Build the HTTP client for the artwork fetch-through proxy.
+///
+/// Same defaults as [`build_http_client`] but redirects are disabled: the
+/// origin URL is provider/admin-influenced data, so following a redirect could
+/// reach a private/loopback target (SSRF). A non-2xx origin response degrades
+/// to a 302 back to the stored URL instead.
+pub fn build_image_http_client() -> Result<HttpClient, ProviderError> {
+    reqwest::Client::builder()
+        .timeout(DEFAULT_TIMEOUT)
+        .user_agent("Mariner/0.1.0")
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| ProviderError::ProviderFailure(format!("failed to build HTTP client: {e}")))
+}
+
 /// Build an HTTP client for tests that talk to a local wiremock server.
 ///
 /// This deliberately disables proxying: `reqwest` honors `HTTP(S)_PROXY` by

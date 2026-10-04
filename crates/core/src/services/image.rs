@@ -11,7 +11,7 @@ use crate::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use mariner_db::models::media_image::{self, MediaImage};
 use mariner_db::models::{person, tv_season, tv_show};
 use mariner_db::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
-use mariner_providers::{build_http_client, HttpClient};
+use mariner_providers::HttpClient;
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -74,6 +74,8 @@ pub struct ImageService {
     pool: SqlitePool,
     cache_dir: PathBuf,
     enabled: bool,
+    /// Apply the outbound SSRF guard (production only; tests target loopback).
+    ssrf_guard: bool,
     client: HttpClient,
     semaphore: Arc<Semaphore>,
     write_actor: Option<WriteActorHandle>,
@@ -88,11 +90,13 @@ impl ImageService {
         enabled: bool,
         max_concurrent_downloads: usize,
     ) -> Result<Self, ImageServiceError> {
-        let client = build_http_client().map_err(|e| ImageServiceError::Client(e.to_string()))?;
+        let client = mariner_providers::http_client::build_image_http_client()
+            .map_err(|e| ImageServiceError::Client(e.to_string()))?;
         Ok(Self {
             pool,
             cache_dir,
             enabled,
+            ssrf_guard: true,
             client,
             semaphore: Arc::new(Semaphore::new(max_concurrent_downloads.max(1))),
             write_actor: None,
@@ -120,6 +124,7 @@ impl ImageService {
             pool,
             cache_dir,
             enabled,
+            ssrf_guard: false,
             client,
             semaphore: Arc::new(Semaphore::new(4)),
             write_actor: None,
@@ -582,6 +587,19 @@ impl ImageService {
             return Ok(ImageResolution::Cached(CachedImage { path, content_type }));
         }
 
+        // Never fetch a private/loopback origin (SSRF guard); degrade to the
+        // stored-URL redirect, exactly as an offline origin would. Disabled in
+        // tests, whose wiremock origin is loopback.
+        if self.ssrf_guard {
+            if let Ok(parsed) = reqwest::Url::parse(url) {
+                if crate::services::webhook::check_ssrf_safe(&parsed)
+                    .await
+                    .is_err()
+                {
+                    return Ok(ImageResolution::Redirect(url.to_owned()));
+                }
+            }
+        }
         let response = match self.client.get(url).send().await {
             Ok(response) => response,
             Err(_e) if degrade_to_redirect => return Ok(ImageResolution::Redirect(url.to_owned())),
