@@ -4,6 +4,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { PartyChatTrigger } from "@/features/player/components/party/PartyChatTrigger";
 import type { PartySeat } from "@/features/party/lib/party-types";
+import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
@@ -91,6 +92,7 @@ export const PlayerTopBar = memo(function PlayerTopBar({
                 <Avatar
                   key={seat.user_id}
                   name={seat.display_name}
+                  src={avatarUrl(seat.avatar_key)}
                   size="sm"
                   className="h-7 w-7 border-2 border-black/60"
                 />
