@@ -37,10 +37,14 @@ use crate::TypeError;
 fn truncate_str(s: &str) -> String {
     const MAX_LEN: usize = 100;
     if s.len() <= MAX_LEN {
-        s.to_owned()
-    } else {
-        format!("{}…", &s[..MAX_LEN])
+        return s.to_owned();
     }
+    // Never slice mid-codepoint: walk back to the nearest char boundary.
+    let mut end = MAX_LEN;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &s[..end])
 }
 
 macro_rules! id_type {
@@ -249,6 +253,14 @@ mod tests {
             LibraryId::from_str("550e8400-e29b-41d4-a716-446655440000").unwrap(),
             id
         );
+    }
+
+    #[test]
+    fn parse_str_with_oversized_multibyte_input_does_not_panic() {
+        // 121 bytes with byte 100 mid-codepoint — the truncated error value
+        // must walk back to a char boundary instead of slicing and panicking.
+        let giant = format!("a{}", "é".repeat(60));
+        assert!(LibraryId::parse_str(&giant).is_err());
     }
 
     #[test]

@@ -105,3 +105,59 @@ pub fn router() -> Router<crate::AppState> {
         .merge(admin::router())
         .merge(backups::router())
 }
+
+/// A `Content-Disposition` value that is always safe for
+/// `HeaderValue::from_str` (never 500s, never emits a raw control character
+/// or stray quote). ASCII names use the quoted `filename` form; non-ASCII
+/// names use the RFC 5987 `filename*` form.
+pub(crate) fn content_disposition(disposition: &str, filename: &str) -> String {
+    if filename.is_ascii() {
+        let clean: String = filename
+            .chars()
+            .filter(|c| !c.is_control() && *c != '"' && *c != '\\')
+            .collect();
+        format!("{disposition}; filename=\"{clean}\"")
+    } else {
+        format!(
+            "{disposition}; filename=\"download\"; filename*=UTF-8''{}",
+            percent_encode_attr_chars(filename)
+        )
+    }
+}
+
+/// Percent-encode a UTF-8 string into the RFC 5987 `attr-char` set.
+fn percent_encode_attr_chars(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        let is_attr_char = b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'!' | b'#' | b'$' | b'&' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+            );
+        if is_attr_char {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::content_disposition;
+
+    #[test]
+    fn content_disposition_is_header_safe_for_non_ascii() {
+        let value = content_disposition("inline", "café.mkv");
+        assert!(value.contains("filename*=UTF-8''caf%C3%A9.mkv"), "{value}");
+        axum::http::HeaderValue::from_str(&value).expect("valid header value");
+    }
+
+    #[test]
+    fn content_disposition_strips_header_hostile_ascii() {
+        let value = content_disposition("attachment", "bad\"na\rme\\x.mkv");
+        assert!(!value.contains('\r'));
+        axum::http::HeaderValue::from_str(&value).expect("valid header value");
+    }
+}

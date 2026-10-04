@@ -4,6 +4,7 @@
 //!  Both consumers serve
 //! attachment-style files with byte-range support.
 
+use super::content_disposition;
 use crate::error::ApiError;
 use axum::body::Body;
 use axum::http::{header, HeaderMap, StatusCode};
@@ -15,35 +16,6 @@ use tokio_util::io::ReaderStream;
 /// Build a `Content-Disposition` value that survives non-ASCII filenames
 /// (audit finding L31): the ASCII `filename` fallback plus the RFC 5987
 /// percent-encoded `filename*` form. A raw non-ASCII name would fail
-/// `HeaderValue::from_str` and 500 the request.
-fn content_disposition(filename: &str) -> String {
-    if filename.is_ascii() {
-        format!("attachment; filename=\"{filename}\"")
-    } else {
-        format!(
-            "attachment; filename=\"download\"; filename*=UTF-8''{}",
-            percent_encode_attr_chars(filename)
-        )
-    }
-}
-
-/// Percent-encode a UTF-8 string into the RFC 5987 `attr-char` set.
-fn percent_encode_attr_chars(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        let is_attr_char = b.is_ascii_alphanumeric()
-            || matches!(
-                b,
-                b'!' | b'#' | b'$' | b'&' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
-            );
-        if is_attr_char {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
 
 /// Serve `path` as an attachment with Range support.
 ///
@@ -85,7 +57,10 @@ pub async fn serve_file(
                     header::CONTENT_RANGE,
                     format!("bytes {}-{}/{}", start, end, file_size),
                 )
-                .header(header::CONTENT_DISPOSITION, content_disposition(filename))
+                .header(
+                    header::CONTENT_DISPOSITION,
+                    content_disposition("attachment", filename),
+                )
                 .header(header::ACCEPT_RANGES, "bytes")
                 .body(Body::from_stream(stream))
                 .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))?)
@@ -100,7 +75,10 @@ pub async fn serve_file(
             Ok(Response::builder()
                 .header(header::CONTENT_TYPE, content_type)
                 .header(header::CONTENT_LENGTH, file_size)
-                .header(header::CONTENT_DISPOSITION, content_disposition(filename))
+                .header(
+                    header::CONTENT_DISPOSITION,
+                    content_disposition("attachment", filename),
+                )
                 .header(header::ACCEPT_RANGES, "bytes")
                 .body(Body::from_stream(stream))
                 .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))?)

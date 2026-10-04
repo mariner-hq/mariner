@@ -28,6 +28,7 @@
 //! contract (WI-5 v2): the same URL flips to Range serving the moment the
 //! job's `.done` marker appears.
 
+use super::content_disposition;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -363,7 +364,10 @@ pub(crate) async fn serve_media(
                     TranscodeService::content_type_for(profile),
                 )
                 .header(header::ACCEPT_RANGES, "none")
-                .header(header::CONTENT_DISPOSITION, content_disposition(&filename))
+                .header(
+                    header::CONTENT_DISPOSITION,
+                    content_disposition("inline", &filename),
+                )
                 .body(body)
                 .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))
         }
@@ -404,19 +408,6 @@ fn remux_filename(source_path: &str) -> String {
         .unwrap_or("stream")
         .to_owned()
         + ".mp4"
-}
-
-/// A `Content-Disposition` header value for `filename`, with header-hostile
-/// characters stripped. A library file name is attacker-influenceable only
-/// with filesystem write access, but a quote or CR/LF would either break the
-/// header or make axum's header builder panic → 500 per request (forty-five-fc
-/// Low) — never embed a raw on-disk name.
-fn content_disposition(filename: &str) -> String {
-    let clean: String = filename
-        .chars()
-        .filter(|c| !c.is_control() && *c != '"' && *c != '\\')
-        .collect();
-    format!("inline; filename=\"{clean}\"")
 }
 
 /// Spawn ffmpeg and stream its stdout as the HTTP response body.
@@ -464,7 +455,10 @@ async fn build_transcode_response(
         .header(header::CONTENT_TYPE, content_type)
         .header(header::ACCEPT_RANGES, "none")
         .header(SERVE_MODE_HEADER, "transcode")
-        .header(header::CONTENT_DISPOSITION, content_disposition(filename))
+        .header(
+            header::CONTENT_DISPOSITION,
+            content_disposition("inline", filename),
+        )
         .body(body)
         .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))?;
 
@@ -521,7 +515,10 @@ async fn build_full_response(
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_LENGTH, file_size.to_string())
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_DISPOSITION, content_disposition(filename))
+        .header(
+            header::CONTENT_DISPOSITION,
+            content_disposition("inline", filename),
+        )
         .body(body)
         .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))?;
 
@@ -559,7 +556,10 @@ async fn build_partial_response(
             format!("bytes {}-{}/{}", range.start, range.end, file_size),
         )
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_DISPOSITION, content_disposition(filename))
+        .header(
+            header::CONTENT_DISPOSITION,
+            content_disposition("inline", filename),
+        )
         .body(body)
         .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))?;
 
