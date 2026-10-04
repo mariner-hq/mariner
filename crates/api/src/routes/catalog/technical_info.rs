@@ -143,6 +143,7 @@ mod tests {
                     track_index: 1,
                     codec: Some("subrip".to_owned()),
                     language: Some("eng".to_owned()),
+                    ..Default::default()
                 }],
                 chapters: vec![],
             },

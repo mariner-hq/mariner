@@ -473,7 +473,7 @@ describe("PlayerPage", () => {
     expect(screen.getByText(strings.player.forced)).toBeInTheDocument();
   });
 
-  it("auto-selects a servable subtitle track and hides unsupported bitmap tracks", async () => {
+  it("auto-selects a servable subtitle track and lists unsupported bitmap tracks as disabled", async () => {
     const api = setupMocks();
     // The bitmap default would 422 on fetch — the player must skip it and
     // auto-select the first servable default instead. Both are marked default
@@ -499,9 +499,11 @@ describe("PlayerPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: strings.player.settings }));
     fireEvent.click(await screen.findByRole("tab", { name: strings.player.subtitles }));
-    expect(screen.getByText("de")).toBeInTheDocument();
-    // The bitmap track is listed by the server but not servable — no option.
-    expect(screen.queryByText("en")).not.toBeInTheDocument();
+    expect(screen.getByText("German")).toBeInTheDocument();
+    // The bitmap track is listed by the server but not servable — it stays as
+    // a disabled row with an honest note instead of silently disappearing.
+    expect(screen.getByRole("button", { name: /English/ })).toBeDisabled();
+    expect(screen.getByText(strings.player.subtitleNotSupported)).toBeInTheDocument();
   });
 
   it("toggles playback with the spacebar and fullscreens on double-click", async () => {

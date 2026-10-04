@@ -74,6 +74,16 @@ pub trait SubtitleRunner: Send + Sync {
         output: &Path,
     ) -> Result<(), SubtitleError>;
 
+    /// Extract one embedded subtitle stream directly to WebVTT in a single
+    /// ffmpeg pass — no intermediate native file. This halves the first-serve
+    /// work versus `extract` + `convert_to_vtt` (each pass reads the source).
+    async fn extract_to_vtt(
+        &self,
+        input: &Path,
+        track_index: i64,
+        output: &Path,
+    ) -> Result<(), SubtitleError>;
+
     /// Convert a standalone subtitle file (SRT/ASS) to WebVTT.
     async fn convert_to_vtt(&self, input: &Path, output: &Path) -> Result<(), SubtitleError>;
 }
@@ -190,6 +200,41 @@ impl SubtitleRunner for FfmpegSubtitleRunner {
         Ok(())
     }
 
+    async fn extract_to_vtt(
+        &self,
+        input: &Path,
+        track_index: i64,
+        output: &Path,
+    ) -> Result<(), SubtitleError> {
+        let map_arg = format!("0:{track_index}");
+        let output = tokio::process::Command::new(&self.ffmpeg)
+            .arg("-hide_banner")
+            .arg("-loglevel")
+            .arg("error")
+            .arg("-i")
+            .arg(input)
+            .arg("-map")
+            .arg(&map_arg)
+            .arg("-c:s")
+            .arg("webvtt")
+            .arg("-y")
+            .arg(output)
+            .output()
+            .await
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => SubtitleError::FfmpegNotFound(self.ffmpeg.clone()),
+                _ => SubtitleError::SpawnError(e.to_string()),
+            })?;
+
+        if !output.status.success() {
+            return Err(SubtitleError::FfmpegFailed {
+                status: output.status.to_string(),
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            });
+        }
+        Ok(())
+    }
+
     async fn convert_to_vtt(&self, input: &Path, output: &Path) -> Result<(), SubtitleError> {
         let output = tokio::process::Command::new(&self.ffmpeg)
             .arg("-hide_banner")
@@ -223,7 +268,7 @@ impl SubtitleRunner for FfmpegSubtitleRunner {
 // ---------------------------------------------------------------------------
 
 /// A single embedded subtitle stream probed from the container.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProbedSubtitleStream {
     /// The stream index as reported by ffprobe (unique per file).
     pub track_index: i64,
@@ -231,10 +276,14 @@ pub struct ProbedSubtitleStream {
     pub codec: Option<String>,
     /// ISO 639 language tag from the stream's tags, if reported.
     pub language: Option<String>,
+    /// The stream's `tags.title`, if reported.
+    pub title: Option<String>,
     /// `disposition.forced` — forced tracks are shown even when subs are off.
     pub forced: bool,
     /// `disposition.default` — the player should enable this track by default.
     pub is_default: bool,
+    /// `disposition.hearing_impaired` — SDH/CC tracks.
+    pub hearing_impaired: bool,
 }
 
 /// Normalized subtitle format used to decide extraction/conversion behavior.
@@ -464,6 +513,8 @@ struct FfprobeStream {
 struct FfprobeTags {
     #[serde(default)]
     language: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
 }
 
 /// Stream dispositions as reported by ffprobe's `-show_streams` output
@@ -474,6 +525,8 @@ struct FfprobeDisposition {
     forced: Option<i64>,
     #[serde(default, rename = "default")]
     is_default: Option<i64>,
+    #[serde(default)]
+    hearing_impaired: Option<i64>,
 }
 
 /// Parse ffprobe's `-show_streams` JSON output, keeping only subtitle streams.
@@ -494,8 +547,10 @@ pub fn parse_ffprobe_subtitle_streams(
             track_index: stream.index.unwrap_or(ordinal as i64),
             codec: stream.codec_name.clone(),
             language: stream.tags.language.clone(),
+            title: stream.tags.title.clone(),
             forced: stream.disposition.forced.unwrap_or(0) != 0,
             is_default: stream.disposition.is_default.unwrap_or(0) != 0,
+            hearing_impaired: stream.disposition.hearing_impaired.unwrap_or(0) != 0,
         });
     }
     Ok(streams)
@@ -539,6 +594,15 @@ impl SubtitleRunner for StubSubtitleRunner {
         std::fs::write(output, b"WEBVTT\n\n").map_err(|e| SubtitleError::SpawnError(e.to_string()))
     }
 
+    async fn extract_to_vtt(
+        &self,
+        _input: &Path,
+        _track_index: i64,
+        output: &Path,
+    ) -> Result<(), SubtitleError> {
+        std::fs::write(output, b"WEBVTT\n\n").map_err(|e| SubtitleError::SpawnError(e.to_string()))
+    }
+
     async fn convert_to_vtt(&self, input: &Path, output: &Path) -> Result<(), SubtitleError> {
         let bytes = std::fs::read(input).map_err(|e| SubtitleError::SpawnError(e.to_string()))?;
         std::fs::write(output, bytes).map_err(|e| SubtitleError::SpawnError(e.to_string()))
@@ -571,6 +635,7 @@ pub struct RecordingSubtitleRunner {
     discover_calls: Arc<AtomicUsize>,
     extract_calls: Arc<AtomicUsize>,
     convert_calls: Arc<AtomicUsize>,
+    extract_to_vtt_calls: Arc<AtomicUsize>,
     /// Optional pause inside `discover_embedded` — concurrency tests widen
     /// the race window so the per-item discovery lock is genuinely contended.
     discover_delay: Option<std::time::Duration>,
@@ -607,6 +672,12 @@ impl RecordingSubtitleRunner {
     /// How many times `extract` has been called.
     pub fn extract_calls(&self) -> usize {
         self.extract_calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// How many times `extract_to_vtt` has been called.
+    pub fn extract_to_vtt_calls(&self) -> usize {
+        self.extract_to_vtt_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// How many times `convert_to_vtt` has been called.
@@ -647,6 +718,18 @@ impl SubtitleRunner for RecordingSubtitleRunner {
             SubtitleFormat::Unsupported => "unsupported",
         };
         std::fs::write(output, contents).map_err(|e| SubtitleError::SpawnError(e.to_string()))
+    }
+
+    async fn extract_to_vtt(
+        &self,
+        _input: &Path,
+        _track_index: i64,
+        output: &Path,
+    ) -> Result<(), SubtitleError> {
+        self.extract_to_vtt_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::fs::write(output, "WEBVTT\n\n00:01.000 --> 00:03.000\nHello world\n")
+            .map_err(|e| SubtitleError::SpawnError(e.to_string()))
     }
 
     async fn convert_to_vtt(&self, input: &Path, output: &Path) -> Result<(), SubtitleError> {

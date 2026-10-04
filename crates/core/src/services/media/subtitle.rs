@@ -28,7 +28,7 @@ use mariner_db::models::subtitle::{self, NewSubtitle, Subtitle, SubtitleSource};
 use mariner_db::write_actor::WriteActorHandle;
 use mariner_media::subtitles::{
     format_from_codec, format_from_extension, format_from_string, format_label, match_sidecar_stem,
-    native_extension, SubtitleError, SubtitleFormat, SubtitleRunner,
+    SubtitleError, SubtitleFormat, SubtitleRunner,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -57,6 +57,37 @@ const MAX_CONCURRENT_SUBTITLE_JOBS: usize = 4;
 pub struct ServedSubtitle {
     /// Absolute path to the WebVTT file to serve (always `.vtt`).
     pub path: PathBuf,
+}
+
+/// Sniff a downloaded subtitle's format from its bytes.
+fn sniff_format(bytes: &[u8]) -> SubtitleFormat {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
+    if head.trim_start().starts_with("WEBVTT") {
+        SubtitleFormat::Vtt
+    } else if head.contains("[Script Info]") {
+        SubtitleFormat::Ass
+    } else {
+        SubtitleFormat::Srt
+    }
+}
+
+/// Keep a provider file id filesystem-safe.
+fn sanitize_download_id(id: &str) -> String {
+    let safe: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe.is_empty() {
+        "subtitle".to_owned()
+    } else {
+        safe
+    }
 }
 
 /// Errors from the subtitle service layer.
@@ -89,6 +120,22 @@ pub enum SubtitleServiceError {
     /// A filesystem-level error occurred (cache dir, directory scan, …).
     #[error("subtitle cache I/O error: {0}")]
     IoError(String),
+
+    /// Provider download is not enabled/configured.
+    #[error("subtitle download is not enabled")]
+    DownloadDisabled,
+
+    /// A provider download failed or produced an unusable payload.
+    #[error("subtitle download failed: {0}")]
+    DownloadFailed(String),
+
+    /// A subtitle provider failed.
+    #[error(transparent)]
+    Provider(#[from] mariner_providers::subtitles::SubtitleProviderError),
+
+    /// The subtitle provider gateway failed.
+    #[error(transparent)]
+    Gateway(#[from] mariner_providers::subtitles::SubtitleGatewayError),
 
     /// An invariant violation that should be impossible.
     #[error("internal error: {0}")]
@@ -124,9 +171,15 @@ pub struct SubtitleService {
     cache_dir: PathBuf,
     semaphore: Arc<Semaphore>,
     /// Per-item discovery locks — serializes first-request discovery so two
-    /// concurrent `list` calls for the same undiscovered item cannot both
+    /// concurrent `list()` calls for the same undiscovered item cannot both
     /// spawn ffprobe. See [`SubtitleService::acquire_discovery_lock`].
     discovery_locks: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// External provider gateway for search/download (None = feature off).
+    gateway: Option<mariner_providers::subtitles::SubtitleGateway>,
+    /// Pre-extract discovered embedded text tracks in the background.
+    pre_extract: bool,
+    /// Preferred languages for provider search.
+    download_languages: Vec<String>,
 }
 
 impl SubtitleService {
@@ -169,7 +222,28 @@ impl SubtitleService {
             cache_dir,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_SUBTITLE_JOBS)),
             discovery_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            gateway: None,
+            pre_extract: true,
+            download_languages: Vec::new(),
         }
+    }
+
+    /// Attach the external subtitle provider gateway.
+    pub fn with_gateway(mut self, gateway: mariner_providers::subtitles::SubtitleGateway) -> Self {
+        self.gateway = Some(gateway);
+        self
+    }
+
+    /// Enable/disable background pre-extraction of embedded tracks.
+    pub fn with_pre_extract(mut self, pre_extract: bool) -> Self {
+        self.pre_extract = pre_extract;
+        self
+    }
+
+    /// Preferred languages for provider search.
+    pub fn with_download_languages(mut self, languages: Vec<String>) -> Self {
+        self.download_languages = languages;
+        self
     }
 
     /// Attach a WriteActor handle. Called from main.rs after AppState
@@ -232,6 +306,7 @@ impl SubtitleService {
 
         let existing = subtitle::find_by_media_item_id(&self.pool, item_id.clone()).await?;
         if !existing.is_empty() {
+            self.spawn_warm(item_id.clone(), item.path.clone(), existing.clone());
             return Ok(existing);
         }
 
@@ -267,13 +342,17 @@ impl SubtitleService {
                 &NewSubtitle {
                     media_item_id: item_id.clone(),
                     language: stream.language,
+                    title: stream.title,
                     format: format_label(format, stream.codec.as_deref()),
                     source: SubtitleSource::Embedded,
                     forced: stream.forced,
                     is_default: stream.is_default,
+                    hearing_impaired: stream.hearing_impaired,
                     track_index: Some(stream.track_index),
                     file_path: None,
                     converted_path: None,
+                    provider: None,
+                    provider_file_id: None,
                     created_at: now,
                     updated_at: now,
                 },
@@ -288,13 +367,17 @@ impl SubtitleService {
                 &NewSubtitle {
                     media_item_id: item_id.clone(),
                     language: sidecar.language,
+                    title: None,
                     format: format_label(format, Some(&sidecar.extension)),
                     source: SubtitleSource::External,
                     forced: sidecar.forced,
                     is_default: false,
+                    hearing_impaired: false,
                     track_index: None,
                     file_path: Some(sidecar.path.to_string_lossy().into_owned()),
                     converted_path: None,
+                    provider: None,
+                    provider_file_id: None,
                     created_at: now,
                     updated_at: now,
                 },
@@ -302,7 +385,9 @@ impl SubtitleService {
             .await?;
         }
 
-        Ok(subtitle::find_by_media_item_id(&self.pool, item_id).await?)
+        let rows = subtitle::find_by_media_item_id(&self.pool, item_id.clone()).await?;
+        self.spawn_warm(item_id, item.path.clone(), rows.clone());
+        Ok(rows)
     }
 
     /// Resolve the servable WebVTT file for a subtitle track, extracting and
@@ -349,40 +434,36 @@ impl SubtitleService {
             return Err(SubtitleServiceError::UnsupportedFormat(track.format));
         }
 
-        // Source file: the sidecar path (external) or the extracted
-        // standalone file (embedded — extracted once, on first serve).
-        let mut source: Option<PathBuf> = track.file_path.as_ref().map(PathBuf::from);
-        if track.source == SubtitleSource::Embedded && source.is_none() {
+        // Embedded tracks materialize directly to WebVTT in one ffmpeg pass.
+        if track.source == SubtitleSource::Embedded {
+            if let Some(cached) = &track.converted_path {
+                return Ok(ServedSubtitle {
+                    path: PathBuf::from(cached),
+                });
+            }
             let track_index = track.track_index.ok_or_else(|| {
                 SubtitleServiceError::Internal(format!(
                     "embedded subtitle track {track_id} has no track index"
                 ))
             })?;
-            let output = self.extract_path(item_id.clone(), track.id.clone(), format)?;
+            let output = self.convert_path(item_id.clone(), track.id.clone());
             self.create_cache_dir(item_id.clone()).await?;
             let _permit = self.acquire_job().await?;
             self.runner
-                .extract(Path::new(&item.path), track_index, format, &output)
+                .extract_to_vtt(Path::new(&item.path), track_index, &output)
                 .await?;
-            subtitle::mark_extracted(self.wa()?, track.id.clone(), &output.to_string_lossy())
+            subtitle::mark_converted(self.wa()?, track.id.clone(), &output.to_string_lossy())
                 .await?;
-            source = Some(output);
+            return Ok(ServedSubtitle { path: output });
         }
-        let source = match source {
-            Some(s) => s,
-            None => {
-                return Err(SubtitleServiceError::Internal(format!(
-                    "subtitle track {track_id} has no source file"
-                )))
-            }
-        };
 
-        // Native VTT is served as-is — no conversion, no ffmpeg.
+        // External / downloaded: the stored file is the source.
+        let source = track.file_path.as_ref().map(PathBuf::from).ok_or_else(|| {
+            SubtitleServiceError::Internal(format!("subtitle track {track_id} has no source file"))
+        })?;
         if format == SubtitleFormat::Vtt {
             return Ok(ServedSubtitle { path: source });
         }
-
-        // SRT/ASS → WebVTT, converted once and cached.
         match &track.converted_path {
             Some(cached) => Ok(ServedSubtitle {
                 path: PathBuf::from(cached),
@@ -396,6 +477,149 @@ impl SubtitleService {
                 Ok(ServedSubtitle { path: output })
             }
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Provider search / download
+    // ---------------------------------------------------------------------
+
+    /// Search the configured subtitle providers for an item.
+    ///
+    /// The query is built from the item's metadata (title/year), its file
+    /// hash/size, and the configured languages. Remote ids (IMDb/TMDb) are a
+    /// follow-up enrichment — title+year+hash already give strong matching.
+    pub async fn search(
+        &self,
+        item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<(&UserId, bool)>,
+    ) -> Result<Vec<mariner_providers::subtitles::SubtitleCandidate>, SubtitleServiceError> {
+        let gateway = self
+            .gateway
+            .as_ref()
+            .ok_or(SubtitleServiceError::DownloadDisabled)?;
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
+        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        if let Some((viewer, is_admin)) = viewer {
+            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id)
+                .await
+                .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
+            {
+                return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
+            }
+        }
+        if item.missing_since.is_some() {
+            return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
+        }
+
+        let mut query = mariner_providers::subtitles::SubtitleQuery {
+            languages: self.download_languages.clone(),
+            ..Default::default()
+        };
+        if let Ok(Some(metadata)) =
+            mariner_db::models::media_metadata::find_optional_by_media_item_id(
+                &self.pool,
+                item_id.clone(),
+            )
+            .await
+        {
+            query.title = Some(metadata.title.clone());
+            query.year = metadata.year;
+        }
+        if let Ok(meta) = std::fs::metadata(&item.path) {
+            query.file_size = Some(meta.len() as i64);
+        }
+        if let Ok(hash) = mariner_providers::subtitles::opensubtitles_hash(Path::new(&item.path)) {
+            query.file_hash = Some(hash);
+        }
+
+        Ok(gateway.search(&query).await?)
+    }
+
+    /// Download a candidate and store it as a `downloaded` track.
+    pub async fn download(
+        &self,
+        item_id: ItemId,
+        candidate: &mariner_providers::subtitles::SubtitleCandidate,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<(&UserId, bool)>,
+    ) -> Result<Subtitle, SubtitleServiceError> {
+        let gateway = self
+            .gateway
+            .as_ref()
+            .ok_or(SubtitleServiceError::DownloadDisabled)?;
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
+        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        if let Some((viewer, is_admin)) = viewer {
+            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id)
+                .await
+                .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
+            {
+                return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
+            }
+        }
+        if item.missing_since.is_some() {
+            return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
+        }
+
+        let bytes = gateway.download(candidate).await?;
+        if bytes.is_empty() {
+            return Err(SubtitleServiceError::DownloadFailed("empty payload".into()));
+        }
+        let format = sniff_format(&bytes);
+        let ext = match format {
+            SubtitleFormat::Srt => "srt",
+            SubtitleFormat::Ass => "ass",
+            SubtitleFormat::Vtt => "vtt",
+            SubtitleFormat::Unsupported => {
+                return Err(SubtitleServiceError::DownloadFailed(
+                    "unrecognized subtitle format".into(),
+                ))
+            }
+        };
+
+        let safe_id = sanitize_download_id(&candidate.provider_file_id);
+        self.create_cache_dir(item_id.clone()).await?;
+        let output = self
+            .cache_dir
+            .join(item_id.to_string())
+            .join(format!("downloaded-{safe_id}.{ext}"));
+        tokio::fs::write(&output, &bytes)
+            .await
+            .map_err(|e| SubtitleServiceError::IoError(e.to_string()))?;
+
+        let now = crate::util::now_secs()?;
+        subtitle::insert_or_ignore(
+            self.wa()?,
+            &NewSubtitle {
+                media_item_id: item_id.clone(),
+                language: candidate.language.clone(),
+                title: candidate
+                    .release_name
+                    .clone()
+                    .or_else(|| candidate.title.clone()),
+                format: format_label(format, None),
+                source: SubtitleSource::Downloaded,
+                forced: candidate.forced,
+                is_default: false,
+                hearing_impaired: candidate.hearing_impaired,
+                track_index: None,
+                file_path: Some(output.to_string_lossy().into_owned()),
+                converted_path: None,
+                provider: Some(candidate.provider.clone()),
+                provider_file_id: Some(candidate.provider_file_id.clone()),
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await?;
+
+        let rows = subtitle::find_by_media_item_id(&self.pool, item_id).await?;
+        rows.into_iter()
+            .find(|r| r.provider_file_id.as_deref() == Some(candidate.provider_file_id.as_str()))
+            .ok_or_else(|| {
+                SubtitleServiceError::Internal("downloaded subtitle row not found".into())
+            })
     }
 
     // ---------------------------------------------------------------------
@@ -465,26 +689,57 @@ impl SubtitleService {
         out
     }
 
-    /// The on-disk path for an extracted embedded track:
-    /// `{cache_dir}/{item_id}/{track_id}.{native_ext}`.
+    /// Warm the WebVTT cache for embedded text tracks that lack a converted
+    /// file, in the background. `list` runs before the player serves a track,
+    /// so by the time the user picks one the cache is usually ready and the
+    /// first play is a cache read instead of a full-file ffmpeg pass.
     ///
-    /// `serve` rejects [`SubtitleFormat::Unsupported`] before calling this,
-    /// so the error branch is unreachable in practice — but returning a
-    /// `Result` keeps that invariant explicit instead of silently falling
-    /// back to "srt" if the guard is ever moved.
-    fn extract_path(
-        &self,
-        item_id: ItemId,
-        track_id: SubtitleId,
-        format: SubtitleFormat,
-    ) -> Result<PathBuf, SubtitleServiceError> {
-        let ext = native_extension(format).ok_or_else(|| {
-            SubtitleServiceError::Internal(format!("subtitle format {format:?} is not extractable"))
-        })?;
-        Ok(self
-            .cache_dir
-            .join(item_id.to_string())
-            .join(format!("{track_id}.{ext}")))
+    /// Idempotent and cheap once warm: tracks with a `converted_path` are
+    /// filtered out before the task is spawned. Bitmap/unsupported formats are
+    /// skipped. Bounded by the same job semaphore as `serve`.
+    fn spawn_warm(&self, item_id: ItemId, item_path: String, tracks: Vec<Subtitle>) {
+        if !self.pre_extract {
+            return;
+        }
+        let pending: Vec<(SubtitleId, i64, PathBuf)> = tracks
+            .into_iter()
+            .filter(|t| {
+                t.source == SubtitleSource::Embedded
+                    && t.converted_path.is_none()
+                    && t.track_index.is_some()
+                    && format_from_string(&t.format) != SubtitleFormat::Unsupported
+            })
+            .map(|t| {
+                let path = self.convert_path(item_id.clone(), t.id.clone());
+                (t.id, t.track_index.unwrap_or_default(), path)
+            })
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            for (track_id, track_index, output) in pending {
+                if this.create_cache_dir(item_id.clone()).await.is_err() {
+                    continue;
+                }
+                let _permit = match this.acquire_job().await {
+                    Ok(p) => p,
+                    Err(_) => return,
+                };
+                if this
+                    .runner
+                    .extract_to_vtt(Path::new(&item_path), track_index, &output)
+                    .await
+                    .is_err()
+                {
+                    continue;
+                }
+                if let Ok(wa) = this.wa() {
+                    let _ = subtitle::mark_converted(wa, track_id, &output.to_string_lossy()).await;
+                }
+            }
+        });
     }
 
     /// The on-disk path for a converted WebVTT file:
@@ -643,6 +898,8 @@ mod tests {
             ctx.cache.path().to_path_buf(),
         )
         .with_write_actor(ctx.handle.clone())
+        // Deterministic tests: background warming is exercised separately.
+        .with_pre_extract(false)
     }
 
     // -------------------------------------------------------------------
@@ -659,6 +916,7 @@ mod tests {
                 language: Some("eng".to_owned()),
                 forced: false,
                 is_default: true,
+                ..Default::default()
             },
             ProbedSubtitleStream {
                 track_index: 2,
@@ -666,6 +924,7 @@ mod tests {
                 language: Some("fra".to_owned()),
                 forced: true,
                 is_default: false,
+                ..Default::default()
             },
         ]);
         let service = service_with(&ctx, Arc::new(runner.clone()));
@@ -760,6 +1019,7 @@ mod tests {
             language: Some("eng".to_owned()),
             forced: false,
             is_default: true,
+            ..Default::default()
         }]);
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "idem").await;
@@ -797,6 +1057,7 @@ mod tests {
                 language: Some("eng".to_owned()),
                 forced: false,
                 is_default: true,
+                ..Default::default()
             }],
             std::time::Duration::from_millis(100),
         );
@@ -853,6 +1114,14 @@ mod tests {
                 _input: &Path,
                 _track_index: i64,
                 _format: SubtitleFormat,
+                _output: &Path,
+            ) -> Result<(), SubtitleError> {
+                unreachable!()
+            }
+            async fn extract_to_vtt(
+                &self,
+                _input: &Path,
+                _track_index: i64,
                 _output: &Path,
             ) -> Result<(), SubtitleError> {
                 unreachable!()
@@ -956,6 +1225,7 @@ mod tests {
             language: Some("eng".to_owned()),
             forced: false,
             is_default: true,
+            ..Default::default()
         }]);
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "embedded_serve").await;
@@ -970,11 +1240,15 @@ mod tests {
             .serve(item_id.clone(), track.id.clone(), None, None)
             .await
             .expect("first serve");
-        assert_eq!(runner.extract_calls(), 1, "extraction runs on first serve");
+        assert_eq!(
+            runner.extract_to_vtt_calls(),
+            1,
+            "embedded track is materialized in one extract_to_vtt pass"
+        );
         assert_eq!(
             runner.convert_calls(),
-            1,
-            "SRT source is converted on first serve"
+            0,
+            "the single-pass path must not run a separate conversion"
         );
         assert!(first.path.to_string_lossy().ends_with(".vtt"));
 
@@ -984,25 +1258,61 @@ mod tests {
             .expect("second serve");
         assert_eq!(second.path, first.path);
         assert_eq!(
-            runner.extract_calls(),
+            runner.extract_to_vtt_calls(),
             1,
-            "extraction must be skipped for an already-extracted track"
-        );
-        assert_eq!(
-            runner.convert_calls(),
-            1,
-            "conversion must be skipped for an already-converted track"
+            "materialization must be skipped for an already-converted track"
         );
 
-        // The row now records both cache paths.
+        // The row now records the converted WebVTT cache path.
         let rows = service.list(item_id, None, None).await.expect("list");
-        assert!(
-            rows[0].file_path.is_some(),
-            "extracted path must be recorded"
-        );
         assert!(
             rows[0].converted_path.is_some(),
             "converted path must be recorded"
+        );
+    }
+
+    #[tokio::test]
+    async fn pre_extract_warms_embedded_text_tracks_in_the_background() {
+        let ctx = setup().await;
+        let runner = RecordingSubtitleRunner::with_embedded(vec![ProbedSubtitleStream {
+            track_index: 1,
+            codec: Some("subrip".to_owned()),
+            language: Some("eng".to_owned()),
+            forced: false,
+            is_default: true,
+            ..Default::default()
+        }]);
+        let service = SubtitleService::with_runner_and_cache_dir(
+            ctx.pool.clone(),
+            Arc::new(runner.clone()),
+            ctx.cache.path().to_path_buf(),
+        )
+        .with_write_actor(ctx.handle.clone())
+        .with_pre_extract(true);
+        let item_id = insert_movie(&ctx, "warm").await;
+
+        service
+            .list(item_id.clone(), None, None)
+            .await
+            .expect("list");
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let rows = subtitle::find_by_media_item_id(&ctx.pool, item_id.clone())
+                .await
+                .expect("rows");
+            if rows.iter().any(|r| r.converted_path.is_some()) {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("pre-extract did not warm the embedded track in time");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            runner.extract_to_vtt_calls(),
+            1,
+            "the warm task must materialize the embedded track once"
         );
     }
 
@@ -1015,6 +1325,7 @@ mod tests {
             language: Some("eng".to_owned()),
             forced: false,
             is_default: true,
+            ..Default::default()
         }]);
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "embedded_vtt").await;
@@ -1032,9 +1343,9 @@ mod tests {
             .expect("serve");
 
         assert_eq!(
-            runner.extract_calls(),
+            runner.extract_to_vtt_calls(),
             1,
-            "embedded webvtt still needs extraction"
+            "embedded webvtt is materialized in one pass"
         );
         assert_eq!(
             runner.convert_calls(),
@@ -1053,6 +1364,7 @@ mod tests {
             language: Some("eng".to_owned()),
             forced: false,
             is_default: false,
+            ..Default::default()
         }]);
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "pgs").await;
@@ -1092,13 +1404,17 @@ mod tests {
             &NewSubtitle {
                 media_item_id: item_a.clone(),
                 language: None,
+                title: None,
                 format: "vtt".to_owned(),
                 source: SubtitleSource::External,
                 forced: false,
                 is_default: false,
+                hearing_impaired: false,
                 track_index: None,
                 file_path: Some("/tmp/whatever.vtt".to_owned()),
                 converted_path: None,
+                provider: None,
+                provider_file_id: None,
                 created_at: t,
                 updated_at: t,
             },

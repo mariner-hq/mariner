@@ -497,6 +497,10 @@ export const strings = {
     off: "Off",
     default: "Default",
     forced: "Forced",
+    /** SDH / CC (hearing-impaired) track badge. */
+    sdh: "SDH",
+    /** Shown on a bitmap subtitle track the server can't convert to WebVTT. */
+    subtitleNotSupported: "Image subtitles — not supported yet",
     streaming: (quality: string) => `Streaming ${quality}`,
     // HLS always transcodes — the note is
     // plain-language, not an apology (design 07 P7.6).

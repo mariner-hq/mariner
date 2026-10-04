@@ -12,12 +12,12 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::SubtitleResponse;
+use crate::routes::dto::{SubtitleCandidateResponse, SubtitleDownloadRequest, SubtitleResponse};
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::SubtitleService;
@@ -31,6 +31,11 @@ use crate::error::ErrorBody;
 pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/items/:id/subtitles", get(list_subtitles))
+        .route("/api/v1/items/:id/subtitles/search", get(search_subtitles))
+        .route(
+            "/api/v1/items/:id/subtitles/download",
+            post(download_subtitle),
+        )
         .route("/api/v1/items/:id/subtitles/:track_id", get(serve_subtitle))
 }
 
@@ -130,6 +135,84 @@ pub async fn serve_subtitle(
         .map_err(|e| ApiError::Internal(format!("failed to build subtitle response: {e}")))
 }
 
+/// Search external subtitle providers for an item.
+///
+/// Returns candidate tracks from the configured providers for the user to
+/// pick from. Requires provider download to be enabled in config.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/subtitles/search",
+    params(("id" = String, Path, description = "Media item id")),
+    responses(
+        (status = 200, description = "Provider subtitle candidates", body = [SubtitleCandidateResponse]),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Subtitle download not enabled", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "subtitles"
+)]
+pub async fn search_subtitles(
+    State(service): State<SubtitleService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<SubtitleCandidateResponse>>, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let candidates = service
+        .search(
+            ItemId::parse_str(&id)?,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
+        .await?;
+    Ok(Json(
+        candidates
+            .iter()
+            .map(SubtitleCandidateResponse::from_candidate)
+            .collect(),
+    ))
+}
+
+/// Download a provider subtitle candidate and store it as a track.
+#[utoipa::path(
+    post,
+    path = "/api/v1/items/{id}/subtitles/download",
+    params(("id" = String, Path, description = "Media item id")),
+    request_body = SubtitleDownloadRequest,
+    responses(
+        (status = 200, description = "Stored subtitle track", body = SubtitleResponse),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Subtitle download not enabled", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "subtitles"
+)]
+pub async fn download_subtitle(
+    State(service): State<SubtitleService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<SubtitleDownloadRequest>,
+) -> Result<Json<SubtitleResponse>, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let candidate = body.to_candidate();
+    let track = service
+        .download(
+            ItemId::parse_str(&id)?,
+            &candidate,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
+        .await?;
+    Ok(Json(SubtitleResponse::from_subtitle(&track)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,6 +236,7 @@ mod tests {
             language: Some("eng".to_owned()),
             forced: false,
             is_default: true,
+            ..Default::default()
         }]
     }
 

@@ -87,21 +87,41 @@ export function SettingsSubtitlesSection({
           </li>
           {subtitleTracks.map((track) => {
             const selected = track.id === activeSubtitle;
+            // Unservable bitmap tracks stay listed but inert with an honest
+            // note; the raw ISO code is the secondary line for a servable track
+            // whose label is a human-readable language name.
+            const secondary = !track.servable
+              ? strings.player.subtitleNotSupported
+              : track.language && track.label !== track.language
+                ? track.language
+                : null;
             return (
               <li key={track.id}>
                 <button
                   type="button"
                   onClick={() => onSubtitleChange(track.id)}
+                  disabled={!track.servable}
                   className={cn(
                     "flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-colors",
                     selected ? "bg-secondary-container text-on-secondary-container" : "text-on-surface hover:bg-surface-container",
+                    !track.servable && "cursor-not-allowed opacity-50 hover:bg-transparent",
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate">{track.label}</span>
-                    {track.forced && (
-                      <Badge variant="muted">{strings.player.forced}</Badge>
-                    )}
+                    <span className="flex min-w-0 flex-col">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate">{track.label}</span>
+                        {track.forced && (
+                          <Badge variant="muted">{strings.player.forced}</Badge>
+                        )}
+                        {track.hearingImpaired && (
+                          <Badge variant="muted">{strings.player.sdh}</Badge>
+                        )}
+                      </span>
+                      {secondary && (
+                        <span className="truncate text-xs text-on-surface-variant">{secondary}</span>
+                      )}
+                    </span>
                   </span>
                   {selected && <Check className="h-4 w-4 shrink-0 text-accent-sea-glass" aria-hidden="true" />}
                 </button>

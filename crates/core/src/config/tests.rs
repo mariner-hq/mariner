@@ -27,6 +27,13 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_DOWNLOADS__CACHE_DIR",
     "MARINER_DOWNLOADS__TTL_SECONDS",
     "MARINER_SUBTITLES__CACHE_DIR",
+    "MARINER_SUBTITLES__PRE_EXTRACT",
+    "MARINER_SUBTITLES__MAX_CACHE_MB",
+    "MARINER_SUBTITLES__DOWNLOAD__ENABLED",
+    "MARINER_SUBTITLES__DOWNLOAD__PROVIDER",
+    "MARINER_SUBTITLES__DOWNLOAD__API_KEY",
+    "MARINER_SUBTITLES__DOWNLOAD__BASE_URL",
+    "MARINER_SUBTITLES__DOWNLOAD__LANGUAGES",
     "MARINER_PROVIDERS__TMDB__KEY",
     "MARINER_PROVIDERS__TVDB__KEY",
     "MARINER_HLS__CACHE_DIR",
@@ -938,6 +945,15 @@ ttl_seconds = 86400
 
 [subtitles]
 cache_dir = "./data/subtitles"
+pre_extract = false
+max_cache_mb = 512
+
+[subtitles.download]
+enabled = true
+provider = "opensubtitles"
+api_key = "test-key"
+base_url = "https://api.example.test/v1"
+languages = ["en", "fr"]
 
 [hls]
 cache_dir = "./data/hls"
@@ -1134,6 +1150,21 @@ field_enrichers = [{ name = "wikipedia" }]
             PathBuf::from("./data/subtitles"),
             "subtitles.cache_dir should come from the [subtitles] section"
         );
+        assert!(
+            !config.subtitles.pre_extract,
+            "subtitles.pre_extract should come from the [subtitles] section"
+        );
+        assert_eq!(
+            config.subtitles.max_cache_mb, 512,
+            "subtitles.max_cache_mb should come from the [subtitles] section"
+        );
+        assert!(
+            config.subtitles.download.enabled,
+            "subtitles.download.enabled should come from the [subtitles.download] section"
+        );
+        assert_eq!(config.subtitles.download.provider, "opensubtitles");
+        assert_eq!(config.subtitles.download.api_key, "test-key");
+        assert_eq!(config.subtitles.download.languages, vec!["en", "fr"]);
 
         // [hls] fields.
         assert_eq!(

@@ -624,10 +624,36 @@ async fn main() {
     // default, which this replacement discards.
     {
         use mariner_core::services::SubtitleService;
-        state = state.with_subtitles(
+        let mut subtitle_service =
             SubtitleService::with_cache_dir(pool.clone(), config.subtitles.cache_dir.clone())
-                .with_write_actor(write_actor_handle.clone()),
-        );
+                .with_write_actor(write_actor_handle.clone())
+                .with_pre_extract(config.subtitles.pre_extract)
+                .with_download_languages(config.subtitles.download.languages.clone());
+        if config.subtitles.download.enabled && !config.subtitles.download.api_key.is_empty() {
+            use mariner_core::{OpenSubtitlesProvider, SubtitleGateway, SubtitleProviderError};
+            match OpenSubtitlesProvider::new(config.subtitles.download.api_key.clone()) {
+                Ok(mut provider) => {
+                    if let Some(base) = &config.subtitles.download.base_url {
+                        provider = provider.with_base_url(base.clone());
+                    }
+                    let gateway =
+                        SubtitleGateway::new().with_providers(vec![std::sync::Arc::new(provider)]);
+                    subtitle_service = subtitle_service.with_gateway(gateway);
+                    tracing::info!(
+                        provider = %config.subtitles.download.provider,
+                        languages = ?config.subtitles.download.languages,
+                        "subtitle provider download enabled"
+                    );
+                }
+                Err(SubtitleProviderError::ProviderFailure(e)) => {
+                    tracing::warn!(error = %e, "subtitle provider client failed to build — download disabled");
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "subtitle provider setup failed — download disabled");
+                }
+            }
+        }
+        state = state.with_subtitles(subtitle_service);
     }
 
     // Wire the HLS service with the configured cache dir + TTL and the

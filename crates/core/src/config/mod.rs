@@ -188,6 +188,20 @@ fn default_oidc_redirect_uri() -> String {
     "http://localhost:7797/api/v1/auth/oidc/callback".to_owned()
 }
 
+/// Parse a boolean environment-variable value (`1/true/yes/on` vs
+/// `0/false/no/off`, case-insensitive).
+fn parse_env_bool(key: &str, val: &str) -> Result<bool, ConfigError> {
+    match val.to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => Err(ConfigError::InvalidEnvVar {
+            key: key.to_owned(),
+            value: val.to_owned(),
+            detail: "expected a boolean".to_owned(),
+        }),
+    }
+}
+
 const fn default_oidc_auto_provision() -> bool {
     true
 }
@@ -795,6 +809,37 @@ impl Config {
         // ── subtitles ──
         if let Ok(val) = std::env::var("MARINER_SUBTITLES__CACHE_DIR") {
             self.subtitles.cache_dir = PathBuf::from(val);
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__PRE_EXTRACT") {
+            self.subtitles.pre_extract = parse_env_bool("MARINER_SUBTITLES__PRE_EXTRACT", &val)?;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__MAX_CACHE_MB") {
+            let mb: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_SUBTITLES__MAX_CACHE_MB".into(),
+                value: val,
+                detail: "expected a non-negative integer (megabytes)".into(),
+            })?;
+            self.subtitles.max_cache_mb = mb;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__ENABLED") {
+            self.subtitles.download.enabled =
+                parse_env_bool("MARINER_SUBTITLES__DOWNLOAD__ENABLED", &val)?;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__PROVIDER") {
+            self.subtitles.download.provider = val;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__API_KEY") {
+            self.subtitles.download.api_key = val;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__BASE_URL") {
+            self.subtitles.download.base_url = Some(val);
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__LANGUAGES") {
+            self.subtitles.download.languages = val
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect();
         }
 
         // ── hls ──

@@ -34,6 +34,8 @@ pub enum SubtitleSource {
     Embedded,
     /// A co-located sidecar file srt/.ass/.vtt) next to the media file.
     External,
+    /// A provider-fetched file cached on disk (not a co-located sidecar).
+    Downloaded,
 }
 
 impl SubtitleSource {
@@ -42,6 +44,7 @@ impl SubtitleSource {
         match self {
             SubtitleSource::Embedded => "embedded",
             SubtitleSource::External => "external",
+            SubtitleSource::Downloaded => "downloaded",
         }
     }
 }
@@ -53,6 +56,7 @@ impl FromStr for SubtitleSource {
         match s {
             "embedded" => Ok(SubtitleSource::Embedded),
             "external" => Ok(SubtitleSource::External),
+            "downloaded" => Ok(SubtitleSource::Downloaded),
             other => Err(ModelError::InvalidSubtitleSource(other.to_owned())),
         }
     }
@@ -65,6 +69,8 @@ pub struct Subtitle {
     pub media_item_id: ItemId,
     /// ISO 639 code (lowercased); `None` when unknown or unrecognized.
     pub language: Option<String>,
+    /// Human-readable title (stream tag or provider release name), if any.
+    pub title: Option<String>,
     /// Normalized format name (`srt`/`ass`/`vtt`) or the raw codec for
     /// unsupported formats (e.g. `hdmv_pgs_subtitle`).
     pub format: String,
@@ -73,14 +79,21 @@ pub struct Subtitle {
     pub forced: bool,
     /// `disposition.default` for embedded tracks; always `false` for sidecars.
     pub is_default: bool,
+    /// `disposition.hearing_impaired` (SDH/CC) for embedded tracks.
+    pub hearing_impaired: bool,
     /// ffprobe stream index for embedded tracks; `None` for sidecars.
     pub track_index: Option<i64>,
-    /// Sidecar path (external) or extracted standalone file (embedded, once
-    /// extracted — `None` until the first serve request).
+    /// Sidecar path (external) or extracted/converted cache file (embedded,
+    /// once materialized — `None` until then; downloaded rows point at the
+    /// cached provider file).
     pub file_path: Option<String>,
     /// The WebVTT cache file once converted; `None` until conversion (never
     /// set for native-VTT tracks, whose `file_path` is already servable).
     pub converted_path: Option<String>,
+    /// Provider name for downloaded tracks (e.g. "opensubtitles").
+    pub provider: Option<String>,
+    /// Provider-side file id, used to dedupe downloads.
+    pub provider_file_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -90,13 +103,17 @@ pub struct Subtitle {
 pub struct NewSubtitle {
     pub media_item_id: ItemId,
     pub language: Option<String>,
+    pub title: Option<String>,
     pub format: String,
     pub source: SubtitleSource,
     pub forced: bool,
     pub is_default: bool,
+    pub hearing_impaired: bool,
     pub track_index: Option<i64>,
     pub file_path: Option<String>,
     pub converted_path: Option<String>,
+    pub provider: Option<String>,
+    pub provider_file_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

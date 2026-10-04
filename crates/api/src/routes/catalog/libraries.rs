@@ -1449,10 +1449,12 @@ mod tests {
                 &mariner_core::NewSubtitle {
                     media_item_id: item.id.clone(),
                     language: None,
+                    title: None,
                     format: "vtt".to_string(),
                     source: mariner_core::SubtitleSource::External,
                     forced: false,
                     is_default: false,
+                    hearing_impaired: false,
                     track_index: None,
                     file_path: None,
                     converted_path: Some(
@@ -1461,6 +1463,8 @@ mod tests {
                             .to_string_lossy()
                             .to_string(),
                     ),
+                    provider: None,
+                    provider_file_id: None,
                     created_at: now_secs(),
                     updated_at: now_secs(),
                 },

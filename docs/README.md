@@ -35,7 +35,7 @@ breaking changes require a version bump.
 |---|---|
 | [Architecture](architecture.md) | The system's stable shape: crate layout, ERD, data flows, config resolution, error mapping, repository pattern |
 | [Metadata providers](metadata-provider.md) | The provider universe -- verified limits, what ships, what's deferred, and why |
-| [Features](features/) | Deep-dives that go beyond the API spec: [user profiles & preferences](features/user-profiles.md), [parental controls](features/parental-controls.md), [guest sharing](features/guest-sharing.md), [trickplay thumbnails](features/trickplay.md), [skip intro/credits markers](features/markers.md), [watch-together party mode](features/party-mode.md), [admin panel](features/admin-panel.md) |
+| [Features](features/) | Deep-dives that go beyond the API spec: [user profiles & preferences](features/user-profiles.md), [parental controls](features/parental-controls.md), [guest sharing](features/guest-sharing.md), [trickplay thumbnails](features/trickplay.md), [subtitles](features/subtitles.md), [skip intro/credits markers](features/markers.md), [watch-together party mode](features/party-mode.md), [admin panel](features/admin-panel.md) |
 | [Streaming capabilities](streaming-capabilities.md) | Playback reference: library census, the direct/remux/HLS decision layer, hardware decode × codec matrix, streaming options, gaps |
 | [Streaming validation](features/streaming-validation.md) | How the streaming-capabilities claims were verified: the AV1 forced-VAAPI result, the no-probe items decomposed, census corrections |
 | [CONTRIBUTING](../CONTRIBUTING.md) | Licensing, the ADR process, mandatory tests, doc-sync rules |

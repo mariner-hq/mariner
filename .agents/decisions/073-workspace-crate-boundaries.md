@@ -119,3 +119,16 @@ enforce or derive invariants over the shared data: `content_restriction`
 (rating levels + `ContentRestriction`), `probe::classify_chapter`,
 `normalize_name`, and the date/text helpers in `helpers`. They are shared by
 more than one leaf and have no natural single owner.
+
+**Amendment (2026-10-04, subtitle providers):** `mariner-providers` is
+re-chartered from "metadata sources" to **external content providers**. It now
+hosts two provider families under one crate and one network/HTTP/pacing/error
+framework: `providers::metadata::*` (TMDb/TVDb/…) and `providers::subtitles::*`
+(OpenSubtitles/…). Subtitle search/download is another provider family — the
+same shape as adding MusicBrainz — so no second network crate and no new edge
+are required; the crate already depends only on `mariner-types`.
+
+`mariner-subtitles` remains reserved (per the earlier amendment) for **native
+text conversion** (SRT/ASS/VTT → WebVTT) and pure discovery helpers, with no
+network and no DB. It is not extracted yet; this PR lands the provider family
+and the foundation work in the existing `db`/`core`/`media`/`api` split.

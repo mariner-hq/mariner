@@ -28,13 +28,17 @@ pub async fn insert_or_ignore(
                 "id",
                 "media_item_id",
                 "language",
+                "title",
                 "format",
                 "source",
                 "forced",
                 "is_default",
+                "hearing_impaired",
                 "track_index",
                 "file_path",
                 "converted_path",
+                "provider",
+                "provider_file_id",
                 "created_at",
                 "updated_at",
             ],
@@ -42,13 +46,17 @@ pub async fn insert_or_ignore(
                 SqlValue::text(SubtitleId::new().to_string()),
                 SqlValue::text(new.media_item_id.to_string()),
                 SqlValue::opt_text(new.language.as_deref()),
+                SqlValue::opt_text(new.title.as_deref()),
                 SqlValue::text(&new.format),
                 SqlValue::text(new.source.as_str()),
                 SqlValue::integer(if new.forced { 1 } else { 0 }),
                 SqlValue::integer(if new.is_default { 1 } else { 0 }),
+                SqlValue::integer(if new.hearing_impaired { 1 } else { 0 }),
                 SqlValue::opt_integer(new.track_index),
                 SqlValue::opt_text(new.file_path.as_deref()),
                 SqlValue::opt_text(new.converted_path.as_deref()),
+                SqlValue::opt_text(new.provider.as_deref()),
+                SqlValue::opt_text(new.provider_file_id.as_deref()),
                 SqlValue::integer(new.created_at),
                 SqlValue::integer(new.updated_at),
             ],
@@ -71,8 +79,9 @@ pub async fn find_by_media_item_id(
     media_item_id: ItemId,
 ) -> Result<Vec<Subtitle>, ModelError> {
     sqlx::query_as::<_, Subtitle>(
-        "SELECT id, media_item_id, language, format, source, forced, is_default, \
-                    track_index, file_path, converted_path, created_at, updated_at \
+        "SELECT id, media_item_id, language, title, format, source, forced, is_default, \
+                    hearing_impaired, track_index, file_path, converted_path, provider, \
+                    provider_file_id, created_at, updated_at \
              FROM subtitles WHERE media_item_id = ?1 \
              ORDER BY source, track_index, file_path",
     )
@@ -92,8 +101,9 @@ pub async fn find_by_id_and_item(
     media_item_id: ItemId,
 ) -> Result<Option<Subtitle>, ModelError> {
     sqlx::query_as::<_, Subtitle>(
-        "SELECT id, media_item_id, language, format, source, forced, is_default, \
-                    track_index, file_path, converted_path, created_at, updated_at \
+        "SELECT id, media_item_id, language, title, format, source, forced, is_default, \
+                    hearing_impaired, track_index, file_path, converted_path, provider, \
+                    provider_file_id, created_at, updated_at \
              FROM subtitles WHERE id = ?1 AND media_item_id = ?2",
     )
     .bind(track_id)

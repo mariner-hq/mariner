@@ -85,6 +85,7 @@ fn movie_probe() -> ProbedTechnicalInfo {
             track_index: 3,
             codec: Some("subrip".to_string()),
             language: Some("eng".to_string()),
+            ..Default::default()
         }],
     }
 }

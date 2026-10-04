@@ -1,0 +1,358 @@
+//! OpenSubtitles provider.
+//!
+//! **⚠️ NOT VERIFIED — needs human confirmation.** The request/response shape
+//! below follows the public OpenSubtitles.com REST v1 convention
+//! (`GET {base}/subtitles`, `POST {base}/download`). The official docs were
+//! unreachable when this was written (JS-rendered), so this must be checked
+//! against live docs and a real API key before release (see
+//! `docs/metadata-provider.md`). Tests exercise our own request construction
+//! against a mock, not the live service.
+
+use async_trait::async_trait;
+use serde::Deserialize;
+
+use super::super::error::SubtitleProviderError;
+use super::super::traits::SubtitleProvider;
+use super::super::types::{SubtitleCandidate, SubtitleQuery};
+use crate::http_client::{build_http_client, HttpClient};
+use crate::traits::RateLimit;
+
+/// Default OpenSubtitles REST base URL.
+const DEFAULT_BASE_URL: &str = "https://api.opensubtitles.com/api/v1";
+
+/// Max bytes we will accept for one downloaded subtitle file (10 MiB) — a
+/// subtitle file is text; anything larger is a hostile or broken payload.
+const MAX_DOWNLOAD_BYTES: usize = 10 * 1024 * 1024;
+
+/// OpenSubtitles provider.
+#[derive(Clone)]
+pub struct OpenSubtitlesProvider {
+    client: HttpClient,
+    base_url: String,
+    api_key: String,
+    user_agent: String,
+    /// Test-only escape hatch for the SSRF guard (wiremock on loopback).
+    allow_private_hosts: bool,
+}
+
+impl OpenSubtitlesProvider {
+    /// Build a provider with the default base URL.
+    pub fn new(api_key: impl Into<String>) -> Result<Self, SubtitleProviderError> {
+        Ok(Self {
+            client: build_http_client()
+                .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?,
+            base_url: DEFAULT_BASE_URL.to_owned(),
+            api_key: api_key.into(),
+            user_agent: "Mariner v0.1.0".to_owned(),
+            allow_private_hosts: false,
+        })
+    }
+
+    /// Override the base URL (tests / self-hosted compatible endpoints).
+    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = base_url.into().trim_end_matches('/').to_owned();
+        self
+    }
+
+    /// Whether an API key is configured (empty key = provider disabled).
+    pub fn has_key(&self) -> bool {
+        !self.api_key.is_empty()
+    }
+
+    /// Allow loopback/private download hosts (tests only).
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn allow_private_hosts(mut self) -> Self {
+        self.allow_private_hosts = true;
+        self
+    }
+}
+
+#[async_trait]
+impl SubtitleProvider for OpenSubtitlesProvider {
+    fn name(&self) -> &'static str {
+        "opensubtitles"
+    }
+
+    fn rate_limit(&self) -> Option<RateLimit> {
+        // Conservative default; the real quota is per-key and unverified.
+        Some(RateLimit {
+            requests: 20,
+            window: std::time::Duration::from_secs(60),
+            source: "OpenSubtitles default pace (unverified)",
+        })
+    }
+
+    async fn search(
+        &self,
+        query: &SubtitleQuery,
+    ) -> Result<Vec<SubtitleCandidate>, SubtitleProviderError> {
+        let mut req = self
+            .client
+            .get(format!("{}/subtitles", self.base_url))
+            .header("Api-Key", &self.api_key)
+            .header("User-Agent", &self.user_agent)
+            .header("Accept", "application/json");
+
+        if !query.languages.is_empty() {
+            req = req.query(&[("languages", query.languages.join(","))]);
+        }
+        if let Some(v) = &query.imdb_id {
+            req = req.query(&[("imdb_id", v.trim_start_matches("tt"))]);
+        }
+        if let Some(v) = &query.tmdb_id {
+            req = req.query(&[("tmdb_id", v.as_str())]);
+        }
+        if let Some(v) = &query.title {
+            req = req.query(&[("query", v.as_str())]);
+        }
+        if let Some(v) = query.year {
+            req = req.query(&[("year", v.to_string())]);
+        }
+        if let Some(v) = query.season {
+            req = req.query(&[("season_number", v.to_string())]);
+        }
+        if let Some(v) = query.episode {
+            req = req.query(&[("episode_number", v.to_string())]);
+        }
+        if let Some(v) = &query.file_hash {
+            req = req.query(&[("moviehash", v.as_str())]);
+        }
+        if let Some(v) = query.file_size {
+            req = req.query(&[("moviebytesize", v.to_string())]);
+        }
+
+        let resp = req.send().await.map_err(map_reqwest)?;
+        let status = resp.status();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(SubtitleProviderError::InvalidCredentials(
+                "OpenSubtitles rejected the API key".into(),
+            ));
+        }
+        if status.as_u16() == 429 {
+            return Err(SubtitleProviderError::RateLimited(
+                "OpenSubtitles quota exceeded".into(),
+            ));
+        }
+        if !status.is_success() {
+            return Err(SubtitleProviderError::ProviderFailure(format!(
+                "OpenSubtitles search returned {status}"
+            )));
+        }
+
+        let body: SearchResponse = resp
+            .json()
+            .await
+            .map_err(|e| SubtitleProviderError::ProviderFailure(format!("bad search body: {e}")))?;
+        if body.data.is_empty() {
+            return Err(SubtitleProviderError::NotFound("no subtitles".into()));
+        }
+        Ok(body
+            .data
+            .into_iter()
+            .filter_map(parse_search_item)
+            .collect())
+    }
+
+    async fn download(
+        &self,
+        candidate: &SubtitleCandidate,
+    ) -> Result<Vec<u8>, SubtitleProviderError> {
+        let file_id: i64 = candidate
+            .provider_file_id
+            .parse()
+            .map_err(|_| SubtitleProviderError::ProviderFailure("non-numeric file id".into()))?;
+
+        let resp = self
+            .client
+            .post(format!("{}/download", self.base_url))
+            .header("Api-Key", &self.api_key)
+            .header("User-Agent", &self.user_agent)
+            .header("Accept", "application/json")
+            .json(&serde_json::json!({ "file_id": file_id }))
+            .send()
+            .await
+            .map_err(map_reqwest)?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(SubtitleProviderError::ProviderFailure(format!(
+                "OpenSubtitles download returned {status}"
+            )));
+        }
+        let body: DownloadResponse = resp.json().await.map_err(|e| {
+            SubtitleProviderError::ProviderFailure(format!("bad download body: {e}"))
+        })?;
+
+        let link = body
+            .link
+            .filter(|l| !l.is_empty())
+            .ok_or_else(|| SubtitleProviderError::NotFound("no download link".into()))?;
+        if !is_safe_download_url(&link, self.allow_private_hosts) {
+            return Err(SubtitleProviderError::ProviderFailure(
+                "download link rejected by SSRF guard".into(),
+            ));
+        }
+
+        let file = self
+            .client
+            .get(&link)
+            .header("User-Agent", &self.user_agent)
+            .send()
+            .await
+            .map_err(map_reqwest)?;
+        if !file.status().is_success() {
+            return Err(SubtitleProviderError::ProviderFailure(format!(
+                "subtitle file returned {}",
+                file.status()
+            )));
+        }
+        if let Some(len) = file.content_length() {
+            if len as usize > MAX_DOWNLOAD_BYTES {
+                return Err(SubtitleProviderError::ProviderFailure(
+                    "subtitle file exceeds size cap".into(),
+                ));
+            }
+        }
+        let bytes = file.bytes().await.map_err(|e| {
+            SubtitleProviderError::ProviderFailure(format!("body read failed: {e}"))
+        })?;
+        if bytes.len() > MAX_DOWNLOAD_BYTES {
+            return Err(SubtitleProviderError::ProviderFailure(
+                "subtitle file exceeds size cap".into(),
+            ));
+        }
+        Ok(bytes.to_vec())
+    }
+}
+
+fn map_reqwest(e: reqwest::Error) -> SubtitleProviderError {
+    SubtitleProviderError::ProviderFailure(e.to_string())
+}
+
+/// Reject non-http(s), userinfo-bearing, or private/loopback download hosts
+/// unless explicitly allowed (tests).
+fn is_safe_download_url(raw: &str, allow_private: bool) -> bool {
+    let Ok(url) = reqwest::Url::parse(raw) else {
+        return false;
+    };
+    if url.scheme() != "https" && url.scheme() != "http" {
+        return false;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    if allow_private {
+        return true;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return !is_private_ip(ip);
+    }
+    // A hostname we cannot resolve cheaply — reject obvious localhost names.
+    !matches!(host, "localhost" | "localhost.localdomain")
+}
+
+fn is_private_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+        }
+        std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
+    }
+}
+
+fn parse_search_item(item: SearchItem) -> Option<SubtitleCandidate> {
+    let file_id = item.attributes.files.first()?.file_id?;
+    let release = item.attributes.release.clone();
+    Some(SubtitleCandidate {
+        provider: "opensubtitles".to_owned(),
+        provider_file_id: file_id.to_string(),
+        language: item.attributes.language,
+        format: None,
+        title: release.clone(),
+        release_name: release,
+        hearing_impaired: item.attributes.hearing_impaired,
+        forced: item.attributes.foreign_parts_only,
+        downloads: item.attributes.download_count,
+    })
+}
+
+#[derive(Deserialize)]
+struct SearchResponse {
+    #[serde(default)]
+    data: Vec<SearchItem>,
+}
+
+#[derive(Deserialize)]
+struct SearchItem {
+    #[serde(default)]
+    attributes: Attributes,
+}
+
+#[derive(Deserialize, Default)]
+struct Attributes {
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default)]
+    download_count: Option<i64>,
+    #[serde(default)]
+    release: Option<String>,
+    #[serde(default)]
+    hearing_impaired: bool,
+    #[serde(default)]
+    foreign_parts_only: bool,
+    #[serde(default)]
+    files: Vec<FileEntry>,
+}
+
+#[derive(Deserialize)]
+struct FileEntry {
+    file_id: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct DownloadResponse {
+    #[serde(default)]
+    link: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssrf_guard_rejects_private_and_non_https_without_flag() {
+        assert!(is_safe_download_url("https://example.com/a.srt", false));
+        assert!(!is_safe_download_url("http://127.0.0.1/a.srt", false));
+        assert!(!is_safe_download_url("http://10.0.0.5/a.srt", false));
+        assert!(!is_safe_download_url("file:///etc/passwd", false));
+        assert!(!is_safe_download_url(
+            "https://user:pass@example.com/a.srt",
+            false
+        ));
+        // Loopback allowed only with the test flag.
+        assert!(is_safe_download_url("http://127.0.0.1/a.srt", true));
+    }
+
+    #[test]
+    fn parses_a_search_item_into_a_candidate() {
+        let item: SearchItem = serde_json::from_value(serde_json::json!({
+            "attributes": {
+                "language": "en",
+                "download_count": 12,
+                "release": "Movie.2010.1080p",
+                "hearing_impaired": true,
+                "foreign_parts_only": true,
+                "files": [{"file_id": 42}]
+            }
+        }))
+        .expect("parse");
+        let candidate = parse_search_item(item).expect("candidate");
+        assert_eq!(candidate.provider, "opensubtitles");
+        assert_eq!(candidate.provider_file_id, "42");
+        assert_eq!(candidate.language.as_deref(), Some("en"));
+        assert!(candidate.hearing_impaired);
+        assert!(candidate.forced);
+    }
+}

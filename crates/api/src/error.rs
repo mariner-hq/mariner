@@ -224,6 +224,12 @@ impl From<SubtitleServiceError> for ApiError {
             | SubtitleServiceError::DatabaseError(_)
             | SubtitleServiceError::IoError(_)
             | SubtitleServiceError::Internal(_) => ApiError::Internal(e.to_string()),
+            SubtitleServiceError::DownloadDisabled => {
+                ApiError::UnprocessableEntity("subtitle download is not enabled".into())
+            }
+            SubtitleServiceError::DownloadFailed(_)
+            | SubtitleServiceError::Provider(_)
+            | SubtitleServiceError::Gateway(_) => ApiError::Internal(e.to_string()),
         }
     }
 }

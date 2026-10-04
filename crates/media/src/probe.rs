@@ -279,6 +279,10 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
                     track_index: index,
                     codec: stream.codec_name.clone(),
                     language: stream.tags.language.clone(),
+                    title: stream.tags.title.clone(),
+                    forced: stream.disposition.forced.unwrap_or(0) != 0,
+                    is_default: stream.disposition.is_default.unwrap_or(0) != 0,
+                    hearing_impaired: stream.disposition.hearing_impaired.unwrap_or(0) != 0,
                 });
             }
             // Data/attachment/unknown streams carry no playback-relevant
@@ -358,12 +362,26 @@ struct FfprobeStream {
     sample_rate: Option<String>,
     #[serde(default)]
     tags: FfprobeTags,
+    #[serde(default)]
+    disposition: FfprobeDisposition,
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct FfprobeTags {
     #[serde(default)]
     language: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct FfprobeDisposition {
+    #[serde(default)]
+    forced: Option<i64>,
+    #[serde(default, rename = "default")]
+    is_default: Option<i64>,
+    #[serde(default)]
+    hearing_impaired: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]

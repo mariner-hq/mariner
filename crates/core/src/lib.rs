@@ -22,6 +22,10 @@ pub use mariner_providers::providers::{
     ItunesProvider, MusicBrainzProvider, NotFoundProvider, StubProvider, TmdbProvider,
     TvdbProvider, WikipediaEnricher,
 };
+pub use mariner_providers::subtitles::{
+    OpenSubtitlesProvider, SubtitleCandidate, SubtitleGateway, SubtitleGatewayError,
+    SubtitleProviderError,
+};
 pub use mariner_providers::traits::{ArtworkFetcher, FieldEnricher, MatchProvider};
 pub use mariner_providers::{
     build_http_client, Gateway, GatewayError, HttpClient, NfoError, ProviderError,

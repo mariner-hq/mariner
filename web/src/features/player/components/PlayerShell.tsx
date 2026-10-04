@@ -17,6 +17,7 @@ import { useItemExit } from "@/features/party/hooks/use-item-exit";
 import { itemDisplayTitle } from "@/lib/item-title";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { isServableSubtitleFormat } from "@/features/player/lib/player-utils";
+import { displayLanguage } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { AudioTrackOption } from "@/features/player/lib/settings-options";
@@ -241,16 +242,33 @@ export const PlayerShell = memo(function PlayerShell() {
 
   // Stable array identity so the memoized SettingsPanel can bail out of the
   // 4 Hz position-tick re-renders (the mapping is derived from subtitleTracks).
+  //
+  // Every track is listed — unservable bitmap tracks become disabled rows
+  // rather than silently vanishing (the resolver still auto-selects servable
+  // formats only). Until `servable`/`hearing_impaired` land in the generated
+  // schema they are read defensively, falling back to the format predicate.
   const subtitleOptions = useMemo(
     () =>
-      subtitleTracks
-        .filter((track) => isServableSubtitleFormat(track.format))
-        .map((track) => ({
+      subtitleTracks.map((track) => {
+        const languageName = displayLanguage(track.language) ?? "";
+        const servable =
+          "servable" in track && typeof track.servable === "boolean"
+            ? track.servable
+            : isServableSubtitleFormat(track.format);
+        const hearingImpaired =
+          "hearing_impaired" in track && typeof track.hearing_impaired === "boolean"
+            ? track.hearing_impaired
+            : false;
+        return {
           id: track.id,
-          label: track.language ? track.language : strings.player.default,
+          label: languageName || track.language || strings.player.default,
+          languageName,
           language: track.language ?? "",
           forced: track.forced,
-        })),
+          servable,
+          hearingImpaired,
+        };
+      }),
     [subtitleTracks],
   );
 

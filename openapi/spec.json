@@ -3916,6 +3916,144 @@
         }
       }
     },
+    "/api/v1/items/{id}/subtitles/download": {
+      "post": {
+        "tags": [
+          "subtitles"
+        ],
+        "summary": "Download a provider subtitle candidate and store it as a track.",
+        "operationId": "download_subtitle",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitleDownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Stored subtitle track",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Subtitle download not enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/subtitles/search": {
+      "get": {
+        "tags": [
+          "subtitles"
+        ],
+        "summary": "Search external subtitle providers for an item.",
+        "description": "Returns candidate tracks from the configured providers for the user to\npick from. Requires provider download to be enabled in config.",
+        "operationId": "search_subtitles",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provider subtitle candidates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SubtitleCandidateResponse"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Subtitle download not enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/subtitles/{track_id}": {
       "get": {
         "tags": [
@@ -13031,6 +13169,101 @@
           }
         }
       },
+      "SubtitleCandidateResponse": {
+        "type": "object",
+        "description": "One provider subtitle search result.",
+        "required": [
+          "provider",
+          "provider_file_id",
+          "hearing_impaired",
+          "forced"
+        ],
+        "properties": {
+          "downloads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "forced": {
+            "type": "boolean"
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hearing_impaired": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_file_id": {
+            "type": "string"
+          },
+          "release_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SubtitleDownloadRequest": {
+        "type": "object",
+        "description": "Request to download a provider subtitle candidate.",
+        "required": [
+          "provider",
+          "provider_file_id"
+        ],
+        "properties": {
+          "forced": {
+            "type": "boolean"
+          },
+          "hearing_impaired": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_file_id": {
+            "type": "string"
+          },
+          "release_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "SubtitleResponse": {
         "type": "object",
         "description": "One discoverable subtitle track as exposed over the API.\n\nServer-side cache paths (`file_path` / `converted_path`) are deliberately\nnot exposed — they leak the server's filesystem layout. Clients list\ntracks, then fetch a track's WebVTT via `GET /items/{id}/subtitles/{id}`.",
@@ -13039,8 +13272,10 @@
           "media_item_id",
           "format",
           "source",
+          "servable",
           "forced",
           "is_default",
+          "hearing_impaired",
           "created_at",
           "updated_at"
         ],
@@ -13056,6 +13291,10 @@
           "format": {
             "type": "string",
             "description": "`srt` / `ass` / `vtt`, or the raw codec for unsupported formats\n(e.g. `hdmv_pgs_subtitle` — listed but not servable as WebVTT)."
+          },
+          "hearing_impaired": {
+            "type": "boolean",
+            "description": "Hearing-impaired / SDH track."
           },
           "id": {
             "type": "string"
@@ -13074,9 +13313,20 @@
           "media_item_id": {
             "type": "string"
           },
+          "servable": {
+            "type": "boolean",
+            "description": "True when the format can be served as WebVTT. Bitmap subtitles are\nlisted but `false`."
+          },
           "source": {
             "type": "string",
-            "description": "`embedded` (in the container) or `external` (sidecar file)."
+            "description": "`embedded` (in the container), `external` (sidecar file), or\n`downloaded` (provider-fetched, cached on disk)."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Human-readable title (stream tag or provider release name), if any."
           },
           "track_index": {
             "type": [

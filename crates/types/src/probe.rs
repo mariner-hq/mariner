@@ -146,7 +146,7 @@ pub struct ProbedAudioTrack {
 }
 
 /// A single subtitle stream probed from the file.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProbedSubtitleTrack {
     /// The stream index as reported by ffprobe (unique per file).
     pub track_index: i64,
@@ -154,6 +154,14 @@ pub struct ProbedSubtitleTrack {
     pub codec: Option<String>,
     /// ISO 639 language tag from the stream's tags, if reported.
     pub language: Option<String>,
+    /// The stream's `tags.title`, if reported (e.g. "English (SDH)").
+    pub title: Option<String>,
+    /// `disposition.forced` — forced tracks are shown even when subtitles are off.
+    pub forced: bool,
+    /// `disposition.default` — the player should enable this track by default.
+    pub is_default: bool,
+    /// `disposition.hearing_impaired` — SDH/CC tracks.
+    pub hearing_impaired: bool,
 }
 
 /// One embedded chapter probed from the file (`ffprobe -show_chapters`).
