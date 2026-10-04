@@ -285,26 +285,6 @@ impl TranscodeRunner for StubTranscodeRunner {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn anchored_input_prefixes_only_relative_dash_paths() {
-        assert_eq!(
-            anchored_input(Path::new("/media/movies/in.mkv")),
-            "/media/movies/in.mkv"
-        );
-        assert_eq!(anchored_input(Path::new("movies/in.mkv")), "movies/in.mkv");
-        // A relative path starting with `-` would be parsed as an ffmpeg
-        // option — the `./` anchor is exactly the hardening this helper adds.
-        assert_eq!(
-            anchored_input(Path::new("-media/movies/in.mkv")),
-            "./-media/movies/in.mkv"
-        );
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Encoder / container mappings (ffmpeg name mapping).
 // ---------------------------------------------------------------------------
@@ -485,4 +465,24 @@ pub async fn transcode_download_rendition(
         .await
         .map_err(|e| TranscodeError::SpawnError(e.to_string()))?;
     Ok(metadata.len() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anchored_input_prefixes_only_relative_dash_paths() {
+        assert_eq!(
+            anchored_input(Path::new("/media/movies/in.mkv")),
+            "/media/movies/in.mkv"
+        );
+        assert_eq!(anchored_input(Path::new("movies/in.mkv")), "movies/in.mkv");
+        // A relative path starting with `-` would be parsed as an ffmpeg
+        // option — the `./` anchor is exactly the hardening this helper adds.
+        assert_eq!(
+            anchored_input(Path::new("-media/movies/in.mkv")),
+            "./-media/movies/in.mkv"
+        );
+    }
 }
