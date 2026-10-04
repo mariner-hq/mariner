@@ -6,56 +6,28 @@
 //! use cases, coordinate repositories, and own business rules. Each service
 //! represents exactly one business capability.
 
-pub mod browse;
-pub mod cache_cleaner;
-pub mod collection;
-pub mod download;
-pub mod enrichment;
+pub mod catalog;
 pub mod error;
-pub mod favorite;
-pub mod genre;
-pub mod hls;
-pub mod home;
-pub mod image;
-pub mod library;
-pub mod maintenance;
-pub mod markers;
-pub mod music;
-pub mod overrides;
-pub mod parental;
-pub mod party;
-pub mod person;
-pub mod playback;
-pub mod probe;
-pub mod profile;
-pub mod remux;
-pub mod search;
-pub mod share;
-pub mod show;
-pub mod smart_playlist;
-pub mod stream;
-pub mod subtitle;
-pub mod transcode;
-pub mod trickplay;
+pub mod identity;
+pub mod media;
+pub mod ops;
+pub mod social;
 
-pub mod system;
-
-pub mod auth;
-pub mod user;
-
-pub mod viewer;
-
-pub mod activity_feed;
-pub mod webhook;
-
-pub mod access;
-
-pub mod backup;
-pub mod item;
-pub mod schedule;
-pub mod settings;
-
-pub mod oidc;
+// Flat module aliases: services are grouped into bounded-context directories,
+// but the historical `services::<name>::…` paths stay valid so call sites and
+// the type façade below are unaffected by the regrouping.
+pub use catalog::{
+    browse, collection, enrichment, favorite, genre, home, image, item, library, music, overrides,
+    person, search, show, smart_playlist,
+};
+pub use identity::{access, auth, oidc, parental, profile, user, viewer};
+pub use media::{
+    download, hls, markers, playback, probe, remux, stream, subtitle, transcode, trickplay,
+};
+pub use ops::{
+    activity_feed, backup, cache_cleaner, maintenance, schedule, settings, system, webhook,
+};
+pub use social::{party, share};
 
 pub use access::{
     assert_item_grant, assert_season_grant, assert_show_grant, can_access_library,
