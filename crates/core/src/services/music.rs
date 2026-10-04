@@ -40,7 +40,7 @@ impl MusicService {
     ///
     /// `restriction` excludes restricted tracks at the query layer (a no-op
     /// for music, which has no ratings). `allowed` restricts to the viewer's
-    /// granted libraries  — `None` (admins) is unrestricted. An
+    /// granted libraries — `None` (admins) is unrestricted. An
     /// artist with no visible track is omitted entirely rather than shown
     /// with a zero album count.
     pub async fn list_artists(
@@ -67,7 +67,7 @@ impl MusicService {
     ///
     /// `restriction` excludes restricted tracks at the query layer (a no-op
     /// for music, which has no ratings). `allowed` restricts to the viewer's
-    /// granted libraries  — `None` (admins) is unrestricted.
+    /// granted libraries — `None` (admins) is unrestricted.
     ///
     /// Returns `ModelError::ArtistNotFound` for a nonexistent artist, and the
     /// same error for an artist with no visible track.
@@ -128,7 +128,7 @@ impl MusicService {
     ///
     /// `restriction` excludes restricted tracks at the query layer (a no-op
     /// for music, which has no ratings). `allowed` restricts to the viewer's
-    /// granted libraries  — `None` (admins) is unrestricted.
+    /// granted libraries — `None` (admins) is unrestricted.
     ///
     /// Returns `ModelError::AlbumNotFound` for a nonexistent album, and the
     /// same error for an album with no visible track.
@@ -148,7 +148,7 @@ impl MusicService {
     /// List an album's tracks, paginated and fully enriched, ordered by track
     /// number. `restriction` excludes restricted items at the query layer (a
     /// no-op for music, which has no ratings). `allowed` restricts to the
-    /// viewer's granted libraries  — `None` (admins) is unrestricted.
+    /// viewer's granted libraries — `None` (admins) is unrestricted.
     ///
     /// Returns `ModelError::AlbumNotFound` for a nonexistent album, and the
     /// same error for an album with no visible track.

@@ -10,7 +10,7 @@
 //! enforces a **1 request per second** rate limit per source IP address.
 //!
 //! Source (rate limiting): <https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting>
-//! Source (API overview):  <https://musicbrainz.org/doc/MusicBrainz_API>
+//! Source (API overview): <https://musicbrainz.org/doc/MusicBrainz_API>
 //!
 //! # Rate limiting
 //!

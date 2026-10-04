@@ -43,17 +43,36 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # Production-mode gate: `cargo check --workspace` unifies the
-      # test-utils feature (mariner-bench enables it as a normal dependency),
-      # which masks handler-to-repository layering breaches that only show
-      # when the api crate is checked against core WITHOUT test-utils.
+      # Production-mode gate: catches handler-to-repository layering breaches
+      # masked by the test-utils feature unification of a `--workspace` build.
       - name: Production-mode API check (no test-utils)
         run: cargo check -p api
+
+      - name: Crate-graph check (ADR-073)
+        run: bash scripts/check-crate-graph.sh
+
+      - name: Comment-citation guard (ADR-012)
+        run: |
+          hits=$(grep -rInE '^[[:space:]]*(///|//!|//|/\*|\{/\*).*(ADR-[0-9]{3}|MAR-[0-9]{3})' crates/ || true)
+          if [ -n "$hits" ]; then
+            echo "ERROR: ADR-/MAR- references in code comments (ADR-012):" >&2
+            echo "$hits" >&2
+            exit 1
+          fi
+
+      - name: Crate-alias guard (ADR-073 rule 5)
+        run: |
+          hits=$(grep -rnE "pub use mariner_[a-z_]+ as " crates/ || true)
+          if [ -n "$hits" ]; then
+            echo "ERROR: module/crate aliases are banned; use type-level pub use:" >&2
+            echo "$hits" >&2
+            exit 1
+          fi
 
       - name: Write-SQL invariant grep
         run: |
           write_sql=$(grep -rnE "\b(INSERT INTO|UPDATE |DELETE FROM|ON CONFLICT)\b" crates/ \
-            | grep -vE "crates/core/src/write_actor\.rs|activity_feed" \
+            | grep -vE "crates/db/src/write_actor\.rs|activity_feed" \
             | grep -vE "://|//" || true)
           if [ -n "$write_sql" ]; then
             echo "ERROR: SQLite write SQL found outside write_actor.rs / activity_feed:" >&2

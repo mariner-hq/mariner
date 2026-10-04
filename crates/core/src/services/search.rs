@@ -37,10 +37,10 @@ impl SearchService {
     /// Episodes are never returned: a TV hit surfaces as its show. An empty or
     /// whitespace-only query returns an empty result (not an error).
     /// `restriction` excludes restricted items at the query layer.
-    /// `allowed` restricts to the viewer's granted libraries  —
+    /// `allowed` restricts to the viewer's granted libraries —
     /// `None` (admins) is unrestricted.
     //
-    // 8 params —  acknowledges the ergonomics wart; bundling viewer
+    // 8 params — acknowledges the ergonomics wart; bundling viewer
     // + is_admin + allowed into a context object is the documented follow-up
     // if the signature grows again.
     #[allow(clippy::too_many_arguments)]

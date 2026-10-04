@@ -159,7 +159,7 @@ function clauseHasValue(clause: FilterClause): boolean {
 }
 
 let groupSeed = 0;
-/** A stable group id . */
+/** A stable group id. */
 export function groupId(): string {
   groupSeed += 1;
   return `group-${groupSeed}-${Math.random().toString(36).slice(2, 6)}`;

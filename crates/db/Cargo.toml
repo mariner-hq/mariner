@@ -24,3 +24,5 @@ uuid = { version = "1", features = ["v4", "v7"] }
 
 [dev-dependencies]
 mariner-media = { path = "../media", features = ["test-utils"] }
+# Available to the crate's own tests regardless of the `test-utils` feature.
+tempfile = "3"

@@ -29,7 +29,7 @@ interface TransportParams {
 /**
  * Transport actions — play/pause, seeking and fullscreen, all wrapping the
  * <video> element and the HLS session lifecycle. Reads state through refs so
- * the callbacks stay stable .
+ * the callbacks stay stable.
  */
 export function usePlayerTransport({
   videoRef,
@@ -62,7 +62,7 @@ export function usePlayerTransport({
    * Shared seek core. `exact = false` is the scrub/arrow-key path: native
    * seeks tolerate the +`SEEK_EDGE_SLACK_S` band past the buffered edge (a
    * small forward nudge may wait a beat for the next segment). `exact = true`
-   * is the skip-intro/credits path : the seek
+   * is the skip-intro/credits path: the seek
    * must land AT the marker end in one click, so nothing beyond the actually
    * appended bytes is left to hls.js's live-window snapping — any target past
    * the buffered edge restarts the session anchored there (media 0 == target,
@@ -209,7 +209,7 @@ export function usePlayerTransport({
   /** Scrubbing / replay / forward — a nudge within the slack band may wait a
    *  beat for the next segment instead of restarting the session. */
   const seek = useCallback((contentSeconds: number) => seekTo(contentSeconds, false), [seekTo]);
-  /** The skip-intro/credits seek : deterministic — lands AT the
+  /** The skip-intro/credits seek: deterministic — lands AT the
    *  marker end in one click (native inside buffered data, exact session
    *  re-anchor beyond it, final-slack targets play out from the buffered
    *  edge). Never exposed to the scrub bar. */

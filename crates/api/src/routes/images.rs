@@ -1,4 +1,4 @@
-//! Local artwork serving routes  — the fetch-through proxy backed by
+//! Local artwork serving routes — the fetch-through proxy backed by
 //! [`ImageService`].
 //!
 //! Each route resolves one artwork kind for a subject (item / show / season):
@@ -96,13 +96,20 @@ fn checked_person_kind(kind: &str) -> Result<(), ApiError> {
 )]
 async fn get_item_image(
     State(service): State<Option<ImageService>>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path((id, kind)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let service =
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     checked_kind(&kind)?;
     let item_id = ItemId::parse_str(&id)?;
+    mariner_core::services::access::assert_item_grant(
+        service.pool(),
+        item_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
     match service.resolve_item(&item_id, &kind).await {
         Ok(resolution) => respond(resolution, &id, &kind).await,
         Err(e) => Err(api_error(e, &id, &kind)),
@@ -127,13 +134,20 @@ async fn get_item_image(
 )]
 async fn get_show_image(
     State(service): State<Option<ImageService>>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path((id, kind)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let service =
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     checked_kind(&kind)?;
     let show_id = ShowId::parse_str(&id)?;
+    mariner_core::services::access::assert_show_grant(
+        service.pool(),
+        show_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
     match service.resolve_show(&show_id, &kind).await {
         Ok(resolution) => respond(resolution, &id, &kind).await,
         Err(e) => Err(api_error(e, &id, &kind)),
@@ -158,20 +172,27 @@ async fn get_show_image(
 )]
 async fn get_season_image(
     State(service): State<Option<ImageService>>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path((id, kind)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let service =
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     checked_kind(&kind)?;
     let season_id = SeasonId::parse_str(&id)?;
+    mariner_core::services::access::assert_season_grant(
+        service.pool(),
+        season_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
     match service.resolve_season(&season_id, &kind).await {
         Ok(resolution) => respond(resolution, &id, &kind).await,
         Err(e) => Err(api_error(e, &id, &kind)),
     }
 }
 
-/// Serve a person's headshot  — cached bytes when the
+/// Serve a person's headshot — cached bytes when the
 /// cache holds them, otherwise a fill-through fetch or a 302 to the stored
 /// origin URL. People carry a single `headshot` kind today.
 #[utoipa::path(
@@ -278,12 +299,19 @@ fn api_error(
 )]
 async fn list_item_images(
     State(service): State<Option<ImageService>>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ImageVariantResponse>>, ApiError> {
     let service =
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     let item_id = ItemId::parse_str(&id)?;
+    mariner_core::services::access::assert_item_grant(
+        service.pool(),
+        item_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
     let variants = service
         .variants(&item_id)
         .await
@@ -315,13 +343,20 @@ async fn list_item_images(
 )]
 async fn get_item_image_variant(
     State(service): State<Option<ImageService>>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path((id, image_id)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let service =
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     let item_id = ItemId::parse_str(&id)?;
     let image_id = ImageId::parse_str(&image_id)?;
+    mariner_core::services::access::assert_item_grant(
+        service.pool(),
+        item_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
     match service.resolve_variant(&item_id, &image_id).await {
         Ok(resolution) => respond(resolution, &id, "variant").await,
         Err(e) => Err(api_error(e, &id, "variant")),
@@ -357,6 +392,13 @@ async fn select_item_image(
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     let item_id = ItemId::parse_str(&id)?;
     let image_id = ImageId::parse_str(&image_id)?;
+    mariner_core::services::access::assert_item_grant(
+        service.pool(),
+        item_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
     let row = service
         .variant(&item_id, &image_id)
         .await
@@ -557,6 +599,35 @@ mod tests {
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 
+    /// A standard user with no grant for the item's library gets the same 404
+    /// as a missing item — the image routes are not a library-grant oracle.
+    #[tokio::test]
+    async fn get_image_for_ungranted_library_returns_404() {
+        let (state, _admin_token, db, _cache_dir) = state_with_images().await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/m/a.mkv").await;
+
+        let viewer = state
+            .user_service
+            .create_user("viewer", "password", None, false)
+            .await
+            .expect("create standard user");
+        let token = state
+            .auth_service
+            .create_session(viewer.id)
+            .await
+            .expect("create session");
+
+        let app = router().with_state(state);
+        for path in [
+            format!("/api/v1/items/{}/images/poster", item.id),
+            format!("/api/v1/items/{}/images", item.id),
+        ] {
+            let res = get(&app, &path, Some(&token)).await;
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "path {path}");
+        }
+    }
+
     #[tokio::test]
     async fn get_without_session_returns_401() {
         let (state, _token, _db, _cache_dir) = state_with_images().await;
@@ -590,7 +661,7 @@ mod tests {
         assert_eq!(body["code"], "not_found");
     }
 
-    // --  Phase 5: the art picker (list / variant / select) ----------
+    // -- Phase 5: the art picker (list / variant / select) ----------
 
     #[tokio::test]
     async fn list_item_images_returns_variants_with_selection() {
@@ -924,7 +995,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
-    // -- people headshots  ------------------------------
+    // -- people headshots ------------------------------
 
     #[tokio::test]
     async fn get_person_headshot_serves_cached_bytes_after_first_request_fills_cache() {

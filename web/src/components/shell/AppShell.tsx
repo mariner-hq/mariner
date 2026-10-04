@@ -32,7 +32,7 @@ function AppShellChrome() {
   const { data: user } = useCurrentUser();
   const profile = useCurrentProfile();
   const logout = useLogout();
-  // Party presence events : near-instant discovery/removal of rooms
+  // Party presence events: near-instant discovery/removal of rooms
   // on the nav indicator and item-page join affordance for non-members — the
   // global SSE feed is mounted with the shell so every shell page observes it.
   usePartyPresenceSync();

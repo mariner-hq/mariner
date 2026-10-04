@@ -28,7 +28,7 @@ pub struct CollectionRequest {
     pub name: String,
 }
 
-/// Request body for adding an item or TV show to a collection (POST.../items).
+/// Request body for adding an item or TV show to a collection (POST .../items).
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct AddCollectionItemRequest {
     /// Media item to add — exactly one of `media_item_id` / `show_id`.

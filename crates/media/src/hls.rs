@@ -8,11 +8,11 @@
 //!
 //! Three quality tiers, capped at source resolution (no upscaling):
 //!
-//! | Tier  | Resolution | Video bitrate |
+//! | Tier | Resolution | Video bitrate |
 //! |-------|------------|---------------|
-//! | 1080p | 1920×1080  | 5000 kbps     |
-//! | 720p  | 1280×720   | 2800 kbps     |
-//! | 480p  | 854×480    | 1400 kbps     |
+//! | 1080p | 1920×1080 | 5000 kbps |
+//! | 720p | 1280×720 | 2800 kbps |
+//! | 480p | 854×480 | 1400 kbps |
 //!
 //! # Session layout
 //!

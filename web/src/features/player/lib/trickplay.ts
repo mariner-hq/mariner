@@ -57,7 +57,7 @@ export function trickplayFrameAt(manifest: TrickplayManifest, seconds: number): 
 
 /** The sprite-sheet geometry the seek preview needs, validated (finite and
  *  positive) at the trust boundary — a corrupt manifest must degrade to a
- *  time-only preview, never NaN/Infinity pixel arithmetic . */
+ *  time-only preview, never NaN/Infinity pixel arithmetic. */
 export interface TrickplayGeometry {
   thumbWidth: number;
   thumbHeight: number;

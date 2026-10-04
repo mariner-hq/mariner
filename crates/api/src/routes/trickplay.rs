@@ -64,6 +64,16 @@ async fn get_trickplay_manifest(
     })?;
     let item_id = ItemId::parse_str(&item_id)?;
 
+    // Library-grant gate first (H3/iDOR): an ungranted caller must not reach
+    // the self-heal enqueue below (which would spawn whole-file ffmpeg work).
+    mariner_core::services::access::assert_item_grant(
+        service.pool(),
+        item_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
+
     // Enforce content restrictions.
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
@@ -119,6 +129,16 @@ async fn get_trickplay_sprite(
         )
     })?;
     let item_id = ItemId::parse_str(&item_id)?;
+
+    // Library-grant gate first (H3/iDOR): an ungranted caller must not reach
+    // the self-heal enqueue below (which would spawn whole-file ffmpeg work).
+    mariner_core::services::access::assert_item_grant(
+        service.pool(),
+        item_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
 
     // Enforce content restrictions.
     let restriction = ContentRestriction::for_session(

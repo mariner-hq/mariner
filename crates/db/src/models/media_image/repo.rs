@@ -264,7 +264,7 @@ pub async fn find_content_type(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-// -- maintenance sweep reads  -------------------------------
+// -- maintenance sweep reads -------------------------------
 //
 // `ImageMaintenance` reconstructs cache paths from (subject_id, kind) and needs
 // every cached row across the three tables — one projection query per table.

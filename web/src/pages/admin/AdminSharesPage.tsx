@@ -25,7 +25,7 @@ import {
   type ShareTokenResponse,
 } from "@/pages/admin/shares/share-token-utils";
 
-/** Share-token management — list, create, revoke, delete . */
+/** Share-token management — list, create, revoke, delete. */
 export function AdminSharesPage() {
   const { data: tokens = [], isPending, isError, refetch } = useShareTokens();
   const { data: libraries = [] } = useLibraries();

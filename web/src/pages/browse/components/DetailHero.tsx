@@ -33,7 +33,7 @@ export function DetailHero({
   actions?: ReactNode;
 }) {
   // The background layer wants landscape art; the poster (portrait) stays the
-  // universal fallback so art-less items keep the current look .
+  // universal fallback so art-less items keep the current look.
   const wash = backdropUrl ?? posterUrl;
   return (
     <>

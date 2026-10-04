@@ -151,7 +151,7 @@ export type FilterValue =
  * The param name is `field_operator` and the value is the payload, so every
  * clause is individually readable, shareable, and hand-editable — no JSON
  * blob, no ids, no labels. `validateSearch` is the trust boundary: a param
- * that does not encode a valid clause is dropped, never trusted .
+ * that does not encode a valid clause is dropped, never trusted.
  */
 export type FilterParams = Readonly<Record<string, string>>;
 
@@ -162,7 +162,7 @@ export function paramKey(field: FilterField, operator: FilterOperator): string {
 
 /**
  * The operators each field accepts — the frontend mirror of the core
- * compiler's `validate_clause` . A pair
+ * compiler's `validate_clause`. A pair
  * outside this matrix is dropped, never sent: the API would reject it with a
  * 422 the user cannot act on.
  */

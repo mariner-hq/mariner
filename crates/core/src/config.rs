@@ -28,10 +28,10 @@
 //! | `MARINER_DATABASE__PATH` | [`DatabaseConfig::path`] |
 //! | `MARINER_LOG_LEVEL` | [`Config::log_level`] (`trace`, `debug`, `info`, `warn`, `error`) |
 //! | `MARINER_LOGGING__FORMAT` | [`LoggingConfig::format`] (`text`, `json`) |
-//! | `MARINER_LOGGING__FILE`   | [`LoggingConfig::file`] (path for daily-rotated log file; also written to stderr) |
+//! | `MARINER_LOGGING__FILE` | [`LoggingConfig::file`] (path for daily-rotated log file; also written to stderr) |
 //! | `MARINER_PROVIDERS__TMDB__KEY` | TMDb API Read Access Token (sets key on all library types using `tmdb` provider) |
 //! | `MARINER_PROVIDERS__TVDB__KEY` | TVDb API key, v4 login credential (sets key on all library types using `tvdb` provider) |
-//! | `MARINER_HLS__CACHE_DIR`      | [`HlsConfig::cache_dir`] |
+//! | `MARINER_HLS__CACHE_DIR` | [`HlsConfig::cache_dir`] |
 //! | `MARINER_HLS__SEGMENT_TTL_SECONDS` | [`HlsConfig::segment_ttl_seconds`] |
 //! | `MARINER_HLS__MAX_CONCURRENT_SESSIONS` | [`HlsConfig::max_concurrent_sessions`] |
 //! | `MARINER_HLS__MAX_SESSIONS_PER_USER` | [`HlsConfig::max_sessions_per_user`] |
@@ -2319,7 +2319,7 @@ impl Config {
             self.hls.max_sessions_per_user = n;
         }
 
-        // ── remux  ──
+        // ── remux ──
         if let Ok(val) = std::env::var("MARINER_REMUX__CACHE_DIR") {
             self.remux.cache_dir = PathBuf::from(val);
         }
@@ -2488,7 +2488,7 @@ impl Config {
             self.trickplay.enabled = b;
         }
 
-        // ── markers  ──
+        // ── markers ──
         if let Ok(val) = std::env::var("MARINER_MARKERS__ENABLED") {
             let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_MARKERS__ENABLED".into(),
@@ -2686,7 +2686,7 @@ impl Config {
             self.markers.blackdetect_pix_th = f;
         }
 
-        // ── images  ──
+        // ── images ──
         if let Ok(val) = std::env::var("MARINER_IMAGES__CACHE_DIR") {
             self.images.cache_dir = PathBuf::from(val);
         }
@@ -3543,7 +3543,7 @@ port = 8080
         });
     }
 
-    // ── 6e. Remux env vars  ──
+    // ── 6e. Remux env vars ──
 
     #[test]
     fn test_remux_env_vars() {

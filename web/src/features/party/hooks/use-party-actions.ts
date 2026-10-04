@@ -8,7 +8,7 @@ import type { components } from "@/types/api";
 import type { PartyDetail } from "@/features/party/lib/party-types";
 
 /**
- * Party actions  — create/join/ready/start/control/leave. Every
+ * Party actions — create/join/ready/start/control/leave. Every
  * mutation that changes the room updates the shared detail cache row and
  * invalidates the visible-party list (nav dropdown + item-page affordance)
  * in one place. Transport control deliberately writes nothing to the cache:

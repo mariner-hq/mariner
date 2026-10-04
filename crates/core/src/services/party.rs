@@ -801,7 +801,7 @@ impl PartyService {
 
     // -- Access ---------------------------------------------------------------
 
-    /// The shared single-item gate: exists + not missing +  grant +
+    /// The shared single-item gate: exists + not missing + grant +
     /// parental restriction — the same semantics the stream routes apply
     /// (`resolve_metadata` minus the technical-info fetch parties don't
     /// need). Restricted/ungranted/missing items report `ItemUnavailable`

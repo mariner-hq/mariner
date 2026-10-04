@@ -55,7 +55,7 @@ export interface ScanProgressState {
 
 export const INITIAL_SCAN_STATE: ScanProgressState = { phase: "idle" };
 
-/** Runtime guard for localStorage payloads : localStorage is a trust
+/** Runtime guard for localStorage payloads: localStorage is a trust
  *  boundary — `JSON.parse` yields any shape, and a valid-JSON-wrong-shape
  *  payload must not flow into scan state. `phase` is the required
  *  discriminator; the optional counters are type-normalized downstream

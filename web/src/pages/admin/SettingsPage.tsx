@@ -22,7 +22,7 @@ type SettingValueResponse = components["schemas"]["SettingValueResponse"];
 type ReadOnlySettingResponse = components["schemas"]["ReadOnlySettingResponse"];
 
 /** Stable empty snapshots — `data?.editable ?? …` must not mint a new array
- *  per render or the card-filter useMemo churns . */
+ *  per render or the card-filter useMemo churns. */
 const NO_EDITABLE: SettingValueResponse[] = [];
 const NO_READ_ONLY: ReadOnlySettingResponse[] = [];
 

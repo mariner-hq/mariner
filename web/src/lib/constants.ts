@@ -45,7 +45,7 @@ export function isMediaFilter(value: unknown): value is MediaFilter {
 export const VIEW_MODES = ["grid", "list"] as const;
 export type ViewMode = (typeof VIEW_MODES)[number];
 
-/** Narrow an unknown URL-search value to a view mode . */
+/** Narrow an unknown URL-search value to a view mode. */
 export function isViewMode(value: unknown): value is ViewMode {
   return VIEW_MODES.some((mode) => mode === value);
 }
@@ -90,11 +90,11 @@ export const ART_BASE_URL = "https://picsum.photos/seed";
 export const BROWSER_DEVICE_ID = "dev-browser";
 
 /** Request-inbox filter vocabulary — URL-validated on the requests route and
- *  consumed by the page's Tabs . */
+ *  consumed by the page's Tabs. */
 export const REQUEST_FILTERS = ["all", "pending", "fulfilled"] as const;
 export type RequestFilter = (typeof REQUEST_FILTERS)[number];
 
-/** Narrow an unknown URL-search value to a request filter . */
+/** Narrow an unknown URL-search value to a request filter. */
 export function isRequestFilter(value: unknown): value is RequestFilter {
   return typeof value === "string" && REQUEST_FILTERS.some((filter) => filter === value);
 }

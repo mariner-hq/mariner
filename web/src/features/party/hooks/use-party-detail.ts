@@ -6,7 +6,7 @@ import { partyKeys } from "@/lib/query-keys";
 import type { PartyDetail } from "@/features/party/lib/party-types";
 
 /**
- * Party detail fetch + cache helper . The detail row is the lobby's
+ * Party detail fetch + cache helper. The detail row is the lobby's
  * source of truth for seats/state; live updates arrive through the room SSE
  * and are merged into the same cache key (`use-party-room`), so this query is
  * deliberately the initial snapshot + reconnect refresh — never a poller.

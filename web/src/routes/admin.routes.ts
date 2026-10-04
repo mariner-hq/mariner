@@ -21,8 +21,8 @@ import { AdminSharesPage } from "@/pages/admin/AdminSharesPage";
 import { AdminRequestsPage } from "@/pages/admin/AdminRequestsPage";
 
 // Admin area (designs areas 10-12: users & parental, libraries & storage,
-// settings, webhooks, devices, shares, requests) — backend-gated .
-// Eagerly imported (intentional deviation from  §8's code-split
+// settings, webhooks, devices, shares, requests) — backend-gated.
+// Eagerly imported (intentional deviation from §8's code-split
 // default): each admin page renders its own shaped `PageSkeleton` while its
 // data loads, and an eager import removes the chunk-load Suspense fallback
 // that previously flashed a second, generic skeleton on top of it. The player

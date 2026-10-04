@@ -376,7 +376,7 @@ pub fn push_show_library_filter(builder: &mut QueryBuilder<Sqlite>, allowed: Opt
 /// TV search results surface as shows (see [`search_matches`]). Uses simple
 /// `LIKE '%query%'` matching — not FTS5 (deferred to a future task).
 /// `restriction` optionally filters by content rating. `allowed` restricts to
-/// the viewer's granted libraries  — `None` (admins) is unrestricted.
+/// the viewer's granted libraries — `None` (admins) is unrestricted.
 ///
 /// Items-only legacy path: production search runs the union in
 /// [`search_matches`] (items + shows); this fn is kept as the items-branch
@@ -522,7 +522,7 @@ pub async fn fetch_matches(
 /// The items branch's WHERE must stay identical to [`count_search_by_title`]
 /// and the shows branch's to `tv_show::count_search_shows` — the totals they
 /// return drive this list's pagination. `allowed` restricts to the viewer's
-/// granted libraries  — `None` (admins) is unrestricted.
+/// granted libraries — `None` (admins) is unrestricted.
 pub async fn search_matches(
     pool: &SqlitePool,
     query: &str,

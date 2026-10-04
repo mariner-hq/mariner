@@ -23,7 +23,7 @@ export const loginRoute = createRoute({
   component: LoginPage,
 });
 
-// First-run admin registration — closes once the first admin exists .
+// First-run admin registration — closes once the first admin exists.
 export const registerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/register",

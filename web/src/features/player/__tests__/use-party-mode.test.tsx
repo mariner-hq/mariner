@@ -71,7 +71,7 @@ vi.mock("@/features/player/lib/hls-manifest", () => ({
 import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
 
 /* ------------------------------------------------------------------ */
-/*  Fixtures                                                           */
+/*  Fixtures */
 /* ------------------------------------------------------------------ */
 
 function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
@@ -169,7 +169,7 @@ function setupApi() {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Harness: PlayerPage equivalent — opens the item in party mode.      */
+/*  Harness: PlayerPage equivalent — opens the item in party mode. */
 /* ------------------------------------------------------------------ */
 
 type PlayerResult = Omit<ReturnType<typeof usePlayer>, "state"> & {
@@ -253,7 +253,7 @@ afterEach(() => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  Tests                                                              */
+/*  Tests */
 /* ------------------------------------------------------------------ */
 
 describe("player party mode", () => {
@@ -337,7 +337,7 @@ describe("player party mode", () => {
 
     // Autoplay-blocked live join: the transport says playing while the
     // element is genuinely paused — the click means "start my playback", and
-    // must NOT send a room-wide pause .
+    // must NOT send a room-wide pause.
     expect(resultRef.current?.state.playing).toBe(false);
     const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
     playSpy.mockClear();
@@ -378,7 +378,7 @@ describe("player party mode", () => {
     // transport, and no timeupdate fires while the element sits paused. The
     // position state must be seeded from the join's own transport, or the
     // scrubber would stay at its initial 00:00 even though the frame is at
-    // the party position .
+    // the party position.
     const api = setupApi();
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(

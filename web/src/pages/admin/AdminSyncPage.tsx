@@ -2,7 +2,7 @@ import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { ComingSoonPanel } from "@/components/admin/ComingSoonPanel";
 import { strings } from "@/lib/strings";
 
-/** Cross-server sync — deferred : honest not-available panel, no fake
+/** Cross-server sync — deferred: honest not-available panel, no fake
  *  pair flow. */
 export function AdminSyncPage() {
   return (

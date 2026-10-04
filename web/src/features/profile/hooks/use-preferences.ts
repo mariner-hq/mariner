@@ -21,7 +21,7 @@ interface SetVariables {
 }
 
 /** Persist one preference with an optimistic cache write; a failed request
- *  rolls the snapshot back . */
+ *  rolls the snapshot back. */
 export function useSetPreference() {
   const queryClient = useQueryClient();
   return useMutation<

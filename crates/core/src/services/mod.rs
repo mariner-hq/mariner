@@ -57,7 +57,10 @@ pub mod settings;
 
 pub mod oidc;
 
-pub use access::{can_access_library, granted_library_ids};
+pub use access::{
+    assert_item_grant, assert_season_grant, assert_show_grant, can_access_library,
+    granted_library_ids,
+};
 pub use activity_feed::{ActivityFeedError, ActivityFeedService};
 pub use auth::AuthService;
 pub use backup::{apply_pending_restore, BackupError, BackupService, RestoreAccepted};

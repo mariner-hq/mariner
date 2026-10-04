@@ -72,7 +72,7 @@ impl ShowService {
     /// `limit` caps the result before any further processing so truncated rows
     /// are never counted (related-shows rows on detail pages).
     /// `allowed` restricts the cross-library listing to the viewer's granted
-    /// libraries  — `None` (admins) is unrestricted.
+    /// libraries — `None` (admins) is unrestricted.
     pub async fn list_shows(
         &self,
         library_id: Option<LibraryId>,

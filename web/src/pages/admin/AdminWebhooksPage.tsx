@@ -29,7 +29,7 @@ type TestOutcome = "delivered" | "failed";
 type TestResult = { outcome: TestOutcome; reason?: string };
 
 /** Webhook destinations for domain events — live configs, create/delete/test
- *  routed through the API . */
+ *  routed through the API. */
 export function AdminWebhooksPage() {
   const { data: webhooks = [], isPending, isError, refetch } = useWebhooks();
   const createWebhook = useCreateWebhook();
@@ -46,7 +46,7 @@ export function AdminWebhooksPage() {
 
   // Fresh form whenever the Add button is clicked — a dismissed draft must
   // not stick. The reset lives in the click handler, not an [open]-driven
-  // effect .
+  // effect.
   function openAddDialog() {
     setUrl("");
     setSelectedEvents([]);

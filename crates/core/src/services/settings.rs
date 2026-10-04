@@ -225,7 +225,7 @@ impl SettingsService {
         ];
 
         // The device scan (`read_dir` over /proc + /dev + sysfs) is blocking
-        // filesystem I/O —  requires spawn_blocking in async handlers.
+        // filesystem I/O — requires spawn_blocking in async handlers.
         // The scan is cheap (sub-ms on real machines), but the rule is
         // unconditional; the same pattern as `hardware::device_fingerprint`.
         let devices = tokio::task::spawn_blocking(mariner_media::hardware::detect_devices)

@@ -51,7 +51,7 @@ export const NextUpCard = memo(function NextUpCard({
   });
 
   // The countdown is one interval: it owns the decrement AND the end event —
-  // no derived-state effect, no separate "remaining === 0" effect .
+  // no derived-state effect, no separate "remaining === 0" effect.
   // `fired` guards the end event: past zero the interval keeps ticking (the
   // parent closes the card on the event), but the callback fires exactly once.
   useEffect(() => {

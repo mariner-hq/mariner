@@ -40,10 +40,10 @@ pub fn format_utc_timestamp(secs: i64) -> String {
 ///
 /// | Items processed | Publish every |
 /// |-----------------|---------------|
-/// | 0–20            | 1             |
-/// | 21–100          | 5             |
-/// | 101–500         | 10            |
-/// | 501+            | 25            |
+/// | 0–20 | 1 |
+/// | 21–100 | 5 |
+/// | 101–500 | 10 |
+/// | 501+ | 25 |
 pub fn progress_interval(processed: u64) -> u64 {
     match processed {
         0..=20 => 1,

@@ -1,5 +1,5 @@
 /**
- * Centralized TanStack Query keys : one module, exported helpers
+ * Centralized TanStack Query keys: one module, exported helpers
  * per domain surface so invalidation can never drift from the hooks that
  * created the entries. The `["auth", "me"]` pattern from use-auth is the
  * model every domain follows.

@@ -2066,7 +2066,7 @@ mod tests {
         assert_eq!(meta.title, "Inception");
 
         // Poster + backdrop harvested from `movies/{id}/artworks`; the banner
-        // (unknown type id 3) is dropped —  keeps only what we display.
+        // (unknown type id 3) is dropped — keeps only what we display.
         assert_eq!(meta.images.len(), 2);
         assert_eq!(
             meta.images[0],

@@ -638,7 +638,7 @@ async fn main() {
     // default is./data/remux with the stock concurrency/TTL.
     state = state.with_remux(wire_remux_service(&config));
 
-    // Wire the local artwork cache  — the fetch-through proxy routes
+    // Wire the local artwork cache — the fetch-through proxy routes
     // and the enrichment prefetch hook. A client-build failure here means the
     // TLS backend is broken — the process cannot serve anything anyway.
     {
@@ -1361,7 +1361,7 @@ async fn build_trickplay_service(
     Some((service, worker_pool))
 }
 
-// ── Marker analysis service builder  ────────────────────
+// ── Marker analysis service builder ────────────────────
 
 /// Build the per-season analysis service + worker pool. Returns `None` when
 /// markers are disabled (the 503 contract). The thresholds are initial guesses

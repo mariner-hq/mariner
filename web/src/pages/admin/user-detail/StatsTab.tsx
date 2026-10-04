@@ -10,7 +10,7 @@ export interface StatsTabProps {
 }
 
 /** Short month label from a "YYYY-MM" month key ("2026-07" → "Jul"), via
- *  Intl per  §6 — locale default matches the `formatDate` convention.
+ *  Intl per §6 — locale default matches the `formatDate` convention.
  *  Unparsable server values fall back to the raw key. */
 function monthLabel(month: string, locale = "en"): string {
   const [year, monthIndex] = month.split("-").map(Number);

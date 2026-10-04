@@ -54,7 +54,7 @@ function DebouncedSlider({
 }) {
   const [local, setLocal] = useState(value);
   // The row is keyed by its value, so a server/optimistic change remounts this
-  // control and re-seeds `local` — no prop→state sync effect .
+  // control and re-seeds `local` — no prop→state sync effect.
 
   const commitRef = useRef(onCommit);
   commitRef.current = onCommit;

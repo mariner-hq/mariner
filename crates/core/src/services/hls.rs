@@ -2483,7 +2483,7 @@ mod tests {
         );
     }
 
-    // ── Fix A: pause watchdog  ───────────────────────────
+    // ── Fix A: pause watchdog ───────────────────────────
 
     /// The process state letter from `/proc/<pid>/stat` (Linux): `T` = stopped.
     #[cfg(target_os = "linux")]

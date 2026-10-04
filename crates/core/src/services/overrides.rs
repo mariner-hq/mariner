@@ -43,6 +43,11 @@ impl OverrideService {
         }
     }
 
+    /// The pool — exposed for the library-grant gate in the API layer.
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     /// Attach the single-writer handle. Must be called before any write.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);

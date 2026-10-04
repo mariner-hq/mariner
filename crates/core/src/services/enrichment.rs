@@ -586,7 +586,7 @@ pub struct EnrichmentService {
     worker_pool: Arc<Mutex<Option<EnrichmentWorkerPool>>>,
     /// WriteActor handle — all enrichment writes go through the actor.
     write_actor: WriteActorHandle,
-    /// Local artwork cache  — when present, freshly enriched items
+    /// Local artwork cache — when present, freshly enriched items
     /// prefetch their poster/backdrop so first render is offline-safe.
     /// Lenient: a slow/failed fetch never delays enrichment (the proxy route
     /// fills the cache lazily anyway).
@@ -1258,7 +1258,7 @@ impl EnrichmentService {
             })
             .await;
 
-        // 6. Warm the local artwork cache  — lenient and async.
+        // 6. Warm the local artwork cache — lenient and async.
         self.spawn_image_prefetch(ImagePrefetchOwner::Item(item_id));
 
         Ok(())
@@ -1469,7 +1469,7 @@ impl EnrichmentService {
         };
         outcome?;
 
-        // Warm the local artwork cache  — lenient and async; the
+        // Warm the local artwork cache — lenient and async; the
         // write already committed, so a slow CDN must not delay the item.
         self.spawn_image_prefetch(ImagePrefetchOwner::Item(item_id.clone()));
 
@@ -1526,7 +1526,7 @@ impl EnrichmentService {
 
         match rx.await {
             Ok(Ok(res)) => {
-                // Warm the local artwork cache  — lenient and async.
+                // Warm the local artwork cache — lenient and async.
                 self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
                 Ok(res)
             }
@@ -1662,7 +1662,7 @@ impl EnrichmentService {
 
         match rx.await {
             Ok(Ok(res)) => {
-                // Warm the local artwork cache  — lenient and async.
+                // Warm the local artwork cache — lenient and async.
                 self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
                 Ok(res)
             }

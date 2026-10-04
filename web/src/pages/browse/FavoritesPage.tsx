@@ -116,7 +116,7 @@ export function FavoritesPage() {
               item={item}
               // Favorites is a poster grid that mixes movies and TV episodes —
               // force every card to the movie 2:3 portrait so episodes don't
-              // read as wide 16:9 cards next to portraits .
+              // read as wide 16:9 cards next to portraits.
               aspect={POSTER_ASPECTS.movie}
               onClick={() => void navigate({ to: "/item/$id", params: { id: item.id } })}
             />

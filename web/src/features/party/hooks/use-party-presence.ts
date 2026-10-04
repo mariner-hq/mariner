@@ -4,7 +4,7 @@ import { useSseEvents } from "@/hooks/use-event-source";
 import { partyKeys } from "@/lib/query-keys";
 
 /**
- * Party presence lifecycle sync : the server publishes
+ * Party presence lifecycle sync: the server publishes
  * `party.created` / `party.ended` on the global `/api/v1/events` feed when a
  * room appears or is torn down. Non-members have no per-party room channel,
  * so this is how the nav indicator and the item-page join affordance learn a

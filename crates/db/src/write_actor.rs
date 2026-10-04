@@ -1184,7 +1184,7 @@ impl WriteActor {
         .execute(&mut self.conn)
         .await?;
 
-        // Artwork variants  — the same single-statement upsert the
+        // Artwork variants — the same single-statement upsert the
         // full path uses; music poster + lone-episode art land here.
         self.insert_images(
             TableName::MediaItemImages,
@@ -1609,7 +1609,7 @@ impl WriteActor {
                 self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
                     .await?;
 
-                // The episode's still is an artwork variant too  —
+                // The episode's still is an artwork variant too —
                 // one row per still, idempotent on (item, kind, url), so the
                 // image cache can serve episode stills (Next-Up backdrops).
                 if let Some(still) = ep.still_url.as_deref().filter(|s| !s.is_empty()) {
@@ -1664,7 +1664,7 @@ impl WriteActor {
         )
         .await?;
 
-        // 6. Show-level artwork variants  — poster + backdrop rows
+        // 6. Show-level artwork variants — poster + backdrop rows
         //    keyed by `tv_shows.id`, same single-statement upsert shape.
         self.insert_images(
             TableName::TvShowImages,
@@ -1841,7 +1841,7 @@ impl WriteActor {
         .await?;
         result.items_written = 1;
 
-        // 1b. Artwork variants  — poster + backdrop rows, idempotent
+        // 1b. Artwork variants — poster + backdrop rows, idempotent
         //     on (media_item_id, kind, url). Cache state is untouched here.
         self.insert_images(
             TableName::MediaItemImages,

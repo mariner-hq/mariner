@@ -918,7 +918,7 @@ impl AppState {
         self
     }
 
-    /// Attach the local artwork cache service  — called from `main.rs`
+    /// Attach the local artwork cache service — called from `main.rs`
     /// with the `[images]` config. Routes 503 until attached.
     pub fn with_images(mut self, service: ImageService) -> Self {
         self.image_service = Some(service);

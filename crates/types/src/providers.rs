@@ -154,7 +154,7 @@ pub struct ProviderMetadata {
     /// Music artist credits (empty vec for movies/TV).
     pub artist_credits: Vec<ProviderArtistCredit>,
 
-    // ---- extended fields  ----
+    // ---- extended fields ----
     /// Cross-provider ids (e.g. imdb/eidr/tvdb/TheMovieDB.com) — the key to the
     /// multiprovider `provider_ids` registry.
     pub remote_ids: Vec<ProviderRemoteId>,

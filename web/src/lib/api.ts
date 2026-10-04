@@ -5,12 +5,12 @@ import type { paths } from "@/types/api";
 // docs/plans/mar-074-web-ui.md). The spec paths are absolute (/api/v1/...) and
 // openapi-fetch concatenates baseUrl + path, so baseUrl stays empty. No
 // credentials config needed: the httpOnly session cookie from POST /auth/login
-// is sent automatically on same-origin requests .
+// is sent automatically on same-origin requests.
 export const api = createClient<paths>({
   baseUrl: "",
 });
 
-// Session expiry : a 401 from any non-auth endpoint means the httpOnly
+// Session expiry: a 401 from any non-auth endpoint means the httpOnly
 // cookie is gone — send the user back to the login screen. /api/v1/auth/* is
 // exempt: /auth/me 401 is the normal logged-out baseline and login 401 is a
 // form error, both handled by the pages. Exported so the logic is unit-testable

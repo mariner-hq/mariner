@@ -1,5 +1,5 @@
 /**
- * URL search-param schema for browse surfaces .
+ * URL search-param schema for browse surfaces.
  *
  * A route's `validateSearch` merges these fields with its own page-specific
  * ones; every field is validated at the boundary, never trusted. Filters are

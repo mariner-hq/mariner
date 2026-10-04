@@ -1,4 +1,4 @@
-//! Local artwork cache  — the fetch-through proxy behind the image
+//! Local artwork cache — the fetch-through proxy behind the image
 //! routes and the enrichment prefetch hook.
 //!
 //! The DB image rows are the source of truth (origin URLs); the cache is
@@ -97,6 +97,11 @@ impl ImageService {
             semaphore: Arc::new(Semaphore::new(max_concurrent_downloads.max(1))),
             write_actor: None,
         })
+    }
+
+    /// The pool — exposed for the library-grant gate in the API layer.
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
     }
 
     /// Attach the WriteActor for cache-state updates.
@@ -1190,7 +1195,7 @@ mod tests {
         }
     }
 
-    // -- people headshots  ------------------------------
+    // -- people headshots ------------------------------
 
     #[tokio::test]
     async fn person_headshot_caches_and_serves_without_refetching() {

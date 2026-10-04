@@ -40,7 +40,7 @@ export function SearchPage() {
   const router = useRouter();
   const canGoBack = useCanGoBack();
   const panelRef = useRef<HTMLDivElement>(null);
-  // Query + filter live in the URL  — deep-linkable and shareable.
+  // Query + filter live in the URL — deep-linkable and shareable.
   // validateSearch guarantees both are always defined (tests mirror it).
   const search = useSearch({ from: "/auth-guard/shell/search" });
   const query = search.q;
@@ -60,7 +60,7 @@ export function SearchPage() {
   }, [canGoBack, navigate, router]);
 
   // Focus moves into the palette, Tab is trapped, Escape closes, and body
-  // scroll locks — the shared modal contract every Dialog uses .
+  // scroll locks — the shared modal contract every Dialog uses.
   useModalFocus(true, panelRef, close);
 
   // The URL query is the input value (updates per keystroke, deep-linkable);

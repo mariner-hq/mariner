@@ -395,7 +395,7 @@ describe("usePartyRoom", () => {
     // removes the room. So a gone verdict is the room ending (last-member
     // teardown; the terminal party.ended may have been lost in the SSE close
     // race). It must read as ENDED — the tail plays out — not as the blocking
-    // eviction overlay .
+    // eviction overlay.
     const api = setupApi();
     const { wrapper } = sharedClient();
     const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });

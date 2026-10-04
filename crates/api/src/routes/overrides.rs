@@ -71,9 +71,15 @@ pub async fn get_metadata(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let detail = service
-        .get(ItemId::parse_str(&id)?, restriction.as_ref())
-        .await?;
+    let item_id = ItemId::parse_str(&id)?;
+    mariner_core::services::access::assert_item_grant(
+        service.pool(),
+        item_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
+    let detail = service.get(item_id, restriction.as_ref()).await?;
     Ok(Json(MetadataDetailResponse::from_detail(&detail)))
 }
 
@@ -102,13 +108,16 @@ pub async fn apply_override(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
+    let item_id = ItemId::parse_str(&id)?;
+    mariner_core::services::access::assert_item_grant(
+        service.pool(),
+        item_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
     let override_row = service
-        .apply(
-            ItemId::parse_str(&id)?,
-            &body.field_name,
-            &body.value,
-            restriction.as_ref(),
-        )
+        .apply(item_id, &body.field_name, &body.value, restriction.as_ref())
         .await?;
     Ok(Json(OverrideResponse::from_override(&override_row)))
 }
@@ -139,12 +148,16 @@ pub async fn clear_override(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
+    let item_id = ItemId::parse_str(&id)?;
+    mariner_core::services::access::assert_item_grant(
+        service.pool(),
+        item_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
     service
-        .clear(
-            ItemId::parse_str(&id)?,
-            &body.field_name,
-            restriction.as_ref(),
-        )
+        .clear(item_id, &body.field_name, restriction.as_ref())
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -156,9 +169,38 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::test_support::now_secs;
+    use mariner_core::test_support::{now_secs, seed_library, seed_media_item};
     use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::LibraryType;
+
+    /// A standard user without a grant for the item's library gets the same
+    /// 404 as a missing item — metadata reads/writes are not a grant oracle.
+    #[tokio::test]
+    async fn metadata_for_ungranted_library_returns_404() {
+        let (state, _admin_token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/m/a.mkv").await;
+
+        let viewer = state
+            .user_service
+            .create_user("viewer", "password", None, false)
+            .await
+            .expect("create standard user");
+        let token = state
+            .auth_service
+            .create_session(viewer.id)
+            .await
+            .expect("create session");
+
+        let app = router().with_state(state);
+        let req = Request::builder()
+            .uri(format!("/api/v1/items/{}/metadata", item.id))
+            .header("cookie", format!("mariner_session={token}"))
+            .body(Body::empty())
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
     use mariner_core::NewMediaMetadata;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;

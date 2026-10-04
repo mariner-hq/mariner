@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 
 /**
- * Single SSE integration point : one `EventSource` on
+ * Single SSE integration point: one `EventSource` on
  * `/api/v1/events`, ref-counted across every subscriber, with event-name
- * routing on the `event:` field the server sends .
+ * routing on the `event:` field the server sends.
  *
  * The server frames each message as `event: <name>` + `data: <json>` where
  * the JSON also embeds `"event": "<name>"`, so the browser fires a named

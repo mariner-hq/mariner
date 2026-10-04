@@ -7,7 +7,7 @@ import { strings } from "@/lib/strings";
 export interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Required: a role="dialog" must always have an accessible name . */
+  /** Required: a role="dialog" must always have an accessible name. */
   title: string;
   description?: string;
   children?: ReactNode;

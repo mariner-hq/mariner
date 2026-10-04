@@ -53,11 +53,11 @@ import { strings } from "@/lib/strings";
 import { usePartyExit } from "@/features/party/hooks/use-party-actions";
 
 /* ------------------------------------------------------------------ */
-/*  Provider                                                           */
+/*  Provider */
 /* ------------------------------------------------------------------ */
 
 /**
- * The player's playback orchestrator : owns every data fetch,
+ * The player's playback orchestrator: owns every data fetch,
  * the playback lifecycle, position persistence, and the UI state the chrome
  * components consume.
  *
@@ -918,7 +918,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // for remux).
   const sessionStart = windowStartSeconds;
 
-  /* ---- High-frequency playback telemetry in its own context :
+  /* ---- High-frequency playback telemetry in its own context:
      the ~4 Hz position ticks re-render only the seek bar and the subtitle
      layer, never the rest of the chrome. ---- */
   const positionValue = useMemo(

@@ -1,5 +1,5 @@
 /**
- * All user-facing copy in one module : components never contain
+ * All user-facing copy in one module: components never contain
  * string literals. English-only today; this is the single swap point when
  * i18n lands. Parameterized copy is a small function.
  */
@@ -498,7 +498,7 @@ export const strings = {
     default: "Default",
     forced: "Forced",
     streaming: (quality: string) => `Streaming ${quality}`,
-    // HLS always transcodes  — the note is
+    // HLS always transcodes — the note is
     // plain-language, not an apology (design 07 P7.6).
     transcodeReason: "Adaptive streaming — the server transcodes the video so it plays smoothly on any device.",
     // Direct play streams the source file unchanged — the note is honest
@@ -545,7 +545,7 @@ export const strings = {
     resumeBody: "Welcome back",
     resumeFrom: (time: string) => `Resume from ${time}`,
     restart: "Restart from beginning",
-    // Skip intro/credits pill : the pill is
+    // Skip intro/credits pill: the pill is
     // visible for the marker's whole eligibility window — a static label, no
     // countdown (it never auto-dismisses and never auto-skips).
     skipIntro: "Skip Intro",
@@ -1383,7 +1383,7 @@ export const strings = {
     resumeItem: (title: string) => `Resume ${title}`,
     cancelItem: (title: string) => `Cancel ${title}`,
     // Leading separator: the row is `metaLine(...)` + `expiresOn(...)` — one
-    // interpolated string so the `·` never hardcodes a literal in JSX .
+    // interpolated string so the `·` never hardcodes a literal in JSX.
     expiresOn: (date: string) => ` · Expires ${date}`,
     metaLine: (quality: string, size: string) => `${quality} · ${size}`,
     complete: "Download complete",

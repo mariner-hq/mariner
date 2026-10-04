@@ -8,7 +8,7 @@ import { itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
 import { useTechnicalInfo } from "@/hooks/use-items";
 
 /* ------------------------------------------------------------------ */
-/*  Player data-fetching hooks                                         */
+/*  Player data-fetching hooks */
 /* ------------------------------------------------------------------ */
 
 /** The player's per-item data fetches — session minting, subtitle tracks,
@@ -151,7 +151,7 @@ export function useNextUp(itemId: string, enabled = true) {
         return null;
       }
     },
-    // Party mode never queries up-next : a party is single-item with
+    // Party mode never queries up-next: a party is single-item with
     // no queue — see the PlayerShell render gate for the stale-cache case.
     enabled: itemId.length > 0 && enabled,
     staleTime: 60_000,
@@ -194,7 +194,7 @@ export function usePlayerData(
    *  session drives attach); `hlsError`/`hlsLoading` stay false so the
    *  party's own loading/error states own the chrome. The up-next fetch is
    *  disabled too — a party has no queue, so no member is ever offered a
-   *  solo advance to the next episode . */
+   *  solo advance to the next episode. */
   partyMode = false,
 ) {
   const { data: item, isLoading: itemLoading } = useQuery({

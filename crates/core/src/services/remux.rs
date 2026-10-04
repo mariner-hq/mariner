@@ -1,4 +1,4 @@
-//! mkv→fMP4 remux (Direct Stream) capability —.
+//! mkv→fMP4 remux (Direct Stream) capability.
 //!
 //! One business capability: when the browser can play a source's **codecs**
 //! but not its **container** (e.g. h264/aac in matroska), remux the file into

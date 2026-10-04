@@ -24,7 +24,7 @@ interface VideoEventsParams {
   pendingSeekRef: RefObject<number | null>;
   autoPlayRef: RefObject<boolean>;
   setNextUpVisible: (value: boolean) => void;
-  /** Party-mode optimistic seek hold : while set, the published
+  /** Party-mode optimistic seek hold: while set, the published
    *  position stays at the held target until the element lands there (or the
    *  hold expires) — see `PlayerProvider`'s `sendPartySeek`. */
   seekHoldRef: RefObject<number | null>;

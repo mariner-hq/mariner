@@ -77,7 +77,7 @@ export interface PlayerContextValue {
   videoRef: RefObject<HTMLVideoElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
 
-  /* ---- Party mode  ---- */
+  /* ---- Party mode ---- */
   party: PlayerPartyState | null;
 
   /* ---- State ---- */
@@ -125,7 +125,7 @@ export interface PlayerContextValue {
     poke: () => void;
     togglePlay: () => void;
     seek: (seconds: number) => void;
-    /** The skip-intro/credits seek : deterministic — always lands AT
+    /** The skip-intro/credits seek: deterministic — always lands AT
      *  the marker end in one click, never left to hls.js's live-window
      *  snapping. See usePlayerTransport. */
     seekExact: (seconds: number) => void;
@@ -211,7 +211,7 @@ export interface PlayerPartyState {
  * The player's high-frequency playback telemetry, split out of
  * `PlayerContextValue` so the ~4 Hz position ticks re-render only the seek
  * bar and the subtitle layer — every other chrome consumer subscribes to
- * `usePlayer()` and stays out of the tick path .
+ * `usePlayer()` and stays out of the tick path.
  */
 export interface PlayerPositionContextValue {
   /** Content-time position (media time + session start). */

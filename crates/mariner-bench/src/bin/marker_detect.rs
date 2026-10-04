@@ -7,7 +7,7 @@
 //! fingerprint → `SimilarityDetector` consensus. It exists so the algorithm
 //! can be validated against a real corpus (plan B.2A) before 2B
 //! productionization. It lives in `mariner-bench` with the other dev
-//! tooling  — never part of the shipped server binary.
+//! tooling — never part of the shipped server binary.
 //!
 //! Usage:
 //! ```text

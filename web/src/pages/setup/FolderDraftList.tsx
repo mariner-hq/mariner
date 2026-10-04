@@ -11,7 +11,7 @@ import {
 } from "./library-types";
 
 /** Wizard step-2 folder list: each row shows the path, an editable type chip
- *  row, the create outcome, and a remove action . */
+ *  row, the create outcome, and a remove action. */
 export function FolderDraftList({
   folders,
   states,

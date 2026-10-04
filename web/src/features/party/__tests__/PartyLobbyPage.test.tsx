@@ -113,7 +113,7 @@ describe("PartyLobbyPage", () => {
 
     // Alice readies; Bob is still Waiting (the ready echo keeps Bob false) →
     // Start must stay disabled with the waiting hint — a session cannot start
-    // until EVERY member has pressed ready .
+    // until EVERY member has pressed ready.
     fireEvent.click(screen.getByRole("button", { name: strings.party.markReady }));
     await vi.waitFor(() =>
       expect(api("party.parties.ready.post")).toHaveBeenCalledWith("p-1", { ready: true }),

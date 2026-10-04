@@ -77,7 +77,7 @@ pub struct EffectiveMetadata {
     pub overview: Option<String>,
     /// Overridable: effective poster URL (provider or overridden).
     pub poster_url: Option<String>,
-    /// Non-overridable: effective landscape artwork  — provider
+    /// Non-overridable: effective landscape artwork — provider
     /// pass-through only; the poster remains the universal fallback.
     pub backdrop_url: Option<String>,
     /// Non-overridable: the external provider's item ID.

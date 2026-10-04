@@ -15,7 +15,7 @@ import type { components } from "@/types/api";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
-/** Add / edit library  — a modal overlay
+/** Add / edit library — a modal overlay
  *  (the design renders the form as a centered panel, not a page). The route
  *  stays deep-linkable: `/admin/libraries/new?library={id}` opens the modal. */
 export function AdminLibraryFormPage() {

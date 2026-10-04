@@ -13,7 +13,7 @@ export interface SliderProps {
 }
 
 /** Range slider — volume and percentage preferences (design-system.md §9).
- *  Domain-agnostic per . */
+ *  Domain-agnostic per. */
 export function Slider({
   value,
   onValueChange,

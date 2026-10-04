@@ -1984,7 +1984,7 @@ pub struct TrickplayManifestResponse {
     pub interval_seconds: i64,
     /// Total number of thumbnail frames.
     pub frame_count: i64,
-    /// Per-frame entries: `[{ "t": seconds, "x": px, "y": px },...]`.
+    /// Per-frame entries: `[{ "t": seconds, "x": px, "y": px }, ...]`.
     pub frames: serde_json::Value,
 }
 
@@ -2028,7 +2028,7 @@ pub struct TrickplayFailureResponse {
     pub error: String,
 }
 
-/// One media marker (chapter / intro / credits segment) —.
+/// One media marker (chapter / intro / credits segment).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MarkerDto {
     /// Marker row id.
@@ -2172,7 +2172,7 @@ impl FailedMarkerAnalysisDto {
     }
 }
 
-/// Marker analysis worker pool status  — the
+/// Marker analysis worker pool status — the
 /// trickplay-status contract: pool counters + the failed per-show/season rows.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MarkerStatusResponse {
@@ -3473,7 +3473,7 @@ impl HlsSessionResponse {
     }
 }
 
-// ── Party mode  ────────────────────────────────────────────────────
+// ── Party mode ────────────────────────────────────────────────────
 
 /// A party participant as shown in seat lists and transport events.
 #[derive(Debug, Clone, Serialize, ToSchema)]

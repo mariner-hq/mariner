@@ -7,7 +7,7 @@ import { PARTY_LIST_POLL_ACTIVE_MS, PARTY_LIST_POLL_MS } from "@/features/party/
 import type { PartySummary } from "@/features/party/lib/party-types";
 
 /**
- * Visible-party list queries  — the nav dropdown and the item-page
+ * Visible-party list queries — the nav dropdown and the item-page
  * "join" affordance. Polled while mounted (in-memory rooms; cheap), and the
  * poll is visibility-aware (TanStack pauses intervals for unfocused tabs).
  */
@@ -20,7 +20,7 @@ export function useActiveParties(options?: { refetchInterval?: number | false })
     // Data-dependent cadence: 30 s while nothing is visible (discovery), 5 s
     // while a party IS — a terminated room must disappear from the nav
     // indicator and the item-page affordance promptly for users who have no
-    // event channel . Computed from the query state so every
+    // event channel. Computed from the query state so every
     // observer of the shared key agrees.
     refetchInterval:
       options?.refetchInterval ??

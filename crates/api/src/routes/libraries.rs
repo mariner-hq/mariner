@@ -962,7 +962,7 @@ mod tests {
         assert_eq!(item["year"], 2010);
         assert_eq!(item["runtime"], 120);
         assert_eq!(item["overview"], "Test overview");
-        // Artwork routes through the local image cache  — presence is
+        // Artwork routes through the local image cache — presence is
         // the contract, not the origin URL.
         assert!(item["poster_url"]
             .as_str()

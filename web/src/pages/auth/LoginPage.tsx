@@ -21,7 +21,7 @@ export function LoginPage() {
   const search = useSearch({ from: "/login" });
   const sessionExpired = search.reason === "expired";
 
-  // First run : no account exists yet — registration replaces login.
+  // First run: no account exists yet — registration replaces login.
   useEffect(() => {
     if (registration.data === true) {
       void navigate({ to: "/register" });

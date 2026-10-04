@@ -235,7 +235,7 @@ struct TmdbVideo {
 /// Build the `images` variant list from the poster and backdrop URLs.
 ///
 /// TMDb ships `backdrop_path` inside the very same detail payloads we already
-/// fetch  — capturing it costs zero extra requests. Both variants are
+/// fetch — capturing it costs zero extra requests. Both variants are
 /// emitted when present; the poster is always the universal fallback.
 fn artwork_images(poster_url: Option<&str>, backdrop_url: Option<&str>) -> Vec<ProviderImage> {
     let mut images = Vec::with_capacity(2);

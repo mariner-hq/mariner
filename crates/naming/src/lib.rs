@@ -507,8 +507,8 @@ fn is_non_show_dir(name: &str) -> bool {
 /// stripping, which normalizes away the separators). Handles the real-world
 /// Handles the real-world
 /// patterns that produced unparsed files in production (Issue 9):
-///   - "EP01.Puss.Gets.the.Boot.1940"  (EP/ep prefix, any separator)
-///   - "1 - Proof from the Holy Quran"  (leading number + " - " separator)
+///   - "EP01.Puss.Gets.the.Boot.1940" (EP/ep prefix, any separator)
+///   - "1 - Proof from the Holy Quran" (leading number + " - " separator)
 ///
 /// The strict separators keep plain-numbered titles ("2001", "2 Broke
 /// Girls") from being misread as episodes.

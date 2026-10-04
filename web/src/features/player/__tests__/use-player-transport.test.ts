@@ -208,7 +208,7 @@ describe("usePlayerTransport", () => {
     expect(videoRef.current.currentTime).toBe(100);
   });
 
-  /* ---- seekExact — the deterministic skip-intro/credits seek .
+  /* ---- seekExact — the deterministic skip-intro/credits seek.
      Unlike the scrub-bar seek it tolerates NO slack band past the buffered
      edge: a skip target there would make hls.js snap to whatever fragment
      exists (the click-pushes-forward-in-batches bug), so the session
