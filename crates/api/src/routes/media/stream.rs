@@ -28,7 +28,7 @@
 //! contract (WI-5 v2): the same URL flips to Range serving the moment the
 //! job's `.done` marker appears.
 
-use super::content_disposition;
+use crate::routes::content_disposition;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};

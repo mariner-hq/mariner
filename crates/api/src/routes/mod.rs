@@ -11,51 +11,28 @@
 //! module and one `.merge` line here, never a growing list of `.route`
 //! calls.
 
-pub mod browse;
-pub mod collections;
-pub mod downloads;
+pub mod catalog;
+pub mod identity;
+pub mod media;
+pub mod ops;
+pub mod social;
+
+// Flat module aliases: resources are grouped into context directories, but the
+// historical `routes::<name>::…` paths and the router composition below stay
+// valid, so no call site changes with the regrouping.
+pub use catalog::{
+    browse, collections, enrichment, favorites, genres, home, images, items, libraries, markers,
+    music, overrides, people, scan, search, shows, smart_playlists, technical_info,
+};
+pub use identity::{auth, me, sessions, users};
+pub use media::{downloads, hls, playback, serve, stream, subtitles, trickplay};
+pub use ops::{activity_feed, admin, backups, events, settings, system, webhooks};
+pub use social::{party, share};
+
 pub mod dto;
-pub mod enrichment;
-pub mod favorites;
-pub mod genres;
 pub mod health;
-pub mod hls;
-pub mod home;
-pub mod images;
-pub mod items;
-pub mod libraries;
-pub mod markers;
-pub mod music;
 pub mod openapi;
-pub mod overrides;
 pub mod pagination;
-pub mod party;
-pub mod people;
-pub mod playback;
-pub mod scan;
-pub mod search;
-pub mod share;
-pub mod shows;
-pub mod smart_playlists;
-pub mod stream;
-pub mod subtitles;
-pub mod technical_info;
-pub mod trickplay;
-
-pub mod auth;
-pub mod me;
-pub mod users;
-
-pub mod activity_feed;
-pub mod admin;
-pub mod backups;
-pub mod events;
-pub mod webhooks;
-
-pub mod serve;
-pub mod sessions;
-pub mod settings;
-pub mod system;
 
 #[cfg(test)]
 mod parental_tests;

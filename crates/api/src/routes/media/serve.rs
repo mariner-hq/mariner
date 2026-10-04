@@ -3,8 +3,8 @@
 //! Extracted from the downloads route when backups gained a second consumer.
 //! Both consumers serve attachment-style files with byte-range support.
 
-use super::content_disposition;
 use crate::error::ApiError;
+use crate::routes::content_disposition;
 use axum::body::Body;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::Response;
