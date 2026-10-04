@@ -12788,9 +12788,14 @@
           "source",
           "restart_required",
           "kind",
-          "section"
+          "section",
+          "is_set"
         ],
         "properties": {
+          "is_set": {
+            "type": "boolean",
+            "description": "For `secret` settings: whether a non-empty value is currently set (so\nthe UI can show a \"•••• set\" affordance without revealing it)."
+          },
           "key": {
             "type": "string"
           },
@@ -12808,7 +12813,9 @@
             "type": "string",
             "description": "\"default\" | \"file\" | \"env\" | \"db\" — where the value comes from."
           },
-          "value": {}
+          "value": {
+            "description": "The effective value. For a `secret` setting this is always `null` —\nsecrets are write-only and never echoed."
+          }
         }
       },
       "SettingsResponse": {

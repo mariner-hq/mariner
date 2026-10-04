@@ -288,6 +288,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn secret_settings_are_masked_and_report_is_set() {
+        let db = mariner_core::test_support::test_db().await;
+        let (state, _store) = state_with_store(&db);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        // Store a secret.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/settings/subtitles.download.api_key")
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::from(r#"{"value":"sk-secret-value"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let applied = body_json(res).await;
+        assert_eq!(
+            applied["value"],
+            serde_json::Value::Null,
+            "set response must not echo the secret"
+        );
+
+        // The snapshot reports it set, but never its value.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/settings")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        let entry = body["editable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["key"] == "subtitles.download.api_key")
+            .expect("secret entry present");
+        assert_eq!(entry["kind"], "secret");
+        assert_eq!(entry["value"], serde_json::Value::Null);
+        assert_eq!(entry["is_set"], true);
+    }
+
+    #[tokio::test]
     async fn reset_setting_is_idempotent_and_restores_default() {
         let db = mariner_core::test_support::test_db().await;
         let (state, _store) = state_with_store(&db);

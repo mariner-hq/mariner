@@ -1,6 +1,7 @@
 import { Info } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
+import { SecretInput } from "@/components/ui/SecretInput";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
 import { strings } from "@/lib/strings";
@@ -87,6 +88,15 @@ export function SettingField({
             value={value}
             onChange={(event) => onDraftChange(event.target.value)}
             options={LOG_FORMAT_OPTIONS}
+          />
+        ) : setting.kind === "secret" ? (
+          <SecretInput
+            id={`setting-${key}`}
+            aria-label={label}
+            value={value}
+            onChange={onDraftChange}
+            isSet={setting.is_set}
+            className="w-56 shrink-0"
           />
         ) : options !== undefined ? (
           <Select

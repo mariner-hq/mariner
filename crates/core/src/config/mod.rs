@@ -474,6 +474,19 @@ impl Config {
             "remux.max_concurrent" => serde_json::json!(self.remux.max_concurrent),
             "remux.ttl_seconds" => serde_json::json!(self.remux.ttl_seconds),
             "oidc.auto_provision" => serde_json::json!(self.oidc.auto_provision),
+            "providers.tmdb.key" => {
+                serde_json::json!(self.providers.provider_key("tmdb").unwrap_or_default())
+            }
+            "providers.tvdb.key" => {
+                serde_json::json!(self.providers.provider_key("tvdb").unwrap_or_default())
+            }
+            "subtitles.pre_extract" => serde_json::json!(self.subtitles.pre_extract),
+            "subtitles.download.enabled" => serde_json::json!(self.subtitles.download.enabled),
+            "subtitles.download.provider" => serde_json::json!(self.subtitles.download.provider),
+            "subtitles.download.api_key" => serde_json::json!(self.subtitles.download.api_key),
+            "subtitles.download.languages" => {
+                serde_json::json!(self.subtitles.download.languages)
+            }
             other => {
                 debug_assert!(false, "get_setting called with unknown key: {other}");
                 serde_json::Value::Null
@@ -645,6 +658,52 @@ impl Config {
             }
             "oidc.auto_provision" => {
                 self.oidc.auto_provision = value.as_bool().unwrap_or(true);
+            }
+            "providers.tmdb.key" => {
+                let key = value.as_str().unwrap_or("");
+                self.providers.set_provider_key(
+                    "tmdb",
+                    if key.is_empty() {
+                        None
+                    } else {
+                        Some(key.to_owned())
+                    },
+                );
+            }
+            "providers.tvdb.key" => {
+                let key = value.as_str().unwrap_or("");
+                self.providers.set_provider_key(
+                    "tvdb",
+                    if key.is_empty() {
+                        None
+                    } else {
+                        Some(key.to_owned())
+                    },
+                );
+            }
+            "subtitles.pre_extract" => {
+                self.subtitles.pre_extract = value.as_bool().unwrap_or(true);
+            }
+            "subtitles.download.enabled" => {
+                self.subtitles.download.enabled = value.as_bool().unwrap_or(false);
+            }
+            "subtitles.download.provider" => {
+                self.subtitles.download.provider =
+                    value.as_str().unwrap_or("opensubtitles").to_owned();
+            }
+            "subtitles.download.api_key" => {
+                self.subtitles.download.api_key = value.as_str().unwrap_or("").to_owned();
+            }
+            "subtitles.download.languages" => {
+                self.subtitles.download.languages = value
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
             }
             other => {
                 debug_assert!(false, "set_setting called with unknown key: {other}");

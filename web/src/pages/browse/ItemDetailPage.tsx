@@ -9,6 +9,7 @@ import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useEpisodeArt } from "@/hooks/use-episode-poster";
 import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useResumeRow, useSeason, useTechnicalInfo } from "@/hooks/use-items";
+import { useLibrary } from "@/hooks/use-libraries";
 import { entryPosterCard } from "@/lib/library-item";
 import { itemDisplayTitle } from "@/lib/item-title";
 import type { PosterCardData } from "@/components/media/PosterCard";
@@ -30,6 +31,11 @@ export function ItemDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/item/$id" });
   const navigate = useNavigate();
   const { data: item, isLoading } = useItem(id);
+  // The library type is the authoritative "can this item have subtitles?" —
+  // albums/track numbers are unreliable (a loose song has no album). Only
+  // movie/TV libraries carry video with subtitle tracks.
+  const { data: library } = useLibrary(item?.library_id ?? "");
+  const canHaveSubtitles = library?.type === "movie" || library?.type === "tv";
   const { data: currentUser } = useCurrentUser();
   // Art curation writes a metadata override, which the server gates to admins.
   const canPickArt = currentUser?.is_admin === true;
@@ -130,9 +136,10 @@ export function ItemDetailPage() {
             {/* Watch together — video items only (music tracks can't
                 be watched in a shared session server-side). */}
             {item.album_id == null && <WatchTogetherButton itemId={item.id} />}
-            {/* Subtitle picker — video items only (music tracks have no subs);
-                download is a user action, playback selection stays in the player. */}
-            {item.album_id == null && (
+            {/* Subtitle picker — movie/TV libraries only (a loose song has no
+                album, so the library type is the honest gate); download is a
+                user action, playback selection stays in the player. */}
+            {canHaveSubtitles && (
               <>
                 <Button
                   variant="outline"

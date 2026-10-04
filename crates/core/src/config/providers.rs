@@ -54,6 +54,47 @@ impl ProvidersConfig {
         }
     }
 
+    /// The configured API key for a named provider (first non-empty across
+    /// library types), if any. Backs the editable `providers.<name>.key`
+    /// settings.
+    pub fn provider_key(&self, name: &str) -> Option<String> {
+        use mariner_db::models::LibraryType;
+        for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
+            let cfg = self.effective(&lt);
+            if let Some(entry) = cfg.match_providers.iter().find(|e| e.name == name) {
+                if let Some(key) = &entry.key {
+                    if !key.is_empty() {
+                        return Some(key.clone());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Set (or clear, with `None`) the API key for a named provider across
+    /// every library type. Materializes the effective pipeline first so a
+    /// default-only install lands the key on the providers it actually builds
+    /// (same reason as `apply_env_overrides`).
+    pub fn set_provider_key(&mut self, name: &str, key: Option<String>) {
+        use mariner_db::models::LibraryType;
+        for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
+            let mut cfg = self.effective(&lt);
+            for entry in &mut cfg.match_providers {
+                if entry.name == name {
+                    entry.key = key.clone();
+                }
+            }
+            let target = match lt {
+                LibraryType::Movie => &mut self.movie,
+                LibraryType::Tv => &mut self.tv,
+                LibraryType::Music => &mut self.music,
+                _ => unreachable!(),
+            };
+            *target = cfg;
+        }
+    }
+
     /// Get the effective pipeline for a library type. Uses defaults if empty.
     pub fn effective(&self, lt: &mariner_db::models::LibraryType) -> LibraryProviderConfig {
         use mariner_db::models::LibraryType;

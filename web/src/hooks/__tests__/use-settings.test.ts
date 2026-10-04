@@ -28,10 +28,10 @@ const deleteMock = mocks("settings.deleteById.delete");
 
 const SETTINGS: SettingsResponse = {
   editable: [
-    { key: "server.name", value: "Mariner", source: "db", restart_required: false, kind: "string", section: "general" },
-    { key: "auth.session_expiry_hours", value: 168, source: "file", restart_required: false, kind: "u64", section: "session" },
-    { key: "log_level", value: "info", source: "default", restart_required: false, kind: "loglevel", section: "logging" },
-    { key: "logging.format", value: "text", source: "env", restart_required: true, kind: "logformat", section: "logging" },
+    { key: "server.name", value: "Mariner", source: "db", restart_required: false, kind: "string", is_set: true, section: "general" },
+    { key: "auth.session_expiry_hours", value: 168, source: "file", restart_required: false, kind: "u64", is_set: true, section: "session" },
+    { key: "log_level", value: "info", source: "default", restart_required: false, kind: "loglevel", is_set: true, section: "logging" },
+    { key: "logging.format", value: "text", source: "env", restart_required: true, kind: "logformat", is_set: true, section: "logging" },
   ],
   read_only: [{ key: "server.port", value: 7797 }],
 };

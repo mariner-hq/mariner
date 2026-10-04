@@ -51,6 +51,13 @@ export const SETTING_LABELS: Record<string, string> = {
   "hardware.encoding.device": strings.settings.settings.hardwareEncodeDriver,
   "hardware.decoding.enabled": strings.settings.settings.hardwareDecoding,
   "hardware.decoding.device": strings.settings.settings.hardwareDecodeDriver,
+  "providers.tmdb.key": strings.settings.settings.providerTmdbKey,
+  "providers.tvdb.key": strings.settings.settings.providerTvdbKey,
+  "subtitles.pre_extract": strings.settings.settings.subtitlesPreExtract,
+  "subtitles.download.enabled": strings.settings.settings.subtitlesDownloadEnabled,
+  "subtitles.download.provider": strings.settings.settings.subtitlesProvider,
+  "subtitles.download.api_key": strings.settings.settings.subtitlesApiKey,
+  "subtitles.download.languages": strings.settings.settings.subtitlesLanguages,
 };
 
 /** The human label for an editable setting key (search + field headings). */

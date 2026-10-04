@@ -4262,6 +4262,11 @@ export interface components {
         };
         /** @description One editable setting with provenance, as exposed to the settings UI. */
         SettingValueResponse: {
+            /**
+             * @description For `secret` settings: whether a non-empty value is currently set (so
+             *     the UI can show a "•••• set" affordance without revealing it).
+             */
+            is_set: boolean;
             key: string;
             kind: string;
             /** @description True = takes effect after a restart. */
@@ -4269,6 +4274,10 @@ export interface components {
             section: string;
             /** @description "default" | "file" | "env" | "db" — where the value comes from. */
             source: string;
+            /**
+             * @description The effective value. For a `secret` setting this is always `null` —
+             *     secrets are write-only and never echoed.
+             */
             value: unknown;
         };
         /** @description The full settings snapshot. */
