@@ -71,7 +71,7 @@ vi.mock("@/features/player/lib/hls-manifest", () => ({
 import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
 
 /* ------------------------------------------------------------------ */
-/*  Fixtures                                                           */
+/*  Fixtures */
 /* ------------------------------------------------------------------ */
 
 function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
@@ -169,7 +169,7 @@ function setupApi() {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Harness: PlayerPage equivalent — opens the item in party mode.      */
+/*  Harness: PlayerPage equivalent — opens the item in party mode. */
 /* ------------------------------------------------------------------ */
 
 type PlayerResult = Omit<ReturnType<typeof usePlayer>, "state"> & {
@@ -253,7 +253,7 @@ afterEach(() => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  Tests                                                              */
+/*  Tests */
 /* ------------------------------------------------------------------ */
 
 describe("player party mode", () => {
@@ -337,7 +337,7 @@ describe("player party mode", () => {
 
     // Autoplay-blocked live join: the transport says playing while the
     // element is genuinely paused — the click means "start my playback", and
-    // must NOT send a room-wide pause (MAR-049 round: control inversion).
+    // must NOT send a room-wide pause.
     expect(resultRef.current?.state.playing).toBe(false);
     const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
     playSpy.mockClear();
@@ -378,7 +378,7 @@ describe("player party mode", () => {
     // transport, and no timeupdate fires while the element sits paused. The
     // position state must be seeded from the join's own transport, or the
     // scrubber would stay at its initial 00:00 even though the frame is at
-    // the party position (MAR-049).
+    // the party position.
     const api = setupApi();
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(
@@ -399,7 +399,7 @@ describe("player party mode", () => {
   });
 
   it("shows the click target on the scrubber during a party seek (no revert while the element lands)", async () => {
-    // MAR-049: a far seek re-mints server-side, so the authoritative transport
+    // : a far seek re-mints server-side, so the authoritative transport
     // arrives only once the new window's first segment exists. The scrubber
     // must sit at the click target during that window (solo re-anchors
     // instantly) instead of reverting to the old playhead, then jumping.
@@ -460,7 +460,7 @@ describe("player party mode", () => {
   });
 
   it("caps a near-end seek so the shared re-mint keeps an end runway", async () => {
-    // MAR-049: solo far-seeks cap re-anchor targets at `end − 1 s`
+    // : solo far-seeks cap re-anchor targets at `end − 1 s`
     // (HLS_END_RUNWAY_S) so the tail transcode has content to encode; the
     // party seek must send the same capped target — a re-mint anchored in the
     // final second produces no segments and stalls the whole room at loading.
@@ -540,7 +540,7 @@ describe("player party mode", () => {
   });
 
   it("counts only CONNECTED seats as watching — a member not in the player is not presence", async () => {
-    // MAR-049: presence means watching. Bob left the player (his seat is no
+    // : presence means watching. Bob left the player (his seat is no
     // longer armed by a room SSE — it is Away within its grace), so the
     // caller's presence stack must show Alice alone, never a phantom "2
     // watching" (the stale-count complaint).
@@ -566,7 +566,7 @@ describe("player party mode", () => {
   });
 
   it("shows the pause card while THIS member is still loading a re-minted window (no spinner over a paused room)", async () => {
-    // MAR-049 round-8: a paused room is ROOM state. One member mid re-anchor
+    //  round-8: a paused room is ROOM state. One member mid re-anchor
     // (buffering the new window's first frame) used to stare at the loading
     // spinner while the other saw "X paused — Resume together" — the pause
     // card was gated behind the local player's ready state. A paused room
@@ -606,7 +606,7 @@ describe("player party mode", () => {
   });
 
   it("never offers up-next in party mode — the fetch is disabled and the card never shows at media end", async () => {
-    // MAR-049: a party is single-item with no queue. A member whose media
+    // : a party is single-item with no queue. A member whose media
     // ends must NOT be offered a solo advance to the next episode (which
     // would drop the shared room behind their back); the next-up query is
     // disabled and the media end stays in the normal ended state.
@@ -639,7 +639,7 @@ describe("player party mode", () => {
   });
 
   it("leaves only through the confirm dialog — the departure POST waits for its Leave button", async () => {
-    // MAR-049: leaving a party is a deliberately confirmed action. Requesting
+    // : leaving a party is a deliberately confirmed action. Requesting
     // a leave (chrome Back/Close, mini close) opens the dialog; the POST
     // fires only on its Leave button, and the continuation runs afterwards.
     const api = setupApi();

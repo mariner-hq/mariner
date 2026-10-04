@@ -87,7 +87,7 @@ function ArtPickerSection({
   );
 }
 
-/** The art picker (ADR-068 Phase 5): every artwork variant of one item, split
+/** The art picker: every artwork variant of one item, split
  *  into Posters and Backdrops. Episodes' stills live under the Posters
  *  section as their own block. Selecting a variant PUTs the override and the
  *  dialog stays open — the refetched list moves the highlight. */

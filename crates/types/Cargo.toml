@@ -1,0 +1,20 @@
+[package]
+name = "mariner-types"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+
+[features]
+# sqlx impls (Type/Encode/Decode) for the id newtypes and shared enums. Only
+# the database crate turns this on; the rest of the workspace uses the plain
+# data types without pulling sqlx in.
+sqlx = ["dep:sqlx"]
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7"] }
+sqlx = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

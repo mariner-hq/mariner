@@ -117,7 +117,7 @@ export function ResolveMetadataDialog({
       setApplied(true);
       setApplyResult(data ?? null);
     };
-    // ADR-051: apply failure is distinct from a failed search — its own copy.
+    // : apply failure is distinct from a failed search — its own copy.
     const onError = () => setError(strings.admin.healthReal.applyFailedBody);
     if (item.kind === "show") {
       applyShow.mutate(

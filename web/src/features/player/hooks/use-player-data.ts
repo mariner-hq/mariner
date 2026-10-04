@@ -8,12 +8,12 @@ import { itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
 import { useTechnicalInfo } from "@/hooks/use-items";
 
 /* ------------------------------------------------------------------ */
-/*  Player data-fetching hooks                                         */
+/*  Player data-fetching hooks */
 /* ------------------------------------------------------------------ */
 
 /** The player's per-item data fetches — session minting, subtitle tracks,
  *  trickplay manifests, up-next and playback state. Split out of the provider
- *  (ADR-033: one concern per module) so the provider owns the playback
+ *   so the provider owns the playback
  *  lifecycle, not the fetching. */
 
 /** Every player query is session-scoped: the player owns its session state,
@@ -26,7 +26,7 @@ export function useHlsSession(
   itemId: string,
   startSeconds: number | null,
   mode: PlaybackMode,
-  /** Party mode (MAR-049) mints nothing: the shared session comes from the
+  /** Party mode mints nothing: the shared session comes from the
    *  room transport, not a per-client `/items/{id}/hls` call. */
   partyMode = false,
 ) {
@@ -151,7 +151,7 @@ export function useNextUp(itemId: string, enabled = true) {
         return null;
       }
     },
-    // Party mode never queries up-next (MAR-049): a party is single-item with
+    // Party mode never queries up-next: a party is single-item with
     // no queue — see the PlayerShell render gate for the stale-cache case.
     enabled: itemId.length > 0 && enabled,
     staleTime: 60_000,
@@ -184,7 +184,7 @@ export function usePlaybackState(itemId: string, enabled = true) {
  * item + its probe, the HLS session, subtitle tracks, trickplay, up-next
  * (+ its probe for the runtime), the saved playback position, the season
  * metadata, and the position-save mutation. Split out of the provider
- * (ADR-033) so the provider owns the playback lifecycle, not the fetching.
+ *  so the provider owns the playback lifecycle, not the fetching.
  */
 export function usePlayerData(
   activeItemId: string,
@@ -194,7 +194,7 @@ export function usePlayerData(
    *  session drives attach); `hlsError`/`hlsLoading` stay false so the
    *  party's own loading/error states own the chrome. The up-next fetch is
    *  disabled too — a party has no queue, so no member is ever offered a
-   *  solo advance to the next episode (MAR-049). */
+   *  solo advance to the next episode. */
   partyMode = false,
 ) {
   const { data: item, isLoading: itemLoading } = useQuery({
@@ -228,7 +228,7 @@ export function usePlayerData(
   const { data: markers } = useMarkers(activeItemId);
   const { data: nextUp } = useNextUp(activeItemId, !partyMode);
   // The up-next card's runtime comes from the probe, not the metadata value
-  // (the app-wide rule) — fetched here (ADR-034: chrome receives data via
+  // (the app-wide rule) — fetched here (: chrome receives data via
   // the context, it doesn't fetch it itself).
   const { data: nextUpTechnical } = useTechnicalInfo(nextUp?.id ?? "");
   const nextUpDurationMinutes =

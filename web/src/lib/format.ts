@@ -1,4 +1,4 @@
-/** Formatting helpers (non-React utilities, ADR-033 §7). */
+/** Formatting helpers. */
 
 /** `mm:ss` (or `h:mm:ss` past an hour) for player times and durations. */
 export function formatTime(totalSeconds: number): string {
@@ -36,13 +36,13 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
-/** Locale-aware date ("Aug 7, 2026") — ADR-033 §6: dates use Intl with a
+/** Locale-aware date ("Aug 7, 2026") — §6: dates use Intl with a
  *  locale value, never hand-rolled or locale-less formatting. */
 export function formatDate(unixSeconds: number, locale = "en"): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(unixSeconds * 1000));
 }
 
-/** Relative time like "3h ago" — locale-aware (i18n-ready, ADR-033 §6).
+/** Relative time like "3h ago" — locale-aware.
  *  `now` is injectable so tests can pin the reference moment. */
 export function formatRelativeTime(unixSeconds: number, locale = "en", now = Date.now()): string {
   const elapsed = Math.max(0, now / 1000 - unixSeconds);
@@ -132,7 +132,7 @@ export function formatProvider(provider: string | null | undefined): string | nu
   return PROVIDER_LABELS[provider.toLowerCase()] ?? titleCase(provider);
 }
 
-/** "en" → "English" via the browser's locale data (i18n-ready, ADR-033 §6);
+/** "en" → "English" via the browser's locale data;
  *  falls back to the raw code when the browser doesn't know it. */
 export function displayLanguage(code: string | null | undefined): string | null {
   if (!code) return null;

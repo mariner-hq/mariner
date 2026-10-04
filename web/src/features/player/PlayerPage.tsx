@@ -9,7 +9,7 @@ import { usePlayer } from "@/features/player/hooks/use-player";
  * the mini-player keep playing after navigating away, and lets the resume
  * choice be made before the server starts transcoding.
  *
- * `?party=` enters watch-together mode (MAR-049): the provider attaches to
+ * `?party=` enters watch-together mode: the provider attaches to
  * the party's shared HLS session instead of minting its own. The party id is
  * threaded here (the route's search param) and passed to the provider with
  * the item, so a refresh directly onto `?party=` restores the same room.

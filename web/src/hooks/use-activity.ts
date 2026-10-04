@@ -92,7 +92,7 @@ export function useRecentActivity(limit = 5, options?: { refetchInterval?: numbe
  * activity page can never diverge — marking read in one is visible in the
  * other. The server has no read tracking, so entries arrive unread-free;
  * `markAllRead` is the client-cache contract the planned per-profile read
- * state (MAR-058) will slot into. `useQueryCacheData` (not useQuery) reads
+ * state will slot into. `useQueryCacheData` (not useQuery) reads
  * the cache because the observer doesn't re-render on direct cache writes in
  * this stack.
  */

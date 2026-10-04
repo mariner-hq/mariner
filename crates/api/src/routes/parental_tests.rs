@@ -13,14 +13,14 @@ use crate::test_helpers::body_json;
 use crate::AppState;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use mariner_core::domain::{ItemId, LibraryId};
-use mariner_core::models::library::{Library, LibraryType};
-use mariner_core::models::media_item;
-use mariner_core::models::media_metadata::NewMediaMetadata;
+use mariner_core::media_item;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::Viewer;
 use mariner_core::test_support::{now_secs, test_db};
 use mariner_core::write_actor::WriteActorHandle;
+use mariner_core::NewMediaMetadata;
+use mariner_core::{ItemId, LibraryId};
+use mariner_core::{Library, LibraryType};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tower::util::ServiceExt;
@@ -127,7 +127,7 @@ async fn restricted_fixture() -> (
         .expect("set restriction + pin");
 
     let library = seed_library(&db.handle).await;
-    // MAR-033: the kid needs an explicit grant to the library before any
+    //  the kid needs an explicit grant to the library before any
     // content surface (browse/stream) will serve it.
     state
         .user_service
@@ -640,7 +640,7 @@ async fn streaming_fixture() -> (AppState, String, String, mariner_core::test_su
         .await
         .expect("set restriction + pin");
     let library = seed_library(&db.handle).await;
-    // MAR-033: the kid needs an explicit grant to the library before any
+    //  the kid needs an explicit grant to the library before any
     // content surface (browse/stream) will serve it.
     state
         .user_service
@@ -806,7 +806,7 @@ async fn restricted_item_playback_state_is_blocked() {
 }
 
 /// The id of the fixture's non-restricted (G-rated) item.
-fn allowed_item_id(items: &[mariner_core::models::MediaItem], restricted_id: String) -> ItemId {
+fn allowed_item_id(items: &[mariner_core::MediaItem], restricted_id: String) -> ItemId {
     items
         .iter()
         .find(|i| i.id.as_str() != restricted_id)
@@ -946,7 +946,7 @@ async fn next_up_suppresses_restricted_episode() {
         "",
     )
     .await;
-    // MAR-033: the kid needs an explicit grant before any content surface
+    //  the kid needs an explicit grant before any content surface
     // serves the library (the test exercises the parental suppression, not
     // the grant gate).
     state
@@ -1284,7 +1284,9 @@ async fn metadata_override_endpoints_are_blocked_for_restricted_items() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    // Apply/clear must also 404 (no enumeration or mutation vector).
+    // Metadata writes are admin-only (manual curation), so a standard/kid
+    // account is refused with 403 before any item is resolved — no
+    // enumeration or mutation vector.
     let res = app
         .clone()
         .oneshot(request_json(
@@ -1295,7 +1297,7 @@ async fn metadata_override_endpoints_are_blocked_for_restricted_items() {
         ))
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
     let res = app
         .clone()
@@ -1307,5 +1309,5 @@ async fn metadata_override_endpoints_are_blocked_for_restricted_items() {
         ))
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
 }

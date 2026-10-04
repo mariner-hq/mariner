@@ -12,7 +12,7 @@ Two things to know before you start:
   maintained for decades. Reviews will ask "will this still make sense
   in three years?" as often as "does this compile?"
 - **Every convention here is real.** This file references existing ADRs
-  in [`.agents/decisions.md`](.agents/decisions.md) by name -- it does not
+  in [`.agents/decisions/README.md`](.agents/decisions/README.md) by name -- it does not
   restate them. If a rule below links to an ADR, the ADR is the source of
   truth and the rule's intent comes from there.
 
@@ -40,7 +40,7 @@ Two things to know before you start:
    task, say so in the PR; if it doesn't, that's fine -- just describe the
    problem you're solving.
 3. **Read the architecture decision records** --
-   [`.agents/decisions.md`](.agents/decisions.md). These are binding.
+   [`.agents/decisions/README.md`](.agents/decisions/README.md). These are binding.
    A PR that contradicts an ADR will be sent back.
 4. **Read the living codebase state** -- `.agents/context.md`
    describes what currently exists, what is deferred, and known gotchas.
@@ -93,7 +93,7 @@ with a migration, a new distribution path, a change to the streaming
 pipeline), it needs a written decision **before** the code:
 
 1. **Draft a proposal.** Follow the format of the existing records in
-   [`.agents/decisions.md`](.agents/decisions.md) (number, title, one or
+   [`.agents/decisions/README.md`](.agents/decisions/README.md) (number, title, one or
    two sentences of rationale, key consequences). Propose it in the
    issue or PR before writing the implementation.
 2. **Wait for agreement.** A single-maintainer project keeps decision
@@ -102,7 +102,7 @@ pipeline), it needs a written decision **before** the code:
    `.agents/tasks/COMPLETED.md`). The maintainer will either accept,
    counter-propose, or reject.
 3. **Land the ADR with the code.** Once agreed, the ADR entry is added
-   to `.agents/decisions.md` and the implementation must follow it. The
+   to `.agents/decisions/README.md` and the implementation must follow it. The
    ADR is then binding for everyone, including the maintainer.
 
 ## Code conventions
@@ -110,21 +110,25 @@ pipeline), it needs a written decision **before** the code:
 The full conventions live in [`AGENTS.md`](AGENTS.md); the ones a
 contributor will hit in their first PR are:
 
-- **Architecture layers (ADR-021, ADR-022, ADR-023).** The workspace is
-  `crates/core` (runtime-agnostic domain), `crates/api` (Axum HTTP
-  layer), `crates/mariner` (binary), `crates/mariner-bench` (benchmarks).
-  Business logic lives in services (`crates/core/src/services/`), one
-  capability per service (ADR-027). The API crate reaches the database
-  only **through services** -- repository functions are crate-internal
-  (ADR-023) and are only visible to other crates behind the `test-utils`
-  feature for tests (ADR-018).
+- **Architecture layers (ADR-021, ADR-022, ADR-023, ADR-073).** The
+  workspace is `crates/api` (Axum HTTP layer, package `api`), `crates/core`
+  (orchestration, package `mariner-core`), `crates/mariner` (binary),
+  `crates/mariner-bench` (dev harness), and six leaf crates:
+  `crates/types`, `crates/naming`, `crates/providers`, `crates/media`,
+  `crates/markers`, `crates/db`. Dependencies point downward only
+  (`bin -> api -> core -> leaves -> types`) and the graph is enforced by
+  `scripts/check-crate-graph.sh` in `scripts/verify.sh`. Business logic
+  lives in services (`crates/core/src/services/`), one capability per
+  service (ADR-027). The API crate reaches the database only **through
+  services** and `mariner-core`'s explicit re-exports; repository functions
+  (`crates/db/src/models/`) are visible to other crates only behind the
+  `test-utils` feature for tests (ADR-018).
 - **Repository pattern (ADR-014).** Data access is repository functions
-  on top of sqlx, organized as `models/<name>/` facades: `model.rs` for
-  data types, `repo.rs` for repository functions, `mod.rs` as the
-  facade. Compile-time checked queries (`sqlx::query!`) for anything
-  static. No Diesel, no SeaORM.
+  on top of sqlx, organized as `crates/db/src/models/<name>/` facades:
+  `model.rs` for data types, `repo.rs` for repository functions, `mod.rs`
+  as the facade. No Diesel, no SeaORM.
 - **Domain types over primitives (ADR-024).** Entity IDs are newtype
-  wrappers (`ItemId`, `LibraryId`, …) from `crates/core/src/domain.rs` --
+  wrappers (`ItemId`, `LibraryId`, …) from `crates/types/src/domain.rs` --
   never bare `i64` in model/repository/service signatures.
 - **Errors (ADR-006).** `thiserror`-derived enums per module in `core`;
   no `anyhow` in `core`. `anyhow` is allowed in `crates/api` but must be
@@ -205,12 +209,12 @@ misplaced TOML keys, and env-var test pollution is a real failure mode:
    `mariner.toml.example`; fields that belong in a section
    (`[server]`, `[database]`, `[providers]`, …) MUST go inside it.
 2. **Env-var cleanup list** -- every `MARINER_…` env var read by
-   `apply_env_overrides()` in `crates/core/src/config.rs` MUST be added
+   `apply_env_overrides()` in `crates/core/src/config/` MUST be added
    to the `MARINER_ENV_VARS` constant, which test helpers use to
    save/restore state. Missing entries cause env vars to bleed between
    parallel tests.
 3. **Test coverage** -- the `test_example_toml_structure` test in
-   `config.rs` must be updated or extended to prove the new field lands
+   `config/tests.rs` must be updated or extended to prove the new field lands
    in the correct struct field through the TOML parser, not just via
    env-var override.
 

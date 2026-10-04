@@ -141,7 +141,7 @@ describe("useEpisodeArt", () => {
     );
 
     expect(result.current.poster).toBe("/api/v1/shows/show-1/images/poster");
-    // ADR-068: the backdrop mirrors the resolved poster as its last resort.
+    // : the backdrop mirrors the resolved poster as its last resort.
     expect(result.current.backdrop).toBe("/api/v1/shows/show-1/images/poster");
     expect(seasonGet).not.toHaveBeenCalled();
     expect(showGet).not.toHaveBeenCalled();

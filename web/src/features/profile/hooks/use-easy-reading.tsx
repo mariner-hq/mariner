@@ -22,7 +22,7 @@ interface EasyReadingValue {
 }
 
 /** Single owner of the Easy Reading flag: one provider so the shell toggle and
- *  the profile page switch can never disagree (ADR-039). The default is inert
+ *  the profile page switch can never disagree. The default is inert
  *  so a component rendered outside the provider (tests) never crashes. */
 const EasyReadingContext = createContext<EasyReadingValue>({
   enabled: false,

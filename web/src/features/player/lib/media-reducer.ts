@@ -5,7 +5,7 @@ import type { Dispatch } from "react";
  * the transport/volume actions. One reducer makes the transitions explicit
  * and keeps the fragmentary setters out of the hook parameters: the video
  * events, attach and action hooks all dispatch against a single stable
- * function instead of carrying nine setter props (ADR-033).
+ * function instead of carrying nine setter props.
  */
 export interface MediaState {
   playing: boolean;

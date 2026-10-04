@@ -2,7 +2,7 @@
 //!
 //! Parses `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host`
 //! headers — but **only** when the request arrives from a configured
-//! trusted proxy.  Headers from untrusted IPs are silently ignored.
+//! trusted proxy. Headers from untrusted IPs are silently ignored.
 //!
 //! Resolved values are stored in request extensions so downstream
 //! middleware (trace logging) and handlers can access them:
@@ -59,7 +59,7 @@ impl ForwardedHeadersLayer {
     /// Create a new layer.
     ///
     /// `trusted_proxies` is the list of reverse-proxy IPs whose
-    /// `X-Forwarded-*` headers are honoured.  An empty list means all
+    /// `X-Forwarded-*` headers are honoured. An empty list means all
     /// forwarded headers are ignored (secure-by-default).
     pub fn new(trusted_proxies: Vec<IpAddr>) -> Self {
         Self { trusted_proxies }
@@ -102,7 +102,7 @@ where
     fn call(&mut self, mut req: Request<ReqBody>) -> Self::Future {
         // Resolve the peer address from the ConnectInfo extension that
         // axum inserts when the listener is created with
-        // `into_make_service_with_connect_info::<SocketAddr>()`.
+        // `into_make_service_with_connect_info::<SocketAddr>`.
         let peer_ip = req
             .extensions()
             .get::<ConnectInfo<SocketAddr>>()
@@ -146,7 +146,7 @@ fn parse_forwarded_headers(
     trusted_proxies: &[IpAddr],
     peer: IpAddr,
 ) -> Option<ResolvedForwarded> {
-    // X-Forwarded-For: client, proxy1, proxy2, ...
+    // X-Forwarded-For: client, proxy1, proxy2,...
     //
     // A client can prepend anything, so the LEFTMOST entry is attacker-
     // controlled. Walk from the RIGHT and take the first address that is not a
@@ -154,7 +154,7 @@ fn parse_forwarded_headers(
     // trusted chain actually observed. A spoofed prefix in the middle/left is
     // never reached.
     //
-    // Use get_all() to handle multiple X-Forwarded-For headers
+    // Use get_all to handle multiple X-Forwarded-For headers
     // (spec-legal per RFC 7230 §3.2.2), joining them with commas.
     let forwarded_for = headers
         .get_all("x-forwarded-for")

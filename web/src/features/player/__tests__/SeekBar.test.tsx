@@ -35,7 +35,7 @@ describe("SeekBar", () => {
 
     // The preview shows the sprite tile for the hovered second, plus the time.
     expect(screen.getByText("00:40")).toBeInTheDocument();
-    // The sprite is driven through custom properties (cssVars, ADR-050) — the
+    // The sprite is driven through custom properties — the
     // preview element carries the sprite URL in --sprite-url, not inline styles.
     const preview = screen.getByText("00:40").parentElement?.querySelector("[style*='--sprite-url']");
     expect(preview).not.toBeNull();
@@ -83,7 +83,7 @@ describe("SeekBar", () => {
   it("renders the progress fill and thumb with the layout utilities", () => {
     render(<SeekBar duration={100} position={25} buffered={70} sessionStart={0} trickplay={null} onSeek={vi.fn()} />);
 
-    // The fill/thumb sizes come from the .w-fill/.l-fill utilities consuming
+    // The fill/thumb sizes come from the.w-fill/.l-fill utilities consuming
     // the --fill custom property — without them the bar renders empty (the
     // regression that made the progress invisible).
     expect(document.querySelector(".w-fill.bg-accent-sea-glass")).not.toBeNull();
@@ -97,7 +97,7 @@ describe("SeekBar", () => {
     vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
     fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
 
-    // The preview carries .l-fill (left: var(--fill)) — without it the box
+    // The preview carries.l-fill (left: var(--fill)) — without it the box
     // rendered pinned to the absolute left edge while the dot moved correctly.
     const preview = screen.getByText("00:40").parentElement;
     expect(preview?.className).toContain("l-fill");

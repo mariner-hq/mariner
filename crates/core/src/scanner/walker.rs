@@ -5,9 +5,9 @@
 //! happens here. This module is not part of the scanner's public API —
 //! `ScannerService` is the only entry point.
 
-use crate::filename_parser::parse_season_from_dir;
-use crate::models::LibraryType;
 use crate::scanner::service::{ScanIssue, ScanReport};
+use mariner_db::models::LibraryType;
+use mariner_naming::parse_season_from_dir;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -196,7 +196,7 @@ struct HandleEntryParams<'a> {
 
 /// Process one `DirEntry`, dispatching to directory or file handling.
 ///
-/// Uses `DirEntry::metadata()` (cached from `readdir` on Linux) when
+/// Uses `DirEntry::metadata` (cached from `readdir` on Linux) when
 /// possible to avoid a redundant per-file stat syscall in `handle_file`.
 async fn handle_entry(params: &mut HandleEntryParams<'_>) {
     let file_name = params.entry.file_name();
@@ -221,10 +221,10 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
     let path = params.entry.path();
 
     // Determine whether this entry is a directory, following symlinks.
-    // DirEntry::file_type() does not follow symlinks, so a symlink to a
-    // directory reports is_symlink() == true with is_dir() == false.
+    // DirEntry::file_type does not follow symlinks, so a symlink to a
+    // directory reports is_symlink == true with is_dir == false.
     // Resolve via tokio::fs::metadata (async, follows symlinks) to stay
-    // async — sync Path::is_dir()/is_file() can block on network
+    // async — sync Path::is_dir/is_file can block on network
     // filesystems.
     let is_dir = if file_type.is_dir() {
         true
@@ -327,7 +327,7 @@ async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
 
     // Use the metadata cached from readdir if available, otherwise stat.
     let metadata = match params.entry_metadata {
-        // Clone: the DirEntry::metadata() result borrows from the readdir
+        // Clone: the DirEntry::metadata result borrows from the readdir
         // buffer, but we need to return the Metadata by value to escape
         // that scope. Metadata is ~96 bytes on Linux — cheap to clone.
         Some(m) => m.clone(),

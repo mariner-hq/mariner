@@ -29,7 +29,7 @@ function kindLabel(kind: string): string {
   return labels[kind] ?? kind;
 }
 
-/** Admin user list — roles, content limits, edit/delete (MAR-033). */
+/** Admin user list — roles, content limits, edit/delete. */
 export function AdminUsersPage() {
   const { data: users = [], isPending, isError, refetch } = useAdminUsers();
   const { data: currentUser } = useCurrentUser();
@@ -43,7 +43,7 @@ export function AdminUsersPage() {
 
   // Fresh form whenever the Add button is clicked — a dismissed draft must
   // not stick. The reset is user intent, so it lives in the click handler, not
-  // an [open]-driven effect (ADR-043); a key bump remounts the dialog's form
+  // an [open]-driven effect; a key bump remounts the dialog's form
   // state with the same effect.
   function openAddDialog() {
     setAddFormKey((key) => key + 1);

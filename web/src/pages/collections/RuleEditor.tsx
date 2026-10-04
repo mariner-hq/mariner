@@ -189,7 +189,7 @@ function ValueControl({
             ? {
                 type: control === "float" ? "float" : "number",
                 // An empty box is "no value yet", not `0` — the clause is
-                // dropped until the user enters a number (ADR-048).
+                // dropped until the user enters a number.
                 value: event.target.value === "" ? Number.NaN : Number(event.target.value),
               }
             : { type: "text", value: event.target.value },

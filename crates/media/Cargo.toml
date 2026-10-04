@@ -1,0 +1,27 @@
+[package]
+name = "mariner-media"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+
+[features]
+# Subprocess test fixtures (e.g. `write_fake_ffprobe`). Enabled by
+# `mariner-core`'s `test-utils` feature.
+test-utils = []
+
+[dependencies]
+mariner-types = { path = "../types" }
+async-trait = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["time", "process", "sync", "fs", "io-util", "macros", "rt"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+filetime = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "process", "fs"] }

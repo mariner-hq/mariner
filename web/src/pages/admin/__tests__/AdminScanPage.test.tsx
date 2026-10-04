@@ -54,7 +54,7 @@ function renderAdminScan(initialEntry = "/admin/scan") {
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
   // Mirrors admin.routes.ts — the route validates the deep-link search so
-  // `useSearch({ from: ... })` resolves typed params.
+  // `useSearch({ from:... })` resolves typed params.
   const scanRoute = createRoute({
     getParentRoute: () => shellRoute,
     path: "/admin/scan",

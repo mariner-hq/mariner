@@ -1,0 +1,46 @@
+//! Plain shared data for the Mariner workspace: entity identifiers, shared
+//! enums, the content-rating vocabulary, and persisted/interchange structs.
+//!
+//! No I/O and no logic beyond constructors that enforce an invariant. The
+//! `sqlx` feature adds the SQLite conversions the database crate needs; it is
+//! off everywhere else.
+
+use thiserror::Error;
+
+pub mod content_restriction;
+mod domain;
+mod enums;
+pub mod helpers;
+pub mod markers;
+pub mod naming;
+mod normalize;
+pub mod probe;
+pub mod providers;
+
+pub use content_restriction::ContentRestriction;
+pub use domain::*;
+pub use enums::{
+    DetectionMethod, LibraryType, MarkerKind, MarkerSource, ProfileError, ProfileKind,
+};
+pub use helpers::{iso_date_to_epoch, truncate_chars};
+pub use markers::{refine_run_start, BlackRun, START_REFINE_BACK, START_REFINE_GAP};
+pub use naming::ParsedFilename;
+pub use normalize::normalize_name;
+pub use probe::{
+    classify_chapter, ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo,
+};
+
+/// Errors raised while parsing or validating shared data types.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum TypeError {
+    /// The provided string is not a valid UUID identifier.
+    ///
+    /// The stored value is truncated to 100 characters to bound error
+    /// message sizes from path parameters or request bodies.
+    #[error("not a valid UUID identifier: {0}")]
+    InvalidId(String),
+
+    /// The provided library type string is invalid.
+    #[error("invalid library type: {0}")]
+    InvalidLibraryType(String),
+}

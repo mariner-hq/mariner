@@ -1,0 +1,557 @@
+//! Software transcoding via external subprocess.
+//!
+//! Spawns a transcoding tool as an external process, pipes its stdout back
+//! as a byte stream, and handles process lifecycle (kill on disconnect via
+//! [`TranscodeSession::Drop`], no orphaned processes).
+//!
+//! # Host dependency
+//!
+//! The default runner resolves the transcoding tool from `PATH`. The
+//! executable path is injectable via the [`TranscodeRunner`] trait so tests
+//! can substitute a stub.
+//!
+//! # Command safety
+//!
+//! The runner uses `tokio::process::Command` with explicit argument vectors —
+//! no shell, no string interpolation, the input path is passed as a single
+//! argument. Same command-construction rule as [`crate::probe`].
+//!
+//! # Runtime safety
+//!
+//! `tokio::process::Command` is async, so it never blocks executor threads
+//! when called from async contexts.
+
+use std::path::Path;
+
+use async_trait::async_trait;
+use thiserror::Error;
+
+/// The default transcoder binary name resolved from `PATH`.
+pub const TRANSCODER: &str = "ffmpeg";
+
+/// The ffmpeg input argument for `input`: ffmpeg has no end-of-options
+/// marker, so a relative path starting with `-` would be parsed as an option
+/// (a library path like `-media/movies` is legal today). Anchor such paths
+/// with `./`; absolute paths are already unambiguous. Mirrors the HLS
+/// command's `input_arg`.
+pub fn anchored_input(input: &Path) -> String {
+    let s = input.to_string_lossy();
+    if !input.is_absolute() && s.starts_with('-') {
+        format!("./{s}")
+    } else {
+        s.into_owned()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Transcode runner abstraction
+// ---------------------------------------------------------------------------
+
+/// Runs a transcode subprocess for one input file.
+///
+/// Abstracted so the transcode service can be tested without a real
+/// transcoder on `PATH` — the same injection style as metadata providers
+/// and [`crate::probe::ProbeRunner`]. The default implementation is
+/// [`FfmpegRunner`].
+#[async_trait]
+#[allow(clippy::too_many_arguments)]
+pub trait TranscodeRunner: Send + Sync {
+    /// Spawn a transcode for `input` targeting `profile`.
+    ///
+    /// `profile` carries the target container and codec names — the
+    /// caller (service) has already validated they are supported. `pre_input_flags`
+    /// are emitted BEFORE `-i` (ffmpeg global/device init) — VAAPI needs its
+    /// `-vaapi_device` up front so the filter graph's `hwupload` has a device;
+    /// the per-mechanism `extra_flags` (e.g. `-gpu`, a `-vf` upload graph) ride
+    /// the output section. `start_seconds` > 0 fast-seeks the input before `-i`
+    /// so a resumed/anchored session starts at the playhead (WI-5 v2 contract,
+    /// honored by the remux→transcode fallback).
+    async fn run(
+        &self,
+        input: &Path,
+        pre_input_flags: &[&str],
+        video_encoder: &str,
+        audio_encoder: &str,
+        container_format: &str,
+        extra_flags: &[&str],
+        start_seconds: f64,
+    ) -> Result<TranscodeSession, TranscodeError>;
+}
+
+/// Default [`TranscodeRunner`]: resolves ffmpeg from `PATH`.
+#[derive(Debug, Clone, Default)]
+pub struct FfmpegRunner {
+    executable: String,
+}
+
+impl FfmpegRunner {
+    /// Create a runner that uses the default `ffmpeg` binary from `PATH`.
+    pub fn new() -> Self {
+        Self {
+            executable: TRANSCODER.to_owned(),
+        }
+    }
+
+    /// Create a runner that uses a specific executable (for testing with a
+    /// custom path or stub binary).
+    pub fn with_executable(executable: impl Into<String>) -> Self {
+        Self {
+            executable: executable.into(),
+        }
+    }
+}
+
+#[async_trait]
+#[allow(clippy::too_many_arguments)]
+impl TranscodeRunner for FfmpegRunner {
+    async fn run(
+        &self,
+        input: &Path,
+        pre_input_flags: &[&str],
+        video_encoder: &str,
+        audio_encoder: &str,
+        container_format: &str,
+        extra_flags: &[&str],
+        start_seconds: f64,
+    ) -> Result<TranscodeSession, TranscodeError> {
+        let mut cmd = tokio::process::Command::new(&self.executable);
+        cmd.arg("-hide_banner")
+            .arg("-loglevel")
+            .arg("error")
+            // Device-init flags (e.g. VAAPI `-vaapi_device`) must precede `-i`.
+            .args(pre_input_flags);
+        // An anchored request fast-seeks the input so the fallback honors the
+        // playhead (WI-5 v2) instead of restarting from 0.
+        if start_seconds > 0.0 {
+            cmd.arg("-ss").arg(format!("{start_seconds:.3}"));
+        }
+        cmd.arg("-i")
+            // Anchor a relative dash-prefixed path so it can't be parsed as
+            // an ffmpeg option (same hardening as the HLS command).
+            .arg(anchored_input(input));
+
+        if !video_encoder.is_empty() {
+            cmd.arg("-c:v").arg(video_encoder);
+        }
+        if !audio_encoder.is_empty() {
+            cmd.arg("-c:a").arg(audio_encoder);
+        }
+
+        cmd.arg("-f").arg(container_format);
+
+        for flag in extra_flags {
+            cmd.arg(flag);
+        }
+
+        cmd.arg("pipe:1")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+
+        // FUTURE: spawn a task to drain stderr into a buffer so error
+        // messages are preserved when the child exits before we read them.
+
+        let child = cmd.spawn().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                TranscodeError::TranscoderNotFound(self.executable.clone())
+            }
+            _ => TranscodeError::SpawnError(e.to_string()),
+        })?;
+
+        Ok(TranscodeSession { child })
+    }
+}
+
+// -------------------------------------------------------------------------
+// Transcode session
+// ---------------------------------------------------------------------------
+
+/// A running transcode process streaming output.
+///
+/// The child process is killed when the session is dropped — this is how
+/// client-disconnect cleanup works. The handler wraps both the session and
+/// its stdout so the session lives as long as the stream is being read.
+///
+/// # Lifetime contract
+///
+/// Call [`take_stdout`](Self::take_stdout) to get the stdout stream, then
+/// hold the session alive while reading from it. Dropping the session kills
+/// the child.
+///
+/// Do NOT call `into_stdout(self)` — that would consume the session and
+/// kill ffmpeg before any bytes are streamed.
+pub struct TranscodeSession {
+    pub child: tokio::process::Child,
+}
+
+impl std::fmt::Debug for TranscodeSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TranscodeSession")
+            .field("child_id", &self.child.id())
+            .finish()
+    }
+}
+
+impl TranscodeSession {
+    /// Take stdout without consuming the session.
+    ///
+    /// The session must be kept alive while the returned stdout is read —
+    /// dropping the session kills the child process.
+    pub fn take_stdout(&mut self) -> Result<tokio::process::ChildStdout, TranscodeError> {
+        // stdout is piped at spawn time (Stdio::piped), so this only fails
+        // if stdout was already taken — a caller bug, surfaced as an error
+        // rather than a panic.
+        self.child.stdout.take().ok_or_else(|| {
+            TranscodeError::SpawnError("stdout already taken from transcode session".into())
+        })
+    }
+}
+
+impl Drop for TranscodeSession {
+    fn drop(&mut self) {
+        let _ = self.child.start_kill();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Error type
+// ---------------------------------------------------------------------------
+
+/// Errors that can occur when spawning or running a transcode subprocess.
+#[derive(Error, Debug, Clone, PartialEq, Eq)]
+pub enum TranscodeError {
+    /// The transcoder executable was not found on `PATH`.
+    #[error("transcoder not found: {0}")]
+    TranscoderNotFound(String),
+
+    /// The transcoder failed at runtime (bad input, missing codec, …).
+    #[error("transcode failed (exit {status}): {stderr}")]
+    TranscodeFailed {
+        /// Exit status description, e.g. "exit status: 1".
+        status: String,
+        /// Stderr output (may be empty in v1 — see module-level FUTURE note).
+        stderr: String,
+    },
+
+    /// The transcoder could not be spawned (I/O error unrelated to PATH).
+    #[error("failed to spawn transcoder: {0}")]
+    SpawnError(String),
+}
+
+// ---------------------------------------------------------------------------
+// Stub runner (test-only)
+// ---------------------------------------------------------------------------
+
+/// A [`TranscodeRunner`] that replays canned output via a real subprocess.
+///
+/// Uses `cat` to echo the input file as "transcoded" output — sufficient
+/// for pipeline integration tests without depending on a real ffmpeg.
+///
+/// Gated behind `test-utils` so production builds never compile it.
+#[cfg(any(test, feature = "test-utils"))]
+#[derive(Debug, Clone, Default)]
+pub struct StubTranscodeRunner;
+
+#[cfg(any(test, feature = "test-utils"))]
+#[async_trait]
+#[allow(clippy::too_many_arguments)]
+impl TranscodeRunner for StubTranscodeRunner {
+    async fn run(
+        &self,
+        input: &Path,
+        _pre_input_flags: &[&str],
+        _video_encoder: &str,
+        _audio_encoder: &str,
+        _container_format: &str,
+        _extra_flags: &[&str],
+        _start_seconds: f64,
+    ) -> Result<TranscodeSession, TranscodeError> {
+        let child = tokio::process::Command::new("cat")
+            .arg(input)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => {
+                    TranscodeError::TranscoderNotFound("cat".to_owned())
+                }
+                _ => TranscodeError::SpawnError(e.to_string()),
+            })?;
+
+        Ok(TranscodeSession { child })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Encoder / container mappings (ffmpeg name mapping).
+// ---------------------------------------------------------------------------
+
+/// Map a profile video codec name to the ffmpeg encoder name.
+pub fn video_encoder_for(codec: &str) -> Option<&'static str> {
+    match codec.to_lowercase().as_str() {
+        "h264" => Some("libx264"),
+        "h265" | "hevc" => Some("libx265"),
+        "vp9" => Some("libvpx-vp9"),
+        "vp8" => Some("libvpx"),
+        "av1" => Some("libaom-av1"),
+        _ => None,
+    }
+}
+
+/// Map a profile audio codec name to the ffmpeg encoder name.
+pub fn audio_encoder_for(codec: &str) -> Option<&'static str> {
+    match codec.to_lowercase().as_str() {
+        "aac" => Some("aac"),
+        "mp3" => Some("libmp3lame"),
+        "opus" => Some("libopus"),
+        "vorbis" => Some("libvorbis"),
+        "flac" => Some("flac"),
+        _ => None,
+    }
+}
+
+/// Map a profile container name to ffmpeg's `-f` value + extra flags.
+pub fn container_args(container: &str) -> Option<(&'static str, &'static [&'static str])> {
+    match container.to_lowercase().as_str() {
+        "mp4" => Some(("mp4", &["-movflags", "frag_keyframe+empty_moov"])),
+        "webm" => Some(("webm", &[])),
+        "mkv" => Some(("matroska", &[])),
+        "ogg" => Some(("ogg", &[])),
+        _ => None,
+    }
+}
+
+/// Containers the remux path (`-c copy` → fMP4) can convert from: the source
+/// muxer's streams are structurally compatible with MP4, so a stream copy is
+/// legal without a re-encode. ffprobe reports comma-joined format aliases
+/// (e.g. `matroska,webm`), so each token is matched.
+pub const REMUXABLE_SOURCE_CONTAINERS: &[&str] = &["matroska", "webm", "avi", "mov", "flv"];
+
+/// Video codecs the remux path can carry into an MP4 (browser-playable in
+/// `video/mp4`). `-c copy` cannot convert, so the source codec must already
+/// be one of these.
+pub const REMUXABLE_VIDEO_CODECS: &[&str] = &["h264", "hevc", "av1", "vp9"];
+
+/// Whether the (video, audio) codec pair can ride in an MP4 that browsers
+/// play. Video-only sources (no audio stream) are allowed: the mp4 muxer
+/// handles the missing audio with an optional stream map.
+pub fn remuxable_pair(video: &str, audio: Option<&str>) -> bool {
+    match audio {
+        Some(a) => {
+            (video.eq_ignore_ascii_case("h264")
+                && (a.eq_ignore_ascii_case("aac") || a.eq_ignore_ascii_case("mp3")))
+                || (video.eq_ignore_ascii_case("hevc") && a.eq_ignore_ascii_case("aac"))
+                || ((video.eq_ignore_ascii_case("av1") || video.eq_ignore_ascii_case("vp9"))
+                    && a.eq_ignore_ascii_case("opus"))
+        }
+        None => true, // video-only source
+    }
+}
+
+// ---------------------------------------------------------------------------
+// TranscodeService
+// ---------------------------------------------------------------------------
+
+/// Build the extra ffmpeg flags from container flags + stream exclusion.
+///
+/// -vn: skip video when profile is audio-only (prevents video leak)
+/// -an: skip audio when profile is video-only (prevents audio leak)
+/// -ac: cap the AAC re-encode at 6ch (Issue 20) — ADTS can't carry >7
+///      channel configurations, so a 5.1.2/7.1.4 source (8ch) would kill the
+///      session with "channelConfiguration > 7 is not supported in ADTS".
+pub fn build_extra_flags<'a>(
+    base_flags: &[&'a str],
+    video_enc: &str,
+    audio_enc: &str,
+    audio_channels: Option<i64>,
+) -> Vec<&'a str> {
+    let mut flags: Vec<&str> = base_flags.to_vec();
+    if video_enc.is_empty() && !audio_enc.is_empty() {
+        flags.push("-vn");
+    }
+    if audio_enc.is_empty() && !video_enc.is_empty() {
+        flags.push("-an");
+    }
+    if audio_enc == "aac" && audio_channels.is_some_and(|ch| ch > 6) {
+        flags.extend(["-ac", "6"]);
+    }
+    flags
+}
+
+// ---------------------------------------------------------------------------
+// Offline download rendition (fixed 720p H.264/AAC fMP4)
+// ---------------------------------------------------------------------------
+
+/// Fixed download rendition width.
+const DOWNLOAD_WIDTH: u32 = 1280;
+/// Fixed download rendition height.
+const DOWNLOAD_HEIGHT: u32 = 720;
+/// Download render rendition video bitrate.
+const DOWNLOAD_VIDEO_BITRATE: &str = "2800k";
+/// Download rendition audio bitrate.
+const DOWNLOAD_AUDIO_BITRATE: &str = "128k";
+
+/// Transcode `input` into a fixed 720p H.264/AAC fragmented MP4 at `output`,
+/// returning the output file size in bytes. Concurrency/permit handling is the
+/// caller's concern; this is the process half only.
+pub async fn transcode_download_rendition(
+    input: &Path,
+    output: &Path,
+) -> Result<i64, TranscodeError> {
+    let video_enc = video_encoder_for("h264")
+        .ok_or_else(|| TranscodeError::SpawnError("no encoder for h264".to_owned()))?;
+    let audio_enc = audio_encoder_for("aac")
+        .ok_or_else(|| TranscodeError::SpawnError("no encoder for aac".to_owned()))?;
+    let (container_fmt, base_flags) = container_args("mp4")
+        .ok_or_else(|| TranscodeError::SpawnError("no container for mp4".to_owned()))?;
+
+    let mut cmd = tokio::process::Command::new(TRANSCODER);
+    cmd.arg("-hide_banner")
+        .arg("-loglevel")
+        .arg("error")
+        .arg("-i")
+        .arg(input)
+        .arg("-c:v")
+        .arg(video_enc)
+        .arg("-b:v")
+        .arg(DOWNLOAD_VIDEO_BITRATE)
+        .arg("-c:a")
+        .arg(audio_enc)
+        .arg("-b:a")
+        .arg(DOWNLOAD_AUDIO_BITRATE)
+        .arg("-vf")
+        .arg(format!(
+            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2",
+            DOWNLOAD_WIDTH, DOWNLOAD_HEIGHT, DOWNLOAD_WIDTH, DOWNLOAD_HEIGHT
+        ))
+        .arg("-f")
+        .arg(container_fmt)
+        .args(base_flags)
+        .arg("-y")
+        .arg(output)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+
+    let child = cmd.spawn().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => TranscodeError::TranscoderNotFound(TRANSCODER.to_owned()),
+        _ => TranscodeError::SpawnError(e.to_string()),
+    })?;
+
+    let output_result = child
+        .wait_with_output()
+        .await
+        .map_err(|e| TranscodeError::SpawnError(format!("ffmpeg wait failed: {e}")))?;
+
+    if !output_result.status.success() {
+        let stderr = String::from_utf8_lossy(&output_result.stderr);
+        let _ = tokio::fs::remove_file(output).await;
+        return Err(TranscodeError::TranscodeFailed {
+            status: output_result.status.to_string(),
+            stderr: stderr
+                .lines()
+                .last()
+                .unwrap_or("no stderr output")
+                .to_owned(),
+        });
+    }
+
+    let metadata = tokio::fs::metadata(output)
+        .await
+        .map_err(|e| TranscodeError::SpawnError(e.to_string()))?;
+    Ok(metadata.len() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anchored_input_prefixes_only_relative_dash_paths() {
+        assert_eq!(
+            anchored_input(Path::new("/media/movies/in.mkv")),
+            "/media/movies/in.mkv"
+        );
+        assert_eq!(anchored_input(Path::new("movies/in.mkv")), "movies/in.mkv");
+        // A relative path starting with `-` would be parsed as an ffmpeg
+        // option — the `./` anchor is exactly the hardening this helper adds.
+        assert_eq!(
+            anchored_input(Path::new("-media/movies/in.mkv")),
+            "./-media/movies/in.mkv"
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Encoder mapping
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn encoder_mapping_h264() {
+        assert_eq!(video_encoder_for("h264"), Some("libx264"));
+    }
+
+    #[test]
+    fn encoder_mapping_h265() {
+        assert_eq!(video_encoder_for("h265"), Some("libx265"));
+        assert_eq!(video_encoder_for("hevc"), Some("libx265"));
+    }
+
+    #[test]
+    fn encoder_mapping_vp9() {
+        assert_eq!(video_encoder_for("vp9"), Some("libvpx-vp9"));
+    }
+
+    #[test]
+    fn encoder_mapping_unknown_video_codec() {
+        assert_eq!(video_encoder_for("prores"), None);
+    }
+
+    #[test]
+    fn encoder_mapping_aac() {
+        assert_eq!(audio_encoder_for("aac"), Some("aac"));
+    }
+
+    #[test]
+    fn encoder_mapping_mp3() {
+        assert_eq!(audio_encoder_for("mp3"), Some("libmp3lame"));
+    }
+
+    #[test]
+    fn encoder_mapping_opus() {
+        assert_eq!(audio_encoder_for("opus"), Some("libopus"));
+    }
+
+    #[test]
+    fn encoder_mapping_unknown_audio_codec() {
+        assert_eq!(audio_encoder_for("dts"), None);
+    }
+
+    // ------------------------------------------------------------------
+    // Container mapping
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn container_mapping_mp4_has_frag_flags() {
+        let (fmt, flags) = container_args("mp4").unwrap();
+        assert_eq!(fmt, "mp4");
+        assert!(flags.contains(&"-movflags"));
+        assert!(flags.contains(&"frag_keyframe+empty_moov"));
+    }
+
+    #[test]
+    fn container_mapping_webm_no_extra_flags() {
+        let (fmt, flags) = container_args("webm").unwrap();
+        assert_eq!(fmt, "webm");
+        assert!(flags.is_empty());
+    }
+
+    #[test]
+    fn container_mapping_mkv() {
+        let (fmt, _) = container_args("mkv").unwrap();
+        assert_eq!(fmt, "matroska");
+    }
+}

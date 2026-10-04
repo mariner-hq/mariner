@@ -11,7 +11,7 @@ describe("ActivityList", () => {
     expect(screen.getAllByText("Just now").length).toBeGreaterThan(0);
   });
 
-  it("exposes the unread state to assistive tech — not color-only (ADR-049)", () => {
+  it("exposes the unread state to assistive tech — not color-only", () => {
     render(<ActivityList entries={mockActivity} />);
     // The unread dot is role="img" + aria-label, so a screen reader hears it.
     expect(screen.getAllByRole("img", { name: strings.activity.unread }).length).toBeGreaterThan(0);

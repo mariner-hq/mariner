@@ -8,34 +8,49 @@ license.workspace = true
 # Enable this feature when depending on mariner-core from test code in another
 # crate (e.g. the API crate's dev-dependencies). Makes `test_support` available
 # and pulls in the sqlx features needed for in-memory migration setup.
-test-utils = ["dep:tempfile", "sqlx/migrate", "sqlx/macros"]
+test-utils = [
+    "dep:tempfile",
+    "sqlx/migrate",
+    "sqlx/macros",
+    "mariner-providers/test-utils",
+    "mariner-media/test-utils",
+    "mariner-db/test-utils",
+]
 
 [dependencies]
+mariner-types = { path = "../types" }
+mariner-naming = { path = "../naming" }
+mariner-providers = { path = "../providers" }
+mariner-media = { path = "../media" }
+mariner-markers = { path = "../markers" }
+mariner-db = { path = "../db" }
 argon2 = { version = "0.5", features = ["std"] }
-async-trait = "0.1"
-http = "1"
+async-trait = { workspace = true }
+http = { workspace = true }
 libc = { workspace = true }
-openidconnect = "4"
+openidconnect = { workspace = true }
 password-hash = "0.5"
 rand_core = { version = "0.6", features = ["getrandom"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { workspace = true, features = ["json", "rustls-tls"] }
 rusqlite = { workspace = true }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 sqlx = { workspace = true, features = ["json"] }
-quick-xml = { version = "0.41", features = ["serialize"] }
-tempfile = { version = "3", optional = true }
-thiserror = "2"
-futures-util = { version = "0.3", default-features = false }
-tokio = { version = "1", default-features = false, features = ["time", "macros", "process", "sync"] }
-tokio-util = { version = "0.7" }
-tracing = "0.1"
-toml = "0.8"
-uuid = { version = "1", features = ["v4", "v7"] }
+tempfile = { workspace = true, optional = true }
+thiserror = { workspace = true }
+futures-util = { workspace = true }
+tokio = { workspace = true, features = ["time", "macros", "process", "sync"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+toml = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
+mariner-providers = { path = "../providers", features = ["test-utils"] }
+mariner-db = { path = "../db", features = ["test-utils"] }
+mariner-media = { path = "../media", features = ["test-utils"] }
 sqlx = { workspace = true, features = ["migrate", "macros"] }
-tempfile = "3"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }
-wiremock = "0.6"
-filetime = "0.2"
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
+wiremock = { workspace = true }
+filetime = { workspace = true }

@@ -4,6 +4,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { PartyChatTrigger } from "@/features/player/components/party/PartyChatTrigger";
 import type { PartySeat } from "@/features/party/lib/party-types";
+import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
@@ -19,7 +20,7 @@ export interface PlayerTopBarProps {
   chromeVisible: boolean;
   onBack: () => void;
   onClose: () => void;
-  /** Party mode (MAR-049): the presence cluster next to Close — who's
+  /** Party mode: the presence cluster next to Close — who's
    *  watching (avatar stack + count) and the synced state while playing. When
    *  present, Close acts as Leave (the page leaves the party before
    *  navigating), so the button's accessible label says so. */
@@ -30,7 +31,7 @@ export interface PlayerTopBarProps {
 
 /** Player top bar — back, title + episode label, device line, close (07).
  *  The device line is local-browser playback only until real device
- *  discovery exists (MAR-075); the cast surface is kept in the repo,
+ *  discovery exists; the cast surface is kept in the repo,
  *  unrendered, for when it lands. */
 export const PlayerTopBar = memo(function PlayerTopBar({
   title,
@@ -72,7 +73,7 @@ export const PlayerTopBar = memo(function PlayerTopBar({
         </div>
       </div>
       <div className="flex items-center gap-1 md:gap-2.5">
-        {/* Watch-together presence (MAR-049): seat avatars + count on the same
+        {/* Watch-together presence: seat avatars + count on the same
             line as Close (never a row under the bar), with the synced state
             while the room plays. Purely presentational — nothing here is
             interactive. */}
@@ -91,6 +92,7 @@ export const PlayerTopBar = memo(function PlayerTopBar({
                 <Avatar
                   key={seat.user_id}
                   name={seat.display_name}
+                  src={avatarUrl(seat.avatar_key)}
                   size="sm"
                   className="h-7 w-7 border-2 border-black/60"
                 />

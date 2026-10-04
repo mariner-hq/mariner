@@ -15,7 +15,7 @@ export interface EpisodeArtItem {
 /** The resolved poster + backdrop art for an entry, with the standard fallback
  *  chain applied independently to each: poster goes own → season → show; the
  *  backdrop goes own → season → show and finally falls back to the resolved
- *  poster (ADR-068 — the poster is the universal fallback). */
+ *  poster. */
 export interface EpisodeArt {
   poster: string | null;
   backdrop: string | null;

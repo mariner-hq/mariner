@@ -14,7 +14,7 @@
 //! # OpenAPI
 //!
 //! The spec is generated at compile time by utoipa's proc macros:
-//! `#[utoipa::path(...)]` on each handler and `#[derive(OpenApi)]` on
+//! `#[utoipa::path..)]` on each handler and `#[derive(OpenApi)]` on
 //! [`ApiDoc`] produce the JSON blob as a static embedded constant — no
 //! build script, no external tool. It's served at
 //! `/api/v1/openapi.json` (and browsable via Scalar UI at
@@ -37,7 +37,6 @@ use axum::Json;
 use axum::Router;
 use mariner_core::config_store::ConfigStore;
 use mariner_core::events::EventBus;
-use mariner_core::hardware::Mechanism;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
@@ -49,6 +48,7 @@ use mariner_core::services::{
     SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool, UserService,
     WebhookService,
 };
+use mariner_core::Mechanism;
 use sqlx::SqlitePool;
 use std::net::IpAddr;
 use std::path::Path;
@@ -474,7 +474,7 @@ pub struct AppState {
     pub subtitle_service: SubtitleService,
     /// HLS adaptive-bitrate streaming: session orchestration, segment serving.
     pub hls_service: HlsService,
-    /// Watch-together parties (MAR-049): in-memory rooms with a server-owned
+    /// Watch-together parties: in-memory rooms with a server-owned
     /// playback timeline. Shares its room registry with `hls_service` (the
     /// serving gate resolves party membership) and mints sessions on the SAME
     /// `hls_service` instance the routes serve from.
@@ -509,15 +509,15 @@ pub struct AppState {
     /// (on-demand + the admin manual pass) without blocking request handling.
     pub trickplay_pool: Option<TrickplayWorkerPool>,
     /// Skip intro/credits markers. Optional — set via [`AppState::with_markers`]
-    /// from config in the binary; routes 503 until then (MAR-045).
+    /// from config in the binary; routes 503 until then.
     pub markers_service: Option<MarkerService>,
     /// Marker analysis worker pool. Optional — set via [`AppState::with_markers_pool`]
-    /// so the status endpoint can report it (MAR-045, phase 2B).
+    /// so the status endpoint can report it.
     pub markers_pool: Option<mariner_core::services::MarkerWorkerPool>,
     /// Marker analysis service. Optional — set via [`AppState::with_marker_analysis`]
-    /// so the admin analyze endpoint can enqueue sweeps (MAR-045, phase 2B).
+    /// so the admin analyze endpoint can enqueue sweeps.
     pub marker_analysis: Option<mariner_core::services::MarkerAnalysisService>,
-    /// Local artwork cache (ADR-068). Optional — set via [`AppState::with_images`]
+    /// Local artwork cache. Optional — set via [`AppState::with_images`]
     /// from config in the binary; routes 503 until then (test AppStates that
     /// don't exercise images are unaffected).
     pub image_service: Option<ImageService>,
@@ -538,7 +538,7 @@ pub struct AppState {
     /// Externally-visible base URL of this server.
     ///
     /// When set, handlers should use this to construct absolute URLs
-    /// (stream URLs, poster URLs, OIDC redirect URIs, …).  When `None`
+    /// (stream URLs, poster URLs, OIDC redirect URIs, …). When `None`
     /// the server falls back to connection-level information.
     pub public_url: Option<String>,
     /// Server introspection (identity, counters, storage). Constructed with
@@ -609,7 +609,7 @@ impl AppState {
             ),
         );
 
-        // Party rooms (MAR-049): one registry shared between the party service
+        // Party rooms: one registry shared between the party service
         // and the HLS serving gate (no core-service cycle), and the party
         // service mints on the SAME default HlsService the routes serve from.
         // The binary replaces both with config-backed instances (same pattern
@@ -620,7 +620,7 @@ impl AppState {
             .with_session_ops(hls_service.clone())
             // Presence lifecycle events (`party.created` / `party.ended`)
             // ride the global SSE fan-out — the binary re-wires this to the
-            // live channel after its bus is populated (MAR-049).
+            // live channel after its bus is populated.
             .with_presence_events(event_broadcast.clone());
         let hls_service = hls_service.with_party_registry(party_registry);
 
@@ -804,10 +804,7 @@ impl AppState {
 
     /// Inject a WriteActor handle into all migrated services. Called from
     /// `main.rs` after `AppState` construction and in test helpers.
-    pub fn with_write_actor_all(
-        mut self,
-        handle: &mariner_core::write_actor::WriteActorHandle,
-    ) -> Self {
+    pub fn with_write_actor_all(mut self, handle: &mariner_core::WriteActorHandle) -> Self {
         let h = handle.clone();
         self.item_service = self.item_service.with_write_actor(h.clone());
         self.library_service = self.library_service.with_write_actor(h.clone());
@@ -854,21 +851,21 @@ impl AppState {
     }
 
     /// Attach a marker service — called from `main.rs` after the service is
-    /// constructed from config (MAR-045).
+    /// constructed from config.
     pub fn with_markers(mut self, service: MarkerService) -> Self {
         self.markers_service = Some(service);
         self
     }
 
     /// Attach the marker analysis worker pool — called from `main.rs` so the
-    /// status endpoint can report it (MAR-045, phase 2B).
+    /// status endpoint can report it.
     pub fn with_markers_pool(mut self, pool: mariner_core::services::MarkerWorkerPool) -> Self {
         self.markers_pool = Some(pool);
         self
     }
 
     /// Attach the marker analysis service — called from `main.rs` so the
-    /// admin analyze endpoint can enqueue sweeps (MAR-045, phase 2B).
+    /// admin analyze endpoint can enqueue sweeps.
     pub fn with_marker_analysis(
         mut self,
         service: mariner_core::services::MarkerAnalysisService,
@@ -889,7 +886,7 @@ impl AppState {
     /// directory comes from `config.hls.cache_dir` and NVENC availability
     /// can be threaded through.
     ///
-    /// Party wiring (MAR-049) is rebuilt alongside: a fresh shared registry
+    /// Party wiring is rebuilt alongside: a fresh shared registry
     /// goes to the new HLS instance (serving-gate membership) AND the party
     /// service, whose session ops wrap this same instance. Called once at
     /// startup, before any party can exist, so replacing the registry is safe.
@@ -921,7 +918,7 @@ impl AppState {
         self
     }
 
-    /// Attach the local artwork cache service (ADR-068) — called from `main.rs`
+    /// Attach the local artwork cache service — called from `main.rs`
     /// with the `[images]` config. Routes 503 until attached.
     pub fn with_images(mut self, service: ImageService) -> Self {
         self.image_service = Some(service);
@@ -938,8 +935,8 @@ impl AppState {
         if let Some(mech) = mechanism {
             Self {
                 transcode_service: TranscodeService::with_hardware(
-                    Arc::new(mariner_core::transcode::FfmpegRunner::new()),
-                    Arc::new(mariner_core::transcode::FfmpegRunner::new()),
+                    Arc::new(mariner_core::FfmpegRunner::new()),
+                    Arc::new(mariner_core::FfmpegRunner::new()),
                     mech,
                     device,
                 ),
@@ -1236,7 +1233,7 @@ impl axum::extract::FromRef<AppState> for tokio::sync::broadcast::Sender<(String
 pub fn openapi_json() -> Result<String, serde_json::Error> {
     // Pretty-printed: `bin/gen-openapi.sh` writes this straight into the
     // committed openapi/spec.json, which is a reviewed, diffed artifact
-    // (ADR-028). Minified output would turn every schema change into an
+    //  Minified output would turn every schema change into an
     // unreviewable single line — pretty is the formatter, once and for all.
     serde_json::to_string_pretty(&ApiDoc::openapi())
 }
@@ -1352,7 +1349,7 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
         // hold yet: the fetch-through proxy's 302-to-origin fallback (no row,
         // fetch failure, or `[images] enabled = false`) and cast/crew
         // headshots, which are hotlinked until they get a local route. The
-        // ADR-068 goal — serve from the local cache, don't hotlink — is a
+        //  goal — serve from the local cache, don't hotlink — is a
         // progressive cache fill, not a hard block; a strict `img-src 'self'`
         // would render every uncached artwork as a broken image.
         // HSTS is added by the reverse proxy until direct TLS ships.
@@ -1391,7 +1388,7 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
     // field.
     Router::new()
         // Scalar UI — embeds the spec in the HTML page using the
-        // embedded `ApiDoc::openapi()` constant. No state needed.
+        // embedded `ApiDoc::openapi` constant. No state needed.
         .merge(Scalar::with_url("/api/v1/docs", ApiDoc::openapi()).custom_html(SCALAR_DOCS_HTML))
         // The vendored standalone bundle referenced by the docs page above —
         // same-origin, so the strict CSP (script-src 'self') allows it.
@@ -1566,7 +1563,7 @@ mod tests {
         );
 
         // Every registered handler must appear in the spec — utoipa only
-        // emits operations for handlers listed in the `paths(...)` macro
+        // emits operations for handlers listed in the `paths..)` macro
         // argument, so an omitted entry silently drops the endpoint from the
         // documentation (regression guard for the subtitles routes).
         for expected in [

@@ -114,7 +114,7 @@ export function HomePage() {
   const { data: user } = useCurrentUser();
   // The whole home page is one request: the server decides what is
   // presentable per section (see GET /api/v1/home). `?? []` guards are the
-  // swap insurance (ADR-047) so no section crashes on undefined data.
+  // swap insurance so no section crashes on undefined data.
   const feed = useHomeFeed();
   const navigate = useNavigate();
   const [showTour, setShowTour] = useState(() => !readTourDone());

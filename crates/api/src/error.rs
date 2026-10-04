@@ -9,8 +9,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use mariner_core::config::ConfigError;
-use mariner_core::metadata::{GatewayError, ProviderError};
-use mariner_core::models::ModelError;
 use mariner_core::scanner::{ScanError, ScanOrchestratorError};
 use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
@@ -18,7 +16,9 @@ use mariner_core::services::{
     MarkerServiceError, PartyError, RemuxError, ScheduleError, ServiceError, SettingsError,
     StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
 };
-use mariner_core::transcode::TranscodeError;
+use mariner_core::ModelError;
+use mariner_core::TranscodeError;
+use mariner_core::{GatewayError, ProviderError};
 use serde::Serialize;
 use thiserror::Error;
 use utoipa::ToSchema;
@@ -101,6 +101,12 @@ pub enum ApiError {
     /// the client exceeded the per-key attempt budget.
     #[error("{0}")]
     TooManyRequests(String),
+}
+
+impl From<mariner_core::TypeError> for ApiError {
+    fn from(err: mariner_core::TypeError) -> Self {
+        ApiError::Model(ModelError::from(err))
+    }
 }
 
 impl From<MarkerServiceError> for ApiError {
@@ -404,6 +410,7 @@ impl From<BackupError> for ApiError {
             BackupError::Repository(inner) => ApiError::Model(inner),
             BackupError::RestoreFailed(_) => ApiError::Internal(e.to_string()),
             BackupError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
+            BackupError::InvalidPath(_) => ApiError::UnprocessableEntity(e.to_string()),
         }
     }
 }
@@ -947,7 +954,7 @@ mod tests {
     #[tokio::test]
     async fn subtitle_runner_error_maps_to_500_with_generic_message() {
         let err = ApiError::from(SubtitleServiceError::Runner(
-            mariner_core::subtitles::SubtitleError::FfmpegNotFound("ffmpeg".into()),
+            mariner_core::SubtitleError::FfmpegNotFound("ffmpeg".into()),
         ));
         let (status, body) = response_for(err).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
@@ -971,7 +978,7 @@ mod tests {
     #[tokio::test]
     async fn enrichment_nfo_error_maps_to_422() {
         let err: ApiError = ServiceError::Enrichment(EnrichmentError::Nfo(
-            mariner_core::metadata::NfoError::MalformedXml("bad xml".into()),
+            mariner_core::NfoError::MalformedXml("bad xml".into()),
         ))
         .into();
         let (status, body) = response_for(err).await;
@@ -982,7 +989,7 @@ mod tests {
     #[tokio::test]
     async fn enrichment_no_provider_configured_maps_to_503() {
         let err: ApiError = ServiceError::Enrichment(EnrichmentError::NoProviderConfigured(
-            mariner_core::models::LibraryType::Tv,
+            mariner_core::LibraryType::Tv,
         ))
         .into();
         let (status, body) = response_for(err).await;

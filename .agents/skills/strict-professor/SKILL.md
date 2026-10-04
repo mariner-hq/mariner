@@ -1,6 +1,6 @@
 ---
 name: strict-professor
-description: Zero-tolerance quality audit of the Mariner codebase. Takes a target (current untracked changes, a branch against a base, a commit range, or the whole codebase), sweeps every ADR in `.agents/decisions.md` line by line for even the tiniest violations, then dispatches two parallel agents (web/react and api/rust) to hunt down every broken design pattern or principle — DRY, SOLID, codebase-defined patterns not followed everywhere, React best practices, Rust best practices. Reports every single finding with file:line citations; nothing is filtered or triaged away. Use when the user says /strict-professor or asks for an exhaustive ADR/quality/design-pattern audit.
+description: Zero-tolerance quality audit of the Mariner codebase. Takes a target (current untracked changes, a branch against a base, a commit range, or the whole codebase), sweeps every ADR in `.agents/decisions/` line by line for even the tiniest violations, then dispatches two parallel agents (web/react and api/rust) to hunt down every broken design pattern or principle — DRY, SOLID, codebase-defined patterns not followed everywhere, React best practices, Rust best practices. Reports every single finding with file:line citations; nothing is filtered or triaged away. Use when the user says /strict-professor or asks for an exhaustive ADR/quality/design-pattern audit.
 ---
 
 # Strict Professor — Zero-Tolerance Quality Sweep
@@ -31,7 +31,7 @@ report. Do not merge, summarize, or "triage away" anything.
 
 Read, in full:
 
-1. `.agents/decisions.md` — every ADR (ADR-000 through ADR-064). This is the syllabus.
+1. `.agents/decisions/` — every ADR (ADR-000 through ADR-074). This is the syllabus.
 2. `.agents/context.md` — current codebase state: what was recently shipped, known
    issues, gotchas.
 3. `AGENTS.md` — the "Conventions — non-negotiable" section is effectively part of the
@@ -84,7 +84,7 @@ State the chosen mode and the exact git invocation used, at the top of the repor
 This phase is yours — do not delegate it. The two sub-agents in Phase 4 are for design
 patterns; the ADR sweep is the core of this skill.
 
-1. Read `.agents/decisions.md` top to bottom, **line by line, no skimming** — front
+1. Read `.agents/decisions/` top to bottom, **line by line, no skimming** — front
    matter, every ADR, every amended section, every `### Rules` block.
 2. Extract every normative statement into a check: "must", "must not", "never",
    "always", "only", "required", "No X without Y", every bullet under a `### Rules`

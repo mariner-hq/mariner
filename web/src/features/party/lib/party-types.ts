@@ -25,7 +25,7 @@ export interface PartyChatMessage {
   kind: "text" | "reaction";
   user_id: string;
   display_name: string;
-  /** The sender's profile avatar key at send time (ADR-072). */
+  /** The sender's profile avatar key at send time. */
   avatar_key?: string | null;
   /** The text body, or the reaction emoji. */
   body: string;

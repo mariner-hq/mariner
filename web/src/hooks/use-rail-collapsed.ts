@@ -8,7 +8,7 @@ const RAIL_PREF_COLLAPSED = "collapsed";
 const RAIL_PREF_EXPANDED = "expanded";
 
 /** Read the persisted rail state. Only the two known literals are accepted
- *  (ADR-057: never cast untrusted storage); anything else means expanded. */
+ *  ; anything else means expanded. */
 function readRailPreference(): boolean {
   try {
     return window.localStorage.getItem(RAIL_PREF_KEY) === RAIL_PREF_COLLAPSED;

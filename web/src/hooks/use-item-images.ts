@@ -4,7 +4,7 @@ import { client } from "@/lib/client";
 import { itemKeys } from "@/lib/query-keys";
 
 /** All artwork variants (posters, backdrops, stills) for one item — the art
- *  picker's grid (ADR-068 Phase 5). The dialog passes `enabled = open` so a
+ *  picker's grid. The dialog passes `enabled = open` so a
  *  detail page that never opens the picker makes no images request. */
 export function useItemImages(itemId: string, enabled = true) {
   return useQuery({
@@ -16,7 +16,7 @@ export function useItemImages(itemId: string, enabled = true) {
 
 /** Promote one variant to the item's effective art for its kind — writes a
  *  metadata override, then refetches the variant list and the item detail so
- *  the picker's highlight and the hero art agree (ADR-068 Phase 5). */
+ *  the picker's highlight and the hero art agree. */
 export function useSelectItemImage() {
   const queryClient = useQueryClient();
   return useMutation({

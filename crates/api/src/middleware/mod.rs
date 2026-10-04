@@ -11,7 +11,7 @@ pub use forwarded::{ClientHost, ClientIp, ClientScheme, ForwardedHeadersLayer};
 pub use rate_limit::{ClientIpExtractor, RateLimiter};
 
 use crate::error::ApiError;
-use mariner_core::models::ModelError;
+use mariner_core::ModelError;
 
 /// Require that `auth` is an admin, returning 403 if not.
 ///

@@ -30,7 +30,7 @@ export function SeasonPage() {
   const seasonArt: string | null =
     data != null ? (data.season.poster_url ?? showDetail?.show.poster_url ?? null) : null;
   // The wash prefers landscape: the season's own backdrop, else the show's,
-  // else the resolved poster (ADR-068 — poster is the universal fallback).
+  // else the resolved poster.
   const seasonBackdrop: string | null =
     data != null
       ? (data.season.backdrop_url ?? showDetail?.show.backdrop_url ?? seasonArt)

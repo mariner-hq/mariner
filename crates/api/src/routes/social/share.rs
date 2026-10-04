@@ -1,0 +1,1097 @@
+//! Guest sharing endpoints.
+//!
+//! Two surfaces live under one module:
+//!
+//! **Admin token management** (`/api/v1/share-tokens`) — admin-only CRUD for
+//! signed, time-limited share tokens scoped to exactly one library or one
+//! media item. Revocation is independent of expiry: `DELETE` kills a link
+//! immediately, before its natural `expires_at`.
+//!
+//! **Guest access** (`/api/v1/share/{token}/...`) — unauthenticated read-only
+//! endpoints that validate the token on every request and serve exactly the
+//! token's scope: a library token lists and streams that library's items; an
+//! item token reads and streams exactly one item and can never browse the
+//! containing library. Guests get no account, no playback state, and no
+//! per-user features (design decision).
+
+use crate::error::ApiError;
+use crate::middleware::{require_admin, AuthUser};
+use crate::routes::dto::{
+    GuestShareResponse, ItemResponse, LibraryResponse, PaginatedLibraryItemsResponse,
+    ShareTokenResponse,
+};
+use crate::routes::pagination::{clamp_pagination, PaginationParams};
+use crate::routes::stream::{serve_media, TranscodeQuery};
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::response::Response;
+use axum::routing::get;
+use axum::{Json, Router};
+use mariner_core::services::{RemuxService, ShareService, StreamService, TranscodeService, Viewer};
+use mariner_core::ModelError;
+use mariner_core::ShareScope;
+use mariner_core::{ItemId, LibraryId};
+use mariner_core::{SortDirection, SortField, SortKey};
+use serde::Deserialize;
+use utoipa::ToSchema;
+
+/// Routes for share token management and guest access.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route(
+            "/api/v1/share-tokens",
+            get(list_share_tokens).post(create_share_token),
+        )
+        .route(
+            "/api/v1/share-tokens/:token",
+            axum::routing::delete(revoke_share_token),
+        )
+        .route(
+            "/api/v1/share-tokens/:token/purge",
+            axum::routing::delete(purge_share_token),
+        )
+        // Guest access (no session required — the token IS the credential).
+        .route("/api/v1/share/:token", get(get_share_scope))
+        .route("/api/v1/share/:token/items", get(get_share_library_items))
+        .route("/api/v1/share/:token/items/:id", get(get_share_item))
+        .route(
+            "/api/v1/share/:token/items/:id/stream",
+            get(guest_stream).head(guest_stream),
+        )
+}
+
+/// Body for `POST /api/v1/share-tokens`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateShareTokenRequest {
+    /// `"library"` or `"item"` — what the token grants access to.
+    pub scope_type: String,
+    /// The library or item id, matching `scope_type`.
+    pub scope_id: String,
+    /// Optional token lifetime in seconds from creation; null = never expires.
+    /// Must be at least 60 seconds when present.
+    #[serde(default)]
+    pub expires_in_seconds: Option<i64>,
+}
+
+/// List the calling admin's share tokens, newest first — including revoked
+/// and expired ones so outstanding share links stay visible. Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share-tokens",
+    responses(
+        (status = 200, description = "The admin's share tokens", body = Vec<ShareTokenResponse>),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share-tokens"
+)]
+async fn list_share_tokens(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+) -> Result<Json<Vec<ShareTokenResponse>>, ApiError> {
+    require_admin(&auth)?;
+
+    let tokens = state.share_service.list_by_creator(auth.id()).await?;
+    Ok(Json(
+        tokens.iter().map(ShareTokenResponse::from_token).collect(),
+    ))
+}
+
+/// Issue a signed, time-limited share token scoped to one library or one
+/// item. Admin only.
+///
+/// The returned token value is the share link secret — embed it in a link
+/// like `{base_url}/api/v1/share/{token}` and send it to the guest.
+#[utoipa::path(
+    post,
+    path = "/api/v1/share-tokens",
+    request_body = CreateShareTokenRequest,
+    responses(
+        (status = 201, description = "Share token created", body = ShareTokenResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "Library or item not found"),
+        (status = 422, description = "Invalid scope_type or expiry"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share-tokens"
+)]
+async fn create_share_token(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Json(req): Json<CreateShareTokenRequest>,
+) -> Result<(StatusCode, Json<ShareTokenResponse>), ApiError> {
+    require_admin(&auth)?;
+
+    let token = match req.scope_type.as_str() {
+        "library" => {
+            state
+                .share_service
+                .create_library_token(
+                    auth.id(),
+                    LibraryId::parse_str(&req.scope_id)?,
+                    req.expires_in_seconds,
+                )
+                .await?
+        }
+        "item" => {
+            state
+                .share_service
+                .create_item_token(
+                    auth.id(),
+                    ItemId::parse_str(&req.scope_id)?,
+                    req.expires_in_seconds,
+                )
+                .await?
+        }
+        other => {
+            return Err(ApiError::Model(ModelError::InvalidFieldValue {
+                field_name: "scope_type".into(),
+                message: format!("unknown scope type: {other} (expected 'library' or 'item')"),
+            }));
+        }
+    };
+
+    tracing::info!(
+        created_by = %auth.id(),
+        scope = %token.scope.as_str(),
+        "share token created"
+    );
+
+    Ok((
+        StatusCode::CREATED,
+        Json(ShareTokenResponse::from_token(&token)),
+    ))
+}
+
+/// Revoke a share token immediately — independent of its natural expiry
+/// (the "oops, shared the wrong thing" case). Admin only.
+/// Idempotent for already-revoked tokens; 401 when the token never existed.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/share-tokens/{token}",
+    params(
+        ("token" = String, Path, description = "The share token to revoke"),
+    ),
+    responses(
+        (status = 200, description = "Share token revoked"),
+        (status = 401, description = "Authentication required, or share token not found"),
+        (status = 403, description = "Admin only"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share-tokens"
+)]
+async fn revoke_share_token(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Path(token): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&auth)?;
+
+    state.share_service.revoke(&token).await?;
+
+    tracing::info!(
+        revoked_by = %auth.id(),
+        "share token revoked"
+    );
+
+    Ok(Json(serde_json::json!({"status": "revoked"})))
+}
+
+/// Hard-delete a share token — removes the row entirely, so the admin's
+/// oversight view forgets the link ever existed. Admin only.
+///
+/// Revocation (the plain `DELETE /share-tokens/{token}`) keeps the row with
+/// `revoked_at` set; purge is for when the link should be forgotten, not just
+/// killed. 401 when the token never existed.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/share-tokens/{token}/purge",
+    params(
+        ("token" = String, Path, description = "The share token to delete"),
+    ),
+    responses(
+        (status = 200, description = "Share token deleted"),
+        (status = 401, description = "Authentication required, or share token not found"),
+        (status = 403, description = "Admin only"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share-tokens"
+)]
+async fn purge_share_token(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Path(token): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&auth)?;
+
+    state.share_service.delete_token(&token).await?;
+
+    tracing::info!(
+        deleted_by = %auth.id(),
+        "share token deleted"
+    );
+
+    Ok(Json(serde_json::json!({"status": "deleted"})))
+}
+
+/// Resolve a share token and return what it grants: the shared library (with
+/// item count) or the shared item. No session required.
+///
+/// Rejects unknown (404→401), expired (401), and revoked (401) tokens; an
+/// item token presented here returns the item, never the library.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+    ),
+    responses(
+        (status = 200, description = "Token scope — library or item", body = GuestShareResponse),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 404, description = "The shared library/item no longer exists"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn get_share_scope(
+    State(state): State<crate::AppState>,
+    Path(token): Path<String>,
+) -> Result<Json<GuestShareResponse>, ApiError> {
+    let token = state.share_service.validate(&token).await?;
+
+    match token.scope {
+        ShareScope::Library => {
+            let library_id = token
+                .library_id
+                .ok_or(ModelError::ShareTokenScopeMismatch)?;
+            let lib = state.library_service.get_by_id(library_id, None).await?;
+            let library = LibraryResponse::from_library(&lib.library, lib.item_count);
+            Ok(Json(GuestShareResponse::for_library(
+                library,
+                token.expires_at,
+            )))
+        }
+        ShareScope::Item => {
+            let item_id = token.item_id.ok_or(ModelError::ShareTokenScopeMismatch)?;
+            let item = state
+                .browse_service
+                .get_item(item_id, None, None, false)
+                .await?;
+            Ok(Json(GuestShareResponse::for_item(
+                ItemResponse::from_enriched(&item),
+                token.expires_at,
+            )))
+        }
+    }
+}
+
+/// List the items of the shared library, paginated. Library tokens only —
+/// an item-scoped token cannot browse the containing library (403). No session
+/// required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/items",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
+        ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
+    ),
+    responses(
+        (status = 200, description = "Structured entries of the shared library", body = PaginatedLibraryItemsResponse),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Item-scoped token cannot browse a library"),
+        (status = 404, description = "Shared library no longer exists"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn get_share_library_items(
+    State(state): State<crate::AppState>,
+    Path(token): Path<String>,
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
+    let token = state.share_service.validate(&token).await?;
+
+    if token.scope != ShareScope::Library {
+        return Err(ApiError::Model(ModelError::ShareTokenScopeMismatch));
+    }
+    let library_id = token
+        .library_id
+        .ok_or(ModelError::ShareTokenScopeMismatch)?;
+
+    let (offset, limit) = clamp_pagination(params);
+    // A guest's visible universe is exactly the token's library.
+    let viewer = Viewer::guest(library_id.clone());
+    let result = state
+        .browse_service
+        .list_library_entries(
+            library_id,
+            offset,
+            limit,
+            vec![SortKey {
+                field: SortField::Title,
+                direction: SortDirection::Asc,
+            }],
+            &viewer,
+        )
+        .await?;
+
+    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
+}
+
+/// Get a single item's detail through a share token. The item must fall
+/// inside the token's scope — a library token covers items in its library,
+/// an item token covers exactly its own item (403 otherwise). No session
+/// required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/items/{id}",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("id" = String, Path, description = "Media item id"),
+    ),
+    responses(
+        (status = 200, description = "Item detail with effective metadata", body = ItemResponse),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Item outside the token's scope"),
+        (status = 404, description = "Item not found"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn get_share_item(
+    State(state): State<crate::AppState>,
+    Path((token, id)): Path<(String, String)>,
+) -> Result<Json<ItemResponse>, ApiError> {
+    let item_id = ItemId::parse_str(&id)?;
+    state
+        .share_service
+        .validate_scope_for_item(&token, item_id.clone())
+        .await?;
+
+    let item = state
+        .browse_service
+        .get_item(item_id, None, None, false)
+        .await?;
+    Ok(Json(ItemResponse::from_enriched(&item)))
+}
+
+/// Stream a media file through a share token — direct play with full HTTP
+/// Range support, plus the optional transcode profile from query parameters.
+/// The item must fall inside the token's scope.
+///
+/// Guests get the same file-serving path as authenticated users (the shared
+/// `serve_media` helper) but **no playback session and no `StreamStarted`
+/// event** — guest access never creates per-user playback state (a design
+/// decision).
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/items/{id}/stream",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("id" = String, Path, description = "Media item id"),
+        ("container" = Option<String>, Query, description = "Target container, e.g. mp4 (transcode)"),
+        ("video_codec" = Option<String>, Query, description = "Target video codec, e.g. h264 (transcode)"),
+        ("audio_codec" = Option<String>, Query, description = "Target audio codec, e.g. aac (transcode)"),
+        ("start_seconds" = Option<f64>, Query, description = "Where to anchor the served stream (remux/resume); omitted or 0 = from the start"),
+    ),
+    responses(
+        (status = 200, description = "Media bytes (direct play or transcode)"),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Item outside the token's scope"),
+        (status = 404, description = "Item not found"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+// Axum extractor parameters — a params struct would need manual
+// `FromRequestParts` plumbing for no caller benefit (acknowledges the
+// ergonomics wart and accepts it here; same as `stream_item`).
+#[allow(clippy::too_many_arguments)]
+async fn guest_stream(
+    State(state): State<crate::AppState>,
+    State(stream): State<StreamService>,
+    State(transcode): State<TranscodeService>,
+    State(remux): State<RemuxService>,
+    State(share): State<ShareService>,
+    Path((token, id)): Path<(String, String)>,
+    method: Method,
+    headers: HeaderMap,
+    Query(query): Query<TranscodeQuery>,
+) -> Result<Response, ApiError> {
+    let item_id = ItemId::parse_str(&id)?;
+    let range_value = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+
+    // Bounded guest stream access (forty-five-fc High mitigation): a share
+    // link is bearer access, so per-token rate limiting caps how fast any
+    // single link can drive the transcode/remux machinery.
+    match state.guest_stream_rate_limiter.check(&token) {
+        Ok(()) => {}
+        Err(retry_after) => {
+            return Err(ApiError::TooManyRequests(format!(
+                "too many requests — retry in {retry_after}s"
+            )));
+        }
+    }
+
+    share
+        .validate_scope_for_item(&token, item_id.clone())
+        .await?;
+
+    // Guests carry no per-user content restriction — the token's scope IS the
+    // access control (an admin explicitly chose what to share), so the grant
+    // check is skipped (viewer = None). `may_build = false`: guests consume
+    // the remux cache but never spawn remux jobs (see `serving_plan`).
+    let meta = stream.resolve_metadata(item_id.clone(), None, None).await?;
+
+    serve_media(
+        &transcode,
+        &remux,
+        item_id,
+        meta,
+        range_value,
+        query,
+        method,
+        false,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_helpers::body_json;
+    use axum::body::Body;
+    use axum::http::Request;
+    use mariner_core::LibraryType;
+    use mariner_core::{self, NewShareToken};
+    use serde_json::json;
+    use tower::util::ServiceExt;
+
+    /// Seed an admin session, two libraries, and an item in each.
+    /// Returns (state, admin_token, lib_a_id, item_a_id, item_b_id, db).
+    async fn seed() -> (
+        crate::AppState,
+        String,
+        LibraryId,
+        ItemId,
+        ItemId,
+        mariner_core::test_support::TestDb,
+    ) {
+        let db = mariner_core::test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let admin_token = state
+            .auth_service
+            .create_session(admin.id)
+            .await
+            .expect("admin session");
+
+        let t = mariner_core::test_support::now_secs();
+        let lib_a = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Shared A",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
+
+        async fn insert_item(
+            handle: &mariner_core::write_actor::WriteActorHandle,
+            path: &str,
+            lib: LibraryId,
+            t: i64,
+        ) -> ItemId {
+            mariner_core::test_support::seed_media_item_with(
+                handle,
+                &lib,
+                path,
+                mariner_core::test_support::SeedMediaItemOptions {
+                    size: 1024,
+                    mtime: t,
+                    created_at: t,
+                    updated_at: t,
+                    ..Default::default()
+                },
+            )
+            .await
+            .id
+        }
+
+        let item_a = insert_item(&db.handle, "/media/a.mp4", lib_a.id.clone(), t).await;
+
+        let lib_b =
+            mariner_core::test_support::seed_library(&db.handle, "Other B", LibraryType::Movie, "")
+                .await;
+        let item_b = insert_item(&db.handle, "/media/b.mp4", lib_b.id, t).await;
+
+        (state, admin_token, lib_a.id, item_a, item_b, db)
+    }
+
+    fn test_app(state: crate::AppState) -> axum::Router {
+        crate::create_router(state, Vec::new())
+    }
+
+    /// The admin seeded by [`seed`] is always the first user.
+    async fn admin_id(state: &crate::AppState) -> mariner_core::UserId {
+        state.user_service.list_users().await.expect("list users")[0]
+            .id
+            .clone()
+    }
+
+    /// Create a library token via the API and return its value.
+    async fn create_library_token_via_api(
+        state: &crate::AppState,
+        admin_token: &str,
+        library_id: LibraryId,
+    ) -> String {
+        let app = test_app(state.clone());
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/share-tokens")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"scope_type": "library", "scope_id": library_id.to_string()})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        body_json(res).await["token"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn admin_creates_library_share_token() {
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/share-tokens")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"scope_type": "library", "scope_id": lib_a.to_string()}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let body = body_json(res).await;
+        assert_eq!(body["scope_type"], "library");
+        assert_eq!(body["library_id"], lib_a.to_string());
+        assert!(body["expires_at"].is_null(), "no expiry by default");
+        assert!(body["revoked_at"].is_null());
+        let token = body["token"].as_str().expect("token returned");
+        assert!(!token.is_empty());
+    }
+
+    #[tokio::test]
+    async fn admin_creates_item_share_token() {
+        let (state, admin_token, _, item_a, _, _db) = seed().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/share-tokens")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"scope_type": "item", "scope_id": item_a.to_string()}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let body = body_json(res).await;
+        assert_eq!(body["scope_type"], "item");
+        assert_eq!(body["item_id"], item_a.to_string());
+        assert!(body["library_id"].is_null());
+    }
+
+    #[tokio::test]
+    async fn standard_user_cannot_create_share_tokens() {
+        let (state, _admin_token, lib_a, _, _, _db) = seed().await;
+        let std_user = state
+            .user_service
+            .create_user("bob", "bobpass1", None, false)
+            .await
+            .expect("create bob");
+        let bob_token = state
+            .auth_service
+            .create_session(std_user.id)
+            .await
+            .expect("bob session");
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/share-tokens")
+                    .header("cookie", format!("mariner_session={bob_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"scope_type": "library", "scope_id": lib_a.to_string()}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn admin_share_token_endpoints_require_auth() {
+        let (state, _, _, _, _, _db) = seed().await;
+        let app = test_app(state);
+
+        for (method, uri) in [
+            ("GET", "/api/v1/share-tokens"),
+            ("POST", "/api/v1/share-tokens"),
+            ("DELETE", "/api/v1/share-tokens/some-token"),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {uri} must require auth"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn create_token_with_unknown_scope_type_is_422() {
+        let (state, admin_token, _, _, _, _db) = seed().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/share-tokens")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"scope_type": "collection", "scope_id": "1"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn create_token_for_missing_library_is_404() {
+        let (state, admin_token, _, _, _, _db) = seed().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/share-tokens")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"scope_type": "library", "scope_id": "00000000-0000-4000-8000-000000000000"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn admin_lists_own_tokens() {
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
+        let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/share-tokens")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let list = body.as_array().expect("array");
+        assert!(
+            list.iter().any(|t| t["token"] == token),
+            "issued token must appear in the admin's list"
+        );
+    }
+
+    #[tokio::test]
+    async fn admin_revokes_token_then_guest_is_rejected() {
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
+        let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+
+        let app = test_app(state.clone());
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/share-tokens/{token}"))
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // The revoked-but-not-expired token is now rejected for guests.
+        let app = test_app(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn revoking_nonexistent_token_is_unauthorized() {
+        let (state, admin_token, _, _, _, _db) = seed().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/v1/share-tokens/no-such-token")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // Unknown tokens are rejected as unauthorized — the same status as
+        // expired and revoked tokens (all three are invalid credentials).
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn guest_library_token_resolves_to_library() {
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
+        let token = create_library_token_via_api(&state, &admin_token, lib_a.clone()).await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["scope_type"], "library");
+        assert_eq!(body["library"]["id"], lib_a.to_string());
+        assert!(body["item"].is_null());
+    }
+
+    #[tokio::test]
+    async fn guest_item_token_resolves_to_item() {
+        let (state, _admin_token, _, item_a, _, _db) = seed().await;
+        let token = state
+            .share_service
+            .create_item_token(admin_id(&state).await, item_a.clone(), None)
+            .await
+            .expect("create item token")
+            .token;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["scope_type"], "item");
+        assert_eq!(body["item"]["id"], item_a.to_string());
+        assert!(body["library"].is_null());
+    }
+
+    #[tokio::test]
+    async fn guest_library_token_lists_only_that_library() {
+        let (state, admin_token, lib_a, item_a, item_b, _db) = seed().await;
+        let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+        let app = test_app(state);
+
+        // The library listing shows only the shared library's item.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let items = body["items"].as_array().expect("items array");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["item"]["id"], item_a.to_string());
+
+        // An item from the other library is outside the scope → 403.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/items/{item_b}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::FORBIDDEN,
+            "library token must not grant items from another library"
+        );
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/items/{item_a}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn item_scoped_token_cannot_browse_the_containing_library() {
+        let (state, _admin_token, _, item_a, _, _db) = seed().await;
+        let token = state
+            .share_service
+            .create_item_token(admin_id(&state).await, item_a.clone(), None)
+            .await
+            .expect("create item token")
+            .token;
+        let app = test_app(state);
+
+        // Browsing the library with an item token → 403 (an item token cannot
+        // browse the containing library).
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/items/{item_a}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn library_token_for_missing_item_returns_404() {
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
+        let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!(
+                        "/api/v1/share/{token}/items/00000000-0000-4000-8000-000000000000"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // The single-column scope lookup reports a missing item as 404
+        // (MediaItemNotFound), never 403 — the guest must not learn whether
+        // the id is out of scope or simply gone.
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn expired_token_is_rejected() {
+        let (state, _, lib_a, _, _, db) = seed().await;
+        let admin = admin_id(&state).await;
+
+        // Insert a token whose expiry is already in the past.
+        let now = mariner_core::test_support::now_secs();
+        let expired = mariner_core::models::share_token::insert(
+            &db.handle,
+            &NewShareToken {
+                token: "expired-test-token".to_owned(),
+                scope: ShareScope::Library,
+                library_id: Some(lib_a),
+                item_id: None,
+                created_by: admin,
+                created_at: now - 1000,
+                expires_at: Some(now - 1),
+            },
+        )
+        .await
+        .expect("insert expired token");
+
+        let app = test_app(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{}", expired.token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn unknown_token_is_rejected() {
+        let (state, _, _, _, _, _db) = seed().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/share/not-a-real-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn guest_stream_serves_scoped_item_and_blocks_out_of_scope() {
+        let (state, admin_token, lib_a, item_a, item_b, _db) = seed().await;
+        let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+
+        // A real file on disk for item_a so the stream can serve it.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file_path = dir.path().join("a.mp4");
+        std::fs::write(&file_path, vec![0u8; 1024]).expect("write file");
+        _db.handle
+            .update(
+                mariner_core::write_actor::WritePriority::Low,
+                mariner_core::write_actor::TableName::MediaItems,
+                vec!["path"],
+                vec![mariner_core::write_actor::SqlValue::text(
+                    file_path.to_string_lossy().to_string(),
+                )],
+                vec!["id"],
+                vec![mariner_core::write_actor::SqlValue::text(
+                    item_a.to_string(),
+                )],
+            )
+            .await
+            .expect("update item path");
+
+        let app = test_app(state);
+
+        // Scoped item streams (200 with Content-Length — direct play).
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/items/{}/stream", item_a))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(res.headers().get(header::CONTENT_LENGTH).is_some());
+
+        // Out-of-scope item stream → 403.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/items/{}/stream", item_b))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+}

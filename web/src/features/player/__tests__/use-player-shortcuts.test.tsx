@@ -30,7 +30,7 @@ describe("usePlayerShortcuts", () => {
 
     // The provider is mounted at the auth-guard level, so an inactive player
     // must leave native Space/arrow behavior (scrolling) untouched — this is
-    // the ADR-049 regression guard.
+    // the regression guard.
     const events = [" ", "k", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "m", "f", "p", "s", "Escape"].map(press);
 
     expect(handlers.togglePlay).not.toHaveBeenCalled();

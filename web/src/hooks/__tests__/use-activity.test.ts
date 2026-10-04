@@ -17,7 +17,7 @@ const mocks = createClientMocksFromRef(clientRef);
 
 const activityFeedMock = mocks("events.activity_feed.get");
 
-/** Persisted feed rows in the real `ActivityFeedEntryDto` shape (MAR-048). */
+/** Persisted feed rows in the real `ActivityFeedEntryDto` shape. */
 const FEED_ITEMS = [
   { id: "evt-1", event_name: "stream.started", event_data: { item_id: "item-1" }, created_at: 1_700_000_000 },
   { id: "evt-2", event_name: "library.scanned", event_data: { library_id: "lib-1" }, created_at: 1_700_000_100 },
