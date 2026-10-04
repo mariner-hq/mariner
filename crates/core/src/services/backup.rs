@@ -198,7 +198,7 @@ impl BackupService {
     /// Canonicalizes the *parent* directory (which exists even when the file
     /// was removed out of band, keeping `delete` idempotent) and joins the
     /// file name, so the file itself need not exist. Async `tokio::fs` keeps
-    /// the blocking syscalls off the executor (ADR-016).
+    /// the blocking syscalls off the executor.
     async fn contained_path(&self, file_path: &str) -> Result<PathBuf, BackupError> {
         let candidate = PathBuf::from(file_path);
         let file_name = candidate
