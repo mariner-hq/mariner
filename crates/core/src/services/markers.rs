@@ -1166,7 +1166,7 @@ impl MarkerAnalysisService {
             ));
         }
         entries.sort();
-        Ok(crate::util::stable_hash(&entries.join("\n")))
+        Ok(mariner_markers::stable_hash(&entries.join("\n")))
     }
 
     /// The per-season analysis pass (2A standalone → 2B worker path): extract

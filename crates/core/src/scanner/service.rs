@@ -99,7 +99,7 @@ fn now_secs() -> Result<i64, ScanError> {
 
 /// Normalize a show title for case-insensitive dedup.
 fn normalize_name(s: &str) -> String {
-    s.trim().to_lowercase()
+    mariner_types::normalize_name(s)
 }
 
 // ---------------------------------------------------------------------------

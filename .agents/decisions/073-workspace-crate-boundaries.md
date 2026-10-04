@@ -97,3 +97,17 @@ mariner (bin)
 makes subtitle conversion native; until then subtitles stay split between
 core (discovery, sidecar parsing) and `mariner-media` (ffmpeg
 extract/convert).
+
+**Amendment (2026-10-04, process halves):** until the 6b cut lands, the marker
+audio/black-run extraction (`crates/core/src/services/markers.rs`), the HLS
+ffprobe sanity check (`crates/core/src/services/hls.rs`), and the download
+ffmpeg mux (`crates/core/src/services/download.rs`) stay in `core` — a recorded
+temporary exception to rule 4. Moving them (with a media-owned extractor error
+type) is the remaining 6b follow-up.
+
+**Amendment (2026-10-04, types helpers):** rule 9's "no logic beyond
+constructors" is relaxed to permit small, dependency-free pure helpers that
+enforce or derive invariants over the shared data: `content_restriction`
+(rating levels + `ContentRestriction`), `probe::classify_chapter`,
+`normalize_name`, and the date/text helpers in `helpers`. They are shared by
+more than one leaf and have no natural single owner.

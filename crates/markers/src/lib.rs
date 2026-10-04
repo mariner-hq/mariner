@@ -896,3 +896,15 @@ impl IntroCreditsDetector for SimilarityDetector {
         }
     }
 }
+
+/// A stable, dependency-free 64-bit hash (FNV-1a) for strings — used for
+/// the marker-analysis episode-set fingerprint (D-7): deterministic across
+/// processes and versions, unlike `DefaultHasher` (which salts per-process).
+pub fn stable_hash(input: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in input.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
