@@ -9,6 +9,7 @@
 pub mod config;
 pub mod hardware;
 pub mod hls;
+pub mod markers;
 pub mod probe;
 pub mod remux;
 pub mod subtitles;

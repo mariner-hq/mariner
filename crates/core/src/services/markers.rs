@@ -20,8 +20,8 @@ use mariner_db::models::{
 };
 use mariner_db::write_actor::WriteActorHandle;
 use mariner_markers::{
-    fingerprint_pcm, refine_run_start, BlackRun, DetectionOutcome, EpisodeSignals, Interval,
-    IntroCreditsDetector, SimilarityDetector, START_REFINE_BACK, START_REFINE_GAP,
+    fingerprint_pcm, BlackRun, DetectionOutcome, EpisodeSignals, Interval, IntroCreditsDetector,
+    SimilarityDetector,
 };
 // The pure-detector internals (prototype detail) are exercised by this module's
 // tests; temporary until those tests move next to the algorithm.
@@ -331,36 +331,10 @@ impl MarkerAnalysisRunner for FfmpegMarkerAnalysisRunner {
         window_seconds: u32,
         audio_track: Option<i64>,
     ) -> Result<Vec<u8>, MarkerServiceError> {
-        // Explicit by probed stream index when known; `0:a:0` (first audio
-        // stream, the platform's primary-audio definition — HLS/remux) as the
-        // fallback for unprobed files. Never rely on ffmpeg's default stream
-        // selection: a multi-audio container can make the first audio stream
-        // something other than the program track.
-        let map = audio_track
-            .map(|index| format!("0:{index}"))
-            .unwrap_or_else(|| "0:a:0".to_owned());
-        let output = tokio::process::Command::new("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-ss",
-                &offset.to_string(),
-                "-t",
-                &window_seconds.to_string(),
-                "-i",
-            ])
-            .arg(path)
-            .args(["-map", &map, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
-            .output()
+        mariner_media::markers::FfmpegMarkerExtractor
+            .extract_window(path, offset, window_seconds, audio_track)
             .await
-            .map_err(|e| MarkerServiceError::Analysis(format!("ffmpeg spawn failed: {e}")))?;
-        if !output.status.success() {
-            return Err(MarkerServiceError::Analysis(format!(
-                "ffmpeg extraction failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            )));
-        }
-        Ok(output.stdout)
+            .map_err(map_extract_error)
     }
 
     async fn detect_black_run(
@@ -374,132 +348,19 @@ impl MarkerAnalysisRunner for FfmpegMarkerAnalysisRunner {
         pix_th: f64,
         refine_pic_th: f64,
     ) -> Result<Option<BlackRun>, MarkerServiceError> {
-        let output = tokio::process::Command::new("ffmpeg")
-            .args([
-                "-v",
-                "info", // blackdetect reports to stderr at info level
-                "-ss",
-                &offset.to_string(),
-                "-t",
-                &window_seconds.to_string(),
-                "-skip_frame",
-                "nokey", // decoder-level: only keyframes decoded — the real
-                // runtime win (the `fps=1` filter alone would decode every
-                // frame; D-15 cost, measured in the corpus pass)
-                "-i",
-            ])
-            .arg(path)
-            .arg("-an")
-            .args([
-                "-vf",
-                &format!(
-                    "fps={scan_fps},blackdetect=d={min_run_seconds}:pic_th={pic_th}:pix_th={pix_th}"
-                ),
-                "-f",
-                "null",
-                "-",
-            ])
-            .output()
+        mariner_media::markers::FfmpegMarkerExtractor
+            .detect_black_run(
+                path,
+                offset,
+                window_seconds,
+                scan_fps,
+                min_run_seconds,
+                pic_th,
+                pix_th,
+                refine_pic_th,
+            )
             .await
-            .map_err(|e| MarkerServiceError::Analysis(format!("ffmpeg spawn failed: {e}")))?;
-        if !output.status.success() {
-            return Err(MarkerServiceError::Analysis(format!(
-                "blackdetect failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            )));
-        }
-        // blackdetect emits `black_start:<t> black_end:<t>` pairs on stderr.
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let mut best: Option<BlackRun> = None;
-        for line in stderr.lines() {
-            let (Some(start), Some(end)) =
-                (parse_tag(line, "black_start"), parse_tag(line, "black_end"))
-            else {
-                continue;
-            };
-            let run = BlackRun {
-                start_seconds: start,
-                end_seconds: end,
-            };
-            // End-anchored selection (D-13): credits are the LAST thing in an
-            // episode, so among qualifying runs the one ending nearest the
-            // window end wins — a long mid-window dark stretch (a narrative
-            // fade or dark scene) must never outvote the real credits. Ties
-            // break toward the longer run.
-            let better = best
-                .map(|b| {
-                    let dist_run = (window_seconds as f64 - run.end_seconds).abs();
-                    let dist_best = (window_seconds as f64 - b.end_seconds).abs();
-                    let len_run = run.end_seconds - run.start_seconds;
-                    let len_best = b.end_seconds - b.start_seconds;
-                    dist_run < dist_best || (dist_run == dist_best && len_run > len_best)
-                })
-                .unwrap_or(true);
-            if better {
-                best = Some(run);
-            }
-        }
-        // Phase 2 — start refinement. The keyframe-sampled grid
-        // (`-skip_frame nokey`) plus the ≥ min_run contiguous requirement
-        // can miss text-dense early-credits frames: 13RW E02's real credits
-        // start at 2977 but phase 1 says 2997. Probe the region just before
-        // the run start at the TRUE 1 s grid (full decode, bounded to
-        // ≤ START_REFINE_BACK + 1 s) with the STRICT refine threshold —
-        // `refine_pic_th` stays at the pre-two-tier value (0.90) even when
-        // phase 1 is relaxed, because the backward chain is where dark
-        // non-credits scenes previously chained in (13RW E10's dark scene is
-        // only 30–55 % black on the true grid, so it never chains at 0.90).
-        if let Some(run) = best.as_mut() {
-            if run.start_seconds > 0.0 {
-                let probe_start = (run.start_seconds - START_REFINE_BACK).max(0.0);
-                let probe_len = (run.start_seconds - probe_start + 1.0).min(window_seconds as f64);
-                let probe = tokio::process::Command::new("ffmpeg")
-                    .args([
-                        "-v",
-                        "info",
-                        "-ss",
-                        &(offset + probe_start).to_string(),
-                        "-t",
-                        &probe_len.to_string(),
-                        "-i",
-                    ])
-                    .arg(path)
-                    .arg("-an")
-                    .args([
-                        "-vf",
-                        &format!("fps=1,blackdetect=d=0.1:pic_th={refine_pic_th}:pix_th={pix_th}"),
-                        "-f",
-                        "null",
-                        "-",
-                    ])
-                    .output()
-                    .await
-                    .map_err(|e| {
-                        MarkerServiceError::Analysis(format!("ffmpeg spawn failed: {e}"))
-                    })?;
-                if probe.status.success() {
-                    let stderr = String::from_utf8_lossy(&probe.stderr);
-                    let segments: Vec<(f64, f64)> = stderr
-                        .lines()
-                        .filter_map(|line| {
-                            let s = parse_tag(line, "black_start")?;
-                            let e = parse_tag(line, "black_end")?;
-                            Some((probe_start + s, probe_start + e))
-                        })
-                        .collect();
-                    let refined = refine_run_start(
-                        &segments,
-                        run.start_seconds,
-                        START_REFINE_BACK,
-                        START_REFINE_GAP,
-                    );
-                    if refined < run.start_seconds {
-                        run.start_seconds = refined;
-                    }
-                }
-            }
-        }
-        Ok(best)
+            .map_err(map_extract_error)
     }
 
     async fn detect_silence(
@@ -509,56 +370,16 @@ impl MarkerAnalysisRunner for FfmpegMarkerAnalysisRunner {
         window_seconds: u32,
         audio_track: Option<i64>,
     ) -> Result<Option<f64>, MarkerServiceError> {
-        let map = audio_track
-            .map(|index| format!("0:{index}"))
-            .unwrap_or_else(|| "0:a:0".to_owned());
-        let output = tokio::process::Command::new("ffmpeg")
-            .args([
-                "-v",
-                "info",
-                "-ss",
-                &offset.to_string(),
-                "-t",
-                &window_seconds.to_string(),
-                "-i",
-            ])
-            .arg(path)
-            .args([
-                "-map",
-                &map,
-                "-af",
-                "silencedetect=noise=-30dB:d=2",
-                "-f",
-                "null",
-                "-",
-            ])
-            .output()
+        mariner_media::markers::FfmpegMarkerExtractor
+            .detect_silence(path, offset, window_seconds, audio_track)
             .await
-            .map_err(|e| MarkerServiceError::Analysis(format!("ffmpeg spawn failed: {e}")))?;
-        if !output.status.success() {
-            return Err(MarkerServiceError::Analysis(format!(
-                "silencedetect failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            )));
-        }
-        // silencedetect emits `silence_start:<t>` on stderr; we want the last
-        // one (the quiet beat closest to the end — the usual credits boundary).
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        Ok(stderr
-            .lines()
-            .filter_map(|l| parse_tag(l, "silence_start"))
-            .next_back())
+            .map_err(map_extract_error)
     }
 }
 
-/// Extract a `key:<float>` tag from an ffmpeg filter log line.
-fn parse_tag(line: &str, key: &str) -> Option<f64> {
-    let needle = format!("{key}:");
-    let pos = line.find(&needle)?;
-    line[pos + needle.len()..]
-        .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e' || c == '+'))
-        .next()
-        .and_then(|s| s.parse::<f64>().ok())
+/// Map a media extraction error into the service error.
+fn map_extract_error(e: mariner_media::markers::MarkerExtractError) -> MarkerServiceError {
+    MarkerServiceError::Analysis(e.to_string())
 }
 
 // ---------------------------------------------------------------------------
