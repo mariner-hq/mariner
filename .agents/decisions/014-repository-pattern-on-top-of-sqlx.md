@@ -31,3 +31,7 @@ is stale -- the code uses runtime `sqlx::query`/`query_as`/`query_scalar`
 with no compile-time query macros, no `.sqlx` directory, and no
 `DATABASE_URL`. Separately, pool init, migrations, and `DbError` move from
 `crates/mariner/src/db.rs` into `mariner-db` (ADR-073).
+
+**Amendment (2026-10-04):** the repository layer now lives in `mariner-db`
+(`crates/db/src/models/`) and the write templates in
+`crates/db/src/write_actor.rs`; the paths above are superseded by ADR-073.

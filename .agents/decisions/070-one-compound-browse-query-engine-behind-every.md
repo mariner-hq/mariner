@@ -109,3 +109,7 @@ A per-endpoint `sort` enum can't express compound filters or tiebreakers, and
 copying the items ∪ shows predicate into six repositories guarantees the counts
 drift from the listings. One compiler makes the count, the ordering, and the
 gating a single fact.
+
+**Amendment (2026-10-04):** the browse vocabulary and compiler now live in
+`crates/db/src/models/browse_query/` (`mariner-db`), not `crates/core/src/models/`
+(ADR-073).

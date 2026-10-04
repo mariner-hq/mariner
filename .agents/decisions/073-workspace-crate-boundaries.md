@@ -46,12 +46,13 @@ mariner (bin)
    binary-only items live in a core-defined `boot` module re-exported by
    name (`init_pool`, `init_event_pool`, `MIGRATOR`, `DbError`, `WriteActor`
    spawn, `check_external_tools`, plus the config/app-setting helpers the
-   binary needs). A CI script (`scripts/check-crate-graph.sh`, `cargo
-   metadata` plus an allowed-edge table and a package-name map) fails on any
-   other edge; it also asserts (a) `crates/api` never references
-   `mariner_core::boot`, and (b) core's `pub use` lines match a checked-in
-   allowlist file. Repos are `pub` inside db; the crate graph plus the
-   re-export allowlist is the enforcement.
+   binary needs). A checked-in script (`scripts/check-crate-graph.sh`, `cargo
+   metadata` plus an allowed-edge table) fails on any edge outside the table
+   above, and asserts `crates/api` never references `mariner_core::boot`.
+   Production `api` therefore reaches db only through core's explicit
+   type-level `pub use` lines; repository functions are exposed to test code
+   alone, behind core's `test-utils` facade (rule 8). Repos are `pub` inside
+   db; the crate graph plus the boot guard is the enforcement.
 6. **Persisted => types.** Any type embedded in a db model, column, or JSON
    blob lives in `mariner-types` (interchange tier).
 7. **Earning a crate (ADR-059 logic):** a second consumer, isolating heavy
@@ -86,8 +87,9 @@ mariner (bin)
 - The graph is machine-checked: `scripts/check-crate-graph.sh` (wired into
   `scripts/verify.sh` and CI) rejects any edge outside the table above.
 - This is a pure restructure: no API, schema, config-key, or behavior
-  change. `openapi/spec.json` and the web generated client stay
-  byte-identical.
+  change. The OpenAPI spec and generated client carry byte-identical
+  *routes and schemas*; their prose descriptions may drift only where a doc
+  comment was reworded (they are regenerated, never hand-edited).
 
 ## Amendments recorded
 

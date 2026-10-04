@@ -4,8 +4,10 @@ pub mod config;
 
 /// Binary-only boot surface. `api` must never reference this.
 pub mod boot {
+    pub use crate::external::check_external_tools;
     pub use mariner_db::models::app_setting;
-    pub use mariner_db::write_actor::WriteActorHandle;
+    pub use mariner_db::write_actor::WriteActor;
+    pub use mariner_db::{init_event_pool, init_pool, DbError, MIGRATOR};
 }
 pub mod config_store;
 #[cfg(test)]
@@ -53,9 +55,8 @@ pub use mariner_db::models::{
     UserWatchStats, WebhookConfig, OVERRIDE_FIELDS,
 };
 pub use mariner_db::write_actor::{
-    SqlValue, TableName, WriteActor, WriteActorHandle, WriteCommand, WriteError, WritePriority,
+    SqlValue, TableName, WriteActorHandle, WriteCommand, WriteError, WritePriority,
 };
-pub use mariner_db::{init_event_pool, init_pool, DbError, MIGRATOR};
 // Test-only module facades for seeding/querying repositories.
 #[cfg(any(test, feature = "test-utils"))]
 pub use mariner_db::{models, write_actor};

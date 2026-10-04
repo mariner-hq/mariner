@@ -107,3 +107,7 @@ deviates.
 **Amendment (2026-10-03):** the count of `id_type!` newtypes is no longer
 "30" as stated above; it is 38 at this date (`ProfileId` and peers were
 added by MAR-155). The rule itself is unchanged.
+
+**Amendment (2026-10-04):** the `id_type!` newtypes now live in
+`crates/types/src/domain.rs` (`mariner-types`), not `crates/core/src/domain.rs`
+(ADR-073).

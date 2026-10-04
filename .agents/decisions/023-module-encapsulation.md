@@ -26,5 +26,5 @@ This reduces coupling and makes future refactoring significantly easier.
 
 **Amendment (2026-10-03):** the `pub(crate)` repository mechanism is
 replaced. Repos are `pub` inside `mariner-db`; the crate graph
-(`scripts/check-crate-graph.sh`) plus core's checked-in `pub use` allowlist
-is the enforcement (ADR-073).
+(`scripts/check-crate-graph.sh`) plus core's explicit type-level `pub use`
+list and the `boot` guard is the enforcement (ADR-073).

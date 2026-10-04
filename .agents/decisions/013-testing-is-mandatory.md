@@ -23,3 +23,7 @@ drop them and only do so once approved.
   changes — no test call site needs updating.
 - Factories provide sensible defaults for every non-essential field;
   tests that need a specific value pass it as a parameter.
+
+**Amendment (2026-10-04):** the canonical `seed_*` factories live in
+`crates/db/src/test_support.rs` (`mariner-db`); `mariner-core` re-exports them
+through its `test-utils` facade (ADR-018/ADR-073).

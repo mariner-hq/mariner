@@ -5,6 +5,7 @@
 
 use api::events::LoggingSubscriber;
 use api::{create_router, AppState};
+use mariner_core::boot::WriteActor;
 use mariner_core::config::Config;
 use mariner_core::event_subscribers::{
     ActivityFeedSubscriber, SseSubscriber, WebhookSubscriber, SSE_CHANNEL_CAPACITY,
@@ -14,8 +15,8 @@ use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, RemuxService,
     ServiceError, TrickplayService, TrickplayWorkerPool, WebhookService,
 };
+use mariner_core::WriteActorHandle;
 use mariner_core::{LadderEncoder, Mechanism};
-use mariner_core::{WriteActor, WriteActorHandle};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -65,7 +66,7 @@ async fn main() {
     // incompatible with the MIT/Apache-2.0 dual license; see
     // docs/deployment.md). Fail fast with a plain-language message instead of
     // a panic or a cryptic subprocess error on the first transcode/probe.
-    if let Err(e) = mariner_core::external::check_external_tools() {
+    if let Err(e) = mariner_core::boot::check_external_tools() {
         print_external_tools_error(&e);
         std::process::exit(1);
     }
@@ -81,7 +82,7 @@ async fn main() {
         &config.database.backups_dir,
     );
 
-    let pool = mariner_core::init_pool(&config.database.path)
+    let pool = mariner_core::boot::init_pool(&config.database.path)
         .await
         .unwrap_or_else(|e| {
             tracing::error!("database error: {e}");
@@ -89,7 +90,7 @@ async fn main() {
         });
 
     // Open the events DB (activity_feed on separate file — write-actor plan §7).
-    let events_pool = mariner_core::init_event_pool(&config.database.events_path)
+    let events_pool = mariner_core::boot::init_event_pool(&config.database.events_path)
         .await
         .unwrap_or_else(|e| {
             tracing::error!("events database error: {e}");
