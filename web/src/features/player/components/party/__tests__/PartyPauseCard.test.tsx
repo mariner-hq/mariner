@@ -4,7 +4,7 @@ import { PartyPauseCard } from "@/features/player/components/party/PartyPauseCar
 import { strings } from "@/lib/strings";
 
 /**
- * The unified party-paused control (MAR-049): while a participant paused the
+ * The unified party-paused control: while a participant paused the
  * room, this card replaces the plain center play button — one two-line
  * control ("who paused 🎬" over a Resume-together CTA) — so there is no
  * separate bottom pill to reconcile. Solo playback never renders it (the

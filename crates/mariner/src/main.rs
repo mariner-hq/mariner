@@ -5,22 +5,21 @@
 
 use api::events::LoggingSubscriber;
 use api::{create_router, AppState};
+use mariner_core::boot::WriteActor;
 use mariner_core::config::Config;
 use mariner_core::event_subscribers::{
     ActivityFeedSubscriber, SseSubscriber, WebhookSubscriber, SSE_CHANNEL_CAPACITY,
 };
 use mariner_core::events::EventBus;
-use mariner_core::hardware::{self, LadderEncoder, Mechanism};
 use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, RemuxService,
     ServiceError, TrickplayService, TrickplayWorkerPool, WebhookService,
 };
-use mariner_core::write_actor::{WriteActor, WriteActorHandle};
+use mariner_core::WriteActorHandle;
+use mariner_core::{LadderEncoder, Mechanism};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
-
-mod db;
 
 // ── Main ────────────────────────────────────────────────────────────────────
 
@@ -67,7 +66,7 @@ async fn main() {
     // incompatible with the MIT/Apache-2.0 dual license; see
     // docs/deployment.md). Fail fast with a plain-language message instead of
     // a panic or a cryptic subprocess error on the first transcode/probe.
-    if let Err(e) = mariner_core::external::check_external_tools() {
+    if let Err(e) = mariner_core::boot::check_external_tools() {
         print_external_tools_error(&e);
         std::process::exit(1);
     }
@@ -83,7 +82,7 @@ async fn main() {
         &config.database.backups_dir,
     );
 
-    let pool = db::init_pool(&config.database.path)
+    let pool = mariner_core::boot::init_pool(&config.database.path)
         .await
         .unwrap_or_else(|e| {
             tracing::error!("database error: {e}");
@@ -91,7 +90,7 @@ async fn main() {
         });
 
     // Open the events DB (activity_feed on separate file — write-actor plan §7).
-    let events_pool = db::init_event_pool(&config.database.events_path)
+    let events_pool = mariner_core::boot::init_event_pool(&config.database.events_path)
         .await
         .unwrap_or_else(|e| {
             tracing::error!("events database error: {e}");
@@ -113,8 +112,8 @@ async fn main() {
     // value and provenance explains why) — apply it before any service is
     // constructed so restart-required settings take effect at boot.
     let config_store = {
+        use mariner_core::boot::app_setting;
         use mariner_core::config_store::ConfigStore;
-        use mariner_core::models::app_setting;
         let base = config.clone();
         let overrides = app_setting::find_all(&pool).await.unwrap_or_else(|e| {
             tracing::error!("app_settings read failed: {e}");
@@ -212,7 +211,7 @@ async fn main() {
     // CLOSED (software) instead of silently degrading every session.
 
     // ── Encoding ──
-    let encode_plan = hardware::accel_plan(&config.hardware.encoding);
+    let encode_plan = mariner_core::accel_plan(&config.hardware.encoding);
     let mut encode_mechanism = encode_plan.mechanism;
     let encode_device = encode_plan.device;
     let mut encode_reason: Option<String> = None;
@@ -222,9 +221,9 @@ async fn main() {
     // explicit device id always wins.
     let auto_detect_encode = encode_plan.auto_detect && config.hardware.probe;
     if auto_detect_encode {
-        for candidate in hardware::AUTO_DETECT_CANDIDATES {
-            let enc = hardware::h264_encoder_for(candidate, encode_device);
-            match hardware::probe_ladder_encoder(&enc, true).await {
+        for candidate in mariner_core::AUTO_DETECT_CANDIDATES {
+            let enc = mariner_core::h264_encoder_for(candidate, encode_device);
+            match mariner_core::probe_ladder_encoder(&enc, true).await {
                 Ok(()) => {
                     tracing::info!(
                         mechanism = candidate.label(),
@@ -248,8 +247,8 @@ async fn main() {
         // Explicit mechanism (a disabled direction resolves to `None`, so
         // `is_active` implies the toggle is on). Probe the mechanism's H.264
         // encoder — the mechanism gate; the output codec's own probe follows.
-        let probe_encoder = hardware::h264_encoder(&config.hardware.encoding);
-        match hardware::probe_ladder_encoder(&probe_encoder, config.hardware.probe).await {
+        let probe_encoder = mariner_core::h264_encoder(&config.hardware.encoding);
+        match mariner_core::probe_ladder_encoder(&probe_encoder, config.hardware.probe).await {
             Ok(()) => {}
             Err(reason) => {
                 tracing::warn!(
@@ -261,21 +260,21 @@ async fn main() {
             }
         }
     }
-    // The HLS ladder's output codec (WI-7 / MAR-128): `h264` by default;
+    // The HLS ladder's output codec: `h264` by default;
     // `hevc`/`av1` are hardware-only and per-codec-probed below. A codec the
     // selected mechanism can't encode (no hardware, or e.g. AV1 on QSV/
     // VideoToolbox) falls back to the H.264 ladder — the always-available
     // default.
-    let output_codec = hardware::OutputCodec::parse(&config.hls.output_video_codec)
-        .unwrap_or(hardware::OutputCodec::DEFAULT);
+    let output_codec = mariner_core::OutputCodec::parse(&config.hls.output_video_codec)
+        .unwrap_or(mariner_core::OutputCodec::DEFAULT);
     // The H.264 fallback ladder. After a successful auto-detect the config
     // device id is still `"none"` — resolve against the DETECTED mechanism so
     // the fallback keeps the hardware that was just validated.
     let fallback_h264 = || {
         if encode_mechanism.is_active() && encode_plan.auto_detect {
-            hardware::h264_encoder_for(encode_mechanism, encode_device)
+            mariner_core::h264_encoder_for(encode_mechanism, encode_device)
         } else {
-            hardware::h264_encoder(&config.hardware.encoding)
+            mariner_core::h264_encoder(&config.hardware.encoding)
         }
     };
     let mut hls_encoder = if encode_reason.is_none() {
@@ -283,9 +282,13 @@ async fn main() {
         // device id and resolve every non-H264 codec to `None` — use the
         // detected mechanism instead.
         let resolved = if encode_plan.auto_detect && encode_mechanism.is_active() {
-            hardware::ladder_encoder_for_mechanism(encode_mechanism, encode_device, output_codec)
+            mariner_core::ladder_encoder_for_mechanism(
+                encode_mechanism,
+                encode_device,
+                output_codec,
+            )
         } else {
-            hardware::ladder_encoder_for(output_codec, &config.hardware.encoding)
+            mariner_core::ladder_encoder_for(output_codec, &config.hardware.encoding)
         };
         match resolved {
             Some(enc) => enc,
@@ -303,8 +306,8 @@ async fn main() {
     // A non-H264 output codec is verified with its OWN probe (the mechanism
     // probe above only proves the H.264 encoder — e.g. VCN-2 encodes HEVC but
     // not AV1, so `av1_vaapi` must fail closed to the H.264 ladder).
-    if output_codec != hardware::OutputCodec::H264 && hls_encoder.is_hardware() {
-        match hardware::probe_ladder_encoder(&hls_encoder, config.hardware.probe).await {
+    if output_codec != mariner_core::OutputCodec::H264 && hls_encoder.is_hardware() {
+        match mariner_core::probe_ladder_encoder(&hls_encoder, config.hardware.probe).await {
             Ok(()) => {
                 tracing::info!(
                     codec = output_codec.label(),
@@ -329,8 +332,12 @@ async fn main() {
     // hardware ENCODER but drop the `-hwaccel` flag so sessions decode on
     // CPU instead of every session paying a failed spawn + software retry.
     if hls_encoder.hw_decode_enabled() {
-        match hardware::probe_h264_decode(encode_mechanism, encode_device, config.hardware.probe)
-            .await
+        match mariner_core::probe_h264_decode(
+            encode_mechanism,
+            encode_device,
+            config.hardware.probe,
+        )
+        .await
         {
             Ok(()) => {
                 tracing::info!(
@@ -377,12 +384,12 @@ async fn main() {
     // The decode path (trickplay) is validated with a real hwaccel decode
     // (`HwAccel::validate` decodes an encoded clip with the runtime flags),
     // the same fail-closed semantics as encoding. The candidate list + device
-    // come from `hardware::decode_probe_plan` (pure, unit-tested): an
+    // come from `mariner_core::decode_probe_plan` (pure, unit-tested): an
     // explicit decode device wins; auto inherits the resolved encode
     // mechanism AND device when the encode probe passed.
-    use mariner_core::trickplay::HwAccel;
-    let (decode_candidates, decode_device) = hardware::decode_probe_plan(
-        hardware::accel_plan(&config.hardware.decoding),
+    use mariner_core::HwAccel;
+    let (decode_candidates, decode_device) = mariner_core::decode_probe_plan(
+        mariner_core::accel_plan(&config.hardware.decoding),
         encode_mechanism,
         encode_device,
         encode_reason.is_none(),
@@ -392,10 +399,7 @@ async fn main() {
     let mut decode_reason: Option<String> = None;
     for candidate in decode_candidates {
         let hw = HwAccel::from_config(candidate.label());
-        match hw
-            .validate(mariner_core::trickplay::FFMPEG, decode_device)
-            .await
-        {
+        match hw.validate(mariner_core::FFMPEG, decode_device).await {
             Ok(()) => {
                 tracing::info!(
                     mechanism = candidate.label(),
@@ -435,7 +439,7 @@ async fn main() {
     // encode + hw decode at every boot for a signal nothing consumes, and the
     // static allowlist governs instead.
     let av1_hw_decode = if hls_encoder.uses_gpu_ladder() && hls_encoder.hw_decode_enabled() {
-        hardware::probe_codec_decode(
+        mariner_core::probe_codec_decode(
             encode_mechanism,
             encode_device,
             config.hardware.probe,
@@ -476,7 +480,7 @@ async fn main() {
     // Attach the runtime config store to the hot-read services.
     state.auth_service = state.auth_service.with_config_store(config_store.clone());
 
-    // Skip intro/credits marker service (MAR-045). Null when disabled by
+    // Skip intro/credits marker service. Null when disabled by
     // config — the markers endpoints then return 503 (trickplay contract).
     if config.markers.enabled {
         let marker_svc =
@@ -486,7 +490,7 @@ async fn main() {
         tracing::info!("markers disabled by config");
     }
 
-    // Phase 2B: per-season analysis service + worker pool (MAR-045). Built
+    // Phase 2B: per-season analysis service + worker pool. Built
     // only when markers are enabled — the pool lives for the server's
     // lifetime (workers exit when it drops). Fed exactly like trickplay:
     // on-demand (the GET-markers read-side self-heal) + the manual admin
@@ -627,15 +631,15 @@ async fn main() {
     }
 
     // Wire the HLS service with the configured cache dir + TTL and the
-    // resolved `[hardware]` encoder (the AppState default is ./data/hls,
+    // resolved `[hardware]` encoder (the AppState default is./data/hls,
     // software-only).
     state = state.with_hls(wire_hls_service(&config, hls_encoder, av1_hw_decode));
 
     // Wire the remux (Direct Stream) service from `[remux]` — the AppState
-    // default is ./data/remux with the stock concurrency/TTL.
+    // default is./data/remux with the stock concurrency/TTL.
     state = state.with_remux(wire_remux_service(&config));
 
-    // Wire the local artwork cache (ADR-068) — the fetch-through proxy routes
+    // Wire the local artwork cache — the fetch-through proxy routes
     // and the enrichment prefetch hook. A client-build failure here means the
     // TLS backend is broken — the process cannot serve anything anyway.
     {
@@ -657,7 +661,7 @@ async fn main() {
             "images configured"
         );
         state = state.with_images(image_svc.clone());
-        // Freshly enriched items prefetch their artwork (ADR-068) so first
+        // Freshly enriched items prefetch their artwork so first
         // render is offline-safe instead of waiting for a first view.
         if let Some(svc) = state.enrichment_service.take() {
             state.enrichment_service = if config.images.prefetch {
@@ -667,11 +671,11 @@ async fn main() {
             };
         }
 
-        // Image cache maintenance (ADR-068 Phase 4): a startup pass + a daily
+        // Image cache maintenance: a startup pass + a daily
         // sweep — size-cap LRU eviction (the max_cache_mb budget), orphan-file
         // removal, and cache-state self-healing. Same driver pattern as the
         // download/subtitle/activity-feed loops below; the MaintenanceTask
-        // trait is the seam the scheduled-jobs runner (MAR-101) will iterate.
+        // trait is the seam the scheduled-jobs runner will iterate.
         {
             use mariner_core::services::{ImageMaintenance, MaintenanceTask};
             let maintenance = ImageMaintenance::new(
@@ -718,11 +722,9 @@ async fn main() {
     // never by scans, so this never delays scan or probe work.
     if let Some(ref mp) = marker_pool {
         let hls = state.hls_service.clone();
-        mp.set_politeness(Arc::new(
-            move |item_ids: &[mariner_core::domain::ItemId]| {
-                hls.active_sessions() > 0 && !item_ids.iter().any(|id| hls.is_item_active(id))
-            },
-        ));
+        mp.set_politeness(Arc::new(move |item_ids: &[mariner_core::ItemId]| {
+            hls.active_sessions() > 0 && !item_ids.iter().any(|id| hls.is_item_active(id))
+        }));
     }
 
     // Wire the shared webhook + activity-feed services into app state so the
@@ -818,7 +820,7 @@ async fn main() {
     // Party presence events (`party.created`/`party.ended`) ride the global
     // SSE fan-out: re-point the party service at the LIVE broadcast channel
     // (with_hls ran before this replacement and captured the AppState
-    // default sender, which no client ever reads — MAR-049).
+    // default sender, which no client ever reads —).
     state.party_service = state
         .party_service
         .with_presence_events(state.event_broadcast.clone());
@@ -907,7 +909,7 @@ async fn main() {
         state = state.with_schedule_service(schedule_service);
     }
 
-    // Party background tasks (MAR-049): the 1 Hz transport heartbeat keeps a
+    // Party background tasks: the 1 Hz transport heartbeat keeps a
     // Live party's followers in drift-corrected sync; the 15 s sweep evicts
     // seats past the disconnect grace, tears down empty rooms, and recovers a
     // Live room's crashed shared session (1S: a completed session leaves the
@@ -980,7 +982,7 @@ async fn main() {
     let router = create_router(state, config.server.trusted_proxies.clone());
 
     // Direct TLS is not implemented yet — the config fields exist and are
-    // documented, so fail loud (ADR-015) instead of silently serving
+    // documented, so fail loud instead of silently serving
     // plaintext to an operator who believes they are on HTTPS.
     if config.server.tls_cert_path.is_some() || config.server.tls_key_path.is_some() {
         tracing::error!(
@@ -1078,15 +1080,15 @@ async fn build_enrichment_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     events: &EventBus,
-    write_actor: mariner_core::write_actor::WriteActorHandle,
+    write_actor: mariner_core::WriteActorHandle,
 ) -> Option<EnrichmentService> {
-    use mariner_core::metadata::gateway::Gateway;
-    use mariner_core::metadata::providers::{
+    use mariner_core::Gateway;
+    use mariner_core::LibraryType;
+    use mariner_core::ProviderError;
+    use mariner_core::{FieldEnricher, MatchProvider};
+    use mariner_core::{
         ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider, WikipediaEnricher,
     };
-    use mariner_core::metadata::traits::{FieldEnricher, MatchProvider};
-    use mariner_core::metadata::ProviderError;
-    use mariner_core::models::LibraryType;
     use std::collections::HashMap;
 
     // Resolve provider keys from the new config system.
@@ -1244,10 +1246,10 @@ async fn build_trickplay_service(
     events: &EventBus,
     write_actor: &WriteActorHandle,
     config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
-    hwaccel: mariner_core::trickplay::HwAccel,
+    hwaccel: mariner_core::HwAccel,
     hwaccel_device: u32,
 ) -> Option<(TrickplayService, TrickplayWorkerPool)> {
-    use mariner_core::trickplay::FfmpegTrickplayRunner;
+    use mariner_core::FfmpegTrickplayRunner;
 
     if !config.trickplay.enabled {
         tracing::info!("trickplay disabled by config");
@@ -1274,7 +1276,7 @@ async fn build_trickplay_service(
     }
 
     // Create the cache directory on startup so the first generation doesn't
-    // fail on a missing parent. std::fs is fine here — we're in main(), not
+    // fail on a missing parent. std::fs is fine here — we're in main, not
     // an async handler.
     if let Err(e) = std::fs::create_dir_all(&config.trickplay.cache_dir) {
         tracing::warn!(
@@ -1321,7 +1323,9 @@ async fn build_trickplay_service(
         .with_hwaccel_recovery_grace(std::time::Duration::from_secs(
             config.trickplay.hwaccel_recovery_grace_secs,
         ))
-        .with_config_store(config_store.clone()),
+        .with_overrides(std::sync::Arc::new(
+            mariner_core::TrickplayConfigOverrides::new(config_store.clone()),
+        )),
     );
 
     tracing::info!(
@@ -1358,7 +1362,7 @@ async fn build_trickplay_service(
     Some((service, worker_pool))
 }
 
-// ── Marker analysis service builder (MAR-045, phase 2B) ────────────────────
+// ── Marker analysis service builder ────────────────────
 
 /// Build the per-season analysis service + worker pool. Returns `None` when
 /// markers are disabled (the 503 contract). The thresholds are initial guesses
@@ -1443,7 +1447,7 @@ fn wire_download_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
-    write_actor: mariner_core::write_actor::WriteActorHandle,
+    write_actor: mariner_core::WriteActorHandle,
 ) -> DownloadService {
     if let Err(e) = std::fs::create_dir_all(&config.downloads.cache_dir) {
         tracing::warn!(

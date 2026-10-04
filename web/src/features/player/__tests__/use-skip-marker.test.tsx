@@ -111,7 +111,7 @@ describe("resolveSkipMarker", () => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  Hook visibility — wrapped in the two player contexts               */
+/*  Hook visibility — wrapped in the two player contexts */
 /* ------------------------------------------------------------------ */
 
 function makePlayerValue(overrides: Partial<PlayerContextValue> = {}): PlayerContextValue {

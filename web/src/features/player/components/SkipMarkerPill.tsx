@@ -3,7 +3,7 @@ import { useSkipMarker } from "@/features/player/hooks/use-skip-marker";
 import { strings } from "@/lib/strings";
 
 /**
- * The skip intro/credits pill (MAR-045): a floating, translucent, rounded
+ * The skip intro/credits pill: a floating, translucent, rounded
  * button in the bottom-right, ABOVE the controls/seek bar (`bottom-32` — a
  * clear margin over the progress bar, v1 feedback 2026-09-02) and clear of
  * the stage's right edge (`right-8`, v1 retest 2026-09-03), with a

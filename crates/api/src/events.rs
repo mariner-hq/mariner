@@ -213,9 +213,9 @@ fn log_trickplay_batch_progress(e: &TrickplayBatchProgress) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mariner_core::domain::{ItemId, LibraryId, UserId};
     use mariner_core::events::EventBus;
     use mariner_core::scanner::{ScanIssue, ScanReport};
+    use mariner_core::{ItemId, LibraryId, UserId};
     use std::io::Write;
     use std::sync::{Arc, Mutex};
 

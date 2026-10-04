@@ -1,0 +1,496 @@
+use super::*;
+
+use mariner_core::services::{HlsSessionInfo, TechnicalInfoDetail, TrickplayGenerateReport};
+use mariner_core::PlaybackState;
+use mariner_core::Subtitle;
+use mariner_core::{MediaAudioTrack, MediaSubtitleTrack};
+use serde::Deserialize;
+use serde::Serialize;
+use utoipa::ToSchema;
+/// One probed audio stream as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AudioTrackResponse {
+    pub track_index: i64,
+    pub codec: Option<String>,
+    pub language: Option<String>,
+    pub channels: Option<i64>,
+}
+
+/// One probed subtitle stream as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SubtitleTrackResponse {
+    pub track_index: i64,
+    pub codec: Option<String>,
+    pub language: Option<String>,
+}
+
+/// A media item's probed technical summary.
+///
+/// All fields are nullable because a music file has no video stream, a video
+/// may have no audio stream, and ffprobe can omit fields.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TechnicalSummaryResponse {
+    pub container: Option<String>,
+    pub video_codec: Option<String>,
+    pub video_profile: Option<String>,
+    pub video_pix_fmt: Option<String>,
+    pub color_transfer: Option<String>,
+    pub color_primaries: Option<String>,
+    pub audio_codec: Option<String>,
+    pub audio_channels: Option<i64>,
+    pub audio_sample_rate: Option<i64>,
+    pub resolution_width: Option<i64>,
+    pub resolution_height: Option<i64>,
+    pub duration_seconds: Option<f64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A media item's probed technical data: the summary row plus
+/// audio and subtitle tracks.
+///
+/// `summary` is `null` when the item has not been probed yet — absence is a
+/// normal state (the track lists are empty in that case too).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TechnicalInfoResponse {
+    /// The probed summary row; `null` when the item has not been probed.
+    pub summary: Option<TechnicalSummaryResponse>,
+    #[schema(required)]
+    pub audio_tracks: Vec<AudioTrackResponse>,
+    #[schema(required)]
+    pub subtitle_tracks: Vec<SubtitleTrackResponse>,
+}
+
+impl TechnicalInfoResponse {
+    /// Build a `TechnicalInfoResponse` from a service-level detail.
+    pub fn from_detail(detail: &TechnicalInfoDetail) -> Self {
+        TechnicalInfoResponse {
+            summary: Some(TechnicalSummaryResponse {
+                container: detail.summary.container.clone(),
+                video_codec: detail.summary.video_codec.clone(),
+                video_profile: detail.summary.video_profile.clone(),
+                video_pix_fmt: detail.summary.video_pix_fmt.clone(),
+                color_transfer: detail.summary.color_transfer.clone(),
+                color_primaries: detail.summary.color_primaries.clone(),
+                audio_codec: detail.summary.audio_codec.clone(),
+                audio_channels: detail.summary.audio_channels,
+                audio_sample_rate: detail.summary.audio_sample_rate,
+                resolution_width: detail.summary.resolution_width,
+                resolution_height: detail.summary.resolution_height,
+                duration_seconds: detail.summary.duration_seconds,
+                created_at: detail.summary.created_at,
+                updated_at: detail.summary.updated_at,
+            }),
+            audio_tracks: detail
+                .audio_tracks
+                .iter()
+                .map(AudioTrackResponse::from_track)
+                .collect(),
+            subtitle_tracks: detail
+                .subtitle_tracks
+                .iter()
+                .map(SubtitleTrackResponse::from_track)
+                .collect(),
+        }
+    }
+
+    /// The un-probed shape: `summary` is `null` and both track lists are
+    /// empty — absence is a normal state, not an error.
+    pub fn empty() -> Self {
+        TechnicalInfoResponse {
+            summary: None,
+            audio_tracks: Vec::new(),
+            subtitle_tracks: Vec::new(),
+        }
+    }
+}
+
+impl AudioTrackResponse {
+    /// Build an `AudioTrackResponse` from a domain track row.
+    pub fn from_track(track: &MediaAudioTrack) -> Self {
+        AudioTrackResponse {
+            track_index: track.track_index,
+            codec: track.codec.clone(),
+            language: track.language.clone(),
+            channels: track.channels,
+        }
+    }
+}
+
+impl SubtitleTrackResponse {
+    /// Build a `SubtitleTrackResponse` from a domain track row.
+    pub fn from_track(track: &MediaSubtitleTrack) -> Self {
+        SubtitleTrackResponse {
+            track_index: track.track_index,
+            codec: track.codec.clone(),
+            language: track.language.clone(),
+        }
+    }
+}
+
+/// One discoverable subtitle track as exposed over the API.
+///
+/// Server-side cache paths (`file_path` / `converted_path`) are deliberately
+/// not exposed — they leak the server's filesystem layout. Clients list
+/// tracks, then fetch a track's WebVTT via `GET /items/{id}/subtitles/{id}`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SubtitleResponse {
+    pub id: String,
+    pub media_item_id: String,
+    /// ISO 639 code (lowercased); `null` when unknown or unrecognized.
+    pub language: Option<String>,
+    /// `srt` / `ass` / `vtt`, or the raw codec for unsupported formats
+    /// (e.g. `hdmv_pgs_subtitle` — listed but not servable as WebVTT).
+    pub format: String,
+    /// `embedded` (in the container) or `external` (sidecar file).
+    pub source: String,
+    /// Forced tracks are shown even when subtitles are off.
+    pub forced: bool,
+    /// The player should enable this track by default.
+    pub is_default: bool,
+    /// ffprobe stream index for embedded tracks; `null` for sidecars.
+    pub track_index: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl SubtitleResponse {
+    /// Build a `SubtitleResponse` from a domain track row.
+    pub fn from_subtitle(track: &Subtitle) -> Self {
+        SubtitleResponse {
+            id: track.id.to_string(),
+            media_item_id: track.media_item_id.to_string(),
+            language: track.language.clone(),
+            format: track.format.clone(),
+            source: track.source.as_str().to_owned(),
+            forced: track.forced,
+            is_default: track.is_default,
+            track_index: track.track_index,
+            created_at: track.created_at,
+            updated_at: track.updated_at,
+        }
+    }
+}
+
+/// A playback resume state as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PlaybackStateResponse {
+    pub media_item_id: String,
+    pub position_seconds: f64,
+    pub duration_seconds: f64,
+    pub completed: bool,
+    pub updated_at: i64,
+}
+
+impl PlaybackStateResponse {
+    /// Build a `PlaybackStateResponse` from a domain playback state row.
+    pub fn from_state(state: &PlaybackState) -> Self {
+        PlaybackStateResponse {
+            media_item_id: state.media_item_id.to_string(),
+            position_seconds: state.position_seconds,
+            duration_seconds: state.duration_seconds,
+            completed: state.completed,
+            updated_at: state.updated_at,
+        }
+    }
+}
+
+/// Trickplay manifest returned to the client.
+///
+/// Contains the sprite sheet URL, grid dimensions, and per-frame
+/// timestamp→position mapping. The client uses this to render seek-bar
+/// thumbnails.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TrickplayManifestResponse {
+    /// URL to the sprite sheet JPEG, relative to the API root.
+    pub sprite_url: String,
+    /// Width of each thumbnail in the sprite grid.
+    pub thumb_width: i64,
+    /// Height of each thumbnail in the sprite grid.
+    pub thumb_height: i64,
+    /// Number of columns in the sprite grid.
+    pub tile_columns: i64,
+    /// Number of rows in the sprite grid.
+    pub tile_rows: i64,
+    /// Seconds between each sampled frame.
+    pub interval_seconds: i64,
+    /// Total number of thumbnail frames.
+    pub frame_count: i64,
+    /// Per-frame entries: `[{ "t": seconds, "x": px, "y": px }, ...]`.
+    pub frames: serde_json::Value,
+}
+
+impl TrickplayManifestResponse {
+    /// Build a `TrickplayManifestResponse` from a domain trickplay row.
+    pub fn from_trickplay_data(
+        item_id: mariner_core::ItemId,
+        data: &mariner_core::TrickplayData,
+    ) -> Self {
+        let frames: serde_json::Value =
+            serde_json::from_str(&data.manifest_json).unwrap_or_else(|e| {
+                tracing::warn!(
+                    item_id = %item_id,
+                    error = %e,
+                    "trickplay manifest JSON is corrupt — returning empty frame list"
+                );
+                serde_json::Value::Array(vec![])
+            });
+
+        Self {
+            sprite_url: format!("/api/v1/items/{}/trickplay/sprite.jpg", item_id),
+            thumb_width: data.thumb_width,
+            thumb_height: data.thumb_height,
+            tile_columns: data.tile_columns,
+            tile_rows: data.tile_rows,
+            interval_seconds: data.interval_seconds,
+            frame_count: data.frame_count,
+            frames,
+        }
+    }
+}
+
+/// One recent per-item trickplay generation failure (status endpoint).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TrickplayFailureResponse {
+    /// The media item that failed generation.
+    pub item_id: String,
+    /// Source file path (the admin's investigation hook).
+    pub path: String,
+    /// The generation error.
+    pub error: String,
+}
+
+/// One media marker (chapter / intro / credits segment).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MarkerDto {
+    /// Marker row id.
+    pub id: String,
+    /// `chapter` | `intro` | `credits`.
+    pub kind: String,
+    /// Absolute start time in seconds.
+    pub start_seconds: f64,
+    /// Absolute end time in seconds — always present for intro/credits
+    /// (the skip target); nullable for point-like chapters.
+    pub end_seconds: Option<f64>,
+    /// `embedded` | `detection` | `manual` — the precedence order the player
+    /// should use per kind (manual > detection > embedded).
+    pub source: String,
+    /// Confidence for interpreted/detected markers; null for manual and for
+    /// plain chapters.
+    pub confidence: Option<f64>,
+}
+
+impl MarkerDto {
+    pub fn from_marker(m: &mariner_core::MediaMarker) -> Self {
+        use mariner_core::{MarkerKind, MarkerSource};
+        Self {
+            id: m.id.to_string(),
+            kind: match m.kind {
+                MarkerKind::Chapter => "chapter",
+                MarkerKind::Intro => "intro",
+                MarkerKind::Credits => "credits",
+            }
+            .to_owned(),
+            start_seconds: m.start_seconds,
+            end_seconds: m.end_seconds,
+            source: match m.source {
+                MarkerSource::Embedded => "embedded",
+                MarkerSource::Detection => "detection",
+                MarkerSource::Manual => "manual",
+            }
+            .to_owned(),
+            confidence: m.confidence,
+        }
+    }
+}
+
+/// All markers for one media item.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MarkersResponse {
+    /// Markers in player precedence order per kind (manual > detection >
+    /// embedded), then by start time.
+    pub markers: Vec<MarkerDto>,
+    /// The item's season analysis state — the read-side self-heal signal
+    /// (D-10). The player polls while `absent`/`pending` (analysis was just
+    /// enqueued by this very read, or is in flight) so a first-watch pill can
+    /// appear mid-episode; `completed`/`failed` are terminal. Movies report
+    /// `completed` (detection is TV-only, plan A.4).
+    pub analysis_status: String,
+}
+
+impl MarkersResponse {
+    pub fn from_markers(
+        markers: &[mariner_core::MediaMarker],
+        analysis_status: mariner_core::services::MarkerAnalysisState,
+    ) -> Self {
+        Self {
+            markers: markers.iter().map(MarkerDto::from_marker).collect(),
+            analysis_status: analysis_status.as_str().to_owned(),
+        }
+    }
+}
+
+/// Marker analysis worker pool status — the
+/// trickplay-status contract: pool counters + the failed per-show/season rows.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MarkerStatusResponse {
+    /// Seasons waiting in the queue.
+    pub queue_depth: u64,
+    /// Tasks completed since the pool started.
+    pub total_processed: u64,
+    /// Seasons successfully analyzed.
+    pub completed: u64,
+    /// Seasons whose analysis failed.
+    pub failed: u64,
+    /// Failed (show, season) rows — the D-7 "surfaced for investigation" list.
+    pub failed_seasons: Vec<FailedMarkerAnalysisDto>,
+}
+
+impl MarkerStatusResponse {
+    pub fn from_parts(
+        status: &mariner_core::services::MarkerPoolStatus,
+        failed_seasons: Vec<FailedMarkerAnalysisDto>,
+    ) -> Self {
+        Self {
+            queue_depth: status.queue_depth,
+            total_processed: status.total_processed,
+            completed: status.completed,
+            failed: status.failed,
+            failed_seasons,
+        }
+    }
+}
+
+/// An interval for a manual marker — both ends required (D-4).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct MarkerTimesDto {
+    pub start_seconds: f64,
+    pub end_seconds: f64,
+}
+
+/// Trickplay worker pool status (API response).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TrickplayStatusResponse {
+    /// Items waiting in the queue.
+    pub queue_depth: u64,
+    /// Tasks completed since the pool started.
+    pub total_processed: u64,
+    /// Items successfully generated.
+    pub generated: u64,
+    /// Items already fresh (skipped).
+    pub already_fresh: u64,
+    /// Items that failed generation.
+    pub failed: u64,
+    /// The most recent per-item generation failures (bounded, in-memory —
+    /// which items keep failing and why; resets on restart).
+    pub recent_failures: Vec<TrickplayFailureResponse>,
+}
+
+impl TrickplayStatusResponse {
+    pub fn from_pool_status(s: &mariner_core::services::TrickplayPoolStatus) -> Self {
+        Self {
+            queue_depth: s.queue_depth,
+            total_processed: s.total_processed,
+            generated: s.generated,
+            already_fresh: s.already_fresh,
+            failed: s.failed,
+            recent_failures: s
+                .recent_failures
+                .iter()
+                .map(|f| TrickplayFailureResponse {
+                    item_id: f.item_id.clone(),
+                    path: f.path.clone(),
+                    error: f.error.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The manual "generate trickplay now" pass result (admin action).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TrickplayGenerateResponse {
+    /// Library the pass was scoped to; null = every library.
+    pub library_id: Option<String>,
+    /// Items currently missing a fresh sprite (the pass's target set — the
+    /// DB is the queue). May exceed the capped batch size.
+    pub total_pending: i64,
+    /// Tasks accepted by the worker pool.
+    pub enqueued: i64,
+    /// Tasks dropped because the pool was saturated — run the pass again
+    /// later.
+    pub dropped: i64,
+}
+
+impl TrickplayGenerateResponse {
+    /// Map a service pass report onto the wire format (— handlers
+    /// never hand-roll the struct literal).
+    pub fn from_report(library_id: Option<String>, report: &TrickplayGenerateReport) -> Self {
+        Self {
+            library_id,
+            total_pending: report.total_pending,
+            enqueued: report.enqueued as i64,
+            dropped: report.dropped as i64,
+        }
+    }
+}
+
+/// A download record as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DownloadResponse {
+    pub id: String,
+    pub user_id: String,
+    pub media_item_id: String,
+    pub device_id: String,
+    pub file_size: i64,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+impl DownloadResponse {
+    /// Build a `DownloadResponse` from a domain download row.
+    pub fn from_download(d: &mariner_core::Download) -> Self {
+        DownloadResponse {
+            id: d.id.to_string(),
+            user_id: d.user_id.to_string(),
+            media_item_id: d.media_item_id.to_string(),
+            device_id: d.device_id.clone(),
+            file_size: d.file_size,
+            created_at: d.created_at,
+            expires_at: d.expires_at,
+        }
+    }
+}
+
+/// Response body for a newly-created HLS session (the 200 body of
+/// `GET /items/{id}/hls`).
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct HlsSessionResponse {
+    session_id: String,
+    master_playlist_url: String,
+    active_tiers: Vec<String>,
+    /// Total item duration in seconds (probed) — the player uses this as the
+    /// real seek-bar/timer total instead of the growing transcode window.
+    duration_seconds: f64,
+    /// Where in the source this session's transcode started (resume / far
+    /// seek); 0 = from the beginning.
+    start_seconds: f64,
+}
+
+impl HlsSessionResponse {
+    pub(crate) fn from_info(
+        info: &HlsSessionInfo,
+        duration_seconds: f64,
+        start_seconds: f64,
+    ) -> Self {
+        Self {
+            session_id: info.session_id.clone(),
+            master_playlist_url: format!("/api/v1/hls/{}/master.m3u8", info.session_id),
+            active_tiers: info.tiers.iter().map(|t| t.name.to_string()).collect(),
+            duration_seconds,
+            start_seconds,
+        }
+    }
+}
+
+// ── Party mode ────────────────────────────────────────────────────

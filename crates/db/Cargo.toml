@@ -1,0 +1,26 @@
+[package]
+name = "mariner-db"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+
+[features]
+# Seed factories + an in-memory migrated pool for dependent crates' tests.
+test-utils = ["dep:tempfile"]
+
+[dependencies]
+mariner-types = { path = "../types", features = ["sqlx"] }
+futures-util = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sqlx = { workspace = true, features = ["migrate", "macros", "json"] }
+tempfile = { workspace = true, optional = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "sync", "time", "macros"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7"] }
+
+[dev-dependencies]
+mariner-media = { path = "../media", features = ["test-utils"] }
+# Available to the crate's own tests regardless of the `test-utils` feature.
+tempfile = { workspace = true }

@@ -103,7 +103,7 @@ import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 
 /* ------------------------------------------------------------------ */
-/*  Fixtures                                                           */
+/*  Fixtures */
 /* ------------------------------------------------------------------ */
 
 function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
@@ -166,9 +166,9 @@ function mockSubtitle(overrides: Partial<SubtitleResponse> = {}): SubtitleRespon
 }
 
 /* ------------------------------------------------------------------ */
-/*  Harness: mirrors PlayerPage — opens the item on mount, leaves on     */
-/*  unmount, and exposes the context for assertions. The provider        */
-/*  renders the <video> element itself.                                  */
+/*  Harness: mirrors PlayerPage — opens the item on mount, leaves on */
+/*  unmount, and exposes the context for assertions. The provider */
+/*  renders the <video> element itself. */
 /* ------------------------------------------------------------------ */
 
 /** The full observable player state: the harness merges the stable context
@@ -312,7 +312,7 @@ async function waitForHls(resultRef: { current: PlayerResult | null }) {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Tests                                                              */
+/*  Tests */
 /* ------------------------------------------------------------------ */
 
 describe("PlayerProvider", () => {

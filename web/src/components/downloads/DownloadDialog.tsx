@@ -12,7 +12,7 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 
 export interface DownloadDialogProps {
   /** The target item — required, so the dialog can never render title-less
-   *  (ADR-036: no `open`+`null` combination; the parent mounts it per item). */
+   *  . */
   item: ItemResponse;
   onClose: () => void;
   qualities: { value: string; size: string }[];

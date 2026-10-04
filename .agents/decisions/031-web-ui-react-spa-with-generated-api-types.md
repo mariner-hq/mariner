@@ -1,0 +1,31 @@
+# ADR-031: Web UI --- React SPA with generated API types
+The web UI is a React SPA under `web/`, built with Vite and served by
+the Mariner binary in production.
+
+### Decisions
+
+-   React + React DOM + Vite.
+-   Strict TypeScript.
+-   ESLint and Vitest are mandatory quality gates.
+-   The backend OpenAPI specification is the source of truth for API
+    types.
+-   `openapi-typescript` generates `web/src/types/api.ts`.
+-   Generated files are never hand-edited.
+-   Authentication uses the existing httpOnly session cookie.
+    Client-side auth tokens are prohibited.
+-   Real-time updates use the existing SSE endpoint.
+-   TanStack Query owns server-state caching and synchronization.
+-   TanStack Router owns application routing and URL search state.
+-   Tailwind is the styling system and the existing design-system
+    primitives are preferred over introducing another UI system.
+
+### API generation
+
+A backend change affecting the API contract must regenerate:
+
+``` text
+openapi/spec.json
+web/src/types/api.ts
+```
+
+before the change is considered complete.

@@ -71,7 +71,7 @@ export function resolveSkipMarker(
 export const skipActionRef: { current: (() => void) | null } = { current: null };
 
 /**
- * The skip-intro/credits pill visibility (MAR-045, v1 retest 2026-09-03).
+ * The skip-intro/credits pill visibility.
  *
  * The pill is a function of the playhead: visible while inside a marker's
  * eligibility window ([start − margin, end] for intros; the T-30 heads-up
@@ -91,7 +91,7 @@ export const skipActionRef: { current: (() => void) | null } = { current: null }
  * the exact seek exists to kill.
  *
  * Subscribed to the 4 Hz `PlayerPositionContext`: the pill re-renders on
- * ticks while the rest of the chrome stays out of the tick path (ADR-033).
+ * ticks while the rest of the chrome stays out of the tick path.
  */
 export function useSkipMarker() {
   const { markers, actions, state } = usePlayer();

@@ -42,7 +42,7 @@ scope being **security, all over**.
 
 Read, in full:
 
-1. `.agents/decisions.md` — every ADR, with special attention to the
+1. `.agents/decisions/` — every ADR, with special attention to the
    security-relevant ones: **ADR-030** (UUID v4 for security tokens),
    **ADR-057** (runtime validation at trust boundaries), **ADR-061** (security
    is enforced server-side). Other ADRs still apply where the scope touches
@@ -110,7 +110,7 @@ This phase is yours, mirroring strict-professor's ADR sweep but security-scoped.
 The two sub-agents in Phase 4 are for the deep per-side sweeps; you own the
 security-relevant ADRs and everything cross-cutting.
 
-1. Read `.agents/decisions.md` top to bottom, **line by line, no skimming**.
+1. Read `.agents/decisions/` top to bottom, **line by line, no skimming**.
    Extract every normative statement with a security consequence.
 2. Apply each security-relevant ADR to the scope. Per ADR, decide:
    - `PASS` — no violation found in the scope,

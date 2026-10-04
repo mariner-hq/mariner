@@ -22,7 +22,7 @@ export interface SubtitleSelectionPreference {
 /**
  * Subtitle state: the selected track, the sync offset and the appearance
  * preferences (persisted per browser), plus the default-track auto-select.
- * Split out of the provider (ADR-033) so the provider owns the playback
+ * Split out of the provider so the provider owns the playback
  * lifecycle, not the subtitle UI.
  */
 export function useSubtitleState(
@@ -62,7 +62,7 @@ export function useSubtitleState(
 
   /* Auto-select the initial track once tracks arrive, unless the user has
      already chosen (including choosing Off). The profile preferences decide
-     which track (ADR-056 pure resolver). */
+     which track. */
   useEffect(() => {
     if (subtitleChosenRef.current || subtitle !== null) return;
     const track = selectSubtitleTrack(

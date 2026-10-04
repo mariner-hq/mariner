@@ -35,7 +35,7 @@ Accept "none" for the optional items and move on. Ask once.
   headline, not a spec. Pull the acceptance criteria, design decisions, and
   out-of-scope notes from the docs that entry references (ROADMAP.md lanes,
   `docs/`, plans) rather than expecting them inline in the task file.
-- **Architecture decisions**: read `.agents/decisions.md` in full. Every ADR matters,
+- **Architecture decisions**: read `.agents/decisions/` in full. Every ADR matters,
   but pay extra attention to the ones that touch the area of the task (layer split,
   error handling, providers, DTOs, services, config integrity, etc.).
 - **Current state**: read `.agents/context.md` for the living codebase state — what was

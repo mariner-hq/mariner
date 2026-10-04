@@ -14,7 +14,7 @@ export interface TrickplayFrame {
 
 /** The manifest's `frames` field is untyped JSON (`unknown` in the generated
  *  client — the spec describes `[{ t, x, y }, ...]`). Validate at the trust
- *  boundary (ADR-057) instead of casting: a malformed row is dropped, never
+ *  boundary instead of casting: a malformed row is dropped, never
  *  rendered as a broken thumbnail. */
 export function parseTrickplayFrames(frames: unknown): TrickplayFrame[] {
   if (!Array.isArray(frames)) return [];
@@ -57,7 +57,7 @@ export function trickplayFrameAt(manifest: TrickplayManifest, seconds: number): 
 
 /** The sprite-sheet geometry the seek preview needs, validated (finite and
  *  positive) at the trust boundary — a corrupt manifest must degrade to a
- *  time-only preview, never NaN/Infinity pixel arithmetic (ADR-057). */
+ *  time-only preview, never NaN/Infinity pixel arithmetic. */
 export interface TrickplayGeometry {
   thumbWidth: number;
   thumbHeight: number;

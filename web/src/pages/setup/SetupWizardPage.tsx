@@ -15,11 +15,11 @@ import { ScanStep } from "./ScanStep";
 const TOTAL_STEPS = 3;
 
 /**
- * First-run setup wizard — welcome → folders → scan (15, MAR-101). The scan
+ * First-run setup wizard — welcome → folders → scan. The scan
  * step is the finish line: once it completes, the wizard lands straight on
  * the home page. Coordinates hooks and mutations; delegates each step's UI to
  * a dedicated component under `./components/` and each step's state to a
- * dedicated hook (`use-wizard-folders` / `use-wizard-scan`) (ADR-033/034).
+ * dedicated hook (`use-wizard-folders` / `use-wizard-scan`).
  */
 export function SetupWizardPage() {
   const navigate = useNavigate();

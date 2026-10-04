@@ -10,17 +10,26 @@ state), and **every line of code is judged on code quality and architecture
 above all** — the "we can't, it would break prod" hedge does not exist here.
 When a clean architecture and a compatibility hack disagree, the clean
 architecture wins. The repo IS the artifact. See the founding premise (the
-first, unnumbered ADR) in `.agents/decisions.md` — it governs every ADR
-below.
+first, unnumbered ADR) in `.agents/decisions/founding-premise.md` — it
+governs every ADR below.
 
 ## Repo structure
 ```
 crates/
-  core/         -- scanning, metadata providers, library domain model
-                  (runtime-agnostic where possible, no HTTP)
-  api/          -- Axum HTTP layer: streaming endpoints, OpenAPI spec
+  core/         -- orchestration/application services (package `mariner-core`);
+                  composes the leaves, mapping/responses/events live here
+  api/          -- Axum HTTP layer (package `api`): streaming, OpenAPI spec
   mariner/      -- the binary crate; wires core + api into one executable
-  mariner-bench/  benchmark harness for scanner throughput (ADR-009)
+  types/        -- mariner-types: ids (ADR-024 newtypes), shared enums,
+                  persisted/interchange structs (optional sqlx feature)
+  naming/       -- mariner-naming: filename parser (pure)
+  providers/    -- mariner-providers: metadata sources (TMDb/TVDb/...)
+  media/        -- mariner-media: ffprobe/ffmpeg process layer (hls, transcode,
+                  remux, trickplay, subtitles, probe, hardware)
+  markers/      -- mariner-markers: pure intro/credits detection algorithm
+  db/           -- mariner-db: models/repositories, write actor, pool init
+  mariner-bench/  dev harness: scanner throughput + marker corpus (ADR-009)
+                  (the crate graph is enforced by scripts/check-crate-graph.sh)
 web/            -- React SPA (MAR-074, ADR-031): Vite + TypeScript + Tailwind;
                   built to web/dist, served by the binary at /. Large
                   features live in web/src/features/<name>/ (ADR-065) with
@@ -41,7 +50,9 @@ docs/
   plans/           -- active plans; shipped plans go to plans/archive/
 .agents/
   context.md    -- living codebase state, updated after every task
-  decisions.md  -- architecture decisions (ADRs), read before every task
+  decisions/    -- one architecture decision (ADR) per file; index in
+                   decisions/README.md, founding premise in
+                   decisions/founding-premise.md
   tasks/        -- task queue: ROADMAP.md (vision), TASKS.md (active + backlog,
                    the queue you update day-to-day), COMPLETED.md (shipped work)
   skills/       -- reusable agent skills (e.g. eagle-eye)
@@ -75,7 +86,8 @@ client files. `--all` runs the full gate.
 
 ## Before writing any code
 1. Read `.agents/context.md` -- current codebase state
-2. Read `.agents/decisions.md` -- architecture decisions, follow without exception
+2. Read `.agents/decisions/README.md` (index) then the ADRs whose **Area**
+   matches the task -- architecture decisions, follow without exception
 3. Read `.agents/tasks/TASKS.md` -- identify the first pending task under
    `## Active (in flight)`; classify its scope (backend / frontend / mixed /
    infra) from what the task touches — it decides which verification gates
@@ -208,14 +220,14 @@ When adding or changing a config field:
    in a section (`[server]`, `[database]`, …) MUST go inside it. Naming
    the wrong section or nesting a top-level key under a section causes
    serde to silently drop it.
-2. **Env-var cleanup list** -- In `crates/core/src/config.rs`, the
+2. **Env-var cleanup list** -- In `crates/core/src/config/tests.rs`, the
    `MARINER_ENV_VARS` constant (used by `with_clean_env` / `with_env_var`
    to save/restore state in parallel tests) MUST include every env var
    that `apply_env_overrides()` reads. Adding a `std::env::var("MARINER_…")`
    call there without adding a matching entry to `MARINER_ENV_VARS` will
    cause test pollution (env var bleeds between tests).
 3. **Test coverage** -- The test `test_example_toml_structure` in
-   `config.rs` must be updated or extended to cover the new field. This
+   `config/tests.rs` must be updated or extended to cover the new field. This
    proves the field lands in the correct struct field through the TOML
    parser, not just through env-var override. If both a top-level and
    a nested-section path exist for the same field (impossible in the

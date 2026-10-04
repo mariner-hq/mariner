@@ -117,7 +117,7 @@
 
 /* Overlay fade-then-hide (poster-card hover actions): visibility must flip
    discretely AFTER the opacity fade so hidden controls never trap focus. One
-   named utility instead of an arbitrary value (ADR-050). */
+   named utility instead of an arbitrary value. */
 @utility transition-fade-hide {
   transition-property: opacity, visibility;
 }
@@ -132,7 +132,7 @@
   transition-property: width;
 }
 
-/* Named layout utilities for one-off sizes (ADR-050) — documented in
+/* Named layout utilities for one-off sizes — documented in
    design-system.md §8; never inline arbitrary values for these. */
 
 /* Create-collection button next to the name input: matches
@@ -144,7 +144,7 @@
 
 /* Activity-chart bar height (profile page) — the component sets only the
    `--activity-bar-height` custom property via cssVars, never inline layout
-   (ADR-050). */
+. */
 @utility activity-bar-height {
   height: var(--activity-bar-height);
 }
@@ -165,7 +165,7 @@
   min-height: 70vh;
 }
 
-/* Player chrome one-offs (ADR-050) — documented in design-system.md §8. */
+/* Player chrome one-offs — documented in design-system.md §8. */
 
 /* Subtitle overlay anchor heights (settings → subtitles → position). */
 @utility subtitle-anchor-high {
@@ -193,7 +193,7 @@
 
 /* Rail-dock chrome animation: the header offset (`left`) and the content
    column (`padding`) follow the rail width, so collapsing the dock keeps the
-   three surfaces in sync (ADR-050 — same rationale as transition-right). */
+   three surfaces in sync. */
 @utility transition-left {
   transition-property: left;
 }
@@ -219,7 +219,7 @@
   direction: rtl;
 }
 
-/* Runtime-percentage fills: layout rules live here (ADR-050) and components
+/* Runtime-percentage fills: layout rules live here and components
    only set the --fill custom property (via cssVars in lib/utils.ts). */
 .w-fill {
   width: var(--fill);
@@ -241,7 +241,7 @@
 
 /* Trickplay seek preview — the sprite geometry (dimensions, offsets) is
    dynamic per manifest, so the component sets custom properties and this
-   rule maps them onto the background properties (ADR-050: no inline layout
+   rule maps them onto the background properties (: no inline layout
    styles). */
 .trickplay-preview {
   width: var(--preview-width);

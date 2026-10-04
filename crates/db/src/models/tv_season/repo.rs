@@ -1,0 +1,162 @@
+use super::model::TvSeason;
+use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{SeasonId, ShowId};
+
+/// Find a TV season by its id.
+pub async fn find_by_id(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    id: SeasonId,
+) -> Result<TvSeason, ModelError> {
+    sqlx::query_as::<_, TvSeason>(
+        "SELECT id, show_id, season_number, provider_id, \
+             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
+             FROM tv_seasons WHERE id = ?1",
+    )
+    .bind(&id)
+    .fetch_optional(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .ok_or_else(|| ModelError::TvSeasonNotFound(id.to_string()))
+}
+
+/// Load TV seasons by their ids, preserving no particular order.
+///
+/// Returns an empty `Vec` when `ids` is empty — no query is executed. Used by
+/// the browse service to resolve the episode → season → show artwork fallback
+/// for a whole item list in one round-trip.
+pub async fn find_by_ids(
+    pool: &sqlx::SqlitePool,
+    ids: &[SeasonId],
+) -> Result<Vec<TvSeason>, ModelError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, show_id, season_number, provider_id, \
+             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
+             FROM tv_seasons WHERE id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in ids {
+        separated.push_bind(id.clone());
+    }
+    separated.push_unseparated(")");
+
+    builder
+        .build_query_as::<TvSeason>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find all seasons belonging to a show, ordered by season_number.
+pub async fn find_by_show_id(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    show_id: ShowId,
+) -> Result<Vec<TvSeason>, ModelError> {
+    sqlx::query_as::<_, TvSeason>(
+        "SELECT id, show_id, season_number, provider_id, \
+             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
+             FROM tv_seasons WHERE show_id = ?1 ORDER BY season_number",
+    )
+    .bind(show_id)
+    .fetch_all(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Load all seasons of a set of shows, grouped by show id and ordered by
+/// season number. Returns an empty map when `show_ids` is empty — no query is
+/// executed. Used by the browse/reunion hydration to attach seasons to every
+/// matched show in one round-trip.
+pub async fn find_by_show_ids(
+    pool: &sqlx::SqlitePool,
+    show_ids: &[ShowId],
+) -> Result<std::collections::HashMap<ShowId, Vec<TvSeason>>, ModelError> {
+    if show_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, show_id, season_number, provider_id, \
+             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
+             FROM tv_seasons WHERE show_id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in show_ids {
+        separated.push_bind(id.clone());
+    }
+    separated.push_unseparated(") ORDER BY season_number");
+
+    let seasons: Vec<TvSeason> = builder
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let mut by_show: std::collections::HashMap<ShowId, Vec<TvSeason>> =
+        std::collections::HashMap::new();
+    for season in seasons {
+        by_show
+            .entry(season.show_id.clone())
+            .or_default()
+            .push(season);
+    }
+    Ok(by_show)
+}
+
+/// Find a TV season by show id and season number, returning `None` if no match.
+pub async fn find_by_show_id_and_season_number(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    show_id: ShowId,
+    season_number: i64,
+) -> Result<Option<TvSeason>, ModelError> {
+    sqlx::query_as::<_, TvSeason>(
+        "SELECT id, show_id, season_number, provider_id, \
+             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
+             FROM tv_seasons WHERE show_id = ?1 AND season_number = ?2",
+    )
+    .bind(show_id)
+    .bind(season_number)
+    .fetch_optional(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Delete a TV season by its id.
+///
+/// Returns `DatabaseError` if a foreign key constraint is triggered
+/// (e.g. the season still has linked media_items — `ON DELETE RESTRICT`).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
+pub async fn delete(write_actor: &WriteActorHandle, id: SeasonId) -> Result<(), ModelError> {
+    // `tv_season_trailers.season_id` is FK-RESTRICT on tv_seasons — clear
+    // trailers before removing the season row.
+    write_actor
+        .delete(
+            WritePriority::High,
+            TableName::TvSeasonTrailers,
+            vec!["season_id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    write_actor
+        .delete(
+            WritePriority::High,
+            TableName::TvSeasons,
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    crate::models::provider_id::delete_for_entity(
+        write_actor,
+        crate::models::provider_id::ProviderIdEntity::Season,
+        &crate::models::provider_id::season_ref(&id),
+    )
+    .await?;
+    Ok(())
+}

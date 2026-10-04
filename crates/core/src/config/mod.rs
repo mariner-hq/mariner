@@ -1,0 +1,1526 @@
+//! Configuration system for Mariner.
+//!
+//! Config is resolved from three layers, in increasing precedence order
+//! (later layers override earlier ones):
+//!
+//! 1. **Built-in defaults** — hardcoded in [`Config::default`] via
+//!    `Default` impls on each struct and field.
+//! 2. **TOML config file** — optional. If no explicit path is given,
+//!    `mariner.toml` in the current working directory is tried; if that
+//!    file does not exist, config falls through to defaults + env overrides
+//!    without error. An **explicit** path to a nonexistent file **is** an
+//!    error.
+//! 3. **Environment variables** — prefixed with `MARINER_`. Nested keys
+//!    use a **double underscore** (`__`) separator to disambiguate from
+//!    flat keys.
+//!
+//! ## Environment variable naming convention
+//!
+//! | Variable | Target field |
+//! |---|---|
+//! | `MARINER_SERVER__BIND_ADDRESS` | [`ServerConfig::bind_address`] |
+//! | `MARINER_SERVER__PORT` | [`ServerConfig::port`] |
+//! | `MARINER_SERVER__TLS_CERT_PATH` | [`ServerConfig::tls_cert_path`] |
+//! | `MARINER_SERVER__TLS_KEY_PATH` | [`ServerConfig::tls_key_path`] |
+//! | `MARINER_SERVER__TRUSTED_PROXIES` | [`ServerConfig::trusted_proxies`] (comma-separated IPs, e.g. `10.0.0.1,172.16.0.1`) |
+//! | `MARINER_SERVER__PUBLIC_URL` | [`ServerConfig::public_url`] |
+//! | `MARINER_LIBRARIES` | [`Config::libraries`] (semicolon-separated, e.g. `/media/movies;/media/tv`) |
+//! | `MARINER_DATABASE__PATH` | [`DatabaseConfig::path`] |
+//! | `MARINER_LOG_LEVEL` | [`Config::log_level`] (`trace`, `debug`, `info`, `warn`, `error`) |
+//! | `MARINER_LOGGING__FORMAT` | [`LoggingConfig::format`] (`text`, `json`) |
+//! | `MARINER_LOGGING__FILE` | [`LoggingConfig::file`] (path for daily-rotated log file; also written to stderr) |
+//! | `MARINER_PROVIDERS__TMDB__KEY` | TMDb API Read Access Token (sets key on all library types using `tmdb` provider) |
+//! | `MARINER_PROVIDERS__TVDB__KEY` | TVDb API key, v4 login credential (sets key on all library types using `tvdb` provider) |
+//! | `MARINER_HLS__CACHE_DIR` | [`HlsConfig::cache_dir`] |
+//! | `MARINER_HLS__SEGMENT_TTL_SECONDS` | [`HlsConfig::segment_ttl_seconds`] |
+//! | `MARINER_HLS__MAX_CONCURRENT_SESSIONS` | [`HlsConfig::max_concurrent_sessions`] |
+//! | `MARINER_HLS__MAX_SESSIONS_PER_USER` | [`HlsConfig::max_sessions_per_user`] |
+//! | `MARINER_TRICKPLAY__JPEG_QUALITY` | [`TrickplayConfig::jpeg_quality`] |
+//! | `MARINER_TRICKPLAY__MAX_CONCURRENT` | [`TrickplayConfig::max_concurrent`] |
+//! | `MARINER_TRICKPLAY__FFMPEG_THREADS` | [`TrickplayConfig::ffmpeg_threads`] |
+//! | `MARINER_TRICKPLAY__FILTER_THREADS` | [`TrickplayConfig::filter_threads`] |
+//! | `MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS` | [`TrickplayConfig::hwaccel_time_budget_secs`] |
+//! | `MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS` | [`TrickplayConfig::hwaccel_recovery_grace_secs`] |
+//! | `MARINER_TRICKPLAY__ENABLED` | [`TrickplayConfig::enabled`] |
+//! | `MARINER_IMAGES__CACHE_DIR` | [`ImagesConfig::cache_dir`] |
+//! | `MARINER_IMAGES__ENABLED` | [`ImagesConfig::enabled`] |
+//! | `MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS` | [`ImagesConfig::max_concurrent_downloads`] |
+//! | `MARINER_IMAGES__MAX_CACHE_MB` | [`ImagesConfig::max_cache_mb`] |
+//! | `MARINER_IMAGES__PREFETCH` | [`ImagesConfig::prefetch`] |
+//!
+//! # Example
+//!
+//! ```toml
+//! # mariner.toml
+//! [server]
+//! bind_address = "0.0.0.0"
+//! port = 7797
+//!
+//! [database]
+//! path = "./data/mariner.db"
+//!
+//! [logging]
+//! format = "text"
+//!
+//! libraries = ["/media/movies", "/media/tv"]
+//! log_level = "info"
+//! ```
+
+use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+
+// The media leaf owns its config sections; re-exported here so
+// `crate::config::HlsConfig` and friends keep resolving inside core.
+pub use mariner_media::config::default_hls_audio_passthrough_codecs;
+pub use mariner_media::config::{
+    HardwareAccelSelection, HardwareConfig, HlsConfig, RemuxConfig, SubtitlesConfig,
+    TrickplayConfig,
+};
+
+/// Serialises access to environment variables so that parallel test threads
+/// don't race on `env::set_var` / `env::remove_var`, which is documented as
+/// unsafe in a multi-threaded context.
+///
+/// Shared by every module that mutates env vars in tests (config.rs and
+/// config_store.rs) — one lock, one mutator at a time.
+#[cfg(test)]
+pub(crate) static ENV_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+
+/// Environment-variable separator for list-valued config fields.
+/// `trusted_proxies` is comma-separated (`;` would conflict with the
+/// existing `MARINER_LIBRARIES` convention).
+const LIST_SEPARATOR: char = ',';
+
+mod error;
+mod providers;
+mod sections;
+mod settings;
+pub mod store;
+#[cfg(test)]
+mod tests;
+
+pub use error::*;
+pub use providers::*;
+pub use sections::*;
+pub use settings::*;
+
+// ---------------------------------------------------------------------------
+// Top-level config
+// ---------------------------------------------------------------------------
+
+/// Authentication session configuration.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AuthConfig {
+    /// Session lifetime in hours. Sessions expire this long after creation
+    /// (there's no sliding expiration in v1). Default: 72 (3 days).
+    /// Environment variable: MARINER_AUTH__SESSION_EXPIRY_HOURS
+    #[serde(default = "default_session_expiry_hours")]
+    pub session_expiry_hours: u64,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        AuthConfig {
+            session_expiry_hours: default_session_expiry_hours(),
+        }
+    }
+}
+
+const fn default_session_expiry_hours() -> u64 {
+    72
+}
+
+/// OIDC (OpenID Connect) configuration. When `issuer_url` is set, the OIDC
+/// login flow is enabled.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OidcConfig {
+    /// The OIDC provider's issuer URL (e.g. "https://accounts.google.com").
+    /// The `/.well-known/openid-configuration` discovery document is fetched
+    /// from this URL at startup. When not set, OIDC is disabled.
+    /// Environment variable: MARINER_OIDC__ISSUER_URL
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_url: Option<String>,
+
+    /// OAuth 2.0 client ID — obtained when registering Mariner with the IdP.
+    /// Required when `issuer_url` is set.
+    /// Environment variable: MARINER_OIDC__CLIENT_ID
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+
+    /// OAuth 2.0 client secret — keep this secret.
+    /// Environment variable: MARINER_OIDC__CLIENT_SECRET
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+
+    /// The redirect URI registered with the IdP. Must match exactly.
+    /// Defaults to "http://localhost:7797/api/v1/auth/oidc/callback".
+    /// Environment variable: MARINER_OIDC__REDIRECT_URI
+    #[serde(
+        default = "default_oidc_redirect_uri",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub redirect_uri: String,
+
+    /// When true, users who authenticate via OIDC for the first time are
+    /// automatically provisioned as standard users (no libraries, not admin).
+    /// When false, only users with an existing Mariner account linked to
+    /// their OIDC identity can log in.
+    /// Environment variable: MARINER_OIDC__AUTO_PROVISION
+    #[serde(default = "default_oidc_auto_provision")]
+    pub auto_provision: bool,
+}
+
+impl Default for OidcConfig {
+    fn default() -> Self {
+        OidcConfig {
+            issuer_url: None,
+            client_id: None,
+            client_secret: None,
+            redirect_uri: default_oidc_redirect_uri(),
+            auto_provision: default_oidc_auto_provision(),
+        }
+    }
+}
+
+fn default_oidc_redirect_uri() -> String {
+    "http://localhost:7797/api/v1/auth/oidc/callback".to_owned()
+}
+
+const fn default_oidc_auto_provision() -> bool {
+    true
+}
+
+/// Activity-feed retention policy.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ActivityFeedConfig {
+    /// Retention window for feed entries (days). Runtime-editable (hot — next
+    /// prune run). Default: 30.
+    #[serde(default = "default_activity_feed_retention_days")]
+    pub retention_days: u32,
+    /// Hard cap on stored feed entries. Runtime-editable (hot — next prune
+    /// run). Default: 10 000.
+    #[serde(default = "default_activity_feed_max_rows")]
+    pub max_rows: u32,
+}
+
+impl Default for ActivityFeedConfig {
+    fn default() -> Self {
+        Self {
+            retention_days: default_activity_feed_retention_days(),
+            max_rows: default_activity_feed_max_rows(),
+        }
+    }
+}
+
+const fn default_activity_feed_retention_days() -> u32 {
+    30
+}
+
+const fn default_activity_feed_max_rows() -> u32 {
+    10_000
+}
+
+/// Call [`Config::load`] to resolve all three layers and produce a final
+/// [`Config`].
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+pub struct Config {
+    /// HTTP server binding.
+    #[serde(default)]
+    pub server: ServerConfig,
+
+    /// One or more library root paths on the filesystem.
+    ///
+    /// May be empty — that is valid at startup; the scanner will validate
+    /// that these paths exist on disk when it runs.
+    #[serde(default)]
+    pub libraries: Vec<PathBuf>,
+
+    /// Database connection settings.
+    #[serde(default)]
+    pub database: DatabaseConfig,
+
+    /// Log verbosity level.
+    #[serde(default)]
+    pub log_level: LogLevel,
+
+    /// Log output configuration — format and optional file sink.
+    #[serde(default)]
+    pub logging: LoggingConfig,
+
+    /// Offline download caching.
+    #[serde(default)]
+    pub downloads: DownloadsConfig,
+
+    /// Subtitle extraction/conversion caching.
+    #[serde(default)]
+    pub subtitles: SubtitlesConfig,
+
+    /// HLS adaptive-bitrate streaming configuration.
+    #[serde(default)]
+    pub hls: HlsConfig,
+
+    /// mkv→fMP4 remux (Direct Stream) caching configuration.
+    #[serde(default)]
+    pub remux: RemuxConfig,
+
+    /// Trickplay scrubbing thumbnails configuration.
+    #[serde(default)]
+    pub trickplay: TrickplayConfig,
+
+    /// Skip intro/credits markers configuration.
+    #[serde(default)]
+    pub markers: MarkersConfig,
+
+    /// Artwork image cache configuration.
+    #[serde(default)]
+    pub images: ImagesConfig,
+
+    /// Unified hardware acceleration (HLS encode + trickplay decode)
+    /// configuration.
+    #[serde(default)]
+    pub hardware: HardwareConfig,
+
+    /// Authentication configuration: session policy.
+    #[serde(default)]
+    pub auth: AuthConfig,
+
+    /// OIDC (OpenID Connect) configuration. When `issuer_url` is set,
+    /// the OIDC login flow is enabled.
+    #[serde(default)]
+    pub oidc: OidcConfig,
+
+    /// Enrichment pipeline configuration.
+    #[serde(default)]
+    pub enrichment: EnrichmentConfig,
+
+    /// Activity-feed retention policy.
+    #[serde(default)]
+    pub activity_feed: ActivityFeedConfig,
+
+    /// Provider gateway configuration.
+    #[serde(default)]
+    pub providers: ProvidersConfig,
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+impl Config {
+    /// Resolve configuration from the three-layer precedence.
+    ///
+    /// - If `path` is `Some`, the file **must** exist — a missing file is
+    ///   an error.
+    /// - If `path` is `None`, the default `mariner.toml` in the current
+    ///   working directory is tried silently; if it is absent the config
+    ///   falls through to defaults + environment variables only.
+    ///
+    /// After any file values are loaded, environment variables prefixed
+    /// with `MARINER_` override the corresponding fields (see the
+    /// [module-level documentation](self) for the naming convention).
+    pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
+        let mut config = Config::default();
+
+        match path {
+            Some(p) => {
+                let contents = std::fs::read_to_string(p)
+                    .map_err(|_| ConfigError::FileNotFound(p.display().to_string()))?;
+                let file_config: Config = toml::from_str(&contents)
+                    .map_err(|e| ConfigError::ParseError(e.to_string()))?;
+                config.merge(file_config);
+            }
+            None => {
+                let default_path = Path::new("mariner.toml");
+                if default_path.exists() {
+                    let contents = std::fs::read_to_string(default_path).map_err(|_| {
+                        ConfigError::FileNotFound(default_path.display().to_string())
+                    })?;
+                    let file_config: Config = toml::from_str(&contents)
+                        .map_err(|e| ConfigError::ParseError(e.to_string()))?;
+                    config.merge(file_config);
+                }
+                // File absent with no explicit path → not an error.
+            }
+        }
+
+        config.apply_env_overrides()?;
+        config.providers.finalize();
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Overwrite `self` fields with values from `other`.
+    ///
+    /// Because serde fills every field (using `Default` for anything
+    /// absent from the file), this is a straightforward copy — `*self = other`
+    /// is equivalent to a field-by-field assignment. Env-var overrides
+    /// applied *after* this call ensure the env layer always wins.
+    ///
+    /// We intentionally use whole-struct assignment rather than manual
+    /// field-by-field copies so that new fields added to [`Config`] are
+    /// automatically picked up without requiring a merge-site update.
+    fn merge(&mut self, other: Config) {
+        *self = other;
+    }
+
+    /// Validate internal consistency after all layers are resolved.
+    ///
+    /// Catches contradictions that only make sense to check once the
+    /// final merged config is in hand (e.g. TLS cert without a key).
+    fn validate(&self) -> Result<(), ConfigError> {
+        match (&self.server.tls_cert_path, &self.server.tls_key_path) {
+            (Some(_), None) => {
+                return Err(ConfigError::InvalidConfig(
+                    "tls_cert_path is set but tls_key_path is not — \
+                     both must be set for TLS"
+                        .into(),
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(ConfigError::InvalidConfig(
+                    "tls_key_path is set but tls_cert_path is not — \
+                     both must be set for TLS"
+                        .into(),
+                ));
+            }
+            _ => { /* both set or both unset — valid */ }
+        }
+        Ok(())
+    }
+
+    /// The current value of an editable setting as JSON.
+    ///
+    /// Compile-time exhaustive: an unknown key is a match-miss, not a lookup.
+    pub fn get_setting(&self, def: &SettingDef) -> serde_json::Value {
+        match def.key {
+            "server.name" => serde_json::json!(self.server.name),
+            "auth.session_expiry_hours" => serde_json::json!(self.auth.session_expiry_hours),
+            "log_level" => serde_json::json!(self.log_level.as_str()),
+            "logging.format" => serde_json::json!(self.logging.format.as_str()),
+            "activity_feed.retention_days" => {
+                serde_json::json!(self.activity_feed.retention_days)
+            }
+            "activity_feed.max_rows" => serde_json::json!(self.activity_feed.max_rows),
+            "downloads.ttl_seconds" => serde_json::json!(self.downloads.ttl_seconds),
+            "images.enabled" => serde_json::json!(self.images.enabled),
+            "images.prefetch" => serde_json::json!(self.images.prefetch),
+            "images.max_concurrent_downloads" => {
+                serde_json::json!(self.images.max_concurrent_downloads)
+            }
+            "images.max_cache_mb" => serde_json::json!(self.images.max_cache_mb),
+            "trickplay.enabled" => serde_json::json!(self.trickplay.enabled),
+            "trickplay.jpeg_quality" => serde_json::json!(self.trickplay.jpeg_quality),
+            "trickplay.max_concurrent" => serde_json::json!(self.trickplay.max_concurrent),
+            "markers.enabled" => serde_json::json!(self.markers.enabled),
+            "markers.auto_detect" => serde_json::json!(self.markers.auto_detect),
+            "markers.max_concurrent" => serde_json::json!(self.markers.max_concurrent),
+            "markers.auto_detect_structural" => {
+                serde_json::json!(self.markers.auto_detect_structural)
+            }
+            "trickplay.interval_seconds" => serde_json::json!(self.trickplay.interval_seconds),
+            "trickplay.thumb_width" => serde_json::json!(self.trickplay.thumb_width),
+            "trickplay.thumb_height" => serde_json::json!(self.trickplay.thumb_height),
+            "trickplay.tile_columns" => serde_json::json!(self.trickplay.tile_columns),
+            "trickplay.ffmpeg_threads" => serde_json::json!(self.trickplay.ffmpeg_threads),
+            "trickplay.filter_threads" => serde_json::json!(self.trickplay.filter_threads),
+            "trickplay.hwaccel_time_budget_secs" => {
+                serde_json::json!(self.trickplay.hwaccel_time_budget_secs)
+            }
+            "trickplay.hwaccel_recovery_grace_secs" => {
+                serde_json::json!(self.trickplay.hwaccel_recovery_grace_secs)
+            }
+            "hardware.encoding.enabled" => serde_json::json!(self.hardware.encoding.enabled),
+            "hardware.encoding.device" => serde_json::json!(self.hardware.encoding.device),
+            "hardware.decoding.enabled" => serde_json::json!(self.hardware.decoding.enabled),
+            "hardware.decoding.device" => serde_json::json!(self.hardware.decoding.device),
+            "enrichment.metadata_language" => serde_json::json!(self.enrichment.metadata_language),
+            "enrichment.probe_enabled" => serde_json::json!(self.enrichment.probe_enabled),
+            "enrichment.max_concurrent" => serde_json::json!(self.enrichment.max_concurrent),
+            "enrichment.per_item_timeout_seconds" => {
+                serde_json::json!(self.enrichment.per_item_timeout_seconds)
+            }
+            "enrichment.probe_max_concurrent" => {
+                serde_json::json!(self.enrichment.probe_max_concurrent)
+            }
+            "enrichment.probe_timeout_seconds" => {
+                serde_json::json!(self.enrichment.probe_timeout_seconds)
+            }
+            "hls.segment_ttl_seconds" => serde_json::json!(self.hls.segment_ttl_seconds),
+            "hls.pause_grace_seconds" => serde_json::json!(self.hls.pause_grace_seconds),
+            "hls.teardown_grace_seconds" => serde_json::json!(self.hls.teardown_grace_seconds),
+            "hls.full_gpu_ladder" => serde_json::json!(self.hls.full_gpu_ladder),
+            "hls.audio_passthrough_codecs" => {
+                serde_json::json!(self.hls.audio_passthrough_codecs)
+            }
+            "hls.output_video_codec" => serde_json::json!(self.hls.output_video_codec),
+            "hls.max_concurrent_sessions" => serde_json::json!(self.hls.max_concurrent_sessions),
+            "hls.max_sessions_per_user" => serde_json::json!(self.hls.max_sessions_per_user),
+            "remux.max_concurrent" => serde_json::json!(self.remux.max_concurrent),
+            "remux.ttl_seconds" => serde_json::json!(self.remux.ttl_seconds),
+            "oidc.auto_provision" => serde_json::json!(self.oidc.auto_provision),
+            other => {
+                debug_assert!(false, "get_setting called with unknown key: {other}");
+                serde_json::Value::Null
+            }
+        }
+    }
+
+    /// Apply a validated JSON value to an editable setting.
+    ///
+    /// Validates first (single validation site — `validate_setting`), then
+    /// updates the matching field. Unknown keys are a compile-time miss.
+    pub fn set_setting(
+        &mut self,
+        def: &SettingDef,
+        value: &serde_json::Value,
+    ) -> Result<(), ConfigError> {
+        validate_setting(def, value)?;
+        match def.key {
+            "server.name" => {
+                self.server.name = value.as_str().unwrap_or("").to_owned();
+            }
+            "auth.session_expiry_hours" => {
+                self.auth.session_expiry_hours = value.as_u64().unwrap_or(1);
+            }
+            "log_level" => {
+                self.log_level = value.as_str().unwrap_or("info").parse()?;
+            }
+            "logging.format" => {
+                self.logging.format = value.as_str().unwrap_or("text").parse()?;
+            }
+            "activity_feed.retention_days" => {
+                self.activity_feed.retention_days = value.as_u64().unwrap_or(30) as u32;
+            }
+            "activity_feed.max_rows" => {
+                self.activity_feed.max_rows = value.as_u64().unwrap_or(10_000) as u32;
+            }
+            "downloads.ttl_seconds" => {
+                self.downloads.ttl_seconds = value.as_u64().unwrap_or(86_400);
+            }
+            "images.enabled" => {
+                self.images.enabled = value.as_bool().unwrap_or(true);
+            }
+            "images.prefetch" => {
+                self.images.prefetch = value.as_bool().unwrap_or(true);
+            }
+            "images.max_concurrent_downloads" => {
+                self.images.max_concurrent_downloads = value.as_u64().unwrap_or(8) as usize;
+            }
+            "images.max_cache_mb" => {
+                self.images.max_cache_mb = value.as_u64().unwrap_or(2048);
+            }
+            "trickplay.enabled" => {
+                self.trickplay.enabled = value.as_bool().unwrap_or(true);
+            }
+            "markers.enabled" => {
+                self.markers.enabled = value.as_bool().unwrap_or(true);
+            }
+            "markers.auto_detect" => {
+                self.markers.auto_detect = value.as_bool().unwrap_or(true);
+            }
+            "markers.max_concurrent" => {
+                self.markers.max_concurrent = value.as_u64().unwrap_or(2) as usize;
+            }
+            "markers.auto_detect_structural" => {
+                self.markers.auto_detect_structural = value.as_bool().unwrap_or(true);
+            }
+            "trickplay.jpeg_quality" => {
+                self.trickplay.jpeg_quality = value.as_u64().unwrap_or(3) as u32;
+            }
+            "trickplay.max_concurrent" => {
+                self.trickplay.max_concurrent = value.as_u64().unwrap_or(2) as usize;
+            }
+            "trickplay.interval_seconds" => {
+                self.trickplay.interval_seconds = value.as_u64().unwrap_or(10) as u32;
+            }
+            "trickplay.thumb_width" => {
+                self.trickplay.thumb_width = value.as_u64().unwrap_or(320) as u32;
+            }
+            "trickplay.thumb_height" => {
+                self.trickplay.thumb_height = value.as_u64().unwrap_or(180) as u32;
+            }
+            "trickplay.tile_columns" => {
+                self.trickplay.tile_columns = value.as_u64().unwrap_or(10) as u32;
+            }
+            "trickplay.ffmpeg_threads" => {
+                self.trickplay.ffmpeg_threads = value.as_u64().unwrap_or(0) as u32;
+            }
+            "trickplay.filter_threads" => {
+                self.trickplay.filter_threads = value.as_u64().unwrap_or(0) as u32;
+            }
+            "trickplay.hwaccel_time_budget_secs" => {
+                self.trickplay.hwaccel_time_budget_secs = value.as_u64().unwrap_or(60);
+            }
+            "trickplay.hwaccel_recovery_grace_secs" => {
+                self.trickplay.hwaccel_recovery_grace_secs = value.as_u64().unwrap_or(900);
+            }
+            "hardware.encoding.enabled" => {
+                self.hardware.encoding.enabled = value.as_bool().unwrap_or(true);
+            }
+            "hardware.encoding.device" => {
+                self.hardware.encoding.device = value.as_str().unwrap_or("").to_owned();
+            }
+            "hardware.decoding.enabled" => {
+                self.hardware.decoding.enabled = value.as_bool().unwrap_or(true);
+            }
+            "hardware.decoding.device" => {
+                self.hardware.decoding.device = value.as_str().unwrap_or("").to_owned();
+            }
+            "enrichment.metadata_language" => {
+                self.enrichment.metadata_language = value.as_str().unwrap_or("").to_owned();
+            }
+            "enrichment.probe_enabled" => {
+                self.enrichment.probe_enabled = value.as_bool().unwrap_or(true);
+            }
+            "enrichment.max_concurrent" => {
+                self.enrichment.max_concurrent = value.as_u64().unwrap_or(1) as usize;
+            }
+            "enrichment.per_item_timeout_seconds" => {
+                self.enrichment.per_item_timeout_seconds = value.as_u64().unwrap_or(120);
+            }
+            "enrichment.probe_max_concurrent" => {
+                self.enrichment.probe_max_concurrent = value.as_u64().unwrap_or(8) as usize;
+            }
+            "enrichment.probe_timeout_seconds" => {
+                self.enrichment.probe_timeout_seconds = value.as_u64().unwrap_or(30);
+            }
+            "hls.segment_ttl_seconds" => {
+                self.hls.segment_ttl_seconds = value.as_u64().unwrap_or(3600);
+            }
+            "hls.pause_grace_seconds" => {
+                self.hls.pause_grace_seconds = value.as_u64().unwrap_or(20);
+            }
+            "hls.teardown_grace_seconds" => {
+                self.hls.teardown_grace_seconds = value.as_u64().unwrap_or(180);
+            }
+            "hls.full_gpu_ladder" => {
+                self.hls.full_gpu_ladder = value.as_bool().unwrap_or(true);
+            }
+            "hls.audio_passthrough_codecs" => {
+                self.hls.audio_passthrough_codecs = value
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_owned()))
+                            .collect()
+                    })
+                    .unwrap_or_else(default_hls_audio_passthrough_codecs);
+            }
+            "hls.output_video_codec" => {
+                if let Some(s) = value
+                    .as_str()
+                    .filter(|s| mariner_media::hardware::OutputCodec::parse(s).is_some())
+                {
+                    self.hls.output_video_codec = s.to_owned();
+                }
+            }
+            "hls.max_concurrent_sessions" => {
+                self.hls.max_concurrent_sessions = value.as_u64().unwrap_or(1) as usize;
+            }
+            "hls.max_sessions_per_user" => {
+                self.hls.max_sessions_per_user = value.as_u64().unwrap_or(1) as usize;
+            }
+            "remux.max_concurrent" => {
+                self.remux.max_concurrent = value.as_u64().unwrap_or(2) as usize;
+            }
+            "remux.ttl_seconds" => {
+                self.remux.ttl_seconds = value.as_u64().unwrap_or(604_800);
+            }
+            "oidc.auto_provision" => {
+                self.oidc.auto_provision = value.as_bool().unwrap_or(true);
+            }
+            other => {
+                debug_assert!(false, "set_setting called with unknown key: {other}");
+                return Err(ConfigError::InvalidConfig(format!(
+                    "unknown setting key: {other}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply persisted DB overrides on top of the resolved file/env config.
+    ///
+    /// Called at startup after `Config::load`; the DB layer wins over env
+    /// (the admin UI shows and controls the *effective* value, and provenance
+    /// explains why).
+    pub fn apply_db_overrides(
+        &mut self,
+        overrides: &[mariner_db::models::app_setting::AppSetting],
+    ) -> Result<(), ConfigError> {
+        for setting in overrides {
+            let Some(def) = find_setting_def(&setting.key) else {
+                // Stale row: the registry is the source of truth, and a key
+                // removed from it (e.g. the old `hardware.enabled`/`accel`/
+                // `device` trio before the unified `[hardware]` block) must
+                // not brick startup — warn and skip it.
+                tracing::warn!(
+                    key = %setting.key,
+                    "ignoring unknown setting key in app_settings — removed from the registry; \
+                     delete the row to silence this warning"
+                );
+                continue;
+            };
+            let value: serde_json::Value = serde_json::from_str(&setting.value).map_err(|e| {
+                ConfigError::InvalidConfig(format!("invalid stored value for {}: {e}", setting.key))
+            })?;
+            self.set_setting(def, &value)?;
+        }
+        Ok(())
+    }
+
+    /// Read `MARINER_`-prefixed environment variables and override the
+    /// corresponding fields.
+    fn apply_env_overrides(&mut self) -> Result<(), ConfigError> {
+        // ── server ──
+        if let Ok(val) = std::env::var("MARINER_SERVER__BIND_ADDRESS") {
+            self.server.bind_address = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_SERVER__BIND_ADDRESS".into(),
+                value: val,
+                detail: "invalid IP address (expected e.g. 127.0.0.1 or 0.0.0.0)".into(),
+            })?;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SERVER__NAME") {
+            if val.trim().is_empty() {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_SERVER__NAME".into(),
+                    value: val,
+                    detail: "server name must not be empty".into(),
+                });
+            }
+            self.server.name = val;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SERVER__PORT") {
+            let port: u16 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_SERVER__PORT".into(),
+                value: val,
+                detail: "expected a valid TCP port number (0–65535)".into(),
+            })?;
+            // Reject port 0 as a binding convenience — 0 means
+            // OS-assigned ephemeral, which is confusing for a config
+            // value meant to be stable.
+            if port == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_SERVER__PORT".into(),
+                    value: "0".into(),
+                    detail: "port must be between 1 and 65535".into(),
+                });
+            }
+            self.server.port = port;
+        }
+
+        // ── server (remote access) ──
+        if let Ok(val) = std::env::var("MARINER_SERVER__TLS_CERT_PATH") {
+            self.server.tls_cert_path = Some(PathBuf::from(val));
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SERVER__TLS_KEY_PATH") {
+            self.server.tls_key_path = Some(PathBuf::from(val));
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SERVER__TRUSTED_PROXIES") {
+            let mut ips = Vec::new();
+            for part in val.split(LIST_SEPARATOR) {
+                let part = part.trim();
+                if part.is_empty() {
+                    continue;
+                }
+                let ip: IpAddr = part.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                    key: "MARINER_SERVER__TRUSTED_PROXIES".into(),
+                    value: val.clone(),
+                    detail: format!("invalid IP address '{part}' — expected e.g. 10.0.0.1"),
+                })?;
+                ips.push(ip);
+            }
+            self.server.trusted_proxies = ips;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SERVER__PUBLIC_URL") {
+            self.server.public_url = Some(val);
+        }
+
+        // ── libraries ──
+        if let Ok(val) = std::env::var("MARINER_LIBRARIES") {
+            // Use `;` as the delimiter — `:` is part of Windows drive letters
+            // (e.g. `C:\Movies`) and would split incorrectly.
+            self.libraries = val
+                .split(';')
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .collect();
+        }
+
+        // ── database ──
+        if let Ok(val) = std::env::var("MARINER_DATABASE__PATH") {
+            self.database.path = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_DATABASE__BACKUPS_DIR") {
+            self.database.backups_dir = PathBuf::from(val);
+        }
+
+        // ── log level ──
+        if let Ok(val) = std::env::var("MARINER_LOG_LEVEL") {
+            self.log_level = val.parse()?;
+        }
+
+        // ── logging ──
+        if let Ok(val) = std::env::var("MARINER_LOGGING__FORMAT") {
+            self.logging.format = val.parse()?;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_LOGGING__FILE") {
+            self.logging.file = Some(PathBuf::from(val));
+        }
+
+        // ── downloads ──
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__CACHE_DIR") {
+            self.downloads.cache_dir = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__TTL_SECONDS") {
+            let ttl: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_DOWNLOADS__TTL_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            self.downloads.ttl_seconds = ttl;
+        }
+
+        // ── subtitles ──
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__CACHE_DIR") {
+            self.subtitles.cache_dir = PathBuf::from(val);
+        }
+
+        // ── hls ──
+        if let Ok(val) = std::env::var("MARINER_HLS__CACHE_DIR") {
+            self.hls.cache_dir = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__SEGMENT_TTL_SECONDS") {
+            let ttl: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__SEGMENT_TTL_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            self.hls.segment_ttl_seconds = ttl;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__PAUSE_GRACE_SECONDS") {
+            let grace: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__PAUSE_GRACE_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            // Same 1–300 range the admin-settings path enforces
+            // (`validate_setting`): an out-of-range override would otherwise
+            // make sessions linger or reap too eagerly.
+            if !(1..=300).contains(&grace) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__PAUSE_GRACE_SECONDS".into(),
+                    value: grace.to_string(),
+                    detail: "expected an integer between 1 and 300".into(),
+                });
+            }
+            self.hls.pause_grace_seconds = grace;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__TEARDOWN_GRACE_SECONDS") {
+            let grace: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__TEARDOWN_GRACE_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            // Same 30–3600 range the admin-settings path enforces
+            // (`validate_setting`): see the pause-grace arm above.
+            if !(30..=3600).contains(&grace) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__TEARDOWN_GRACE_SECONDS".into(),
+                    value: grace.to_string(),
+                    detail: "expected an integer between 30 and 3600".into(),
+                });
+            }
+            self.hls.teardown_grace_seconds = grace;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__FULL_GPU_LADDER") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__FULL_GPU_LADDER".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.hls.full_gpu_ladder = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__AUDIO_PASSTHROUGH_CODECS") {
+            let codecs: Vec<String> = val
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect();
+            // Issue 12: an empty value (the consumer compose's default
+            // `MARINER_HLS__AUDIO_PASSTHROUGH_CODECS=""`) is the legitimate
+            // "passthrough off" state — never a boot failure. A value that
+            // parses to nothing (whitespace, stray commas) is treated the
+            // same: bogus codec names are harmless (they never match a real
+            // codec), so a hard error here only risks bricking boot.
+            self.hls.audio_passthrough_codecs = codecs;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__OUTPUT_VIDEO_CODEC") {
+            if mariner_media::hardware::OutputCodec::parse(&val).is_none() {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__OUTPUT_VIDEO_CODEC".into(),
+                    value: val,
+                    detail: "expected one of: h264, hevc, av1".into(),
+                });
+            }
+            self.hls.output_video_codec = val;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__MAX_CONCURRENT_SESSIONS") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__MAX_CONCURRENT_SESSIONS".into(),
+                value: val,
+                detail: "expected a positive integer".into(),
+            })?;
+            // Same 1–64 range the admin-settings path enforces
+            // (`validate_setting`): the semaphore is built from this value, so
+            // an out-of-range override would otherwise create a degenerate
+            // permit pool.
+            if !(1..=64).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__MAX_CONCURRENT_SESSIONS".into(),
+                    value: n.to_string(),
+                    detail: "expected an integer between 1 and 64".into(),
+                });
+            }
+            self.hls.max_concurrent_sessions = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__MAX_SESSIONS_PER_USER") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__MAX_SESSIONS_PER_USER".into(),
+                value: val,
+                detail: "expected a positive integer".into(),
+            })?;
+            // Same 1–64 range the admin-settings path enforces
+            // (`validate_setting`): the per-user semaphore is built from this
+            // value, so an out-of-range override would otherwise create a
+            // degenerate permit pool.
+            if !(1..=64).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__MAX_SESSIONS_PER_USER".into(),
+                    value: n.to_string(),
+                    detail: "expected an integer between 1 and 64".into(),
+                });
+            }
+            self.hls.max_sessions_per_user = n;
+        }
+
+        // ── remux ──
+        if let Ok(val) = std::env::var("MARINER_REMUX__CACHE_DIR") {
+            self.remux.cache_dir = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_REMUX__MAX_CONCURRENT") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_REMUX__MAX_CONCURRENT".into(),
+                value: val,
+                detail: "expected a positive integer".into(),
+            })?;
+            // Same 1–64 range the admin-settings path enforces
+            // (`validate_setting`): the semaphore is built from this value, so
+            // an out-of-range override would otherwise create a degenerate
+            // permit pool.
+            if !(1..=64).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_REMUX__MAX_CONCURRENT".into(),
+                    value: n.to_string(),
+                    detail: "expected an integer between 1 and 64".into(),
+                });
+            }
+            self.remux.max_concurrent = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_REMUX__TTL_SECONDS") {
+            let ttl: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_REMUX__TTL_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            // Same >= 60s floor the admin-settings path enforces
+            // (`validate_setting`): a sub-minute TTL would thrash the cache.
+            if ttl < 60 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_REMUX__TTL_SECONDS".into(),
+                    value: ttl.to_string(),
+                    detail: "expected at least 60 seconds".into(),
+                });
+            }
+            self.remux.ttl_seconds = ttl;
+        }
+
+        // ── trickplay ──
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__CACHE_DIR") {
+            self.trickplay.cache_dir = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__INTERVAL_SECONDS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__INTERVAL_SECONDS".into(),
+                value: val,
+                detail: "expected a positive integer (seconds)".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_TRICKPLAY__INTERVAL_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "interval must be >= 1".into(),
+                });
+            }
+            self.trickplay.interval_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__THUMB_WIDTH") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__THUMB_WIDTH".into(),
+                value: val,
+                detail: "expected a positive integer (pixels)".into(),
+            })?;
+            self.trickplay.thumb_width = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__THUMB_HEIGHT") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__THUMB_HEIGHT".into(),
+                value: val,
+                detail: "expected a positive integer (pixels)".into(),
+            })?;
+            self.trickplay.thumb_height = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__TILE_COLUMNS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__TILE_COLUMNS".into(),
+                value: val,
+                detail: "expected a positive integer (columns)".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_TRICKPLAY__TILE_COLUMNS".into(),
+                    value: n.to_string(),
+                    detail: "tile columns must be >= 1".into(),
+                });
+            }
+            self.trickplay.tile_columns = n;
+        }
+
+        // ── trickplay v2 ──
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__JPEG_QUALITY") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__JPEG_QUALITY".into(),
+                value: val,
+                detail: "expected positive integer (2-31)".into(),
+            })?;
+            self.trickplay.jpeg_quality = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__MAX_CONCURRENT") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__MAX_CONCURRENT".into(),
+                value: val,
+                detail: "expected positive integer".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_TRICKPLAY__MAX_CONCURRENT".into(),
+                    value: n.to_string(),
+                    detail: "max_concurrent must be >= 1".into(),
+                });
+            }
+            self.trickplay.max_concurrent = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__FFMPEG_THREADS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__FFMPEG_THREADS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.trickplay.ffmpeg_threads = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__FILTER_THREADS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__FILTER_THREADS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.trickplay.filter_threads = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS".into(),
+                value: val,
+                detail: "expected non-negative integer (seconds; 0 disables)".into(),
+            })?;
+            self.trickplay.hwaccel_time_budget_secs = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS".into(),
+                value: val,
+                detail: "expected non-negative integer (seconds; 0 disables auto-heal)".into(),
+            })?;
+            self.trickplay.hwaccel_recovery_grace_secs = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.trickplay.enabled = b;
+        }
+
+        // ── markers ──
+        if let Ok(val) = std::env::var("MARINER_MARKERS__ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.markers.enabled = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__AUTO_DETECT") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__AUTO_DETECT".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.markers.auto_detect = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__MAX_CONCURRENT") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__MAX_CONCURRENT".into(),
+                value: val,
+                detail: "expected positive integer".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_MARKERS__MAX_CONCURRENT".into(),
+                    value: n.to_string(),
+                    detail: "max_concurrent must be >= 1".into(),
+                });
+            }
+            self.markers.max_concurrent = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__INTRO_SCAN_WINDOW_SECONDS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__INTRO_SCAN_WINDOW_SECONDS".into(),
+                value: val,
+                detail: "expected non-negative integer (seconds)".into(),
+            })?;
+            self.markers.intro_scan_window_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__CREDITS_SCAN_WINDOW_SECONDS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__CREDITS_SCAN_WINDOW_SECONDS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.markers.credits_scan_window_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__INTRO_WINDOW_FRACTION") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__INTRO_WINDOW_FRACTION".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.intro_window_fraction = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__CREDITS_WINDOW_FRACTION") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__CREDITS_WINDOW_FRACTION".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.credits_window_fraction = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__MIN_EPISODES_FOR_DETECTION") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__MIN_EPISODES_FOR_DETECTION".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.markers.min_episodes_for_detection = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__CONSENSUS_RATIO") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__CONSENSUS_RATIO".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.consensus_ratio = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__MIN_SEASON_COVERAGE") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__MIN_SEASON_COVERAGE".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.min_season_coverage = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__FINGERPRINT_TOLERANCE") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__FINGERPRINT_TOLERANCE".into(),
+                value: val,
+                detail: "expected non-negative integer (hamming bits)".into(),
+            })?;
+            self.markers.fingerprint_tolerance = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__MAX_ANALYSIS_ATTEMPTS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__MAX_ANALYSIS_ATTEMPTS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.markers.max_analysis_attempts = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__ANALYSIS_BACKOFF_BASE_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__ANALYSIS_BACKOFF_BASE_SECONDS".into(),
+                value: val,
+                detail: "expected non-negative integer (seconds)".into(),
+            })?;
+            self.markers.analysis_backoff_base_seconds = n;
+        }
+
+        // ── markers structural credits (addendum D-11..D-17) ──
+        if let Ok(val) = std::env::var("MARINER_MARKERS__AUTO_DETECT_STRUCTURAL") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__AUTO_DETECT_STRUCTURAL".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.markers.auto_detect_structural = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__STRUCTURAL_MIN_RUN_SECONDS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__STRUCTURAL_MIN_RUN_SECONDS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.markers.structural_min_run_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__STRUCTURAL_END_ANCHOR_SECONDS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__STRUCTURAL_END_ANCHOR_SECONDS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.markers.structural_end_anchor_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__STRUCTURAL_SCAN_FPS") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__STRUCTURAL_SCAN_FPS".into(),
+                value: val,
+                detail: "expected positive number".into(),
+            })?;
+            self.markers.structural_scan_fps = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__STRUCTURAL_USE_SILENCE_HINT") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__STRUCTURAL_USE_SILENCE_HINT".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.markers.structural_use_silence_hint = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__BLACKDETECT_PIC_TH") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__BLACKDETECT_PIC_TH".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.blackdetect_pic_th = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__BLACKDETECT_REFINE_PIC_TH") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__BLACKDETECT_REFINE_PIC_TH".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.blackdetect_refine_pic_th = f;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_MARKERS__BLACKDETECT_PIX_TH") {
+            let f: f64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_MARKERS__BLACKDETECT_PIX_TH".into(),
+                value: val,
+                detail: "expected number between 0 and 1".into(),
+            })?;
+            self.markers.blackdetect_pix_th = f;
+        }
+
+        // ── images ──
+        if let Ok(val) = std::env::var("MARINER_IMAGES__CACHE_DIR") {
+            self.images.cache_dir = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_IMAGES__ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_IMAGES__ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.images.enabled = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS".into(),
+                value: val,
+                detail: "expected positive integer".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS".into(),
+                    value: n.to_string(),
+                    detail: "max_concurrent_downloads must be >= 1".into(),
+                });
+            }
+            self.images.max_concurrent_downloads = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_IMAGES__MAX_CACHE_MB") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_IMAGES__MAX_CACHE_MB".into(),
+                value: val,
+                detail: "expected non-negative integer (megabytes; 0 disables)".into(),
+            })?;
+            self.images.max_cache_mb = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_IMAGES__PREFETCH") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_IMAGES__PREFETCH".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.images.prefetch = b;
+        }
+
+        // ── hardware (unified acceleration — one block owns encode + decode) ──
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__ENCODING__ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HARDWARE__ENCODING__ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.hardware.encoding.enabled = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__ENCODING__DEVICE") {
+            self.hardware.encoding.device = val;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__DECODING__ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HARDWARE__DECODING__ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.hardware.decoding.enabled = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__DECODING__DEVICE") {
+            self.hardware.decoding.device = val;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__PROBE") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HARDWARE__PROBE".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.hardware.probe = b;
+        }
+
+        // auth
+        if let Ok(val) = std::env::var("MARINER_AUTH__SESSION_EXPIRY_HOURS") {
+            let hours: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_AUTH__SESSION_EXPIRY_HOURS".into(),
+                value: val,
+                detail: "expected a non-negative integer (hours)".into(),
+            })?;
+            self.auth.session_expiry_hours = hours;
+        }
+
+        // oidc
+        if let Ok(val) = std::env::var("MARINER_OIDC__ISSUER_URL") {
+            self.oidc.issuer_url = Some(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_OIDC__CLIENT_ID") {
+            self.oidc.client_id = Some(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_OIDC__CLIENT_SECRET") {
+            self.oidc.client_secret = Some(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_OIDC__REDIRECT_URI") {
+            self.oidc.redirect_uri = val;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_OIDC__AUTO_PROVISION") {
+            let ap: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_OIDC__AUTO_PROVISION".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.oidc.auto_provision = ap;
+        }
+
+        // ── enrichment ──
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__MAX_CONCURRENT") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ENRICHMENT__MAX_CONCURRENT".into(),
+                value: val,
+                detail: "expected positive integer".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ENRICHMENT__MAX_CONCURRENT".into(),
+                    value: n.to_string(),
+                    detail: "max_concurrent must be >= 1".into(),
+                });
+            }
+            self.enrichment.max_concurrent = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__PER_ITEM_TIMEOUT_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ENRICHMENT__PER_ITEM_TIMEOUT_SECONDS".into(),
+                value: val,
+                detail: "expected positive integer (seconds)".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ENRICHMENT__PER_ITEM_TIMEOUT_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "per_item_timeout_seconds must be >= 1".into(),
+                });
+            }
+            self.enrichment.per_item_timeout_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT".into(),
+                value: val,
+                detail: "expected positive integer".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT".into(),
+                    value: n.to_string(),
+                    detail: "probe_max_concurrent must be >= 1".into(),
+                });
+            }
+            self.enrichment.probe_max_concurrent = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS".into(),
+                value: val,
+                detail: "expected positive integer (seconds)".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "probe_timeout_seconds must be >= 1".into(),
+                });
+            }
+            self.enrichment.probe_timeout_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__PROBE_ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ENRICHMENT__PROBE_ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.enrichment.probe_enabled = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__METADATA_LANGUAGE") {
+            self.enrichment.metadata_language = val;
+        }
+
+        // ── activity_feed ──
+        if let Ok(val) = std::env::var("MARINER_ACTIVITY_FEED__RETENTION_DAYS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ACTIVITY_FEED__RETENTION_DAYS".into(),
+                value: val,
+                detail: "expected a positive integer (days)".into(),
+            })?;
+            if n == 0 || n > 365 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ACTIVITY_FEED__RETENTION_DAYS".into(),
+                    value: n.to_string(),
+                    detail: "retention must be between 1 and 365 days".into(),
+                });
+            }
+            self.activity_feed.retention_days = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ACTIVITY_FEED__MAX_ROWS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ACTIVITY_FEED__MAX_ROWS".into(),
+                value: val,
+                detail: "expected a positive integer".into(),
+            })?;
+            if !(100..=1_000_000).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ACTIVITY_FEED__MAX_ROWS".into(),
+                    value: n.to_string(),
+                    detail: "max_rows must be between 100 and 1_000_000".into(),
+                });
+            }
+            self.activity_feed.max_rows = n;
+        }
+
+        Ok(())
+    }
+}

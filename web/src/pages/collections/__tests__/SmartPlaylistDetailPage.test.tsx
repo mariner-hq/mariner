@@ -69,7 +69,7 @@ beforeEach(() => {
 });
 
 // Mirrors the app's route nesting (router.ts): auth-guard → shell →
-// smart-playlists/$id, so the page's `useParams({ from: ... })` resolves.
+// smart-playlists/$id, so the page's `useParams({ from:... })` resolves.
 function renderSmartPlaylistDetailPage(id = "pl-1") {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });

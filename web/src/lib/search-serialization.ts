@@ -1,12 +1,12 @@
 /**
- * Router search serialization: URL params are strings (ADR-040/057).
+ * Router search serialization: URL params are strings.
  *
  * The router's default pair coerces every param with `toValue` (so `q=123`
  * arrives as the number 123 and `year_gte=2010` as 2010) and then re-quotes
  * anything parseable, which turns readable state into escapes —
  * `year_gte=2010` becomes `year_gte=%222010%22`. Here each param is written
  * verbatim and read back as the string the URL carried; every route's
- * `validateSearch` is the trust boundary that coerces and rejects (ADR-057).
+ * `validateSearch` is the trust boundary that coerces and rejects.
  */
 
 import { stringifySearchWith } from "@tanstack/react-router";

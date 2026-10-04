@@ -34,7 +34,7 @@ git --no-pager log --oneline -n 5
 
 Also check for:
 - Any existing review notes or feedback files in the repo (avoid repeating past feedback).
-- References to relevant ADRs in `.agents/decisions.md` that touch the changed areas.
+- References to relevant ADRs in `.agents/decisions/` that touch the changed areas.
 - References to relevant tasks in `.agents/tasks/TASKS.md`.
 
 In the report, clearly state the scope: branch name, whether this is working-tree, staged,
@@ -75,7 +75,7 @@ For each changed file, do the following (in order of priority):
    - `sqlx::query!` for static queries; migrations in `migrations/`.
    - No `.clone()`-to-satisfy-the-borrow-checker without a comment.
    - No `unsafe` without a comment justifying it and a linked issue.
-5. **Check ADR compliance** -- read `.agents/decisions.md` in full and verify the
+5. **Check ADR compliance** -- read `.agents/decisions/` in full and verify the
    changes strictly follow every ADR in it that touches the changed areas (all of
    them, ADR-000 through ADR-027 -- layer split, error handling, providers, config
    integrity, DTOs, services, documentation sync, etc., not just the obvious ones).
@@ -109,7 +109,7 @@ Score each criterion 1–10, except ADR Compliance which is strictly Yes/No:
 - **Efficiency** -- algorithmic cost, database queries, hot-path overhead, allocations.
 - **Maintainability** -- clarity, structure, error types, naming, adherence to layer conventions.
 - **Reusability** -- patterns, duplication, trait design, typing. Is this a one-off or reusable?
-- **ADR Compliance** -- Yes/No: do the changes strictly follow every applicable ADR in `.agents/decisions.md` with no violations (see Phase 4, step 5)? A No verdict must be listed under Must Fix with the violated ADR(s) cited.
+- **ADR Compliance** -- Yes/No: do the changes strictly follow every applicable ADR in `.agents/decisions/` with no violations (see Phase 4, step 5)? A No verdict must be listed under Must Fix with the violated ADR(s) cited.
 
 Calculate the overall weighted score from the five scored criteria only (ADR Compliance is a gate, not part of the weighted average). Add one sentence per criterion on what could improve it.
 

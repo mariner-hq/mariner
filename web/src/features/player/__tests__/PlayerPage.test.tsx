@@ -311,7 +311,7 @@ describe("PlayerPage", () => {
     // The near-end request (2_570 of a 2_590 s item) lands past the file's
     // real video end — the server clamps the session to 2_560 and reports
     // that in the response. The UI must adopt the REPORTED anchor: the
-    // window the element actually plays starts there (MAR-049 round-7).
+    // window the element actually plays starts there.
     api("streaming.items.hls.get").mockResolvedValue({
       data: mockHlsSession({ start_seconds: 2_560 }),
       error: undefined,

@@ -10,12 +10,12 @@ type DownloadResponse = components["schemas"]["DownloadResponse"];
 export type { MockDownload } from "@/lib/mock";
 
 /** Map a server download row to the page's display row. The user-facing
- *  downloads DTO (MAR-046) carries `id`/`file_size`/`expires_at`; the item
+ *  downloads DTO carries `id`/`file_size`/`expires_at`; the item
  *  title lives only on `AdminDownloadResponse`/`ItemResponse` — NOT FOUND on
  *  `DownloadResponse`; needs backend support. A listed download is a
  *  completed, cached rendition (the request endpoint transcodes synchronously
  *  and rows are written only once the cache file exists), so quality is the
- *  fixed 720p profile (MAR-046) and status/progress are "done"/100. */
+ *  fixed 720p profile and status/progress are "done"/100. */
 function toDownloadRow(download: DownloadResponse): MockDownload {
   return {
     id: download.id,

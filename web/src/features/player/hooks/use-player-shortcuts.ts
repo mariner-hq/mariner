@@ -25,7 +25,7 @@ export interface PlayerShortcutHandlers {
  * handler must not swallow Space/arrows — keyboard scrolling and page-down
  * keep their native behavior on every page (the provider is mounted at the
  * auth-guard level, so without this gate it would hijack the app's keyboard
- * even when no player is open — ADR-049).
+ * even when no player is open — ).
  */
 export function usePlayerShortcuts(handlers: PlayerShortcutHandlers, active: boolean) {
   const handlersRef = useRef(handlers);

@@ -25,7 +25,7 @@ describe("api client", () => {
   });
 });
 
-describe("session-expiry middleware (MAR-032)", () => {
+describe("session-expiry middleware", () => {
   const assignMock = vi.fn();
   const originalLocation = window.location;
 

@@ -10,7 +10,7 @@ export interface StatsTabProps {
 }
 
 /** Short month label from a "YYYY-MM" month key ("2026-07" → "Jul"), via
- *  Intl per ADR-033 §6 — locale default matches the `formatDate` convention.
+ *  Intl per §6 — locale default matches the `formatDate` convention.
  *  Unparsable server values fall back to the raw key. */
 function monthLabel(month: string, locale = "en"): string {
   const [year, monthIndex] = month.split("-").map(Number);
@@ -18,7 +18,7 @@ function monthLabel(month: string, locale = "en"): string {
   return new Intl.DateTimeFormat(locale, { month: "short" }).format(new Date(year, monthIndex - 1, 1));
 }
 
-/** Watch-stats tab — lifetime totals + a monthly bar list (MAR-025 playback
+/** Watch-stats tab — lifetime totals + a monthly bar list ( playback
  *  state, aggregated by the backend's `GET /users/{id}/stats`). */
 export function StatsTab({ userId }: StatsTabProps) {
   const { data: stats, isPending, isError, refetch } = useUserStats(userId);

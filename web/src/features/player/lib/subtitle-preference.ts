@@ -6,7 +6,7 @@ type SubtitleResponse = components["schemas"]["SubtitleResponse"];
 export type SubtitlePreferenceMode = "off" | "always" | "foreign_audio";
 
 /**
- * Pure subtitle-track resolver (ADR-056). Given the profile's subtitle
+ * Pure subtitle-track resolver. Given the profile's subtitle
  * preferences and the item's audio language, pick the initial track:
  *
  * - `off` → no track.

@@ -15,7 +15,7 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 export type MediaRowItem = ItemResponse | LibraryItemResponse;
 
 /** Narrow a row item to the tagged browse entry — the `kind` discriminator
- *  (`ItemResponse` never carries `kind`), never field sniffing (ADR-066). */
+ *  (`ItemResponse` never carries `kind`), never field sniffing. */
 function isLibraryEntry(item: MediaRowItem): item is LibraryItemResponse {
   return "kind" in item;
 }
@@ -154,7 +154,7 @@ export function MediaRow({
   // The wide (continue-watching) variant is file-level only — every item is a
   // playable media item, never a whole-show tag. Narrow through the guard so
   // a stray tagged entry is dropped instead of type-asserted into an
-  // `ItemResponse` (ADR-066).
+  // `ItemResponse`.
   if (variant === "wide") {
     const playable = items.filter((item): item is ItemResponse => !isLibraryEntry(item));
     return (

@@ -1,0 +1,323 @@
+use super::*;
+
+use mariner_core::ShareToken;
+use serde::Serialize;
+use utoipa::ToSchema;
+/// A viewer profile as exposed via the API.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ProfileResponse {
+    pub id: String,
+    pub display_name: String,
+    /// "standard" | "kid" | "grandparent".
+    pub kind: String,
+    /// Built-in avatar key; null renders initials.
+    pub avatar_key: Option<String>,
+    /// Admin-set content ceiling; null = unrestricted. Read-only for the
+    /// profile owner.
+    pub max_content_rating: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl ProfileResponse {
+    /// Build from a domain profile.
+    pub fn from_profile(profile: &mariner_core::Profile) -> Self {
+        ProfileResponse {
+            id: profile.id.to_string(),
+            display_name: profile.display_name.clone(),
+            kind: profile.kind.as_str().to_owned(),
+            avatar_key: profile.avatar_key.clone(),
+            max_content_rating: profile.max_content_rating.clone(),
+            created_at: profile.created_at,
+            updated_at: profile.updated_at,
+        }
+    }
+}
+
+/// A user account as exposed via the API. Password hashes and the PIN hash
+/// are never included.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct UserResponse {
+    pub id: String,
+    pub username: String,
+    /// Display name; null when the user hasn't set one.
+    pub display_name: Option<String>,
+    /// Whether this account has admin privileges.
+    pub is_admin: bool,
+    /// The account's viewer profile — persona, avatar, and content ceiling.
+    pub profile: ProfileResponse,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl UserResponse {
+    /// Build a UserResponse from a user and its profile. The content ceiling
+    /// is a profile property; the account carries only credential-context
+    /// fields.
+    pub fn from_user_and_profile(
+        user: &mariner_core::User,
+        profile: &mariner_core::Profile,
+    ) -> Self {
+        UserResponse {
+            id: user.id.to_string(),
+            username: user.username.clone(),
+            display_name: user.display_name.clone(),
+            is_admin: user.is_admin,
+            profile: ProfileResponse::from_profile(profile),
+            created_at: user.created_at,
+            updated_at: user.updated_at,
+        }
+    }
+}
+
+// ── Me: profile preferences ─────────────────────────────────────────────────
+
+/// One profile preference with its effective value and provenance.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PreferenceValueResponse {
+    pub key: String,
+    pub value: serde_json::Value,
+    /// "default" | "profile".
+    pub source: String,
+    /// "bool" | "percent" | "int" | "language" | "oneof".
+    pub kind: String,
+    /// "playback" | "subtitles" | "accessibility".
+    pub section: String,
+    /// Allowed tokens for a `oneof` preference (empty otherwise) — sourced
+    /// from the registry so the client never hardcodes the option list.
+    pub options: Vec<String>,
+    /// Inclusive lower bound for an `int` preference (`null` otherwise) —
+    /// sourced from the registry so a range control never hardcodes the limit.
+    pub min: Option<i64>,
+    /// Inclusive upper bound for an `int` preference (`null` otherwise).
+    pub max: Option<i64>,
+}
+
+/// Every registered preference for the caller's profile.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PreferencesResponse {
+    pub preferences: Vec<PreferenceValueResponse>,
+}
+
+/// Result of setting or resetting a preference.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PreferenceAppliedResponse {
+    pub key: String,
+    pub value: serde_json::Value,
+    pub source: String,
+    pub applied: bool,
+}
+
+/// Result of a successful self-service password change.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ChangePasswordResponse {
+    /// Always `"password_changed"`.
+    pub status: String,
+}
+
+impl ChangePasswordResponse {
+    /// The single success shape — keeps the status literal out of call sites.
+    pub fn changed() -> Self {
+        ChangePasswordResponse {
+            status: "password_changed".to_owned(),
+        }
+    }
+}
+
+impl PreferenceValueResponse {
+    /// Build from a service preference value.
+    pub fn from_value(v: &mariner_core::services::PreferenceValue) -> Self {
+        PreferenceValueResponse {
+            key: v.def.key.to_owned(),
+            value: v.value.clone(),
+            source: match v.source {
+                mariner_core::preferences::PreferenceSource::Default => "default",
+                mariner_core::preferences::PreferenceSource::Profile => "profile",
+            }
+            .to_owned(),
+            kind: v.def.kind.as_str().to_owned(),
+            section: v.def.section.as_str().to_owned(),
+            options: v
+                .def
+                .kind
+                .options()
+                .iter()
+                .map(|token| (*token).to_owned())
+                .collect(),
+            min: v.def.kind.bounds().map(|(min, _)| min),
+            max: v.def.kind.bounds().map(|(_, max)| max),
+        }
+    }
+}
+
+impl PreferenceAppliedResponse {
+    /// Build from a service applied value; `applied` is always true on success.
+    pub fn from_applied(a: mariner_core::services::profile::PreferenceApplied) -> Self {
+        PreferenceAppliedResponse {
+            key: a.key,
+            value: a.value,
+            source: match a.source {
+                mariner_core::preferences::PreferenceSource::Default => "default",
+                mariner_core::preferences::PreferenceSource::Profile => "profile",
+            }
+            .to_owned(),
+            applied: true,
+        }
+    }
+}
+
+/// A guest share token as exposed to admins.
+///
+/// The full token value is included so the admin can build the share link.
+/// `expires_at` is `null` for never-expiring tokens; `revoked_at` is `null`
+/// while the token is active. Revocation is independent of expiry — a
+/// revoked token is dead immediately, even if `expires_at` is still in the
+/// future.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShareTokenResponse {
+    /// The token value — embed it in the share link sent to the guest.
+    pub token: String,
+    /// `"library"` or `"item"` — what the token grants access to.
+    pub scope_type: String,
+    /// The shared library id (`scope_type == "library"`); null otherwise.
+    pub library_id: Option<String>,
+    /// The shared item id (`scope_type == "item"`); null otherwise.
+    pub item_id: Option<String>,
+    /// The admin account that issued the token.
+    pub created_by: String,
+    pub created_at: i64,
+    /// Token expiry (Unix seconds); null = never expires.
+    pub expires_at: Option<i64>,
+    /// Revocation timestamp (Unix seconds); null = active.
+    pub revoked_at: Option<i64>,
+}
+
+impl ShareTokenResponse {
+    /// Build a `ShareTokenResponse` from a domain share token.
+    pub fn from_token(token: &ShareToken) -> Self {
+        ShareTokenResponse {
+            token: token.token.clone(),
+            scope_type: token.scope.as_str().to_owned(),
+            library_id: token.library_id.as_ref().map(|id| id.to_string()),
+            item_id: token.item_id.as_ref().map(|id| id.to_string()),
+            created_by: token.created_by.to_string(),
+            created_at: token.created_at,
+            expires_at: token.expires_at,
+            revoked_at: token.revoked_at,
+        }
+    }
+}
+
+/// The guest-side payload for a valid share token — the landing
+/// info a guest UI renders from a share link. Exactly one of `library` /
+/// `item` is present, matching `scope_type`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GuestShareResponse {
+    /// `"library"` or `"item"`.
+    pub scope_type: String,
+    /// The shared library (with item count); present for library tokens.
+    pub library: Option<LibraryResponse>,
+    /// The shared item; present for item tokens.
+    pub item: Option<ItemResponse>,
+    /// Token expiry (Unix seconds); null = never expires.
+    pub expires_at: Option<i64>,
+}
+
+impl GuestShareResponse {
+    /// Build the guest payload for a library-scoped token.
+    pub fn for_library(library: LibraryResponse, expires_at: Option<i64>) -> Self {
+        GuestShareResponse {
+            scope_type: "library".into(),
+            library: Some(library),
+            item: None,
+            expires_at,
+        }
+    }
+
+    /// Build the guest payload for an item-scoped token.
+    pub fn for_item(item: ItemResponse, expires_at: Option<i64>) -> Self {
+        GuestShareResponse {
+            scope_type: "item".into(),
+            library: None,
+            item: Some(item),
+            expires_at,
+        }
+    }
+}
+
+/// OIDC status as exposed to admins — identity and provisioning flag only,
+/// never the client secret.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OidcStatusResponse {
+    pub issuer_url: Option<String>,
+    pub auto_provision: bool,
+}
+
+impl OidcStatusResponse {
+    pub fn from_status(o: &mariner_core::services::OidcStatus) -> Self {
+        OidcStatusResponse {
+            issuer_url: o.issuer_url.clone(),
+            auto_provision: o.auto_provision,
+        }
+    }
+}
+
+/// One session as exposed to the admin device list.
+///
+/// Carries the opaque session `id` (the revoke key) and **never** the raw
+/// bearer token — the token lives only in the httpOnly cookie and the
+/// server-side table.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SessionResponse {
+    /// Opaque session id — the key for `DELETE /sessions/{id}`.
+    pub id: String,
+    pub user_id: String,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub created_at: i64,
+    pub expires_at: i64,
+    /// True when this is the requesting admin's own session.
+    pub is_current: bool,
+}
+
+impl SessionResponse {
+    /// Build a session DTO; `current_token` marks the caller's own session.
+    /// The raw token is compared but never serialized.
+    pub fn from_session(s: &mariner_core::SessionWithUser, current_token: &str) -> Self {
+        SessionResponse {
+            id: s.id.to_string(),
+            user_id: s.user_id.to_string(),
+            username: s.username.clone(),
+            display_name: s.display_name.clone(),
+            created_at: s.created_at,
+            expires_at: s.expires_at,
+            is_current: s.token == current_token,
+        }
+    }
+}
+
+// ── Admin: downloads ────────────────────────────────────────────────────────
+
+/// Per-user watch totals for the user-detail Stats tab.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UserStatsResponse {
+    pub total_watched_seconds: i64,
+    pub total_completed_items: i64,
+    pub monthly: Vec<MonthlyStatResponse>,
+}
+
+impl UserStatsResponse {
+    pub fn from_stats(s: &mariner_core::UserWatchStats) -> Self {
+        UserStatsResponse {
+            total_watched_seconds: s.total_watched_seconds,
+            total_completed_items: s.total_completed_items,
+            monthly: s
+                .monthly
+                .iter()
+                .map(MonthlyStatResponse::from_month)
+                .collect(),
+        }
+    }
+}
+
+// ── Webhook test ────────────────────────────────────────────────────────────

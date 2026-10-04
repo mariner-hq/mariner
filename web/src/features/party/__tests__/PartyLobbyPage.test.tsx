@@ -134,7 +134,7 @@ describe("PartyLobbyPage", () => {
 
     // Alice readies; Bob is still Waiting (the ready echo keeps Bob false) →
     // Start must stay disabled with the waiting hint — a session cannot start
-    // until EVERY member has pressed ready (MAR-049).
+    // until EVERY member has pressed ready.
     fireEvent.click(screen.getByRole("button", { name: strings.party.markReady }));
     await vi.waitFor(() =>
       expect(api("party.parties.ready.post")).toHaveBeenCalledWith("p-1", { ready: true }),
@@ -284,7 +284,7 @@ describe("PartyLobbyPage", () => {
   });
 
   it("keeps a member who arrives at an already-live room on the lobby (no auto-punt into the player)", async () => {
-    // MAR-049 feedback: clicking a live party in the nav dropdown lands on its
+    //  feedback: clicking a live party in the nav dropdown lands on its
     // lobby — the auto-punt into the full-bleed player is what black-screened
     // the caller. The lobby shows a "Back to watching" hub instead.
     const api = setupApi();
@@ -321,7 +321,7 @@ describe("PartyLobbyPage", () => {
   });
 
   it("does NOT arm the caller's seat on a live lobby — no room SSE, honest watching count", async () => {
-    // MAR-049: presence means watching. A member parked on an already-live
+    // : presence means watching. A member parked on an already-live
     // lobby has no player open, so the lobby must not open the room SSE (the
     // SSE is what arms the seat server-side — it would keep the member
     // "watching" forever). Bob is in the player (connected); Alice is parked
@@ -360,7 +360,7 @@ describe("PartyLobbyPage", () => {
     // previous lobby visit. When the room is terminated server-side (the last
     // member leaves), their next lobby visit must show the ended state — not
     // the stale room the cache keeps serving across the failed refetch
-    // (MAR-049).
+    // .
     const api = setupApi();
     api("party.parties.getById.get").mockResolvedValue({
       data: undefined,

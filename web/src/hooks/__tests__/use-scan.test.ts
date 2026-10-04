@@ -561,7 +561,7 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
     expect(loadScanProgress("bad")).toBeUndefined();
   });
 
-  it("loadScanProgress returns undefined for valid JSON with the wrong shape (ADR-057)", () => {
+  it("loadScanProgress returns undefined for valid JSON with the wrong shape", () => {
     // A valid-JSON-wrong-shape payload must not flow into scan state — the
     // runtime guard rejects it before the cast.
     localStorage.setItem("mariner:scan:bad-shape", JSON.stringify({ phase: 42 }));

@@ -1,0 +1,1576 @@
+//! Admin aggregate endpoints — duplicates, media health, and the manual
+//! metadata-resolve flow (health page's needs-review / missing-metadata fix).
+//!
+//! Everything here is computed from real state on demand; nothing is stored
+//! or fabricated.
+
+use crate::error::ApiError;
+use crate::middleware::{require_admin, AuthUser};
+use crate::routes::dto::{
+    ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse, HealthGroupResponse,
+    HealthItemResponse, HealthReason, HealthReportResponse, LibraryPipelineStatusResponse,
+    MetadataCandidateResponse, MetadataHealthGroupResponse, MetadataHealthItemResponse,
+    MetadataProviderDefaults, MetadataProvidersResponse, MissingMetadataResponse,
+    NeedsReviewPageResponse, ProviderApplyRequest, ProviderSearchRequest,
+    TrickplayGenerateResponse,
+};
+use axum::extract::{Path, Query, State};
+use axum::routing::get;
+use axum::{Json, Router};
+use mariner_core::services::{EnrichmentService, NeedsReviewKind, ServiceError, TrickplayService};
+use mariner_core::{ItemId, LibraryId, ShowId};
+use serde::Deserialize;
+use utoipa::ToSchema;
+
+// Used in #[utoipa::path] — not referenced in non-macro Rust code.
+#[allow(unused_imports)]
+use crate::error::ErrorBody;
+
+/// Routes for `/api/v1/admin/*`.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route("/api/v1/admin/duplicates", get(get_duplicates))
+        .route("/api/v1/admin/health", get(get_health))
+        .route("/api/v1/admin/needs-review", get(get_needs_review))
+        .route(
+            "/api/v1/admin/metadata/providers",
+            get(get_metadata_providers),
+        )
+        .route(
+            "/api/v1/admin/metadata/:item_id/search",
+            axum::routing::post(search_metadata),
+        )
+        .route(
+            "/api/v1/admin/metadata/:item_id/apply",
+            axum::routing::post(apply_metadata),
+        )
+        .route(
+            "/api/v1/admin/shows/:show_id/metadata/search",
+            axum::routing::post(search_show_metadata),
+        )
+        .route(
+            "/api/v1/admin/shows/:show_id/metadata/apply",
+            axum::routing::post(apply_show_metadata),
+        )
+        .route(
+            "/api/v1/admin/trickplay/generate",
+            axum::routing::post(generate_trickplay),
+        )
+}
+
+/// Body for the manual trickplay generation trigger (admin action).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct GenerateTrickplayRequest {
+    /// Restrict the pass to one library; absent/null = every library.
+    pub library_id: Option<String>,
+}
+
+/// How many items a single manual pass enqueues — the sweep's bounded batch
+/// (docs/features/trickplay.md). Oversized libraries take repeated passes.
+const TRICKPLAY_PASS_BATCH: i64 = 500;
+
+/// Manually enqueue every probed item missing a fresh sprite — the admin's
+/// "generate thumbnails now". Non-blocking: a saturated pool drops the
+/// overflow and reports it. The DB is the queue, so repeated passes are
+/// idempotent (freshness-guarded) and the pass size is bounded.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/trickplay/generate",
+    tag = "admin",
+    responses(
+        (status = 200, description = "Generation pass accepted", body = TrickplayGenerateResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "Library not found", body = ErrorBody),
+        (status = 422, description = "Invalid library id", body = ErrorBody),
+        (status = 503, description = "Trickplay not configured", body = ErrorBody),
+    )
+)]
+async fn generate_trickplay(
+    State(state): State<crate::AppState>,
+    State(svc): State<Option<TrickplayService>>,
+    auth: AuthUser,
+    Json(req): Json<GenerateTrickplayRequest>,
+) -> Result<Json<TrickplayGenerateResponse>, ApiError> {
+    require_admin(&auth)?;
+    let svc = svc.ok_or_else(|| {
+        ApiError::ServiceUnavailable(
+            "trickplay thumbnail generation is not configured on this server".into(),
+        )
+    })?;
+    let library_id = match req.library_id.as_deref() {
+        Some(id) => Some(LibraryId::parse_str(id)?),
+        None => None,
+    };
+    // Verify the scoped library exists (404/422 like the status endpoint).
+    if let Some(ref lid) = library_id {
+        state.library_service.find_by_id(lid.clone()).await?;
+    }
+    let report = svc
+        .generate_pending(library_id.as_ref(), TRICKPLAY_PASS_BATCH)
+        .await?;
+    Ok(Json(TrickplayGenerateResponse::from_report(
+        req.library_id,
+        &report,
+    )))
+}
+
+/// Validate a provider id before it flows into a provider URL path.
+///
+/// Provider ids are provider-scoped tokens: the gateway prefixes them with
+/// `{provider}-{type}-` and appends them to a fixed-host URL path, so the raw
+/// id must be a single path-safe token — no whitespace/control chars and no
+/// characters that change the URL's path/query/authority structure (`/`, `\\`,
+/// `?`, `#`, `%`, or `..`). This is defense-in-depth for an admin-gated
+/// surface (not cross-host SSRF — the host is fixed), and it keeps an
+/// accidental paste from producing a malformed upstream URL.
+pub fn validate_provider_id_shape(provider_id: &str) -> bool {
+    if provider_id.trim() != provider_id || provider_id.is_empty() || provider_id.contains("..") {
+        return false;
+    }
+    !provider_id
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\' | '?' | '#' | '%' | ' '))
+}
+
+/// Probable duplicate files (same size + duration). Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/duplicates",
+    tag = "admin",
+    responses(
+        (status = 200, description = "Duplicate groups", body = Vec<DuplicateGroupResponse>),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+    )
+)]
+async fn get_duplicates(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+) -> Result<Json<Vec<DuplicateGroupResponse>>, ApiError> {
+    require_admin(&auth)?;
+    let groups = state.system_service.duplicate_groups(100, 20).await?;
+    Ok(Json(
+        groups
+            .into_iter()
+            .map(|(group, items)| DuplicateGroupResponse::from_group_and_items(&group, &items))
+            .collect(),
+    ))
+}
+
+/// Aggregate media health: missing items, needs-review items, per-library
+/// pipeline status. Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/health",
+    tag = "admin",
+    responses(
+        (status = 200, description = "Health report", body = HealthReportResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+    )
+)]
+async fn get_health(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+) -> Result<Json<HealthReportResponse>, ApiError> {
+    require_admin(&auth)?;
+
+    let health = state.system_service.media_health().await?;
+
+    // True bucket totals — the capped row lists feed the UI but the counts
+    // must reflect every row, not just the first 50.
+    let missing = HealthGroupResponse::new(
+        health.missing_total,
+        health
+            .missing_rows
+            .iter()
+            .map(|i| HealthItemResponse::from_item(i, HealthReason::Missing))
+            .collect(),
+    );
+    let needs_review = BucketSplitResponse::new(
+        MetadataHealthGroupResponse::new(
+            health.needs_review_total,
+            health
+                .needs_review_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_item)
+                .collect(),
+        ),
+        MetadataHealthGroupResponse::new(
+            health.needs_review_show_total,
+            health
+                .needs_review_show_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_show)
+                .collect(),
+        ),
+    );
+    let fallback = BucketSplitResponse::new(
+        MetadataHealthGroupResponse::new(
+            health.fallback_total,
+            health
+                .fallback_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_item)
+                .collect(),
+        ),
+        MetadataHealthGroupResponse::new(
+            health.fallback_show_total,
+            health
+                .fallback_show_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_show)
+                .collect(),
+        ),
+    );
+    let missing_metadata = MissingMetadataResponse::new(
+        MetadataHealthGroupResponse::new(
+            health.item_meta_total,
+            health
+                .item_meta_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_item)
+                .collect(),
+        ),
+        MetadataHealthGroupResponse::new(
+            health.show_meta_total,
+            health
+                .show_meta_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_show)
+                .collect(),
+        ),
+    );
+
+    let all_clear =
+        missing.count == 0 && needs_review.items.count == 0 && needs_review.shows.count == 0;
+    Ok(Json(HealthReportResponse::new(
+        mariner_core::util::now_secs().unwrap_or(0),
+        if all_clear
+            && fallback.items.count == 0
+            && fallback.shows.count == 0
+            && missing_metadata.items.count == 0
+            && missing_metadata.shows.count == 0
+        {
+            "ok".to_owned()
+        } else {
+            "attention".to_owned()
+        },
+        missing,
+        needs_review,
+        fallback,
+        missing_metadata,
+        health
+            .libraries
+            .iter()
+            .map(LibraryPipelineStatusResponse::from_library)
+            .collect(),
+    )))
+}
+
+/// Query parameters for the paginated needs-review endpoint.
+#[derive(Debug, Deserialize)]
+pub struct NeedsReviewQuery {
+    /// Column to page: `movie` or `tv`.
+    pub r#type: String,
+    /// 1-based page number (default 1).
+    pub page: Option<u64>,
+    /// Rows per page, 1..=100 (default 25).
+    pub limit: Option<u64>,
+}
+
+/// One page of the unified needs-review list — the health page's Movies / TV
+/// Shows columns (Issue 6: needs-review + fallback + missing-metadata merged
+/// into one section, split by library type, real pagination). Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/needs-review",
+    tag = "admin",
+    params(
+        ("type" = String, Query, description = "Column to page: `movie` or `tv`"),
+        ("page" = u64, Query, description = "1-based page number (default 1)"),
+        ("limit" = u64, Query, description = "Rows per page, 1..=100 (default 25)"),
+    ),
+    responses(
+        (status = 200, description = "One needs-review page", body = NeedsReviewPageResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 422, description = "Invalid type / page / limit", body = ErrorBody),
+    )
+)]
+async fn get_needs_review(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Query(q): Query<NeedsReviewQuery>,
+) -> Result<Json<NeedsReviewPageResponse>, ApiError> {
+    require_admin(&auth)?;
+    let kind = match q.r#type.as_str() {
+        "movie" => NeedsReviewKind::Movie,
+        "tv" => NeedsReviewKind::Tv,
+        other => {
+            return Err(ApiError::UnprocessableEntity(format!(
+                "needs-review type must be 'movie' or 'tv', got '{other}'"
+            )))
+        }
+    };
+    let page = q.page.unwrap_or(1);
+    let limit = q.limit.unwrap_or(25);
+    if page == 0 || !(1..=100).contains(&limit) {
+        return Err(ApiError::UnprocessableEntity(
+            "page must be >= 1 and limit must be between 1 and 100".to_owned(),
+        ));
+    }
+    let page_data = state
+        .system_service
+        .needs_review_page(kind, page, limit)
+        .await?;
+    Ok(Json(NeedsReviewPageResponse::from_page(
+        kind, page, limit, &page_data,
+    )))
+}
+
+/// The configured match providers (the manual-resolve modal's picker). Admin
+/// only. Empty when no providers are configured.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/metadata/providers",
+    tag = "admin",
+    responses(
+        (status = 200, description = "Distinct match-provider names", body = MetadataProvidersResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+    )
+)]
+async fn get_metadata_providers(
+    State(service): State<Option<EnrichmentService>>,
+    auth: AuthUser,
+) -> Result<Json<MetadataProvidersResponse>, ApiError> {
+    require_admin(&auth)?;
+    let (names, movie, tv, music) = match service {
+        Some(service) => (
+            service.provider_names(),
+            service.default_provider_for(&mariner_core::LibraryType::Movie),
+            service.default_provider_for(&mariner_core::LibraryType::Tv),
+            service.default_provider_for(&mariner_core::LibraryType::Music),
+        ),
+        None => (Vec::new(), None, None, None),
+    };
+    Ok(Json(MetadataProvidersResponse::new(
+        names,
+        MetadataProviderDefaults::new(movie, tv, music),
+    )))
+}
+
+/// Search one named provider for a media item — returns every candidate so
+/// the admin can pick (the health page's manual-resolve modal). Admin only.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/metadata/{item_id}/search",
+    request_body = ProviderSearchRequest,
+    params(
+        ("item_id" = String, Path, description = "Media item id"),
+    ),
+    responses(
+        (status = 200, description = "Provider candidates", body = Vec<MetadataCandidateResponse>),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "Item or provider not found"),
+        (status = 503, description = "No metadata providers configured"),
+        (status = 502, description = "Upstream provider failure", body = crate::error::ErrorBody),
+    ),
+    tag = "admin"
+)]
+async fn search_metadata(
+    State(service): State<Option<EnrichmentService>>,
+    auth: AuthUser,
+    Path(item_id): Path<String>,
+    Json(req): Json<ProviderSearchRequest>,
+) -> Result<Json<Vec<MetadataCandidateResponse>>, ApiError> {
+    require_admin(&auth)?;
+    let service = service.ok_or_else(|| {
+        ApiError::ServiceUnavailable("no metadata providers configured on this server".to_owned())
+    })?;
+    if req.query.trim().is_empty() {
+        return Err(ApiError::Model(
+            mariner_core::ModelError::InvalidFieldValue {
+                field_name: "query".into(),
+                message: "query must not be empty".into(),
+            },
+        ));
+    }
+    // Cap the query length before it reaches the provider gateway — an
+    // unbounded admin input must not become an unbounded provider request or
+    // log line (M14).
+    let query = mariner_core::util::truncate_chars(&req.query, 200);
+    let candidates = service
+        .search_provider_for_item(ItemId::parse_str(&item_id)?, &req.provider, query)
+        .await
+        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
+    Ok(Json(
+        candidates
+            .iter()
+            .map(MetadataCandidateResponse::from_result)
+            .collect(),
+    ))
+}
+
+/// Persist a provider entry (fetched by its provider id) for a media item —
+/// the health page's manual-resolve confirm step. Clears `needs_review`.
+/// Admin only.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/metadata/{item_id}/apply",
+    request_body = ProviderApplyRequest,
+    params(
+        ("item_id" = String, Path, description = "Media item id"),
+    ),
+    responses(
+        (status = 204, description = "Metadata applied"),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "Item or provider not found"),
+        (status = 503, description = "No metadata providers configured"),
+        (status = 502, description = "Upstream provider failure", body = crate::error::ErrorBody),
+    ),
+    tag = "admin"
+)]
+async fn apply_metadata(
+    State(service): State<Option<EnrichmentService>>,
+    auth: AuthUser,
+    Path(item_id): Path<String>,
+    Json(req): Json<ProviderApplyRequest>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    require_admin(&auth)?;
+    let service = service.ok_or_else(|| {
+        ApiError::ServiceUnavailable("no metadata providers configured on this server".to_owned())
+    })?;
+    if req.provider_id.trim().is_empty() {
+        return Err(ApiError::Model(
+            mariner_core::ModelError::InvalidFieldValue {
+                field_name: "provider_id".into(),
+                message: "provider_id must not be empty".into(),
+            },
+        ));
+    }
+    if !validate_provider_id_shape(&req.provider_id) {
+        return Err(ApiError::Model(
+            mariner_core::ModelError::InvalidFieldValue {
+                field_name: "provider_id".into(),
+                message: "provider_id must be a single path-safe identifier".into(),
+            },
+        ));
+    }
+    service
+        .apply_provider_metadata(
+            ItemId::parse_str(&item_id)?,
+            &req.provider,
+            &req.provider_id,
+        )
+        .await
+        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// Search one named provider for a whole TV show — returns every candidate so
+/// the admin can pick (the health page's manual-resolve modal for an
+/// unresolved show). Admin only.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/shows/{show_id}/metadata/search",
+    request_body = ProviderSearchRequest,
+    params(
+        ("show_id" = String, Path, description = "TV show id"),
+    ),
+    responses(
+        (status = 200, description = "Provider candidates", body = Vec<MetadataCandidateResponse>),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "Show or provider not found"),
+        (status = 503, description = "No metadata providers configured"),
+        (status = 502, description = "Upstream provider failure", body = crate::error::ErrorBody),
+    ),
+    tag = "admin"
+)]
+async fn search_show_metadata(
+    State(service): State<Option<EnrichmentService>>,
+    auth: AuthUser,
+    Path(show_id): Path<String>,
+    Json(req): Json<ProviderSearchRequest>,
+) -> Result<Json<Vec<MetadataCandidateResponse>>, ApiError> {
+    require_admin(&auth)?;
+    let service = service.ok_or_else(|| {
+        ApiError::ServiceUnavailable("no metadata providers configured on this server".to_owned())
+    })?;
+    if req.query.trim().is_empty() {
+        return Err(ApiError::Model(
+            mariner_core::ModelError::InvalidFieldValue {
+                field_name: "query".into(),
+                message: "query must not be empty".into(),
+            },
+        ));
+    }
+    // Cap the query length before it reaches the provider gateway (M14).
+    let query = mariner_core::util::truncate_chars(&req.query, 200);
+    let candidates = service
+        .search_provider_for_show(ShowId::parse_str(&show_id)?, &req.provider, query)
+        .await
+        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
+    Ok(Json(
+        candidates
+            .iter()
+            .map(MetadataCandidateResponse::from_result)
+            .collect(),
+    ))
+}
+
+/// Persist a provider entry (fetched by its provider id) for a whole TV show —
+/// the health page's manual-resolve confirm step for an unresolved show. Admin
+/// only. Reports the show's remaining metadata gaps instead of a bare
+/// 204, so the admin learns what still needs work without re-checking health.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/shows/{show_id}/metadata/apply",
+    request_body = ProviderApplyRequest,
+    params(
+        ("show_id" = String, Path, description = "TV show id"),
+    ),
+    responses(
+        (status = 200, description = "Metadata applied, with remaining gaps", body = ApplyShowMetadataResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "Show or provider not found"),
+        (status = 503, description = "No metadata providers configured"),
+        (status = 502, description = "Upstream provider failure", body = crate::error::ErrorBody),
+    ),
+    tag = "admin"
+)]
+async fn apply_show_metadata(
+    State(service): State<Option<EnrichmentService>>,
+    auth: AuthUser,
+    Path(show_id): Path<String>,
+    Json(req): Json<ProviderApplyRequest>,
+) -> Result<Json<ApplyShowMetadataResponse>, ApiError> {
+    require_admin(&auth)?;
+    let service = service.ok_or_else(|| {
+        ApiError::ServiceUnavailable("no metadata providers configured on this server".to_owned())
+    })?;
+    if req.provider_id.trim().is_empty() {
+        return Err(ApiError::Model(
+            mariner_core::ModelError::InvalidFieldValue {
+                field_name: "provider_id".into(),
+                message: "provider_id must not be empty".into(),
+            },
+        ));
+    }
+    if !validate_provider_id_shape(&req.provider_id) {
+        return Err(ApiError::Model(
+            mariner_core::ModelError::InvalidFieldValue {
+                field_name: "provider_id".into(),
+                message: "provider_id must be a single path-safe identifier".into(),
+            },
+        ));
+    }
+    let show_id = ShowId::parse_str(&show_id)?;
+    service
+        .apply_provider_metadata_for_show(show_id.clone(), &req.provider, &req.provider_id)
+        .await
+        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
+    // Report what the show still needs after the apply — the admin's old
+    // "204 but still unresolved" loop closed in one round trip.
+    let gaps = service
+        .show_remaining_gaps(&show_id)
+        .await
+        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
+    Ok(Json(ApplyShowMetadataResponse::from_gaps(gaps)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_helpers::body_json;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use mariner_core::test_support::seed_user;
+    use tower::util::ServiceExt;
+
+    #[tokio::test]
+    async fn admin_routes_require_admin() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let standard = seed_user(&_db.handle, "standard", false).await;
+        let standard_token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .unwrap();
+        let app = router().with_state(state);
+
+        for path in ["/api/v1/admin/duplicates", "/api/v1/admin/health"] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header("cookie", format!("mariner_session={standard_token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{path} admin-only");
+
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{path} works for admin");
+        }
+    }
+
+    #[tokio::test]
+    async fn health_reports_ok_summary_on_clean_library() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/health")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["summary"], "ok");
+        assert_eq!(body["missing"]["count"], 0);
+        assert_eq!(body["needs_review"]["items"]["count"], 0);
+        assert_eq!(body["needs_review"]["shows"]["count"], 0);
+        assert_eq!(body["fallback"]["items"]["count"], 0);
+        assert_eq!(body["fallback"]["shows"]["count"], 0);
+        assert!(body["checked_at"].as_i64().is_some());
+    }
+
+    #[tokio::test]
+    async fn health_missing_metadata_has_no_seasons_bucket_and_rolls_shows_up() {
+        use mariner_core::LibraryType;
+        use mariner_core::NewTvSeason;
+        use mariner_core::NewTvShow;
+
+        let db = mariner_core::test_support::test_db().await;
+        let handle = db.handle.clone();
+        let tv_lib =
+            mariner_core::test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = mariner_core::test_support::now_secs();
+        let show = mariner_core::test_support::insert_tv_show(
+            &handle,
+            &NewTvShow {
+                library_id: tv_lib.id.clone(),
+                title: "Incomplete Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        // A season with no `name` — the show-level predicate rolls this up so
+        // the admin manages TV enrichment at the show (not season) level.
+        mariner_core::test_support::insert_tv_season(
+            &handle,
+            &NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/health")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+
+        // The standalone `seasons` bucket is gone — the response DTO only has
+        // `items` and `shows`.
+        assert!(
+            body["missing_metadata"].get("seasons").is_none(),
+            "health response must not include a seasons bucket"
+        );
+        // An incomplete season rolls its show into the shows bucket.
+        assert_eq!(body["missing_metadata"]["shows"]["count"], 1);
+        assert_eq!(
+            body["missing_metadata"]["shows"]["items"][0]["title"],
+            "Incomplete Show"
+        );
+    }
+
+    #[tokio::test]
+    async fn health_needs_review_and_fallback_shows_roll_up_episodes_into_one_show() {
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+        use mariner_core::LibraryType;
+        use mariner_core::NewTvSeason;
+        use mariner_core::NewTvShow;
+
+        let db = mariner_core::test_support::test_db().await;
+        let handle = db.handle.clone();
+        let tv_lib =
+            mariner_core::test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = mariner_core::test_support::now_secs();
+
+        let show = mariner_core::test_support::insert_tv_show(
+            &handle,
+            &NewTvShow {
+                library_id: tv_lib.id.clone(),
+                title: "Review Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        let season = mariner_core::test_support::insert_tv_season(
+            &handle,
+            &NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+
+        // Three episodes in the same show: two with a plain fallback row
+        // (provider='fallback', needs_review=0 — the failed-enrichment shape)
+        // and one flagged needs_review (the ambiguous-match shape). The
+        // buckets are mutually exclusive, so each flags the show once.
+        for i in 0..3 {
+            let ep = mariner_core::models::media_item::insert(
+                &handle,
+                &mariner_core::NewMediaItem::builder()
+                    .library_id(tv_lib.id.clone())
+                    .path(format!("/tv/review/s01e{:02}.mkv", i + 1))
+                    .size(1_000_000)
+                    .mtime(t)
+                    .season_id(Some(season.id.clone()))
+                    .episode_number(Some(i as i64 + 1))
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .expect("valid NewMediaItem"),
+            )
+            .await
+            .expect("insert episode");
+            mariner_core::test_support::seed_media_metadata(
+                &handle,
+                &ep.id,
+                &format!("Review S1E{}", i + 1),
+            )
+            .await;
+            if i < 2 {
+                // Plain fallback (failed enrichment): provider='fallback'.
+                db.handle
+                    .update(
+                        WritePriority::Low,
+                        TableName::MediaMetadata,
+                        vec!["provider"],
+                        vec![SqlValue::text("fallback")],
+                        vec!["media_item_id"],
+                        vec![SqlValue::text(ep.id.to_string())],
+                    )
+                    .await
+                    .expect("mark episode fallback");
+            } else {
+                // Ambiguous match: flagged for review (canonical bucket).
+                db.handle
+                    .update(
+                        WritePriority::Low,
+                        TableName::MediaMetadata,
+                        vec!["needs_review"],
+                        vec![SqlValue::integer(1)],
+                        vec!["media_item_id"],
+                        vec![SqlValue::text(ep.id.to_string())],
+                    )
+                    .await
+                    .expect("flag episode needs_review");
+            }
+        }
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/health")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+
+        // 3 flagged episodes (2 fallback + 1 review) roll into exactly ONE
+        // show row per bucket — and the review-flagged episode is NOT
+        // double-counted in the fallback bucket (buckets are mutually
+        // exclusive; needs-review is canonical).
+        assert_eq!(
+            body["needs_review"]["shows"]["count"], 1,
+            "all needs-review episodes roll into one show"
+        );
+        assert_eq!(
+            body["needs_review"]["shows"]["items"][0]["title"],
+            "Review Show"
+        );
+
+        assert_eq!(
+            body["fallback"]["shows"]["count"], 1,
+            "fallback episodes roll into one show; review-flagged is excluded"
+        );
+        assert_eq!(
+            body["fallback"]["shows"]["items"][0]["title"],
+            "Review Show"
+        );
+
+        // No episode surfaces in the media-items subgroups.
+        assert_eq!(body["needs_review"]["items"]["count"], 0);
+        assert_eq!(body["fallback"]["items"]["count"], 0);
+    }
+
+    #[tokio::test]
+    async fn health_reports_fallback_bucket_for_filename_title_items() {
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+        use mariner_core::LibraryType;
+        let db = mariner_core::test_support::test_db().await;
+        let lib = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Movies",
+            LibraryType::Movie,
+            "/media/movies",
+        )
+        .await;
+        let item = mariner_core::test_support::seed_media_item(
+            &db.handle,
+            &lib.id,
+            "/media/movies/stuck.mkv",
+        )
+        .await;
+        // Write a filename-title fallback row (provider = 'fallback') via the
+        // WriteActor — never raw INSERT in route tests (CI Write-SQL gate).
+        mariner_core::test_support::seed_media_metadata(&db.handle, &item.id, "Stuck (2010)").await;
+        db.handle
+            .update(
+                WritePriority::Low,
+                TableName::MediaMetadata,
+                vec!["provider"],
+                vec![SqlValue::text("fallback")],
+                vec!["media_item_id"],
+                vec![SqlValue::text(item.id.to_string())],
+            )
+            .await
+            .expect("mark fallback provider");
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/health")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["fallback"]["items"]["count"], 1);
+        assert_eq!(
+            body["fallback"]["items"]["items"][0]["title"], "Stuck (2010)",
+            "the fallback row is surfaced with its filename title"
+        );
+        assert_eq!(body["fallback"]["shows"]["count"], 0);
+        assert_eq!(
+            body["summary"], "attention",
+            "fallback items keep the page in attention"
+        );
+    }
+
+    #[tokio::test]
+    async fn health_counts_report_true_totals_beyond_the_fifty_item_cap() {
+        use mariner_core::LibraryType;
+        let db = mariner_core::test_support::test_db().await;
+        let lib = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Movies",
+            LibraryType::Movie,
+            "/media/movies",
+        )
+        .await;
+        let now = mariner_core::test_support::now_secs();
+        for i in 0..60 {
+            let item = mariner_core::test_support::seed_media_item(
+                &db.handle,
+                &lib.id,
+                &format!("/media/movies/gone-{i}.mkv"),
+            )
+            .await;
+            mariner_core::models::media_item::mark_missing(&db.pool, &db.handle, item.id, now)
+                .await
+                .expect("mark missing");
+        }
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/health")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(
+            body["missing"]["count"], 60,
+            "count is the true total, not the capped item list"
+        );
+        assert_eq!(
+            body["missing"]["items"].as_array().unwrap().len(),
+            50,
+            "items stay capped at 50"
+        );
+        assert_eq!(body["summary"], "attention");
+    }
+
+    #[tokio::test]
+    async fn metadata_providers_reports_defaults_for_movie_and_tv() {
+        use mariner_core::services::EnrichmentService;
+        use mariner_core::Gateway;
+        use mariner_core::LibraryType;
+        use mariner_core::StubProvider;
+        use std::sync::Arc;
+
+        let db = mariner_core::test_support::test_db().await;
+        // movie → stub (default), tv → stub-stub; the defaults map must carry
+        // the FIRST configured provider per type.
+        let stub = Arc::new(StubProvider::new());
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![stub.clone()])
+            .with_match_providers(LibraryType::Tv, vec![stub.clone(), stub.clone()]);
+        let enrichment = EnrichmentService::new(
+            db.pool.clone(),
+            gateway,
+            mariner_core::events::EventBus::new(),
+            db.handle.clone(),
+        );
+        let state = crate::AppState::new(db.pool.clone(), None)
+            .with_write_actor_all(&db.handle)
+            .with_enrichment(enrichment);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/metadata/providers")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["names"].as_array().unwrap().len(), 1);
+        assert_eq!(body["names"][0], "stub");
+        assert_eq!(body["defaults"]["movie"], "stub");
+        assert_eq!(body["defaults"]["tv"], "stub");
+    }
+
+    #[tokio::test]
+    async fn metadata_providers_defaults_are_null_without_enrichment() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/metadata/providers")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["names"].as_array().unwrap().len(), 0);
+        assert!(body["defaults"]["movie"].is_null());
+        assert!(body["defaults"]["tv"].is_null());
+    }
+
+    #[tokio::test]
+    async fn show_metadata_search_and_apply_handlers_work() {
+        use mariner_core::services::EnrichmentService;
+        use mariner_core::Gateway;
+        use mariner_core::LibraryType;
+        use mariner_core::NewTvShow;
+        use mariner_core::StubProvider;
+        use std::sync::Arc;
+
+        let db = mariner_core::test_support::test_db().await;
+        let tv_lib =
+            mariner_core::test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+        let t = mariner_core::test_support::now_secs();
+        let show = mariner_core::test_support::insert_tv_show(
+            &db.handle,
+            &NewTvShow {
+                library_id: tv_lib.id.clone(),
+                title: "Full Test Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+
+        let stub = Arc::new(StubProvider::new());
+        let gateway = Gateway::new().with_match_providers(LibraryType::Tv, vec![stub]);
+        let enrichment = EnrichmentService::new(
+            db.pool.clone(),
+            gateway,
+            mariner_core::events::EventBus::new(),
+            db.handle.clone(),
+        );
+        let state = crate::AppState::new(db.pool.clone(), None)
+            .with_write_actor_all(&db.handle)
+            .with_enrichment(enrichment);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        // Search returns stub candidates for the show.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/admin/shows/{}/metadata/search", show.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        "{\"provider\":\"stub\",\"query\":\"Full Test Show\"}".to_owned(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert!(
+            !body.as_array().unwrap().is_empty(),
+            "search should return at least one candidate"
+        );
+
+        // Apply persists the chosen provider entry to the whole show and
+        // reports the remaining gaps (A3b) — 200 with a body, not a bare 204.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/admin/shows/{}/metadata/apply", show.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        "{\"provider\":\"stub\",\"provider_id\":\"stub-tv-full\"}".to_owned(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["applied"], true, "apply response confirms success");
+        assert_eq!(
+            body["remaining"]["incomplete_episodes"], 0,
+            "the bare test show has no episodes to leave unmatched"
+        );
+        assert_eq!(
+            body["remaining"]["episodes"].as_array().map(Vec::len),
+            Some(0)
+        );
+
+        let updated = mariner_core::models::tv_show::find_by_id(&db.pool, show.id)
+            .await
+            .expect("find show");
+        assert_eq!(updated.provider.as_deref(), Some("stub"));
+        assert_eq!(updated.provider_id.as_deref(), Some("stub-tv-full"));
+    }
+
+    // ---- trickplay generate pass (admin action) ----
+
+    #[tokio::test]
+    async fn generate_trickplay_requires_admin() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let standard = seed_user(&_db.handle, "standard", false).await;
+        let standard_token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/trickplay/generate")
+                    .header("cookie", format!("mariner_session={standard_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}".to_owned()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let _ = token;
+    }
+
+    #[tokio::test]
+    async fn generate_trickplay_reports_503_when_not_configured() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/trickplay/generate")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}".to_owned()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn generate_trickplay_enqueues_probed_items_missing_sprites() {
+        use mariner_core::LibraryType;
+        use mariner_core::ProbedTechnicalInfo;
+        use mariner_core::TrickplayRunner;
+
+        let db = mariner_core::test_support::test_db().await;
+        let lib =
+            mariner_core::test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "")
+                .await;
+        let item =
+            mariner_core::test_support::seed_media_item(&db.handle, &lib.id, "/movies/a.mkv").await;
+        mariner_core::models::technical_info::store_probe_result(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            &ProbedTechnicalInfo {
+                container: Some("mkv".into()),
+                video_codec: Some("h264".into()),
+                audio_codec: Some("aac".into()),
+                resolution_width: Some(1920),
+                resolution_height: Some(1080),
+                duration_seconds: Some(600.0),
+                ..ProbedTechnicalInfo::default()
+            },
+        )
+        .await
+        .expect("store probe result");
+
+        // A no-op runner — the pass only enqueues; generation happens on the
+        // worker pool in the background.
+        struct NoopRunner;
+        #[async_trait::async_trait]
+        impl TrickplayRunner for NoopRunner {
+            async fn generate_sprite(
+                &self,
+                _input: &std::path::Path,
+                _output: &std::path::Path,
+                _tile_rows: u32,
+            ) -> Result<bool, mariner_core::TrickplayError> {
+                Ok(false)
+            }
+            fn uses_hwaccel(&self) -> bool {
+                false
+            }
+        }
+        let cache = tempfile::TempDir::new().expect("tempdir");
+        let svc = mariner_core::services::TrickplayService::new(
+            db.pool.clone(),
+            std::sync::Arc::new(NoopRunner),
+            cache.path().to_path_buf(),
+            10,
+            320,
+            180,
+            10,
+            1,
+            mariner_core::events::EventBus::new(),
+        );
+        let pool = svc.clone().spawn_pool();
+        let svc = svc.with_pool(pool.clone());
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let state = state.with_trickplay(svc).with_trickplay_pool(pool);
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/trickplay/generate")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}".to_owned()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total_pending"], 1);
+        assert_eq!(body["enqueued"], 1);
+        assert_eq!(body["dropped"], 0);
+    }
+
+    #[tokio::test]
+    async fn needs_review_pages_split_by_type_with_extras_rollup_and_pagination() {
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+        use mariner_core::LibraryType;
+        use mariner_core::NewTvShow;
+
+        let db = mariner_core::test_support::test_db().await;
+        let handle = db.handle.clone();
+        let movies = mariner_core::test_support::seed_library(
+            &handle,
+            "Movies",
+            LibraryType::Movie,
+            "/media/movies",
+        )
+        .await;
+        let tv =
+            mariner_core::test_support::seed_library(&handle, "TV", LibraryType::Tv, "/media/tv")
+                .await;
+
+        // Movie items across the three buckets: needs-review (ambiguous
+        // fallback shape), fallback-only, and never-enriched (no row). A
+        // fourth item with real metadata must stay out of the list.
+        let ambiguous = mariner_core::test_support::seed_media_item(
+            &handle,
+            &movies.id,
+            "/media/movies/Ambiguous.mkv",
+        )
+        .await;
+        mariner_core::test_support::seed_media_metadata(&handle, &ambiguous.id, "Ambiguous").await;
+        handle
+            .update(
+                WritePriority::Low,
+                TableName::MediaMetadata,
+                vec!["provider", "needs_review"],
+                vec![SqlValue::text("fallback"), SqlValue::integer(1)],
+                vec!["media_item_id"],
+                vec![SqlValue::text(ambiguous.id.to_string())],
+            )
+            .await
+            .expect("flag ambiguous");
+
+        let fallback = mariner_core::test_support::seed_media_item(
+            &handle,
+            &movies.id,
+            "/media/movies/Fallback.mkv",
+        )
+        .await;
+        mariner_core::test_support::seed_media_metadata(&handle, &fallback.id, "Fallback").await;
+        handle
+            .update(
+                WritePriority::Low,
+                TableName::MediaMetadata,
+                vec!["provider"],
+                vec![SqlValue::text("fallback")],
+                vec!["media_item_id"],
+                vec![SqlValue::text(fallback.id.to_string())],
+            )
+            .await
+            .expect("mark fallback");
+
+        let unenriched = mariner_core::test_support::seed_media_item(
+            &handle,
+            &movies.id,
+            "/media/movies/Unenriched.mkv",
+        )
+        .await;
+        let healthy = mariner_core::test_support::seed_media_item(
+            &handle,
+            &movies.id,
+            "/media/movies/Healthy.mkv",
+        )
+        .await;
+        mariner_core::test_support::seed_media_metadata(&handle, &healthy.id, "Healthy").await;
+
+        // TV: one flagged show (no poster), one healthy show (poster set), and
+        // two standalone extras — one under the Example Title folder (attributed
+        // badge), one under a folder matching no show (orphan info line).
+        let t = mariner_core::test_support::now_secs();
+        mariner_core::test_support::insert_tv_show(
+            &handle,
+            &NewTvShow {
+                library_id: tv.id.clone(),
+                title: "Example Title".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert example title");
+        let healthy_show = mariner_core::test_support::insert_tv_show(
+            &handle,
+            &NewTvShow {
+                library_id: tv.id.clone(),
+                title: "Healthy Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert healthy show");
+        handle
+            .update(
+                WritePriority::Low,
+                TableName::TvShows,
+                vec!["poster_url"],
+                vec![SqlValue::text("http://example/poster.jpg")],
+                vec!["id"],
+                vec![SqlValue::text(healthy_show.id.to_string())],
+            )
+            .await
+            .expect("poster healthy show");
+
+        for (path, title) in [
+            (
+                "/media/tv/Example Title (1999)/DVD Extras/title36.mkv",
+                "title36",
+            ),
+            ("/media/tv/Random One-off/oneoff.mkv", "oneoff"),
+        ] {
+            let extra = mariner_core::test_support::seed_media_item(&handle, &tv.id, path).await;
+            mariner_core::test_support::seed_media_metadata(&handle, &extra.id, title).await;
+            handle
+                .update(
+                    WritePriority::Low,
+                    TableName::MediaMetadata,
+                    vec!["provider"],
+                    vec![SqlValue::text("fallback")],
+                    vec!["media_item_id"],
+                    vec![SqlValue::text(extra.id.to_string())],
+                )
+                .await
+                .expect("mark extra fallback");
+        }
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        // Movies: 3 flagged items across the three buckets, real pagination.
+        let page1 = {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/v1/admin/needs-review?type=movie&page=1&limit=2")
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            body_json(res).await
+        };
+        assert_eq!(page1["type"], "movie");
+        assert_eq!(page1["total"], 3);
+        assert_eq!(page1["page"], 1);
+        assert_eq!(page1["limit"], 2);
+        assert_eq!(page1["items"].as_array().unwrap().len(), 2);
+        let page2 = {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/v1/admin/needs-review?type=movie&page=2&limit=2")
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            body_json(res).await
+        };
+        assert_eq!(page2["total"], 3);
+        assert_eq!(page2["items"].as_array().unwrap().len(), 1);
+
+        let mut seen_ids: Vec<&str> = page1["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(page2["items"].as_array().unwrap().iter())
+            .map(|i| i["id"].as_str().unwrap())
+            .collect();
+        seen_ids.sort_unstable();
+        let mut expected = [
+            ambiguous.id.to_string(),
+            fallback.id.to_string(),
+            unenriched.id.to_string(),
+        ];
+        expected.sort_unstable();
+        assert_eq!(
+            seen_ids,
+            expected.iter().map(String::as_str).collect::<Vec<_>>(),
+            "every flagged movie appears exactly once across the pages"
+        );
+        assert!(
+            !seen_ids.contains(&healthy.id.to_string().as_str()),
+            "a real metadata row keeps the item out of needs-review"
+        );
+        // Each row carries its bucket reason.
+        let buckets: Vec<&str> = page1["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(page2["items"].as_array().unwrap().iter())
+            .map(|i| i["bucket"].as_str().unwrap())
+            .collect();
+        assert!(buckets.contains(&"needs_review"));
+        assert!(buckets.contains(&"fallback"));
+        assert!(buckets.contains(&"missing"));
+
+        // TV: the flagged show rolls up, extras attribute to its folder, and
+        // the folder-less file is an info-only orphan. Healthy show absent.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/needs-review?type=tv&page=1")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let tv_page = body_json(res).await;
+        assert_eq!(tv_page["type"], "tv");
+        assert_eq!(tv_page["total"], 1, "only the poster-less show is flagged");
+        assert_eq!(tv_page["orphan_extras"], 1);
+        let shows = tv_page["shows"].as_array().unwrap();
+        assert_eq!(shows.len(), 1);
+        assert_eq!(shows[0]["title"], "Example Title");
+        assert_eq!(
+            shows[0]["unassigned_extras"], 1,
+            "the Example Title-folder extra is a badge on the show row"
+        );
+        assert_eq!(
+            shows[0]["reason"], "missing poster",
+            "the flagged show's reason line is folded"
+        );
+
+        // Validation: an unknown column type is rejected.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/needs-review?type=music")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+}

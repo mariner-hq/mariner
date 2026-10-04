@@ -1,0 +1,60 @@
+# ADR-069: Playback serving — three-way plan, remux cache, HLS session lifecycle, audio passthrough & output codec
+Playback is a three-way ladder — **direct play → remux (Direct Stream) →
+transcode** — decided once in core (`StreamService::serving_plan`) and mapped
+to HTTP by a thin `/stream` handler. `MediaServePlan` = `Direct` |
+`RemuxComplete` (Range-able fMP4) | `RemuxGrowing` (chunked growing file) |
+`Transcode`.
+
+- **Decision lives in core (ADR-022):** direct when the browser plays the
+  source; remux when the codecs play but the container doesn't; everything
+  else — unplayable codecs, `.failed` tombstone, no probe — transcodes. No
+  HTTP types cross into `core`.
+- **ADR-021 exception:** `RemuxRunner::remux` takes
+  `tokio_util::sync::CancellationToken` — tokio-util is transport-neutral
+  async plumbing, already a core dependency; a bespoke type would add
+  ceremony.
+- **Remux cache is anchor-keyed:** `(item_id, source mtime, size,
+  start_seconds)` → `<cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>.mp4`.
+  Changed source = fresh key; ffmpeg fast-seeks to the anchor and rebases
+  timestamps, so media time 0 IS the resume point.
+- **Stream-then-finalize (WI-5 v2):** first play streams the growing file
+  (chunked); the same URL flips to Range serving when the `.done` marker
+  appears (player polls HEAD). Stale partials (file, no marker, no job) are
+  deleted and re-run. A re-anchor cancels the in-flight job; closing
+  mid-growth keeps the job (rewatch cache-hit).
+- **`.failed` tombstone → transcode** (no doomed ffmpeg re-spawn per request);
+  swept on a ~1 h TTL cadence so transient failures retry.
+- **Guests consume, never build:** a guest stream uses existing cache entries
+  but never spawns a remux (`may_build=false` — a share link must not mint
+  cache files or drive ffmpeg churn); falls back to transcode (rate-limited
+  120/min); per-item anchor cap (newest 3) bounds disk growth.
+- **`[remux]` config:** `cache_dir` (`./data/remux`), `max_concurrent` (2),
+  `ttl_seconds` (7 d). An in-flight map dedupes concurrent first-requests.
+- **Pause watchdog (MAR-124):** no `.ts` request for `pause_grace_seconds`
+  (20 s) → SIGSTOP the transcode (5 s tick); the next segment request SIGCONTs
+  it. Playlist polls deliberately don't count. `-hls_list_size 0` segments
+  are immutable, so a mid-write SIGSTOP can never serve a partial.
+- **Slot semantics (M5):** a SUSPENDED transcode RELEASES the global +
+  per-user permits (a paused tab must not pin the single slot), re-acquired
+  (bounded 5 s) before SIGCONT. Abandoned paused sessions are torn down after
+  `teardown_grace_seconds` (180 s).
+- **Completed-session reaping (Fix D/E/B):** the session task outlives the
+  transcode; a completed session's dir is reaped after teardown grace;
+  `end_session` removes the dir itself; teardown drops segment + source page
+  caches first.
+- **Audio passthrough (MAR-127):** when the primary codec is in
+  `hls.audio_passthrough_codecs` — **empty by default** (desktop Chrome's MSE
+  has no AC-3; opt-in for Safari/TV apps) — the ladder emits `-c:a copy` per
+  variant instead of a 128k AAC re-encode; the master playlist `CODECS`
+  advertises the real codec so players filter variants they can't decode.
+  dts/truehd stay AAC.
+- **Output video codec (MAR-128):** `hls.output_video_codec` = `h264`
+  (default) / `hevc` / `av1`; HEVC/AV1 are hardware-only, gated by a
+  per-codec startup probe, fail-closed to H.264. Full-GPU VAAPI ladders
+  (MAR-125) gated by `hls.full_gpu_ladder`, retrying down to the CPU chain
+  then software.
+
+Spend CPU only when the browser can't play the source. The anchor-keyed cache
+makes every rewatch/resume an instant cache hit; the lifecycle work turns a
+fire-and-forget transcode into a supervised, reaped session; the per-codec
+probes make the new config surface fail-closed.

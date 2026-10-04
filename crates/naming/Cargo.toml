@@ -1,0 +1,8 @@
+[package]
+name = "mariner-naming"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+
+[dependencies]
+mariner-types = { path = "../types" }

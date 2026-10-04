@@ -64,13 +64,13 @@ export const SubtitleLayer = memo(function SubtitleLayer({ itemId, trackId, offs
       const key = `${itemId}/${trackId}`;
       let pending = CUE_CACHE.get(key);
       if (!pending) {
-        // Through the generated client (ADR-044); parseAs text — VTT is a
+        // Through the generated client; parseAs text — VTT is a
         // text media format, not JSON.
         pending = client.subtitles.items.subtitles
           .getById.get(itemId, trackId, { parseAs: "text" })
           .then((res) => {
             // The spec declares the body as `text/vtt: unknown` — narrow it
-            // at the trust boundary instead of casting (ADR-057).
+            // at the trust boundary instead of casting.
             if (res.error != null || typeof res.data !== "string") {
               throw new Error("subtitle fetch failed");
             }
@@ -109,7 +109,7 @@ export const SubtitleLayer = memo(function SubtitleLayer({ itemId, trackId, offs
   const colorClass = style.color === "yellow" ? "text-yellow-300" : "text-white";
   const bgClass =
     style.background === "solid" ? "bg-black" : style.background === "none" ? "bg-transparent" : "bg-black/60";
-  // Named utilities (ADR-050) — the anchor heights are design-system values,
+  // Named utilities — the anchor heights are design-system values,
   // not one-off arbitrary classes.
   const bottomClass = style.position === "high" ? "subtitle-anchor-high" : "subtitle-anchor-low";
   const paddingClass = style.background === "none" ? "px-0 py-0" : "px-3 py-1.5";

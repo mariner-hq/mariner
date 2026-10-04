@@ -53,11 +53,11 @@ import { strings } from "@/lib/strings";
 import { usePartyExit } from "@/features/party/hooks/use-party-actions";
 
 /* ------------------------------------------------------------------ */
-/*  Provider                                                           */
+/*  Provider */
 /* ------------------------------------------------------------------ */
 
 /**
- * The player's playback orchestrator (ADR-037/033): owns every data fetch,
+ * The player's playback orchestrator: owns every data fetch,
  * the playback lifecycle, position persistence, and the UI state the chrome
  * components consume.
  *
@@ -290,7 +290,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [remuxFinalizeTick, setRemuxFinalizeTick] = useState(0);
 
   /* ---- Sub-hooks: chrome overlay UI, subtitles, position persistence,
-     media wiring and playback attach (ADR-033 — one concern per module). ---- */
+     media wiring and playback attach. ---- */
   const {
     idle,
     settingsOpen,
@@ -630,7 +630,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const interval = setInterval(() => {
       if (playingRef.current) return; // hls.js playlist polls keep it warm
       // Warm the session dir server-side through the generated client
-      // (ADR-044). The body is irrelevant — the request itself refreshes the
+      // . The body is irrelevant — the request itself refreshes the
       // session's idle timer.
       const session = hlsSessionRef.current;
       if (!session) return;
@@ -697,7 +697,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [dispatch]);
 
   /* ---- Actions (wrapping the <video> + hls.js APIs, split by concern —
-     ADR-033). ---- */
+     ). ---- */
   const { togglePlay, seek, seekExact, seekBy, replay, forward, toggleFullscreen } = usePlayerTransport({
     videoRef,
     stageRef,
@@ -885,7 +885,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   /* ---- Keyboard shortcuts (design 07 P7.1) + Escape fallback. Active only
      while an item is open — with nothing playing, Space/arrows must scroll
-     the page natively (the provider is mounted app-wide, ADR-049). ---- */
+     the page natively (the provider is mounted app-wide, ). ---- */
   usePlayerShortcuts(
     {
       togglePlay: togglePlayAction,
@@ -918,7 +918,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // for remux).
   const sessionStart = windowStartSeconds;
 
-  /* ---- High-frequency playback telemetry in its own context (ADR-033):
+  /* ---- High-frequency playback telemetry in its own context:
      the ~4 Hz position ticks re-render only the seek bar and the subtitle
      layer, never the rest of the chrome. ---- */
   const positionValue = useMemo(

@@ -104,9 +104,9 @@ if [ "$has_rust" = "0" ] && [ "$has_web" = "0" ] && [ "$has_web_lite" = "0" ]; t
 fi
 
 total=0
-[ "$has_rust" = "1" ] && total=$((total + 6))
-[ "$has_web" = "1" ] && total=$((total + 2))
-[ "$has_web_lite" = "1" ] && total=$((total + 1))
+[ "$has_rust" = "1" ] && total=$((total + 9))
+[ "$has_web" = "1" ] && total=$((total + 3))
+[ "$has_web_lite" = "1" ] && total=$((total + 2))
 n=0
 
 # --- cargo gates (rust scope) ----------------------------------------------
@@ -130,13 +130,26 @@ if [ "$has_rust" = "1" ]; then
     cargo fmt --all -- --check
     echo "OK - formatting clean"
 
+    n=$((n + 1)); echo "[$n/$total] crate graph check (ADR-073)..."
+    bash scripts/check-crate-graph.sh
+    echo "OK - crate graph enforced"
+
+    n=$((n + 1)); echo "[$n/$total] Rust comment-citation guard (ADR-012)..."
+    comment_hits=$(grep -rInE '^[[:space:]]*(///|//!|//|/\*|\{/\*).*(ADR-[0-9]{3}|MAR-[0-9]{3})' crates/ 2>/dev/null || true)
+    if [ -n "$comment_hits" ]; then
+      echo "ERROR: ADR-/MAR- references in code comments (ADR-012):" >&2
+      echo "$comment_hits" >&2
+      exit 1
+    fi
+    echo "OK - no ADR-/MAR- references in Rust comments"
+
     n=$((n + 1)); echo "[$n/$total] cargo clippy..."
     cargo clippy --workspace --all-targets -- -D warnings
     echo "OK - clippy clean"
 
     n=$((n + 1)); echo "[$n/$total] write-SQL invariant grep..."
     write_sql=$(grep -rnE "\b(INSERT INTO|UPDATE |DELETE FROM|ON CONFLICT)\b" crates/ 2>/dev/null \
-      | grep -vE "crates/core/src/write_actor\\.rs|activity_feed" \
+      | grep -vE "crates/db/src/write_actor/|crates/db/src/write_actor\.rs|activity_feed" \
       | grep -vE "://|//" || true)
     if [ -n "$write_sql" ]; then
       echo "ERROR: SQLite write SQL found outside write_actor.rs / activity_feed:" >&2
@@ -144,6 +157,15 @@ if [ "$has_rust" = "1" ]; then
       exit 1
     fi
     echo "OK - write SQL lives only in write_actor.rs + activity_feed"
+
+    n=$((n + 1)); echo "[$n/$total] crate-alias guard (ADR-073 rule 5)..."
+    alias_hits=$(grep -rnE "pub use mariner_[a-z_]+ as " crates/ 2>/dev/null || true)
+    if [ -n "$alias_hits" ]; then
+      echo "ERROR: module/crate aliases are banned (ADR-073 rule 5); use an explicit type-level 'pub use':" >&2
+      echo "$alias_hits" >&2
+      exit 1
+    fi
+    echo "OK - no module/crate aliases"
 
     n=$((n + 1)); echo "[$n/$total] cargo test..."
     cargo test --workspace
@@ -173,6 +195,15 @@ if [ "$has_web" = "1" ] || [ "$has_web_lite" = "1" ]; then
     n=$((n + 1)); echo "[$n/$total] web typecheck + lint..."
     ( cd web && pnpm run typecheck && pnpm run lint )
     echo "OK - web typecheck + lint clean"
+
+    n=$((n + 1)); echo "[$n/$total] web comment-citation guard (ADR-012)..."
+    web_comment_hits=$(grep -rInE '^[[:space:]]*(///|//|/\*|\{/\*|\*).*(ADR-[0-9]{3}|MAR-[0-9]{3})' web/src 2>/dev/null | grep -v 'types/api.ts' || true)
+    if [ -n "$web_comment_hits" ]; then
+      echo "ERROR: ADR-/MAR- references in web comments (ADR-012):" >&2
+      echo "$web_comment_hits" >&2
+      exit 1
+    fi
+    echo "OK - no ADR-/MAR- references in web comments"
 
     if [ "$has_web" = "1" ]; then
       n=$((n + 1)); echo "[$n/$total] web test + build..."

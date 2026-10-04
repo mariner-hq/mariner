@@ -74,7 +74,7 @@ export interface PartyModeController {
 }
 
 /**
- * Player party mode (MAR-049, plan §10.3): the server-authoritative side of
+ * Player party mode: the server-authoritative side of
  * the player. The server owns the timeline; this hook turns the room's
  * transport events into element commands and turns local transport actions
  * into control POSTs. The provider keeps owning the attach/error machinery —
@@ -111,7 +111,7 @@ export function usePartyMode({
   const session = transport?.session ?? null;
   // Presence = CONNECTED seats — people whose player's room SSE is open and
   // syncing. A member who left the player (even one parked on the live
-  // lobby) has no armed seat and must not show as watching (MAR-049).
+  // lobby) has no armed seat and must not show as watching.
   // Memoized on the SEATS identity, not the whole detail row: the 1 Hz
   // transport merge replaces only `transport`, so `detail.seats` keeps its
   // identity across heartbeats — keying on `detail` would hand the provider
@@ -148,7 +148,7 @@ export function usePartyMode({
     // Publish the server anchor as the initial position. A PAUSED room is
     // heartbeat-silent, so nothing after the join ever fires a timeupdate —
     // without this the scrubber would sit at its initial 00:00 even when the
-    // frame is already at the party position (MAR-049). A playing join gets
+    // frame is already at the party position. A playing join gets
     // the same head start; timeupdate takes over from there.
     dispatch({ type: "position", position: transport?.position_seconds ?? session.session_start_seconds });
   }, [active, session, transport, autoPlayRef, pendingSeekRef, setStartSeconds, dispatch]);
@@ -205,7 +205,7 @@ export function usePartyMode({
     // The element isn't ready yet. A PAUSED room is heartbeat-silent — if
     // this transport is the last one before the media becomes ready (a live
     // join of a paused party), arm one shot so the element still lands at the
-    // paused position once it can play (MAR-049). A PLAYING room needs no
+    // paused position once it can play. A PLAYING room needs no
     // listener: its 1 Hz heartbeats keep re-running this effect and snap as
     // soon as metadata exists — arming here would add/remove a listener on
     // every beat (gauntlet L11). Cleaned up on every re-run, so a later

@@ -9,21 +9,21 @@
 //! → `ScanCompleted`. Cancellation is cooperative via an [`Arc<AtomicBool>`]
 //! checked at the walk phase boundary.
 
-use crate::domain::LibraryId;
 use crate::events::{EventBus, ScanCompleted, ScanStarted, ScanWalkProgress};
-use crate::models::library;
-use crate::models::media_item;
-use crate::models::tv_show;
-use crate::models::{LibraryType, NewLibrary};
+use crate::LibraryId;
+use mariner_db::models::library;
+use mariner_db::models::media_item;
+use mariner_db::models::tv_show;
+use mariner_db::models::{LibraryType, NewLibrary};
 
 // Re-imported for tests below.
-#[allow(unused_imports)]
-use crate::models::{PipelineStatus, ScanStatus};
 use crate::scanner::{ScanError, ScannerService};
 use crate::services::{EnrichmentTask, EnrichmentWorkerPool};
 use crate::services::{ProbeTask, ProbeWorkerPool};
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use futures_util::FutureExt;
+#[allow(unused_imports)]
+use mariner_db::models::{PipelineStatus, ScanStatus};
+use mariner_db::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -49,7 +49,7 @@ pub enum ScanOrchestratorError {
     PathUnset,
     /// A repository/domain-model error.
     #[error(transparent)]
-    Model(#[from] crate::models::ModelError),
+    Model(#[from] mariner_db::models::ModelError),
     /// A scanner (walk) error.
     #[error(transparent)]
     Scan(#[from] ScanError),
@@ -464,7 +464,7 @@ impl ScanOrchestratorService {
         // (it is the last completed run's final counters, like last_scan_at).
         // Trickplay is deliberately NOT enqueued here — user decision
         // (2026-08-30): the scan pipeline never feeds sprite generation
-        // (on-demand + the manual admin pass feed it, MAR-044 model).
+        //
         if !cancel.load(Ordering::Relaxed) {
             // Enrichment pool: only items that need metadata — and, after the
             // first completed run, only items/shows new or changed this scan
@@ -666,7 +666,7 @@ impl ScanOrchestratorService {
                     let wa = match &self.write_actor {
                         Some(wa) => wa,
                         None => {
-                            return Err(crate::models::ModelError::DatabaseError(
+                            return Err(mariner_db::models::ModelError::DatabaseError(
                                 "write_actor required to create library".to_owned(),
                             )
                             .into());
@@ -674,7 +674,7 @@ impl ScanOrchestratorService {
                     };
                     let lib = match library::insert(wa, &new_lib).await {
                         Ok(lib) => lib,
-                        Err(crate::models::ModelError::DuplicateLibrary(_)) => {
+                        Err(mariner_db::models::ModelError::DuplicateLibrary(_)) => {
                             tracing::warn!(
                                 path = %new_lib.path,
                                 "skipping configured library path — a library with this name already exists"
@@ -684,7 +684,7 @@ impl ScanOrchestratorService {
                         Err(e) => return Err(e.into()),
                     };
                     report.created += 1;
-                    if r#type == crate::models::LibraryType::Other {
+                    if r#type == mariner_db::models::LibraryType::Other {
                         tracing::warn!(
                             path = %lib.path,
                             "configured library type guessed as 'other' — set its type in the UI so it can be scanned"
@@ -712,11 +712,11 @@ impl ScanOrchestratorService {
 mod tests {
     use super::*;
     use crate::events::{DomainEvent, EventSubscriber};
-    use crate::models::media_item;
-    use crate::models::{Library, LibraryType};
     use crate::services::LibraryService;
     use crate::test_support;
     use async_trait::async_trait;
+    use mariner_db::models::media_item;
+    use mariner_db::models::{Library, LibraryType};
     use std::fs;
     use std::sync::Mutex;
     use tempfile::TempDir;
@@ -874,7 +874,7 @@ mod tests {
             .expect_err("missing");
         assert!(matches!(
             err,
-            ScanOrchestratorError::Model(crate::models::ModelError::LibraryNotFound(_))
+            ScanOrchestratorError::Model(mariner_db::models::ModelError::LibraryNotFound(_))
         ));
 
         // A row without a path (pre-1.0 backfill) cannot be scanned yet.
@@ -1004,12 +1004,12 @@ mod tests {
     /// enrichment pool → workers process items asynchronously.
     #[tokio::test]
     async fn pipeline_with_enrichment_pool_enqueues_and_enriches() {
-        use crate::metadata::gateway::Gateway;
-        use crate::metadata::{
+        use crate::services::EnrichmentService;
+        use mariner_db::models::media_metadata;
+        use mariner_providers::gateway::Gateway;
+        use mariner_providers::{
             MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
         };
-        use crate::models::media_metadata;
-        use crate::services::EnrichmentService;
 
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
@@ -1114,11 +1114,11 @@ mod tests {
     /// once workers drain (Step 4).
     #[tokio::test]
     async fn pipeline_stamps_running_then_done_with_final_counters() {
-        use crate::metadata::gateway::Gateway;
-        use crate::metadata::{
+        use crate::services::EnrichmentService;
+        use mariner_providers::gateway::Gateway;
+        use mariner_providers::{
             MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
         };
-        use crate::services::EnrichmentService;
         use std::time::Duration;
 
         let db = test_support::test_db().await;
@@ -1238,13 +1238,13 @@ mod tests {
         }
     }
 
-    /// Step 6: start() rejects with Busy while any scan-fed background pool is
+    /// Step 6: start rejects with Busy while any scan-fed background pool is
     /// active — enrichment (run_active) and probe (run_active). The walk
     /// registry still yields AlreadyScanning.
     #[tokio::test]
     async fn start_rejects_busy_background_pools() {
-        use crate::metadata::gateway::Gateway;
         use crate::services::{EnrichmentService, ProbeService};
+        use mariner_providers::gateway::Gateway;
 
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
@@ -1254,8 +1254,8 @@ mod tests {
         // --- enrichment pool active (run_active, no tasks needed) ---
         let gateway = Gateway::new().with_match_providers(
             LibraryType::Movie,
-            vec![Arc::new(crate::metadata::StubProvider::new())
-                as Arc<dyn crate::metadata::MatchProvider>],
+            vec![Arc::new(mariner_providers::StubProvider::new())
+                as Arc<dyn mariner_providers::MatchProvider>],
         );
         let svc =
             EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
@@ -1304,12 +1304,12 @@ mod tests {
     /// re-enqueues the item. First scan (never done) takes the full pass.
     #[tokio::test]
     async fn change_aware_rescan_does_not_replay_failures() {
-        use crate::metadata::gateway::Gateway;
-        use crate::metadata::{
+        use crate::services::EnrichmentService;
+        use mariner_db::models::PipelineStatus;
+        use mariner_providers::gateway::Gateway;
+        use mariner_providers::{
             MatchProvider, ProviderError, ProviderMetadata, ProviderSearchResult,
         };
-        use crate::models::PipelineStatus;
-        use crate::services::EnrichmentService;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::time::Duration;
 
@@ -1444,11 +1444,11 @@ mod tests {
     /// `enrichment_total` stay at 0, and the run gates on `pending_shows` (D7).
     #[tokio::test]
     async fn tv_scan_enqueues_show_tasks_only_not_episode_items() {
-        use crate::metadata::gateway::Gateway;
-        use crate::metadata::{
+        use crate::services::EnrichmentService;
+        use mariner_providers::gateway::Gateway;
+        use mariner_providers::{
             MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
         };
-        use crate::services::EnrichmentService;
         use std::time::Duration;
 
         let db = test_support::test_db().await;
@@ -1606,14 +1606,14 @@ mod tests {
     /// counters untouched (D7).
     #[tokio::test]
     async fn tv_scan_show_tasks_write_episode_metadata_end_to_end() {
-        use crate::metadata::gateway::Gateway;
-        use crate::metadata::types::{ProviderEpisode, ProviderRemoteId, ProviderSeason};
-        use crate::metadata::{
+        use crate::services::EnrichmentService;
+        use mariner_db::models::media_metadata;
+        use mariner_db::models::provider_id::{self, ProviderIdEntity};
+        use mariner_providers::gateway::Gateway;
+        use mariner_providers::types::{ProviderEpisode, ProviderRemoteId, ProviderSeason};
+        use mariner_providers::{
             MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
         };
-        use crate::models::media_metadata;
-        use crate::models::provider_id::{self, ProviderIdEntity};
-        use crate::services::EnrichmentService;
         use std::time::Duration;
 
         let db = test_support::test_db().await;

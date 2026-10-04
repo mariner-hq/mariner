@@ -1,4 +1,4 @@
-//! MAR-045 phase 2A validation tool: run the prototype detector against a
+//!  phase 2A validation tool: run the prototype detector against a
 //! real season of episode files and print the detected intro/credits
 //! intervals for a human eyeball pass.
 //!
@@ -7,7 +7,7 @@
 //! fingerprint → `SimilarityDetector` consensus. It exists so the algorithm
 //! can be validated against a real corpus (plan B.2A) before 2B
 //! productionization. It lives in `mariner-bench` with the other dev
-//! tooling (ADR-001 amendment) — never part of the shipped server binary.
+//! tooling — never part of the shipped server binary.
 //!
 //! Usage:
 //! ```text
@@ -28,9 +28,11 @@
 //! shared intro exists at all.
 
 use mariner_core::services::markers::{
-    fuse_credits, window_pair, CreditsMethod, DetectionOutcome, EpisodeSignals,
-    FfmpegMarkerAnalysisRunner, Interval, IntroCreditsDetector, MarkerAnalysisRunner,
-    RejectionReason, SimilarityDetector,
+    fuse_credits, window_pair, CreditsMethod, FfmpegMarkerAnalysisRunner, MarkerAnalysisRunner,
+};
+use mariner_markers::{
+    DetectionOutcome, EpisodeSignals, Interval, IntroCreditsDetector, RejectionReason,
+    SimilarityDetector,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -113,7 +115,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 const MIN_EPISODE_DURATION: f64 = 60.0;
 /// Structural pass defaults — mirrored from the server config (`[markers]`,
-/// ADR-015 four-place sync).
+///  four-place sync).
 const STRUCT_MIN_RUN: f64 = 25.0;
 const STRUCT_END_ANCHOR: f64 = 120.0;
 const STRUCT_SCAN_FPS: f64 = 1.0;
@@ -133,7 +135,7 @@ const STRUCT_PIX_TH: f64 = 0.10;
 const EVAL_TOLERANCES: [f64; 2] = [5.0, 10.0];
 
 /// The scan parameters the lab runs with — defaults mirror the server's
-/// `[markers]` config (ADR-015 four-place sync).
+/// `[markers]` config.
 #[derive(Clone, Copy)]
 struct ScanParams {
     consensus_ratio: f64,
@@ -314,7 +316,7 @@ async fn scan_season(
         // a season contains a skip.
         ep.signal_index = Some(signals.len());
         signals.push(EpisodeSignals {
-            item_id: mariner_core::domain::ItemId::new(),
+            item_id: mariner_types::ItemId::new(),
             duration_seconds: duration,
             opening,
             closing,
@@ -580,7 +582,7 @@ struct FfprobeFormatBasics {
 // --eval — corpus scoring (B.11 step 1)
 // ---------------------------------------------------------------------------
 
-/// Ground-truth JSON: `{"seasons": [{"dir": ..., "episodes": [{"file": ...,
+/// Ground-truth JSON: `{"seasons": [{"dir":..., "episodes": [{"file":...,
 /// "intro": [s, e]?, "credits": [s, e]?, "class": "..."?}]}]}`. Intervals
 /// are optional (absent/null = none expected). `class` names a
 /// failure-taxonomy bucket when the inferred one (intro at_start/shifted/none,
@@ -1267,7 +1269,7 @@ fn print_totals(report: &EvalReport) {
 
 /// The production fingerprint (current 47-bit prototype, D-9).
 fn fingerprint(pcm: &[u8]) -> Vec<u64> {
-    mariner_core::services::markers::fingerprint_pcm(pcm)
+    mariner_markers::fingerprint_pcm(pcm)
 }
 
 /// `--lab` mode (class-1 intro fix investigation, D-9): extract two windows,
@@ -1460,7 +1462,7 @@ fn lab_longest_run(ha: &[u128], hb: &[u128], d: i64, tol: u32) -> (usize, usize)
 
 /// Current 47-bit hash (reference): slope-back 23 + temporal-1 24.
 fn hash_slope_back(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     let mut hashes = Vec::new();
     let mut prev: Option<&Vec<f64>> = None;
     for l in frames {
@@ -1485,7 +1487,7 @@ fn hash_slope_back(frames: &[Vec<f64>]) -> Vec<u128> {
 
 /// Spectral shape only — is the fragility in the temporal half?
 fn hash_slope_back_only(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     frames
         .iter()
         .map(|l| {
@@ -1502,7 +1504,7 @@ fn hash_slope_back_only(frames: &[Vec<f64>]) -> Vec<u128> {
 
 /// Chromaprint-classic shape: slope both directions (b vs b−1 AND b vs b+1).
 fn hash_slope_both(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     frames
         .iter()
         .map(|l| {
@@ -1524,7 +1526,7 @@ fn hash_slope_both(frames: &[Vec<f64>]) -> Vec<u128> {
 
 /// Slope-both + temporal-1 (the chromaprint 2D difference grid, 70 bits).
 fn hash_slope_both_temporal(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     let mut hashes = Vec::new();
     let mut prev: Option<&Vec<f64>> = None;
     for l in frames {
@@ -1555,7 +1557,7 @@ fn hash_slope_both_temporal(frames: &[Vec<f64>]) -> Vec<u128> {
 /// Slope-back + curvature — both spectral-robust, 45 bits total (v5: the
 /// candidate production hash; the temporal half is the fragile one, B.11).
 fn hash_slope_curvature(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     frames
         .iter()
         .map(|l| {
@@ -1580,7 +1582,7 @@ fn hash_slope_curvature(frames: &[Vec<f64>]) -> Vec<u128> {
 /// Second-order: slope of the SLOPE — the sign of (l[b]−l[b−1]) vs
 /// (l[b+1]−l[b]) — curvature, invariant to per-band constant offsets.
 fn hash_second_order(frames: &[Vec<f64>]) -> Vec<u128> {
-    use mariner_core::services::markers::BAND_COUNT;
+    use mariner_markers::BAND_COUNT;
     frames
         .iter()
         .map(|l| {
@@ -1600,7 +1602,7 @@ fn hash_second_order(frames: &[Vec<f64>]) -> Vec<u128> {
 /// Per-frame log band energies — the shared grid all lab hash variants build
 /// on (D-9: the prototype hash is a swappable function of these).
 fn energies(pcm: &[u8]) -> Vec<Vec<f64>> {
-    mariner_core::services::markers::frame_log_energies(pcm)
+    mariner_markers::frame_log_energies(pcm)
 }
 
 /// `--offsets` mode (B.11 alignment diagnosis): print the pairwise alignment
@@ -1863,7 +1865,7 @@ async fn pair_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn fmt_interval(i: &mariner_core::services::markers::Interval) -> String {
+fn fmt_interval(i: &mariner_markers::Interval) -> String {
     format!("[{:.0}s → {:.0}s]", i.start_seconds, i.end_seconds)
 }
 

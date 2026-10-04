@@ -28,7 +28,7 @@ echo ""
 
 echo "NOTE: The agent should be pointed at DeepSeek with model"
 echo  "'deepseek-v4-flash' (routine) or 'deepseek-v4-pro' (architectural)"
-echo "— see .agents/decisions.md ADR-010. Paste the active task above"
+echo "— see .agents/decisions/010-model-provider.md. Paste the active task above"
 echo "into the agent panel and drive it there."
 echo ""
 echo "When the agent finishes:"

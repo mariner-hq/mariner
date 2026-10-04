@@ -5,7 +5,7 @@
  * group of clauses, which is what live browsing needs (nested OR is reserved
  * for smart playlists).
  *
- * Filter state lives in the URL (ADR-040) as one readable param per clause
+ * Filter state lives in the URL as one readable param per clause
  * (`year_gte=2010`), so a filtered listing is shareable and hand-editable.
  */
 
@@ -151,7 +151,7 @@ export type FilterValue =
  * The param name is `field_operator` and the value is the payload, so every
  * clause is individually readable, shareable, and hand-editable — no JSON
  * blob, no ids, no labels. `validateSearch` is the trust boundary: a param
- * that does not encode a valid clause is dropped, never trusted (ADR-057).
+ * that does not encode a valid clause is dropped, never trusted.
  */
 export type FilterParams = Readonly<Record<string, string>>;
 
@@ -162,7 +162,7 @@ export function paramKey(field: FilterField, operator: FilterOperator): string {
 
 /**
  * The operators each field accepts — the frontend mirror of the core
- * compiler's `validate_clause` (ADR-057: the URL is a trust boundary). A pair
+ * compiler's `validate_clause`. A pair
  * outside this matrix is dropped, never sent: the API would reject it with a
  * 422 the user cannot act on.
  */

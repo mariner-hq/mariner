@@ -1,6 +1,6 @@
 /**
  * Typed dummy data for the scaffolding run (no API integration yet).
- * Shapes come from the generated OpenAPI types (ADR-031) so the later API
+ * Shapes come from the generated OpenAPI types so the later API
  * swap is mechanical. Artwork is seeded picsum placeholders; titles mirror
  * the shipped screen exports where they exist.
  */

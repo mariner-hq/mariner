@@ -17,7 +17,7 @@ export interface PlayerDrawerProps {
 
 /**
  * The player's right-side drawer shell — the frame + header + focus trap the
- * settings panel and the party chat panel share (ADR-033: one concern per
+ * settings panel and the party chat panel share (: one concern per
  * module; two concrete consumers earned the extraction). Rendered by
  * `PlayerShell`, `fixed inset-y-0 right-0 z-40 w-80` — it sits in the strip
  * the stage vacates when a drawer is open (the provider shrinks the stage's

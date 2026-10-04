@@ -20,7 +20,7 @@ export function DownloadsPage() {
   const { data: downloads = [] } = useDownloads();
   // Editable-draft copy of the (mock) server rows: local pause/resume/cancel
   // mutations live here until the API swap routes them through the cache
-  // (ADR-038: this copy intentionally represents the in-progress edits).
+  // .
   const [state, setState] = useState(downloads);
   const [toast, setToast] = useState<string | null>(null);
 

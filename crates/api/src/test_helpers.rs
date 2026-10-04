@@ -9,9 +9,9 @@
 
 use crate::AppState;
 use http_body_util::BodyExt;
-use mariner_core::domain::LibraryId;
 use mariner_core::test_support;
 use mariner_core::test_support::TestDb;
+use mariner_core::LibraryId;
 
 /// Create an `AppState` backed by a file-backed SQLite pool with a spawned
 /// WriteActor, inject handles into all migrated services, register the first
@@ -50,7 +50,7 @@ pub async fn authenticated_test_state() -> (AppState, String, TestDb) {
 /// and return its session token.
 ///
 /// The grants path counterpart of [`authenticated_test_state`] — standard users
-/// see only granted libraries (MAR-033), so tests that assert scoping seed
+/// see only granted libraries, so tests that assert scoping seed
 /// their libraries first and then call this. The caller keeps `db` alive.
 pub async fn standard_user_state(
     db: &TestDb,

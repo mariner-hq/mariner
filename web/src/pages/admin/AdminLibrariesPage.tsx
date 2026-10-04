@@ -16,7 +16,7 @@ import type { components } from "@/types/api";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
-/** Admin library list — source cards with live scan state (P11.1/P11.3, MAR-101). */
+/** Admin library list — source cards with live scan state. */
 export function AdminLibrariesPage() {
   const navigate = useNavigate();
   const { data: libraries = [], isPending, isError, refetch } = useLibraries({
