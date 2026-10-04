@@ -164,6 +164,11 @@ Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
   even while the UI is English-only.
 
 ### General
+- Code organisation is ADR-075: crate boundaries (ADR-073), bounded-context
+  grouping of modules, and decomposition of any module owning more than one
+  responsibility (or ~1,000 non-test lines) — always preserving public paths
+  with re-exports so a move never churns call sites. No `utils`/`helpers`/
+  `common` modules.
 - No `unsafe` without a comment justifying it and a linked issue. Trivial,
   stateless FFI reads (e.g. a single `libc::statvfs`/`statfs` call) are
 exempt from the *linked issue* requirement when the `// SAFETY:` comment

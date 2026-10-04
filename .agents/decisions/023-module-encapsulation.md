@@ -28,3 +28,7 @@ This reduces coupling and makes future refactoring significantly easier.
 replaced. Repos are `pub` inside `mariner-db`; the crate graph
 (`scripts/check-crate-graph.sh`) plus core's explicit type-level `pub use`
 list and the `boot` guard is the enforcement (ADR-073).
+
+**Amendment (2026-10-04):** the concrete trigger for "split this module" —
+more than one responsibility, or ~1,000 non-test lines — and the required
+submodule shape and façade/path-stability rule are set by ADR-075.
