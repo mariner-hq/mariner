@@ -50,3 +50,7 @@ ALTER TABLE subtitles_new RENAME TO subtitles;
 CREATE UNIQUE INDEX idx_subtitles_provider_file
     ON subtitles(media_item_id, provider, provider_file_id)
     WHERE provider_file_id IS NOT NULL;
+
+-- Subtitle tracks are now unified in `subtitles`; the probe-only table is
+-- gone. Embedded rows are written by the probe write path.
+DROP TABLE IF EXISTS media_subtitle_tracks;

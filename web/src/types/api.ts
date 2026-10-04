@@ -1286,6 +1286,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/subtitles/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview a provider subtitle candidate as WebVTT without storing it. */
+        post: operations["preview_subtitle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/subtitles/search": {
         parameters: {
             query?: never;
@@ -4497,10 +4514,21 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
-        /** @description One probed subtitle stream as exposed over the API. */
+        /**
+         * @description One probed subtitle stream as exposed over the API (from the unified
+         *     `subtitles` table, source `embedded`).
+         */
         SubtitleTrackResponse: {
-            codec?: string | null;
+            forced: boolean;
+            /**
+             * @description Normalized format (`srt`/`ass`/`vtt`) or the raw codec for unsupported
+             *     formats.
+             */
+            format: string;
+            hearing_impaired: boolean;
+            is_default: boolean;
             language?: string | null;
+            title?: string | null;
             /** Format: int64 */
             track_index: number;
         };
@@ -8264,6 +8292,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SubtitleResponse"];
+                };
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Subtitle download not enabled */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_subtitle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubtitleDownloadRequest"];
+            };
+        };
+        responses: {
+            /** @description Preview WebVTT */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/vtt": unknown;
                 };
             };
             /** @description Item not found */

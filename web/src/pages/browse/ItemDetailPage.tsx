@@ -19,6 +19,7 @@ import { GenreChips } from "./components/GenreChips";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
 import { TrailersSection } from "./components/TrailersSection";
 import { WatchTogetherButton } from "@/features/party/components/WatchTogetherButton";
+import { SubtitleManager } from "@/features/subtitles/components/SubtitleManager";
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
 import { extractYear } from "@/lib/format";
@@ -201,6 +202,7 @@ export function ItemDetailPage() {
               />
             </section>
           )}
+          {item.album_id == null && <SubtitleManager itemId={item.id} />}
         </div>
 
         <ItemDetailSidebar item={item} technical={technical?.summary ?? null} year={effectiveYear} runtimeMinutes={runtimeMinutes} />

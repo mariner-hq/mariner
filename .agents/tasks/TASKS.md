@@ -47,7 +47,7 @@
 - MAR-066 — Parental screen-time limits (separate from content rating; overlaps MAR-109)
 - MAR-052 — QR-code device pairing
 - MAR-057 — Send-to-TV handoff
-- MAR-075 — Chromecast casting
+- MAR-075 — Chromecast casting (needs HLS subtitle renditions — `#EXT-X-MEDIA:TYPE=SUBTITLES` in the master playlist / an out-of-band wrapped master — so native/cast players get subtitles; the web player uses a JS WebVTT overlay and is unaffected)
 - MAR-065 — Local network auto-discovery for mobile app
 - MAR-083 — Gesture-based mobile remote control
 - MAR-096 — Client device management screen

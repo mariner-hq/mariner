@@ -813,14 +813,6 @@ impl Config {
         if let Ok(val) = std::env::var("MARINER_SUBTITLES__PRE_EXTRACT") {
             self.subtitles.pre_extract = parse_env_bool("MARINER_SUBTITLES__PRE_EXTRACT", &val)?;
         }
-        if let Ok(val) = std::env::var("MARINER_SUBTITLES__MAX_CACHE_MB") {
-            let mb: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
-                key: "MARINER_SUBTITLES__MAX_CACHE_MB".into(),
-                value: val,
-                detail: "expected a non-negative integer (megabytes)".into(),
-            })?;
-            self.subtitles.max_cache_mb = mb;
-        }
         if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__ENABLED") {
             self.subtitles.download.enabled =
                 parse_env_bool("MARINER_SUBTITLES__DOWNLOAD__ENABLED", &val)?;

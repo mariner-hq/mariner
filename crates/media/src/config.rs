@@ -32,13 +32,6 @@ pub struct SubtitlesConfig {
     #[serde(default = "default_true")]
     pub pre_extract: bool,
 
-    /// Size cap for the subtitle cache in megabytes (`0` = unbounded).
-    /// Reserved for the subtitle maintenance sweeper.
-    ///
-    /// Default: `0`.
-    #[serde(default)]
-    pub max_cache_mb: u64,
-
     /// External provider download configuration.
     #[serde(default)]
     pub download: SubtitleDownloadConfig,
@@ -102,7 +95,6 @@ impl Default for SubtitlesConfig {
         Self {
             cache_dir: default_subtitles_cache_dir(),
             pre_extract: true,
-            max_cache_mb: 0,
             download: SubtitleDownloadConfig::default(),
         }
     }

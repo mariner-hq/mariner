@@ -154,11 +154,6 @@ cache_dir = "./data/subtitles"
 # Environment variable: MARINER_SUBTITLES__PRE_EXTRACT
 pre_extract = true
 
-# Soft size cap for the subtitle cache, in megabytes (0 = unbounded).
-# Default: 0
-# Environment variable: MARINER_SUBTITLES__MAX_CACHE_MB
-max_cache_mb = 0
-
 # External provider subtitle download (OpenSubtitles). Off by default —
 # requires a network-reachable provider and an API key (never logged).
 [subtitles.download]

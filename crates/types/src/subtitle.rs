@@ -1,0 +1,117 @@
+//! Subtitle format enum and pure format helpers.
+//!
+//! These are shared by the probe/write path (db) and the ffmpeg layer (media),
+//! so they live in the interchange tier with the other pure helpers.
+
+/// Normalized subtitle format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtitleFormat {
+    /// SubRip (and `mov_text`) — convertible to WebVTT.
+    Srt,
+    /// Advanced SubStation Alpha (`ass`/`ssa`) — convertible to WebVTT
+    /// (styling is lossy).
+    Ass,
+    /// WebVTT — servable as-is.
+    Vtt,
+    /// Anything else (e.g. `hdmv_pgs_subtitle` bitmap subs) — listed but not
+    /// servable as WebVTT.
+    Unsupported,
+}
+
+/// Map an ffprobe subtitle codec name to its normalized format.
+pub fn format_from_codec(codec: &str) -> SubtitleFormat {
+    match codec.to_lowercase().as_str() {
+        // "subrip" is SRT; "mov_text" is the MP4 text codec — both convert
+        // to WebVTT via the SRT path.
+        "subrip" | "mov_text" => SubtitleFormat::Srt,
+        "ass" | "ssa" => SubtitleFormat::Ass,
+        "webvtt" => SubtitleFormat::Vtt,
+        _ => SubtitleFormat::Unsupported,
+    }
+}
+
+/// Map a sidecar file extension (without the dot, lowercased) to a format.
+pub fn format_from_extension(ext: &str) -> SubtitleFormat {
+    match ext.to_lowercase().as_str() {
+        "srt" => SubtitleFormat::Srt,
+        "ass" | "ssa" => SubtitleFormat::Ass,
+        "vtt" => SubtitleFormat::Vtt,
+        _ => SubtitleFormat::Unsupported,
+    }
+}
+
+/// Parse a `subtitles.format` column value back into a format.
+///
+/// The column stores normalized names ("srt"/"ass"/"vtt") for known formats
+/// and the raw codec for unsupported ones — anything unrecognized is
+/// [`SubtitleFormat::Unsupported`].
+pub fn format_from_string(s: &str) -> SubtitleFormat {
+    match s.to_lowercase().as_str() {
+        "srt" | "subrip" => SubtitleFormat::Srt,
+        "ass" | "ssa" => SubtitleFormat::Ass,
+        "vtt" | "webvtt" => SubtitleFormat::Vtt,
+        _ => SubtitleFormat::Unsupported,
+    }
+}
+
+/// The label stored in the `subtitles.format` column.
+///
+/// Known formats store their normalized name; unsupported formats store the
+/// raw codec (so the list response tells the client what it is).
+pub fn format_label(format: SubtitleFormat, raw: Option<&str>) -> String {
+    match format {
+        SubtitleFormat::Srt => "srt".to_owned(),
+        SubtitleFormat::Ass => "ass".to_owned(),
+        SubtitleFormat::Vtt => "vtt".to_owned(),
+        SubtitleFormat::Unsupported => raw.unwrap_or("unknown").to_owned(),
+    }
+}
+
+/// The standalone-file extension for an extractable format.
+pub fn native_extension(format: SubtitleFormat) -> Option<&'static str> {
+    match format {
+        SubtitleFormat::Srt => Some("srt"),
+        SubtitleFormat::Ass => Some("ass"),
+        SubtitleFormat::Vtt => Some("vtt"),
+        SubtitleFormat::Unsupported => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_from_codec_maps_known_codecs() {
+        assert_eq!(format_from_codec("subrip"), SubtitleFormat::Srt);
+        assert_eq!(format_from_codec("mov_text"), SubtitleFormat::Srt);
+        assert_eq!(format_from_codec("ass"), SubtitleFormat::Ass);
+        assert_eq!(format_from_codec("ssa"), SubtitleFormat::Ass);
+        assert_eq!(format_from_codec("webvtt"), SubtitleFormat::Vtt);
+        assert_eq!(
+            format_from_codec("hdmv_pgs_subtitle"),
+            SubtitleFormat::Unsupported
+        );
+        assert_eq!(format_from_codec("SUBRIP"), SubtitleFormat::Srt);
+    }
+
+    #[test]
+    fn format_label_round_trips_normalized_names() {
+        assert_eq!(format_label(SubtitleFormat::Srt, None), "srt");
+        assert_eq!(format_label(SubtitleFormat::Ass, None), "ass");
+        assert_eq!(format_label(SubtitleFormat::Vtt, None), "vtt");
+        assert_eq!(
+            format_label(SubtitleFormat::Unsupported, Some("hdmv_pgs_subtitle")),
+            "hdmv_pgs_subtitle"
+        );
+        assert_eq!(format_label(SubtitleFormat::Unsupported, None), "unknown");
+    }
+
+    #[test]
+    fn native_extension_matches_formats() {
+        assert_eq!(native_extension(SubtitleFormat::Srt), Some("srt"));
+        assert_eq!(native_extension(SubtitleFormat::Ass), Some("ass"));
+        assert_eq!(native_extension(SubtitleFormat::Vtt), Some("vtt"));
+        assert_eq!(native_extension(SubtitleFormat::Unsupported), None);
+    }
+}

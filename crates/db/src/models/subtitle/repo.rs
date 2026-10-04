@@ -91,6 +91,25 @@ pub async fn find_by_media_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find the embedded subtitle rows for an item (probe-discovered), ordered by
+/// track index. Backs the technical-info view.
+pub async fn find_embedded_by_media_item_id(
+    pool: &sqlx::SqlitePool,
+    media_item_id: ItemId,
+) -> Result<Vec<Subtitle>, ModelError> {
+    sqlx::query_as::<_, Subtitle>(
+        "SELECT id, media_item_id, language, title, format, source, forced, is_default, \
+                    hearing_impaired, track_index, file_path, converted_path, provider, \
+                    provider_file_id, created_at, updated_at \
+             FROM subtitles WHERE media_item_id = ?1 AND source = 'embedded' \
+             ORDER BY track_index",
+    )
+    .bind(media_item_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Find a single subtitle track, scoped to its owning media item.
 ///
 /// Used by the serve endpoint — a track id that exists but belongs to a
@@ -167,4 +186,27 @@ pub async fn mark_converted(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     Ok(())
+}
+
+/// Find items with embedded text subtitle tracks that have not been
+/// materialized to WebVTT yet — the background pre-extraction work list.
+///
+/// Bounded by `limit`; the caller runs it repeatedly until it returns fewer
+/// than `limit` rows.
+pub async fn find_items_with_unconverted_embedded(
+    pool: &sqlx::SqlitePool,
+    limit: i64,
+) -> Result<Vec<(ItemId, String)>, ModelError> {
+    sqlx::query_as::<_, (ItemId, String)>(
+        "SELECT DISTINCT s.media_item_id, m.path \
+             FROM subtitles s JOIN media_items m ON m.id = s.media_item_id \
+             WHERE s.source = 'embedded' AND s.converted_path IS NULL \
+               AND s.track_index IS NOT NULL \
+               AND s.format IN ('srt', 'ass', 'vtt') \
+             LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

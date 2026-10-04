@@ -286,83 +286,10 @@ pub struct ProbedSubtitleStream {
     pub hearing_impaired: bool,
 }
 
-/// Normalized subtitle format used to decide extraction/conversion behavior.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SubtitleFormat {
-    /// SubRip — extracted natively, converted to VTT on demand.
-    Srt,
-    /// Advanced SubStation Alpha — extracted natively, converted to VTT on
-    /// demand (styling is lossy).
-    Ass,
-    /// WebVTT — extracted natively, served as-is (no conversion).
-    Vtt,
-    /// Anything else (e.g. `hdmv_pgs_subtitle` bitmap subs) — listed at
-    /// discovery but not servable: ffmpeg cannot convert it to WebVTT.
-    Unsupported,
-}
-
-// ---------------------------------------------------------------------------
-// Format helpers
-// ---------------------------------------------------------------------------
-
-/// Map an ffprobe subtitle codec name to its normalized format.
-pub fn format_from_codec(codec: &str) -> SubtitleFormat {
-    match codec.to_lowercase().as_str() {
-        // "subrip" is SRT; "mov_text" is the MP4 text codec — both convert
-        // to WebVTT via the SRT path.
-        "subrip" | "mov_text" => SubtitleFormat::Srt,
-        "ass" | "ssa" => SubtitleFormat::Ass,
-        "webvtt" => SubtitleFormat::Vtt,
-        _ => SubtitleFormat::Unsupported,
-    }
-}
-
-/// Map a sidecar file extension (without the dot, lowercased) to a format.
-pub fn format_from_extension(ext: &str) -> SubtitleFormat {
-    match ext.to_lowercase().as_str() {
-        "srt" => SubtitleFormat::Srt,
-        "ass" | "ssa" => SubtitleFormat::Ass,
-        "vtt" => SubtitleFormat::Vtt,
-        _ => SubtitleFormat::Unsupported,
-    }
-}
-
-/// Parse a `subtitles.format` column value back into a format.
-///
-/// The column stores the normalized names ("srt"/"ass"/"vtt") for known
-/// formats and the raw codec for unsupported ones — anything not recognized
-/// here is [`SubtitleFormat::Unsupported`].
-pub fn format_from_string(s: &str) -> SubtitleFormat {
-    match s.to_lowercase().as_str() {
-        "srt" | "subrip" => SubtitleFormat::Srt,
-        "ass" | "ssa" => SubtitleFormat::Ass,
-        "vtt" | "webvtt" => SubtitleFormat::Vtt,
-        _ => SubtitleFormat::Unsupported,
-    }
-}
-
-/// The label stored in the `subtitles.format` column.
-///
-/// Known formats store their normalized name; unsupported formats store the
-/// raw codec (so the list response tells the client what it is).
-pub fn format_label(format: SubtitleFormat, raw: Option<&str>) -> String {
-    match format {
-        SubtitleFormat::Srt => "srt".to_owned(),
-        SubtitleFormat::Ass => "ass".to_owned(),
-        SubtitleFormat::Vtt => "vtt".to_owned(),
-        SubtitleFormat::Unsupported => raw.unwrap_or("unknown").to_owned(),
-    }
-}
-
-/// The standalone-file extension for an extractable format.
-pub fn native_extension(format: SubtitleFormat) -> Option<&'static str> {
-    match format {
-        SubtitleFormat::Srt => Some("srt"),
-        SubtitleFormat::Ass => Some("ass"),
-        SubtitleFormat::Vtt => Some("vtt"),
-        SubtitleFormat::Unsupported => None,
-    }
-}
+pub use mariner_types::subtitle::{
+    format_from_codec, format_from_extension, format_from_string, format_label, native_extension,
+    SubtitleFormat,
+};
 
 // ---------------------------------------------------------------------------
 // Sidecar filename matching (best-effort)

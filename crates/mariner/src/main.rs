@@ -653,6 +653,28 @@ async fn main() {
                 }
             }
         }
+        if let Some(probe_pool) = state.probe_pool.clone() {
+            subtitle_service = subtitle_service.with_probe_pool(probe_pool);
+        }
+        // Background convergence: warm embedded text subtitles that have not
+        // been materialized yet (items already visited warm on `list`).
+        if config.subtitles.pre_extract {
+            let warm = subtitle_service.clone();
+            tokio::spawn(async move {
+                loop {
+                    match warm.warm_pending(200).await {
+                        Ok(0) => {}
+                        Ok(n) => {
+                            tracing::info!(items = n, "subtitle pre-extraction: warmed a batch")
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "subtitle pre-extraction pass failed")
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
+                }
+            });
+        }
         state = state.with_subtitles(subtitle_service);
     }
 

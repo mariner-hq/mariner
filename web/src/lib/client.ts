@@ -651,6 +651,10 @@ export const client = {
           get: (id: string, track_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
             api.GET("/api/v1/items/{id}/subtitles/{track_id}", { params: { path: { id, track_id } }, ...init }),
         },
+        preview: {
+          post: (id: string, body: components["schemas"]["SubtitleDownloadRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.POST("/api/v1/items/{id}/subtitles/preview", { params: { path: { id } }, body, ...init }),
+        },
         search: {
           get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
             api.GET("/api/v1/items/{id}/subtitles/search", { params: { path: { id } }, ...init }),

@@ -22,6 +22,7 @@ mariner-types = { path = "../types" }
 mariner-naming = { path = "../naming" }
 mariner-providers = { path = "../providers" }
 mariner-media = { path = "../media" }
+mariner-subtitles = { path = "../subtitles" }
 mariner-markers = { path = "../markers" }
 mariner-db = { path = "../db" }
 argon2 = { version = "0.5", features = ["std"] }

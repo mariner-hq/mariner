@@ -132,3 +132,11 @@ are required; the crate already depends only on `mariner-types`.
 text conversion** (SRT/ASS/VTT → WebVTT) and pure discovery helpers, with no
 network and no DB. It is not extracted yet; this PR lands the provider family
 and the foundation work in the existing `db`/`core`/`media`/`api` split.
+
+**Amendment (2026-10-04, `mariner-subtitles` landed):** `crates/subtitles`
+(package `mariner-subtitles`) now exists: pure native SRT/ASS→WebVTT text
+conversion (`to_webvtt`), depending only on `mariner-types`. The edge
+`mariner-core -> mariner-subtitles` is added to the table and enforced by
+`scripts/check-crate-graph.sh`. Container extraction and bitmap handling stay
+in `mariner-media`; sidecar-stem matching and language-code recognition remain
+in `mariner-media::subtitles` for now (moving them is a later step).

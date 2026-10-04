@@ -1,9 +1,9 @@
 use super::*;
 
 use mariner_core::services::{HlsSessionInfo, TechnicalInfoDetail, TrickplayGenerateReport};
+use mariner_core::MediaAudioTrack;
 use mariner_core::PlaybackState;
 use mariner_core::Subtitle;
-use mariner_core::{MediaAudioTrack, MediaSubtitleTrack};
 use serde::Deserialize;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -16,12 +16,19 @@ pub struct AudioTrackResponse {
     pub channels: Option<i64>,
 }
 
-/// One probed subtitle stream as exposed over the API.
+/// One probed subtitle stream as exposed over the API (from the unified
+/// `subtitles` table, source `embedded`).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SubtitleTrackResponse {
     pub track_index: i64,
-    pub codec: Option<String>,
+    /// Normalized format (`srt`/`ass`/`vtt`) or the raw codec for unsupported
+    /// formats.
+    pub format: String,
     pub language: Option<String>,
+    pub title: Option<String>,
+    pub forced: bool,
+    pub is_default: bool,
+    pub hearing_impaired: bool,
 }
 
 /// A media item's probed technical summary.
@@ -89,7 +96,7 @@ impl TechnicalInfoResponse {
             subtitle_tracks: detail
                 .subtitle_tracks
                 .iter()
-                .map(SubtitleTrackResponse::from_track)
+                .map(SubtitleTrackResponse::from_subtitle)
                 .collect(),
         }
     }
@@ -118,12 +125,16 @@ impl AudioTrackResponse {
 }
 
 impl SubtitleTrackResponse {
-    /// Build a `SubtitleTrackResponse` from a domain track row.
-    pub fn from_track(track: &MediaSubtitleTrack) -> Self {
+    /// Build a `SubtitleTrackResponse` from a unified subtitle row.
+    pub fn from_subtitle(track: &Subtitle) -> Self {
         SubtitleTrackResponse {
-            track_index: track.track_index,
-            codec: track.codec.clone(),
+            track_index: track.track_index.unwrap_or_default(),
+            format: track.format.clone(),
             language: track.language.clone(),
+            title: track.title.clone(),
+            forced: track.forced,
+            is_default: track.is_default,
+            hearing_impaired: track.hearing_impaired,
         }
     }
 }

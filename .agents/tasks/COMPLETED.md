@@ -30,7 +30,7 @@
 - MAR-031 — HLS adaptive-bitrate streaming
 - MAR-044 — Trickplay scrubbing thumbnails
 - MAR-045 — Skip intro/credits
-- MAR-046 — Offline downloads / mobile sync
+- MAR-046 — Offline downloads / mobile sync (follow-up: package the item's text subtitles as sidecar `.vtt` alongside the downloaded file so offline playback has subtitles)
 - MAR-119 — mkv→fMP4 remux
 - MAR-129 — AV1 playback verified on NAS
 - MAR-155 — User profiles, personas & preferences (ADR-072): 1:1 account↔profile, profile-owned content ceiling + avatar + preference registry, the self-service `me` tag, `/profile` page, player preference wiring, and the persona `kind` declaration (rendering deferred to MAR-081/MAR-089); feature doc `docs/features/user-profiles.md`

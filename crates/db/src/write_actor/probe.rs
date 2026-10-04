@@ -76,22 +76,36 @@ impl WriteActor {
             .await?;
         }
 
-        sqlx::query("DELETE FROM media_subtitle_tracks WHERE media_item_id = ?1")
+        sqlx::query("DELETE FROM subtitles WHERE media_item_id = ?1 AND source = 'embedded'")
             .bind(&item_id)
             .execute(&mut self.conn)
             .await?;
 
         for track in &probed.subtitle_tracks {
+            let format = track
+                .codec
+                .as_deref()
+                .map(mariner_types::subtitle::format_from_codec)
+                .unwrap_or(mariner_types::subtitle::SubtitleFormat::Unsupported);
+            let label = mariner_types::subtitle::format_label(format, track.codec.as_deref());
             sqlx::query(
-                "INSERT INTO media_subtitle_tracks \
-                     (id, media_item_id, track_index, codec, language, created_at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO subtitles \
+                     (id, media_item_id, language, title, format, source, forced, is_default, \
+                      hearing_impaired, track_index, file_path, converted_path, provider, \
+                      provider_file_id, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, 'embedded', ?6, ?7, ?8, ?9, \
+                             NULL, NULL, NULL, NULL, ?10, ?11)",
             )
-            .bind(MediaSubtitleTrackId::new())
+            .bind(SubtitleId::new())
             .bind(&item_id)
-            .bind(track.track_index)
-            .bind(&track.codec)
             .bind(&track.language)
+            .bind(&track.title)
+            .bind(&label)
+            .bind(if track.forced { 1 } else { 0 })
+            .bind(if track.is_default { 1 } else { 0 })
+            .bind(if track.hearing_impaired { 1 } else { 0 })
+            .bind(track.track_index)
+            .bind(now)
             .bind(now)
             .execute(&mut self.conn)
             .await?;

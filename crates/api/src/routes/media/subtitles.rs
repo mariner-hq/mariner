@@ -36,6 +36,10 @@ pub fn router() -> Router<crate::AppState> {
             "/api/v1/items/:id/subtitles/download",
             post(download_subtitle),
         )
+        .route(
+            "/api/v1/items/:id/subtitles/preview",
+            post(preview_subtitle),
+        )
         .route("/api/v1/items/:id/subtitles/:track_id", get(serve_subtitle))
 }
 
@@ -213,6 +217,48 @@ pub async fn download_subtitle(
     Ok(Json(SubtitleResponse::from_subtitle(&track)))
 }
 
+/// Preview a provider subtitle candidate as WebVTT without storing it.
+#[utoipa::path(
+    post,
+    path = "/api/v1/items/{id}/subtitles/preview",
+    params(("id" = String, Path, description = "Media item id")),
+    request_body = SubtitleDownloadRequest,
+    responses(
+        (status = 200, description = "Preview WebVTT", content_type = "text/vtt"),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Subtitle download not enabled", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "subtitles"
+)]
+pub async fn preview_subtitle(
+    State(service): State<SubtitleService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<SubtitleDownloadRequest>,
+) -> Result<Response, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let candidate = body.to_candidate();
+    let bytes = service
+        .preview(
+            ItemId::parse_str(&id)?,
+            &candidate,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
+        .await?;
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/vtt; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(bytes))
+        .map_err(|e| ApiError::Internal(format!("failed to build preview response: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,7 +309,11 @@ mod tests {
         // Dummy media file so sidecar discovery can scan its directory.
         let media_path = media_dir.path().join("Movie.mkv");
         std::fs::write(&media_path, b"dummy media").expect("write media");
-        std::fs::write(media_dir.path().join("Movie.en.srt"), b"sidecar cue").expect("write srt");
+        std::fs::write(
+            media_dir.path().join("Movie.en.srt"),
+            b"1\n00:00:01,000 --> 00:00:03,000\nsidecar cue\n\n",
+        )
+        .expect("write srt");
         std::fs::write(media_dir.path().join("Movie.vtt"), b"WEBVTT\n\nvtt cue")
             .expect("write vtt");
 

@@ -28,7 +28,6 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_DOWNLOADS__TTL_SECONDS",
     "MARINER_SUBTITLES__CACHE_DIR",
     "MARINER_SUBTITLES__PRE_EXTRACT",
-    "MARINER_SUBTITLES__MAX_CACHE_MB",
     "MARINER_SUBTITLES__DOWNLOAD__ENABLED",
     "MARINER_SUBTITLES__DOWNLOAD__PROVIDER",
     "MARINER_SUBTITLES__DOWNLOAD__API_KEY",
@@ -946,7 +945,6 @@ ttl_seconds = 86400
 [subtitles]
 cache_dir = "./data/subtitles"
 pre_extract = false
-max_cache_mb = 512
 
 [subtitles.download]
 enabled = true
@@ -1153,10 +1151,6 @@ field_enrichers = [{ name = "wikipedia" }]
         assert!(
             !config.subtitles.pre_extract,
             "subtitles.pre_extract should come from the [subtitles] section"
-        );
-        assert_eq!(
-            config.subtitles.max_cache_mb, 512,
-            "subtitles.max_cache_mb should come from the [subtitles] section"
         );
         assert!(
             config.subtitles.download.enabled,

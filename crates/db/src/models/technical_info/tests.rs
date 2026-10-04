@@ -135,12 +135,12 @@ async fn store_probe_result_populates_all_three_tables() {
     assert_eq!(audio[1].language.as_deref(), Some("fre"));
     assert_eq!(audio[1].channels, Some(6));
 
-    let subs = find_subtitle_tracks_by_media_item_id(&pool, item_id)
+    let subs = crate::models::subtitle::find_embedded_by_media_item_id(&pool, item_id)
         .await
         .expect("find subtitle tracks");
     assert_eq!(subs.len(), 1);
-    assert_eq!(subs[0].track_index, 3);
-    assert_eq!(subs[0].codec.as_deref(), Some("subrip"));
+    assert_eq!(subs[0].track_index, Some(3));
+    assert_eq!(subs[0].format, "srt");
     assert_eq!(subs[0].language.as_deref(), Some("eng"));
 }
 
@@ -192,10 +192,12 @@ async fn audio_only_file_round_trips_null_video_fields() {
         .expect("find audio tracks");
     assert_eq!(audio.len(), 1);
     assert_eq!(audio[0].codec.as_deref(), Some("flac"));
-    assert!(find_subtitle_tracks_by_media_item_id(&pool, item_id)
-        .await
-        .expect("find subtitle tracks")
-        .is_empty());
+    assert!(
+        crate::models::subtitle::find_embedded_by_media_item_id(&pool, item_id)
+            .await
+            .expect("find subtitle tracks")
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -260,7 +262,7 @@ async fn reprobing_updates_instead_of_duplicating_rows() {
     assert_eq!(audio[0].codec.as_deref(), Some("opus"));
     assert_eq!(audio[0].language, None);
 
-    let subs = find_subtitle_tracks_by_media_item_id(&pool, item_id)
+    let subs = crate::models::subtitle::find_embedded_by_media_item_id(&pool, item_id)
         .await
         .expect("find subtitle tracks");
     assert!(subs.is_empty(), "stale subtitle tracks must be replaced");
@@ -315,7 +317,7 @@ async fn empty_probe_stores_summary_with_no_tracks() {
         "no audio tracks"
     );
     assert!(
-        find_subtitle_tracks_by_media_item_id(&pool, item_id)
+        crate::models::subtitle::find_embedded_by_media_item_id(&pool, item_id)
             .await
             .expect("find subtitle tracks")
             .is_empty(),
@@ -354,7 +356,7 @@ async fn deleting_media_item_cascades_technical_info_and_tracks() {
         "audio tracks must be cascade-deleted"
     );
     assert!(
-        find_subtitle_tracks_by_media_item_id(&pool, item_id)
+        crate::models::subtitle::find_embedded_by_media_item_id(&pool, item_id)
             .await
             .expect("find subtitle tracks")
             .is_empty(),
@@ -406,7 +408,7 @@ async fn probe_and_store_end_to_end_with_mocked_ffprobe() {
     assert_eq!(audio[0].codec.as_deref(), Some("aac"));
     assert_eq!(audio[0].language.as_deref(), Some("eng"));
 
-    let subs = find_subtitle_tracks_by_media_item_id(&pool, item_id)
+    let subs = crate::models::subtitle::find_embedded_by_media_item_id(&pool, item_id)
         .await
         .expect("find subtitle tracks");
     assert!(subs.is_empty());

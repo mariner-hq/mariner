@@ -3988,6 +3988,74 @@
         }
       }
     },
+    "/api/v1/items/{id}/subtitles/preview": {
+      "post": {
+        "tags": [
+          "subtitles"
+        ],
+        "summary": "Preview a provider subtitle candidate as WebVTT without storing it.",
+        "operationId": "preview_subtitle",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitleDownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Preview WebVTT",
+            "content": {
+              "text/vtt": {}
+            }
+          },
+          "404": {
+            "description": "Item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Subtitle download not enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/subtitles/search": {
       "get": {
         "tags": [
@@ -13344,18 +13412,35 @@
       },
       "SubtitleTrackResponse": {
         "type": "object",
-        "description": "One probed subtitle stream as exposed over the API.",
+        "description": "One probed subtitle stream as exposed over the API (from the unified\n`subtitles` table, source `embedded`).",
         "required": [
-          "track_index"
+          "track_index",
+          "format",
+          "forced",
+          "is_default",
+          "hearing_impaired"
         ],
         "properties": {
-          "codec": {
+          "forced": {
+            "type": "boolean"
+          },
+          "format": {
+            "type": "string",
+            "description": "Normalized format (`srt`/`ass`/`vtt`) or the raw codec for unsupported\nformats."
+          },
+          "hearing_impaired": {
+            "type": "boolean"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "language": {
             "type": [
               "string",
               "null"
             ]
           },
-          "language": {
+          "title": {
             "type": [
               "string",
               "null"
