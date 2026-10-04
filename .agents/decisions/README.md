@@ -90,3 +90,4 @@ Read the founding premise first, then ADR-011 (*Human-in-the-loop*), ADR-012 (*D
 | [ADR-072](072-profiles-own-viewer-persona-and-preferences.md) | Profiles own viewer persona and preferences | backend | Amended (2026-10-03) |
 | [ADR-073](073-workspace-crate-boundaries.md) | Workspace crate boundaries | backend |  |
 | [ADR-074](074-data-lifecycle-restrict-by-default.md) | Data lifecycle -- RESTRICT by default, CASCADE exceptions, explicit retention | backend |  |
+| [ADR-075](075-code-organisation-boundaries-decomposition-grouping.md) | Code organisation -- boundaries, decomposition, grouping | process | central; umbrella over ADR-073 |

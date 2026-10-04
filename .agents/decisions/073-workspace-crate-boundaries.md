@@ -107,6 +107,12 @@ mux in `mariner-media::transcode`, and the ffmpeg encoder/container name maps in
 `BlackRun`, `refine_run_start`, and the `START_REFINE_*` constants live in
 `mariner-types` (shared by the detector and the extractor).
 
+**Amendment (2026-10-04, under ADR-075):** this ADR remains the crate-scale
+detail (the edge table and its machine check). ADR-075 is the central code-
+organisation rule and covers the other two scales — bounded-context grouping of
+modules and decomposition of God modules — with the same path-stability
+guarantee. Read both together.
+
 **Amendment (2026-10-04, types helpers):** rule 9's "no logic beyond
 constructors" is relaxed to permit small, dependency-free pure helpers that
 enforce or derive invariants over the shared data: `content_restriction`

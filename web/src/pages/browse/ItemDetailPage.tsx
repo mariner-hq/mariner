@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
+import { useCurrentUser } from "@/hooks/use-auth";
 import { useEpisodeArt } from "@/hooks/use-episode-poster";
 import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useResumeRow, useSeason, useTechnicalInfo } from "@/hooks/use-items";
 import { entryPosterCard } from "@/lib/library-item";
@@ -28,6 +29,9 @@ export function ItemDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/item/$id" });
   const navigate = useNavigate();
   const { data: item, isLoading } = useItem(id);
+  const { data: currentUser } = useCurrentUser();
+  // Art curation writes a metadata override, which the server gates to admins.
+  const canPickArt = currentUser?.is_admin === true;
   const progressMap = useProgressMap();
   const { data: technical } = useTechnicalInfo(id);
   const { related: relatedItems } = useRelatedItems(item);
@@ -128,22 +132,28 @@ export function ItemDetailPage() {
             {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
             {/* Trailer sits in the actions row, next to Play. */}
             <TrailersSection trailers={item.trailers} />
-            {/* Art picker — every item, not just movies: episodes carry stills. */}
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label={strings.detail.artPickerButton}
-              title={strings.detail.artPickerButton}
-              onClick={() => setArtOpen(true)}
-            >
-              <Image className="h-4 w-4" aria-hidden="true" />
-            </Button>
-            <ArtPickerDialog
-              itemId={item.id}
-              open={artOpen}
-              onClose={() => setArtOpen(false)}
-              itemTitle={itemDisplayTitle(item) ?? item.id}
-            />
+            {/* Art picker — admin-only: selecting a variant writes a metadata
+                override, which the server refuses for non-admins. Every item,
+                not just movies: episodes carry stills. */}
+            {canPickArt && (
+              <>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label={strings.detail.artPickerButton}
+                  title={strings.detail.artPickerButton}
+                  onClick={() => setArtOpen(true)}
+                >
+                  <Image className="h-4 w-4" aria-hidden="true" />
+                </Button>
+                <ArtPickerDialog
+                  itemId={item.id}
+                  open={artOpen}
+                  onClose={() => setArtOpen(false)}
+                  itemTitle={itemDisplayTitle(item) ?? item.id}
+                />
+              </>
+            )}
           </>
         }
         backLink={backLink}

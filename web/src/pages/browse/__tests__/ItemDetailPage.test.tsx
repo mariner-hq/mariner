@@ -29,7 +29,7 @@ import {
 import { ItemDetailPage } from "../ItemDetailPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
-import { makeItem, makeMovieEntry, makeMusicEntry, makeTvEntry } from "@/test/factories";
+import { makeItem, makeMovieEntry, makeMusicEntry, makeTvEntry, makeUser } from "@/test/factories";
 import { makeImageVariant } from "@/test/factories/image-variant";
 import { itemKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
@@ -41,6 +41,7 @@ const favoriteDeleteMock = resolve("favorites.deleteById.delete");
 const technicalInfoMock = resolve("items.technical_info.get");
 const genreItemsMock = resolve("genres.items.get");
 const imagesGetMock = resolve("items.images.get");
+const authMeMock = resolve("auth.me.get");
 
 /** Silences the harness's "no notFoundComponent" warning when a test
  *  navigates to a route that isn't in the mini route tree. */
@@ -53,7 +54,10 @@ beforeEach(() => {
   technicalInfoMock.mockReset();
   genreItemsMock.mockReset();
   imagesGetMock.mockReset();
-  // Defaults: unprobed item (no technical block) and no related items.
+  authMeMock.mockReset();
+  // Defaults: an admin session (art curation is admin-only) and an unprobed
+  // item (no technical block) with no related items.
+  authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: true })));
   technicalInfoMock.mockResolvedValue(apiOk({ summary: null, audio_tracks: [], subtitle_tracks: [] }));
   genreItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 12 }));
 });
@@ -154,6 +158,19 @@ describe("ItemDetailPage", () => {
     expect(await screen.findByRole("heading", { name: strings.detail.artPickerTitle })).toBeInTheDocument();
     expect(await screen.findByText(strings.detail.artPickerPosters)).toBeInTheDocument();
     expect(imagesGetMock).toHaveBeenCalledWith("item-1");
+  });
+
+  it("hides the art picker for non-admins", async () => {
+    authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: false })));
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Example Title", season_id: null })));
+
+    renderItemDetailPage();
+
+    // The page renders (title visible); the admin-only art affordance does not.
+    await screen.findByText("Example Title");
+    expect(
+      screen.queryByRole("button", { name: strings.detail.artPickerButton }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the not-found state when the item is missing", async () => {

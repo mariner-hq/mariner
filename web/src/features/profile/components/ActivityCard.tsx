@@ -10,6 +10,12 @@ function formatHours(seconds: number): string {
   return `${HOURS_FORMAT.format(hours)}h`;
 }
 
+/** Short, locale-aware month label from a `YYYY-MM` key. */
+function monthLabel(month: string): string {
+  const [year, index] = month.split("-").map(Number);
+  return new Date(year, index - 1, 1).toLocaleDateString(undefined, { month: "short" });
+}
+
 /** Personal, non-gamified watch summary — totals plus a gentle six-month bar. */
 export function ActivityCard() {
   const { data, isLoading, isError } = useMyStats();
@@ -60,11 +66,14 @@ export function ActivityCard() {
             />
           ))}
         </div>
-        {/* Text equivalent so the chart's data is not colour/height-only. */}
-        <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-on-surface-variant">
+        {/* Text equivalent so the chart's data is not colour/height-only.
+            Mirrors the bars' flex geometry (same gap, each column `flex-1`) so
+            every label sits under its own bar. */}
+        <ul className="mt-2 flex gap-2 text-xs text-on-surface-variant">
           {data.monthly.map((month) => (
-            <li key={month.month}>
-              {month.month}: {formatHours(month.watched_seconds)}
+            <li key={month.month} className="flex min-w-0 flex-1 flex-col items-center">
+              <span className="truncate">{monthLabel(month.month)}</span>
+              <span className="truncate">{formatHours(month.watched_seconds)}</span>
             </li>
           ))}
         </ul>
