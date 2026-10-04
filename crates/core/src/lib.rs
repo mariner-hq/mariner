@@ -9,12 +9,12 @@ pub mod boot {
     pub use mariner_db::write_actor::WriteActor;
     pub use mariner_db::{init_event_pool, init_pool, DbError, MIGRATOR};
 }
-pub mod config_store;
+pub use config::store as config_store;
 #[cfg(test)]
 mod db_init_tests;
-pub mod event_subscribers;
 pub mod events;
-pub mod external;
+pub use events::subscribers as event_subscribers;
+pub use system::external;
 
 // Provider surface re-exported by name for the API and binary:
 // explicit type-level `pub use`, never a module or crate alias.
@@ -65,8 +65,8 @@ pub use mariner_db::{models, write_actor};
 #[cfg(any(test, feature = "test-utils"))]
 pub use mariner_db::models::*;
 pub mod parental;
-pub mod preferences;
 pub mod profile;
+pub use profile::preferences;
 pub mod scanner;
 pub mod services;
 pub mod system;

@@ -40,3 +40,5 @@ fn valid_avatar_key(key: &str) -> bool {
 fn is_one_or_two_digits(s: &str) -> bool {
     matches!(s.len(), 1 | 2) && s.bytes().all(|b| b.is_ascii_digit())
 }
+
+pub mod preferences;

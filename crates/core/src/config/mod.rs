@@ -97,6 +97,7 @@ mod error;
 mod providers;
 mod sections;
 mod settings;
+pub mod store;
 #[cfg(test)]
 mod tests;
 
