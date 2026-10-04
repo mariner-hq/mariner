@@ -34,6 +34,11 @@ tokio-util = "0.7"
 toml = "0.8"
 tracing = "0.1"
 uuid = { version = "1", features = ["v4", "v7"] }
+axum = "0.7"
+openidconnect = "4"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+wiremock = "0.6"
+filetime = "0.2"
 tower-http = { version = "0.6", default-features = false, features = [] }
 libc = "0.2"
 rusqlite = { version = "0.32", features = ["backup"] }

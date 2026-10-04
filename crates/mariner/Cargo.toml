@@ -7,13 +7,13 @@ license.workspace = true
 [dependencies]
 mariner-core = { path = "../core" }
 api = { path = "../api" }
-axum = "0.7"
+axum = { workspace = true }
 async-trait = { workspace = true }
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tokio = { workspace = true, features = ["rt", "macros", "fs", "net", "time"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+tracing-subscriber = { workspace = true, features = ["env-filter", "json"] }
 tracing-appender = "0.2"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

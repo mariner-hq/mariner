@@ -410,6 +410,7 @@ impl From<BackupError> for ApiError {
             BackupError::Repository(inner) => ApiError::Model(inner),
             BackupError::RestoreFailed(_) => ApiError::Internal(e.to_string()),
             BackupError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
+            BackupError::InvalidPath(_) => ApiError::UnprocessableEntity(e.to_string()),
         }
     }
 }

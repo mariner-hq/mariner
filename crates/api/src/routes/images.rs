@@ -26,9 +26,65 @@ use crate::AppState;
 #[allow(unused_imports)]
 use crate::error::ErrorBody as _;
 
-/// Routes for the local artwork cache: the fetch-through kind
-/// routes plus the Phase-5 art picker (list variants / serve a variant /
-/// promote a variant to effective art).
+/// Gate an artwork read on BOTH library grant and parental ceiling — the same
+/// pair every other single-item surface applies, so an ungranted or
+/// over-ceiling caller gets the same 404 as a missing item.
+async fn assert_item_art(
+    service: &ImageService,
+    auth: &AuthUser,
+    item_id: ItemId,
+) -> Result<(), ApiError> {
+    mariner_core::services::access::assert_item_grant(
+        service.pool(),
+        item_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    mariner_core::services::parental::assert_item_viewable(
+        service.pool(),
+        restriction.as_ref(),
+        item_id,
+    )
+    .await?;
+    Ok(())
+}
+
+/// [`assert_item_art`] for a show id.
+async fn assert_show_art(
+    service: &ImageService,
+    auth: &AuthUser,
+    show_id: ShowId,
+) -> Result<(), ApiError> {
+    mariner_core::services::access::assert_show_grant(
+        service.pool(),
+        show_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    mariner_core::services::parental::assert_show_viewable(
+        service.pool(),
+        restriction.as_ref(),
+        show_id,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Routes for the local artwork cache: the fetch-through kind routes plus the
+/// Phase-5 art picker (list variants / serve a variant / promote a variant to
+/// effective art).
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/items/:id/images", get(list_item_images))
@@ -103,13 +159,7 @@ async fn get_item_image(
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     checked_kind(&kind)?;
     let item_id = ItemId::parse_str(&id)?;
-    mariner_core::services::access::assert_item_grant(
-        service.pool(),
-        item_id.clone(),
-        auth.is_admin(),
-        &auth.id(),
-    )
-    .await?;
+    assert_item_art(&service, &auth, item_id.clone()).await?;
     match service.resolve_item(&item_id, &kind).await {
         Ok(resolution) => respond(resolution, &id, &kind).await,
         Err(e) => Err(api_error(e, &id, &kind)),
@@ -141,13 +191,7 @@ async fn get_show_image(
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     checked_kind(&kind)?;
     let show_id = ShowId::parse_str(&id)?;
-    mariner_core::services::access::assert_show_grant(
-        service.pool(),
-        show_id.clone(),
-        auth.is_admin(),
-        &auth.id(),
-    )
-    .await?;
+    assert_show_art(&service, &auth, show_id.clone()).await?;
     match service.resolve_show(&show_id, &kind).await {
         Ok(resolution) => respond(resolution, &id, &kind).await,
         Err(e) => Err(api_error(e, &id, &kind)),
@@ -305,13 +349,7 @@ async fn list_item_images(
     let service =
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     let item_id = ItemId::parse_str(&id)?;
-    mariner_core::services::access::assert_item_grant(
-        service.pool(),
-        item_id.clone(),
-        auth.is_admin(),
-        &auth.id(),
-    )
-    .await?;
+    assert_item_art(&service, &auth, item_id.clone()).await?;
     let variants = service
         .variants(&item_id)
         .await
@@ -350,13 +388,7 @@ async fn get_item_image_variant(
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     let item_id = ItemId::parse_str(&id)?;
     let image_id = ImageId::parse_str(&image_id)?;
-    mariner_core::services::access::assert_item_grant(
-        service.pool(),
-        item_id.clone(),
-        auth.is_admin(),
-        &auth.id(),
-    )
-    .await?;
+    assert_item_art(&service, &auth, item_id.clone()).await?;
     match service.resolve_variant(&item_id, &image_id).await {
         Ok(resolution) => respond(resolution, &id, "variant").await,
         Err(e) => Err(api_error(e, &id, "variant")),
@@ -390,15 +422,10 @@ async fn select_item_image(
 ) -> Result<StatusCode, ApiError> {
     let service =
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
+    crate::middleware::require_admin(&auth)?;
     let item_id = ItemId::parse_str(&id)?;
     let image_id = ImageId::parse_str(&image_id)?;
-    mariner_core::services::access::assert_item_grant(
-        service.pool(),
-        item_id.clone(),
-        auth.is_admin(),
-        &auth.id(),
-    )
-    .await?;
+    assert_item_art(&service, &auth, item_id.clone()).await?;
     let row = service
         .variant(&item_id, &image_id)
         .await

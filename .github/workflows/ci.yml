@@ -111,6 +111,15 @@ jobs:
       - name: Lint
         run: pnpm run lint
 
+      - name: Comment-citation guard (ADR-012)
+        run: |
+          hits=$(grep -rInE '^[[:space:]]*(///|//|/\*|\{/\*|\*).*(ADR-[0-9]{3}|MAR-[0-9]{3})' src 2>/dev/null | grep -v 'types/api.ts' || true)
+          if [ -n "$hits" ]; then
+            echo "ERROR: ADR-/MAR- references in web comments (ADR-012):" >&2
+            echo "$hits" >&2
+            exit 1
+          fi
+
       - name: Test
         run: pnpm run test
 

@@ -591,13 +591,15 @@ impl ImageService {
         // stored-URL redirect, exactly as an offline origin would. Disabled in
         // tests, whose wiremock origin is loopback.
         if self.ssrf_guard {
-            if let Ok(parsed) = reqwest::Url::parse(url) {
-                if crate::services::webhook::check_ssrf_safe(&parsed)
-                    .await
-                    .is_err()
-                {
-                    return Ok(ImageResolution::Redirect(url.to_owned()));
-                }
+            match reqwest::Url::parse(url) {
+                Ok(parsed)
+                    if crate::services::webhook::check_ssrf_safe(&parsed)
+                        .await
+                        .is_ok() => {}
+                // Blocked or unparseable origin: refuse rather than 302 the
+                // client at a private/loopback URL (which would be browser-side
+                // SSRF) or at something we cannot validate.
+                _ => return Ok(ImageResolution::NotFound),
             }
         }
         let response = match self.client.get(url).send().await {

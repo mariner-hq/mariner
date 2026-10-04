@@ -1284,7 +1284,9 @@ async fn metadata_override_endpoints_are_blocked_for_restricted_items() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    // Apply/clear must also 404 (no enumeration or mutation vector).
+    // Metadata writes are admin-only (manual curation), so a standard/kid
+    // account is refused with 403 before any item is resolved — no
+    // enumeration or mutation vector.
     let res = app
         .clone()
         .oneshot(request_json(
@@ -1295,7 +1297,7 @@ async fn metadata_override_endpoints_are_blocked_for_restricted_items() {
         ))
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
     let res = app
         .clone()
@@ -1307,5 +1309,5 @@ async fn metadata_override_endpoints_are_blocked_for_restricted_items() {
         ))
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
 }

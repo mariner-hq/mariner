@@ -6,7 +6,7 @@
 //! 422 via `InvalidFieldName` / `InvalidFieldValue`.
 
 use crate::error::ApiError;
-use crate::middleware::AuthUser;
+use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{MetadataDetailResponse, OverrideResponse};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -103,6 +103,7 @@ pub async fn apply_override(
     Path(id): Path<String>,
     Json(body): Json<ApplyOverrideRequest>,
 ) -> Result<Json<OverrideResponse>, ApiError> {
+    require_admin(&auth)?;
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -143,6 +144,7 @@ pub async fn clear_override(
     Path(id): Path<String>,
     Json(body): Json<ClearOverrideRequest>,
 ) -> Result<StatusCode, ApiError> {
+    require_admin(&auth)?;
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),

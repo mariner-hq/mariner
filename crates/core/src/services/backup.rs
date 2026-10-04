@@ -29,6 +29,10 @@ pub enum BackupError {
     /// The single-writer handle was not attached.
     #[error("write actor is not configured")]
     WriteActorNotConfigured,
+
+    /// The stored backup path escapes the configured backups directory.
+    #[error("invalid backup path: {0}")]
+    InvalidPath(String),
 }
 
 impl From<rusqlite::Error> for BackupError {
@@ -190,26 +194,37 @@ impl BackupService {
 
     /// Resolve a stored backup file path, refusing anything outside
     /// `backups_dir` (defense in depth against a tampered row).
-    fn contained_path(&self, file_path: &str) -> Result<PathBuf, BackupError> {
-        let base = self
-            .backups_dir
-            .canonicalize()
+    ///
+    /// Canonicalizes the *parent* directory (which exists even when the file
+    /// was removed out of band, keeping `delete` idempotent) and joins the
+    /// file name, so the file itself need not exist. Async `tokio::fs` keeps
+    /// the blocking syscalls off the executor (ADR-016).
+    async fn contained_path(&self, file_path: &str) -> Result<PathBuf, BackupError> {
+        let candidate = PathBuf::from(file_path);
+        let file_name = candidate
+            .file_name()
+            .ok_or_else(|| BackupError::InvalidPath(file_path.to_owned()))?;
+        let parent = candidate
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.backups_dir.clone());
+        let base = tokio::fs::canonicalize(&self.backups_dir)
+            .await
             .map_err(|e| BackupError::RestoreFailed(format!("backups dir unavailable: {e}")))?;
-        let resolved = PathBuf::from(file_path)
-            .canonicalize()
-            .map_err(|e| BackupError::RestoreFailed(format!("backup file unavailable: {e}")))?;
-        if !resolved.starts_with(&base) {
-            return Err(BackupError::RestoreFailed(
-                "backup path escapes backups_dir".into(),
-            ));
+        let parent = tokio::fs::canonicalize(&parent)
+            .await
+            .map_err(|e| BackupError::RestoreFailed(format!("backup dir unavailable: {e}")))?;
+        if !parent.starts_with(&base) {
+            return Err(BackupError::InvalidPath(file_path.to_owned()));
         }
-        Ok(resolved)
+        Ok(parent.join(file_name))
     }
 
     /// Delete a backup row and its file. Idempotent.
     pub async fn delete(&self, id: BackupId) -> Result<(), BackupError> {
         let backup = backup::find_by_id(&self.pool, id.clone()).await?;
-        let path = self.contained_path(&backup.file_path)?;
+        let path = self.contained_path(&backup.file_path).await?;
         // Blocking fs work in one spawn_blocking pass.
         tokio::task::spawn_blocking(move || -> Result<(), BackupError> {
             if path.is_file() {
@@ -226,7 +241,7 @@ impl BackupService {
     /// Absolute path to a backup file (download attachment target).
     pub async fn file_path(&self, id: BackupId) -> Result<PathBuf, BackupError> {
         let backup = backup::find_by_id(&self.pool, id).await?;
-        self.contained_path(&backup.file_path)
+        self.contained_path(&backup.file_path).await
     }
 
     /// Request a restore: verify the file exists and is a valid SQLite
@@ -234,7 +249,7 @@ impl BackupService {
     /// the copy.
     pub async fn restore(&self, id: BackupId) -> Result<RestoreAccepted, BackupError> {
         let backup = backup::find_by_id(&self.pool, id.clone()).await?;
-        let path = PathBuf::from(&backup.file_path);
+        let path = self.contained_path(&backup.file_path).await?;
         let marker = self.backups_dir.join("restore.pending");
         // Blocking fs work + DB validation in one spawn_blocking pass.
         tokio::task::spawn_blocking(move || -> Result<(), BackupError> {
@@ -355,6 +370,20 @@ pub fn apply_pending_restore(db_path: &Path, backups_dir: &Path) -> Option<Strin
         .next()
         .map(|line| line.trim().to_owned())
         .filter(|s| !s.is_empty());
+    // A tampered marker must never point the boot-time copy outside the
+    // backups directory (defense in depth, same rule as `contained_path`).
+    let contained = backups_dir
+        .canonicalize()
+        .ok()
+        .zip(backup_path.canonicalize().ok())
+        .is_some_and(|(base, path)| path.starts_with(&base));
+    if !contained {
+        tracing::error!(
+            "pending restore references a path outside the backups directory; ignoring"
+        );
+        let _ = std::fs::remove_file(&marker);
+        return None;
+    }
     if !backup_path.is_file() {
         tracing::error!(
             "pending restore references a missing backup file ({}); booting with the existing database",
@@ -446,6 +475,40 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
             .expect("users table readable");
         assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn tampered_backup_path_outside_backups_dir_is_refused() {
+        use mariner_db::write_actor::{SqlValue, TableName, WritePriority};
+
+        let db = test_db().await;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let backups_dir = dir.path().join("backups");
+        let svc = BackupService::new(
+            db.pool.clone(),
+            db.db_path(),
+            backups_dir.clone(),
+            "Mariner".to_owned(),
+        )
+        .with_write_actor(db.handle.clone());
+        let user = seed_user(&db.handle, "admin", true).await;
+        let backup = svc.create(user.id.clone()).await.expect("create backup");
+
+        // Tamper the row to point outside backups_dir.
+        db.handle
+            .update(
+                WritePriority::Low,
+                TableName::Backups,
+                vec!["file_path"],
+                vec![SqlValue::text("/etc/passwd")],
+                vec!["id"],
+                vec![SqlValue::text(backup.id.to_string())],
+            )
+            .await
+            .expect("tamper");
+
+        assert!(svc.file_path(backup.id.clone()).await.is_err());
+        assert!(svc.delete(backup.id).await.is_err());
     }
 
     #[tokio::test]

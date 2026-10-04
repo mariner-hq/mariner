@@ -93,6 +93,7 @@ impl WebhookService {
     /// pin a delivery task.
     fn build_client() -> reqwest::Client {
         reqwest::Client::builder()
+            .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(10))
             .build()
@@ -357,9 +358,11 @@ fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
                 || v4.is_broadcast()
                 || v4.is_documentation()
                 || v4.is_unspecified()
+                || o[0] == 0 // 0.0.0.0/8 "this network"
                 || (o[0] == 100 && (64..=127).contains(&o[1])) // 100.64.0.0/10 CGNAT
                 || (o[0] == 192 && o[1] == 0 && o[2] == 0) // 192.0.0.0/24
                 || (o[0] == 198 && (18..=19).contains(&o[1])) // 198.18.0.0/15
+                || o[0] >= 240 // 240.0.0.0/4 reserved
         }
         std::net::IpAddr::V6(v6) => {
             v6.is_loopback()
@@ -367,6 +370,11 @@ fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
                 || v6.is_unique_local()
                 || (v6.segments()[0] & 0xffc0) == 0xfe80 // fe80::/10
                 || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 0x0db8) // 2001:db8::/32
+                // v4-mapped / -compatible, 6to4 (2002::/16) and NAT64
+                // (64:ff9b::/96) all embed a v4 address; decode and re-check
+                // so an internal target cannot slip through as v6.
+                || embedded_ipv4(v6)
+                    .is_some_and(|v4| is_blocked_ip(std::net::IpAddr::V4(v4)))
                 // IPv4-mapped IPv6 (e.g. `[::ffff:127.0.0.1]`) must be
                 // checked against the embedded v4 address too.
                 || v6
@@ -374,6 +382,32 @@ fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
                     .is_some_and(|v4| is_blocked_ip(std::net::IpAddr::V4(v4)))
         }
     }
+}
+
+/// The IPv4 address embedded in a v6 address, if any: IPv4-mapped /
+/// IPv4-compatible (delegated to the std method), 6to4 (`2002::/16`), and
+/// NAT64 (`64:ff9b::/96`).
+fn embedded_ipv4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    let seg = v6.segments();
+    if seg[0] == 0x2002 {
+        // 6to4: the v4 address is the two 16-bit words after the prefix.
+        return Some(std::net::Ipv4Addr::new(
+            (seg[1] >> 8) as u8,
+            (seg[1] & 0xff) as u8,
+            (seg[2] >> 8) as u8,
+            (seg[2] & 0xff) as u8,
+        ));
+    }
+    if seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2..6].iter().all(|w| *w == 0) {
+        // NAT64: the v4 address is the last 32 bits.
+        return Some(std::net::Ipv4Addr::new(
+            (seg[6] >> 8) as u8,
+            (seg[6] & 0xff) as u8,
+            (seg[7] >> 8) as u8,
+            (seg[7] & 0xff) as u8,
+        ));
+    }
+    v6.to_ipv4()
 }
 
 /// Resolve the URL's host and reject it when any resolved address is
@@ -451,6 +485,15 @@ mod tests {
             IpAddr::V6(Ipv6Addr::UNSPECIFIED),
             IpAddr::V6("fd00::1".parse().unwrap()),
             IpAddr::V6("::ffff:127.0.0.1".parse().unwrap()), // v4-mapped loopback
+            IpAddr::V4(Ipv4Addr::new(0, 1, 2, 3)),           // 0.0.0.0/8
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),        // CGNAT 100.64/10
+            IpAddr::V4(Ipv4Addr::new(192, 0, 0, 1)),         // 192.0.0.0/24
+            IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)),        // 198.18.0.0/15
+            IpAddr::V4(Ipv4Addr::new(240, 0, 0, 1)),         // 240.0.0.0/4
+            IpAddr::V6("fe80::1".parse().unwrap()),          // link-local
+            IpAddr::V6("2001:db8::1".parse().unwrap()),      // documentation
+            IpAddr::V6("2002:7f00:1::".parse().unwrap()),    // 6to4 -> 127.0.0.1
+            IpAddr::V6("64:ff9b::7f00:1".parse().unwrap()),  // NAT64 -> 127.0.0.1
         ] {
             assert!(is_blocked_ip(ip), "{ip} must be blocked");
         }

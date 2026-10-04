@@ -74,6 +74,9 @@ pub async fn assert_item_grant(
     is_admin: bool,
     user_id: &UserId,
 ) -> Result<(), ServiceError> {
+    if is_admin {
+        return Ok(());
+    }
     let item = media_item::find_by_id(pool, item_id.clone()).await?;
     if !can_access_library(pool, is_admin, user_id, &item.library_id).await? {
         return Err(mariner_db::models::ModelError::MediaItemNotFound(item_id.to_string()).into());
@@ -88,6 +91,9 @@ pub async fn assert_show_grant(
     is_admin: bool,
     user_id: &UserId,
 ) -> Result<(), ServiceError> {
+    if is_admin {
+        return Ok(());
+    }
     let show = tv_show::find_by_id(pool, show_id.clone()).await?;
     if !can_access_library(pool, is_admin, user_id, &show.library_id).await? {
         return Err(mariner_db::models::ModelError::TvShowNotFound(show_id.to_string()).into());
@@ -102,6 +108,9 @@ pub async fn assert_season_grant(
     is_admin: bool,
     user_id: &UserId,
 ) -> Result<(), ServiceError> {
+    if is_admin {
+        return Ok(());
+    }
     let season = tv_season::find_by_id(pool, season_id.clone()).await?;
     let show = tv_show::find_by_id(pool, season.show_id).await?;
     if !can_access_library(pool, is_admin, user_id, &show.library_id).await? {

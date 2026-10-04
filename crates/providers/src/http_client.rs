@@ -60,6 +60,7 @@ pub fn build_image_http_client() -> Result<HttpClient, ProviderError> {
     reqwest::Client::builder()
         .timeout(DEFAULT_TIMEOUT)
         .user_agent("Mariner/0.1.0")
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| ProviderError::ProviderFailure(format!("failed to build HTTP client: {e}")))

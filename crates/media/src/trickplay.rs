@@ -770,7 +770,7 @@ impl FfmpegTrickplayRunner {
             let grace_elapsed = self
                 .degraded_at
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .is_some_and(|t| t.elapsed() >= self.hwaccel_recovery_grace);
             if !grace_elapsed {
                 return false;

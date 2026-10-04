@@ -28,7 +28,7 @@ argon2 = { version = "0.5", features = ["std"] }
 async-trait = { workspace = true }
 http = { workspace = true }
 libc = { workspace = true }
-openidconnect = "4"
+openidconnect = { workspace = true }
 password-hash = "0.5"
 rand_core = { version = "0.6", features = ["getrandom"] }
 reqwest = { workspace = true, features = ["json", "rustls-tls"] }
@@ -52,5 +52,5 @@ mariner-media = { path = "../media", features = ["test-utils"] }
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
-wiremock = "0.6"
-filetime = "0.2"
+wiremock = { workspace = true }
+filetime = { workspace = true }
