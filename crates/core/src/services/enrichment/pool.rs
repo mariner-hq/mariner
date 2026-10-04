@@ -10,15 +10,15 @@ use super::*;
 /// dropped.
 #[derive(Clone)]
 pub struct EnrichmentWorkerPool {
-    pub(crate) tx: mpsc::Sender<EnrichmentTask>,
+    pub(super) tx: mpsc::Sender<EnrichmentTask>,
     /// Worker count recorded at spawn — `0` means "no workers, never busy"
     /// (the service can be configured with `max_concurrent = 0`).
-    pub(crate) max_concurrent: usize,
-    pub(crate) counters: Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>>,
+    pub(super) max_concurrent: usize,
+    pub(super) counters: Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>>,
     /// Per-library start locks: serialize the "is a run active?" check + counter
     /// reset + first enqueue so two concurrent admin triggers on the same
     /// library can't clobber each other's run accounting.
-    pub(crate) start_locks: Arc<Mutex<HashMap<LibraryId, Arc<tokio::sync::Mutex<()>>>>>,
+    pub(super) start_locks: Arc<Mutex<HashMap<LibraryId, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 /// Shared completion write for enrichment runs. Called after every item task,
@@ -30,7 +30,7 @@ pub struct EnrichmentWorkerPool {
 /// the `compare_exchange` dedupes them to one write). The `WHERE` guard
 /// (`status='running' AND enrichment_total=<run total>`) keeps the write
 /// idempotent against any residual race.
-pub(crate) async fn maybe_finalize(
+pub(super) async fn maybe_finalize(
     counters: &Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>>,
     lid: &LibraryId,
     write_actor: &WriteActorHandle,
@@ -118,7 +118,7 @@ pub(crate) async fn maybe_finalize(
 /// loop after every show task completes — success, failure, or panic. The
 /// increment lives in [`EnrichmentWorkerPool::enqueue`] (before the send
 /// loop), so a worker can never decrement before its own increment lands.
-pub(crate) fn note_show_finished_for(
+pub(super) fn note_show_finished_for(
     counters: &Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>>,
     lid: &LibraryId,
 ) {
@@ -291,7 +291,7 @@ impl EnrichmentWorkerPool {
 
 /// An owner whose artwork the enrichment prefetch warms.
 #[derive(Clone)]
-pub(crate) enum ImagePrefetchOwner {
+pub(super) enum ImagePrefetchOwner {
     Item(ItemId),
     Show(ShowId),
 }

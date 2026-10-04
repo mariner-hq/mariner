@@ -8,31 +8,26 @@
 //! This is wired as a distinct operation — not auto-chained to scanning.
 
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
+use crate::parental::ContentRestriction;
+use crate::services::parental::assert_item_viewable;
+use crate::services::ImageService;
 use crate::{ItemId, LibraryId, MediaMetadataId, ShowId};
+use futures_util::FutureExt;
 use mariner_db::models::media_item::{self, MediaItem};
 use mariner_db::models::media_metadata;
 #[cfg(test)]
 use mariner_db::models::media_metadata::UpsertMetadata;
-#[cfg(test)]
-use mariner_db::models::{genre, person};
 use mariner_db::models::{tv_season, tv_show, LibraryType, ModelError};
+use mariner_db::write_actor::{
+    EnrichItemFullResult, EnrichShowFullResult, SqlValue, TableName, WriteActorHandle,
+    WriteCommand, WritePriority,
+};
 use mariner_naming::parse_filename;
 use mariner_providers::gateway::Gateway;
 use mariner_providers::{
     GatewayError, NfoError, ProviderError, ProviderMetadata, ProviderSearchResult,
 };
 use mariner_types::ParsedFilename;
-// Tests reference items via `models::Foo`.
-use crate::parental::ContentRestriction;
-use crate::services::parental::assert_item_viewable;
-use crate::services::ImageService;
-use futures_util::FutureExt;
-#[cfg(test)]
-use mariner_db::models;
-use mariner_db::write_actor::{
-    EnrichItemFullResult, EnrichShowFullResult, SqlValue, TableName, WriteActorHandle,
-    WriteCommand, WritePriority,
-};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::Path;
@@ -47,7 +42,7 @@ use tokio::sync::{mpsc, oneshot};
 // Per-library counters
 // ---------------------------------------------------------------------------
 
-pub(crate) struct EnrichmentCounters {
+struct EnrichmentCounters {
     total_processed: AtomicU64,
     enqueued_total: AtomicU64,
     enriched: AtomicU64,
@@ -180,10 +175,6 @@ pub struct EnrichmentFailure {
     /// Human-readable reason for the failure.
     pub reason: String,
 }
-
-// ---------------------------------------------------------------------------
-// Rate-limiting queue
-// ---------------------------------------------------------------------------
 
 /// Cap on the incomplete-episode paths the show apply endpoint returns in one
 /// response (a show with hundreds of gaps reports the first page plus the

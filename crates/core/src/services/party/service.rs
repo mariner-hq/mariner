@@ -5,15 +5,15 @@ use super::*;
 /// Party use cases. Cheap to clone (pool + registry + ops are all Arc).
 #[derive(Clone)]
 pub struct PartyService {
-    pub(crate) pool: SqlitePool,
-    pub(crate) registry: PartyRegistry,
-    pub(crate) ops: Arc<dyn PartySessionOps>,
+    pub(super) pool: SqlitePool,
+    pub(super) registry: PartyRegistry,
+    pub(super) ops: Arc<dyn PartySessionOps>,
     /// Presence-only lifecycle events on the GLOBAL `/api/v1/events` fan-out
     ///  `party.created` on create, `party.ended` on every room
     /// removal. Discovery is for non-members — members have the per-party
     /// room channel — so the payloads carry party id/item/state only, never
     /// transport. `None` (default: tests, embedded use) disables the events.
-    pub(crate) presence: Option<tokio::sync::broadcast::Sender<(String, String)>>,
+    pub(super) presence: Option<tokio::sync::broadcast::Sender<(String, String)>>,
 }
 
 impl PartyService {

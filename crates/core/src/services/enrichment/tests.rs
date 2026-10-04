@@ -2,6 +2,7 @@ use super::*;
 use crate::events::{DomainEvent, EventSubscriber};
 use crate::test_support;
 use mariner_db::models::media_item;
+use mariner_db::models::{self, genre, person};
 use mariner_db::models::{library, PipelineStatus};
 use mariner_providers::gateway::Gateway;
 use mariner_providers::{

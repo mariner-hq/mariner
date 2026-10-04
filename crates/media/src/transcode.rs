@@ -386,13 +386,13 @@ pub fn build_extra_flags<'a>(
 // ---------------------------------------------------------------------------
 
 /// Fixed download rendition width.
-pub const DOWNLOAD_WIDTH: u32 = 1280;
+const DOWNLOAD_WIDTH: u32 = 1280;
 /// Fixed download rendition height.
-pub const DOWNLOAD_HEIGHT: u32 = 720;
+const DOWNLOAD_HEIGHT: u32 = 720;
 /// Download render rendition video bitrate.
-pub const DOWNLOAD_VIDEO_BITRATE: &str = "2800k";
+const DOWNLOAD_VIDEO_BITRATE: &str = "2800k";
 /// Download rendition audio bitrate.
-pub const DOWNLOAD_AUDIO_BITRATE: &str = "128k";
+const DOWNLOAD_AUDIO_BITRATE: &str = "128k";
 
 /// Transcode `input` into a fixed 720p H.264/AAC fragmented MP4 at `output`,
 /// returning the output file size in bytes. Concurrency/permit handling is the
@@ -405,7 +405,7 @@ pub async fn transcode_download_rendition(
         .ok_or_else(|| TranscodeError::SpawnError("no encoder for h264".to_owned()))?;
     let audio_enc = audio_encoder_for("aac")
         .ok_or_else(|| TranscodeError::SpawnError("no encoder for aac".to_owned()))?;
-    let (container_fmt, _base_flags) = container_args("mp4")
+    let (container_fmt, base_flags) = container_args("mp4")
         .ok_or_else(|| TranscodeError::SpawnError("no container for mp4".to_owned()))?;
 
     let mut cmd = tokio::process::Command::new(TRANSCODER);
@@ -429,8 +429,7 @@ pub async fn transcode_download_rendition(
         ))
         .arg("-f")
         .arg(container_fmt)
-        .arg("-movflags")
-        .arg("frag_keyframe+empty_moov")
+        .args(base_flags)
         .arg("-y")
         .arg(output)
         .stdin(std::process::Stdio::null())
@@ -484,5 +483,75 @@ mod tests {
             anchored_input(Path::new("-media/movies/in.mkv")),
             "./-media/movies/in.mkv"
         );
+    }
+
+    // ------------------------------------------------------------------
+    // Encoder mapping
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn encoder_mapping_h264() {
+        assert_eq!(video_encoder_for("h264"), Some("libx264"));
+    }
+
+    #[test]
+    fn encoder_mapping_h265() {
+        assert_eq!(video_encoder_for("h265"), Some("libx265"));
+        assert_eq!(video_encoder_for("hevc"), Some("libx265"));
+    }
+
+    #[test]
+    fn encoder_mapping_vp9() {
+        assert_eq!(video_encoder_for("vp9"), Some("libvpx-vp9"));
+    }
+
+    #[test]
+    fn encoder_mapping_unknown_video_codec() {
+        assert_eq!(video_encoder_for("prores"), None);
+    }
+
+    #[test]
+    fn encoder_mapping_aac() {
+        assert_eq!(audio_encoder_for("aac"), Some("aac"));
+    }
+
+    #[test]
+    fn encoder_mapping_mp3() {
+        assert_eq!(audio_encoder_for("mp3"), Some("libmp3lame"));
+    }
+
+    #[test]
+    fn encoder_mapping_opus() {
+        assert_eq!(audio_encoder_for("opus"), Some("libopus"));
+    }
+
+    #[test]
+    fn encoder_mapping_unknown_audio_codec() {
+        assert_eq!(audio_encoder_for("dts"), None);
+    }
+
+    // ------------------------------------------------------------------
+    // Container mapping
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn container_mapping_mp4_has_frag_flags() {
+        let (fmt, flags) = container_args("mp4").unwrap();
+        assert_eq!(fmt, "mp4");
+        assert!(flags.contains(&"-movflags"));
+        assert!(flags.contains(&"frag_keyframe+empty_moov"));
+    }
+
+    #[test]
+    fn container_mapping_webm_no_extra_flags() {
+        let (fmt, flags) = container_args("webm").unwrap();
+        assert_eq!(fmt, "webm");
+        assert!(flags.is_empty());
+    }
+
+    #[test]
+    fn container_mapping_mkv() {
+        let (fmt, _) = container_args("mkv").unwrap();
+        assert_eq!(fmt, "matroska");
     }
 }

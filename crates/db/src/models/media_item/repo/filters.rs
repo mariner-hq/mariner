@@ -2,9 +2,6 @@
 
 use super::*;
 
-/// Search non-episode media items by title or person-name substring,
-/// optionally filtered by library type.
-///
 /// Push a grant filter for the given table alias:
 /// `AND {alias}.library_id IN (…)`. Pushes nothing for `None` (admins) and
 /// `AND {alias}.library_id IN (SELECT 1 WHERE 0)` for an empty grant set (a

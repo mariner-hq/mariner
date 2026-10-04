@@ -3272,6 +3272,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden — admin only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Variant not found",
             "content": {
@@ -3452,6 +3462,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden — admin only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Item not found",
             "content": {
@@ -3514,6 +3534,16 @@
         "responses": {
           "204": {
             "description": "Override cleared (or was not set)"
+          },
+          "403": {
+            "description": "Forbidden — admin only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
             "description": "Item not found",

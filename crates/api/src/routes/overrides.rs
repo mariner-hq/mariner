@@ -92,6 +92,7 @@ pub async fn get_metadata(
     responses(
         (status = 200, description = "Override applied", body = OverrideResponse),
         (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin only", body = ErrorBody),
         (status = 422, description = "Invalid field name or value", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
@@ -133,6 +134,7 @@ pub async fn apply_override(
     responses(
         (status = 204, description = "Override cleared (or was not set)"),
         (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin only", body = ErrorBody),
         (status = 422, description = "Invalid field name", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),

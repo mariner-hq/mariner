@@ -70,7 +70,7 @@ pub struct Seat {
 }
 
 impl Seat {
-    pub(crate) fn connected(&self) -> bool {
+    pub(super) fn connected(&self) -> bool {
         self.connections > 0
     }
 }
@@ -102,7 +102,7 @@ impl PartySession {
         }
     }
 
-    pub(crate) fn recompute_base(&mut self, now: Instant) {
+    pub(super) fn recompute_base(&mut self, now: Instant) {
         self.base_seconds = self.position_at(now);
         self.base_timestamp = now;
     }
@@ -139,21 +139,21 @@ pub struct Party {
     /// reset on success. Past the ceiling the party ends `stream_failed`.
     pub mint_failures: u32,
     /// Monotonic per-room message counter — the chat's single order source.
-    pub(crate) chat_seq: u64,
+    pub(super) chat_seq: u64,
     /// Room-chat ring buffer (bounded — [`PARTY_CHAT_RING_CAPACITY`]); the
     /// detail view exposes it as `recent_chat` for backfill.
     pub chat: VecDeque<PartyChatMessage>,
     /// Last send time per member — the anti-flood cooldown clock (see
     /// [`PARTY_CHAT_TEXT_COOLDOWN`]/[`PARTY_CHAT_REACTION_COOLDOWN`]).
-    pub(crate) chat_cooldowns: HashMap<UserId, Instant>,
+    pub(super) chat_cooldowns: HashMap<UserId, Instant>,
     /// Per-party async lock serializing every shared-session replacement
     /// (Start, control-driven re-mints, the sweep's crash recovery, and
     /// teardown) across their ops awaits — see `session_op`. The party has
     /// ONE authoritative session; two concurrent re-mints must never both
     /// end the old session and mint over each other.
-    pub(crate) session_op: Arc<Mutex<()>>,
+    pub(super) session_op: Arc<Mutex<()>>,
     pub created_at: Instant,
-    pub(crate) tx: broadcast::Sender<(String, String)>,
+    pub(super) tx: broadcast::Sender<(String, String)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -213,7 +213,3 @@ pub struct PartySummary {
     pub seat_count: usize,
     pub created_by_name: String,
 }
-
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------

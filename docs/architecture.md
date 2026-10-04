@@ -1381,7 +1381,8 @@ Each entity is a subdirectory with three source files plus tests (ADR-023):
 crates/db/src/models/<name>/
 ├── mod.rs     -- facade: pub use model::*; pub use repo::*; + cfg(test) mod tests
 ├── model.rs   -- public data types (Collection, NewCollection, …) with #[derive(sqlx::FromRow)]
-├── repo.rs    -- crate-internal repository functions (insert, find_by_id, …)
+├── repo.rs    -- repository functions (insert, find_by_id, …); a large model
+│                may split this into a `repo/` submodule tree by query family
 └── tests.rs   -- unit tests for this model's repository
 ```
 
@@ -1389,7 +1390,7 @@ crates/db/src/models/<name>/
 graph LR
     subgraph "crates/db/src/models/ -- entity modules"
         L[library/<br/>model.rs + repo.rs]
-        MI[media_item/<br/>model.rs + repo.rs]
+        MI[media_item/<br/>model.rs + repo/ tree]
         MM[media_metadata/<br/>model.rs + repo.rs]
         MO[metadata_override/<br/>model.rs + repo.rs]
         G[genre/<br/>model.rs + repo.rs]
@@ -1470,7 +1471,8 @@ surface compiles to (see *One compound listing engine* above) -- and it lives in
 - The direction is enforced by `scripts/check-crate-graph.sh`, not by
   `pub(crate)`.
 
-No raw write SQL lives outside `crates/db/src/write_actor.rs` (plus the
+No raw write SQL lives outside `crates/db/src/write_actor/` (the handler
+submodule tree; plus the
 `activity_feed` append-only table). Callers never write SQL themselves and
 never reach into another table's module.
 

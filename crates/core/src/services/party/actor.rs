@@ -17,19 +17,19 @@ pub struct PartyActor {
 /// Everything a mint/re-mint of the shared session needs, captured under the
 /// room lock so the ffmpeg await runs lock-free.
 #[derive(Clone)]
-pub(crate) struct MintSpec {
-    pub(crate) item_id: ItemId,
-    pub(crate) party_id: PartyId,
+pub(super) struct MintSpec {
+    pub(super) item_id: ItemId,
+    pub(super) party_id: PartyId,
     /// The member the session is minted under (technical owner).
-    pub(crate) owner: UserId,
-    pub(crate) owner_is_admin: bool,
-    pub(crate) owner_restriction: Option<ContentRestriction>,
+    pub(super) owner: UserId,
+    pub(super) owner_is_admin: bool,
+    pub(super) owner_restriction: Option<ContentRestriction>,
     /// The room's last-known content duration (from the previous mint
     /// response); 0 before the first mint. Used to cap re-mint anchors so a
     /// session never starts with less than `PARTY_MINT_END_RUNWAY_S` of
     /// content left (a zero-runway mint produces no segments and stalls
     /// every member at loading).
-    pub(crate) duration_seconds: f64,
+    pub(super) duration_seconds: f64,
 }
 
 impl MintSpec {
@@ -39,7 +39,7 @@ impl MintSpec {
         party_permit_key(&self.party_id)
     }
 
-    pub(crate) fn options(&self, start_seconds: f64) -> HlsSessionOptions {
+    pub(super) fn options(&self, start_seconds: f64) -> HlsSessionOptions {
         HlsSessionOptions {
             start_seconds,
             client_id: Some(self.client_key()),

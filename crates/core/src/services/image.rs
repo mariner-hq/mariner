@@ -587,9 +587,8 @@ impl ImageService {
             return Ok(ImageResolution::Cached(CachedImage { path, content_type }));
         }
 
-        // Never fetch a private/loopback origin (SSRF guard); degrade to the
-        // stored-URL redirect, exactly as an offline origin would. Disabled in
-        // tests, whose wiremock origin is loopback.
+        // Never fetch a private/loopback origin (SSRF guard); refuse rather
+        // than redirect. Disabled in tests, whose wiremock origin is loopback.
         if self.ssrf_guard {
             match reqwest::Url::parse(url) {
                 Ok(parsed)

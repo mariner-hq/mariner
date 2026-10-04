@@ -72,7 +72,7 @@ jobs:
       - name: Write-SQL invariant grep
         run: |
           write_sql=$(grep -rnE "\b(INSERT INTO|UPDATE |DELETE FROM|ON CONFLICT)\b" crates/ \
-            | grep -vE "crates/db/src/write_actor|activity_feed" \
+            | grep -vE "crates/db/src/write_actor/|crates/db/src/write_actor\.rs|activity_feed" \
             | grep -vE "://|//" || true)
           if [ -n "$write_sql" ]; then
             echo "ERROR: SQLite write SQL found outside write_actor.rs / activity_feed:" >&2

@@ -9,6 +9,7 @@
 //! `MarkerAnalysisService` that produce `detection` markers per season.
 
 use crate::{ItemId, LibraryId, SeasonId};
+use async_trait::async_trait;
 use mariner_db::models::{
     error::ModelError,
     marker_analysis::{
@@ -23,9 +24,6 @@ use mariner_markers::{
     fingerprint_pcm, BlackRun, DetectionOutcome, EpisodeSignals, Interval, IntroCreditsDetector,
     SimilarityDetector,
 };
-// The pure-detector internals (prototype detail) are exercised by this module's
-// tests; temporary until those tests move next to the algorithm.
-use async_trait::async_trait;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

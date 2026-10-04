@@ -666,9 +666,9 @@ fn cmp_optional_f64(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
 
 /// The single-writer actor.
 pub struct WriteActor {
-    pub(super) high_prio: mpsc::UnboundedReceiver<WriteCommand>,
-    pub(super) low_prio: mpsc::UnboundedReceiver<WriteCommand>,
-    pub(super) conn: SqliteConnection,
+    high_prio: mpsc::UnboundedReceiver<WriteCommand>,
+    low_prio: mpsc::UnboundedReceiver<WriteCommand>,
+    conn: SqliteConnection,
 }
 
 impl WriteActor {

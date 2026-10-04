@@ -3,6 +3,8 @@
 use super::*;
 
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
+/// Insert a new media item and return the full row with its generated id.
+// Used by the api crate's tests via the test-utils feature.
 pub async fn insert(
     write_actor: &WriteActorHandle,
     new: &NewMediaItem,

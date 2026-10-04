@@ -956,10 +956,6 @@ pub async fn touch_session_dir(session_dir: &Path) -> Result<(), HlsError> {
 }
 
 // ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Playable-content probe (ffprobe process helper)
 // ---------------------------------------------------------------------------
 
@@ -968,7 +964,7 @@ pub async fn touch_session_dir(session_dir: &Path) -> Result<(), HlsError> {
 /// comment, non-empty line after the entry. `None` when the playlist holds
 /// no real segments (a dead anchor writes at most an `#EXTINF:0` junk entry,
 /// or nothing at all).
-pub fn first_positive_segment(playlist: &str) -> Option<String> {
+fn first_positive_segment(playlist: &str) -> Option<String> {
     let lines: Vec<&str> = playlist.lines().collect();
     for (i, line) in lines.iter().enumerate() {
         let trimmed = line.trim_start();
@@ -1004,7 +1000,7 @@ pub fn first_positive_segment(playlist: &str) -> Option<String> {
 /// `Some(false)` = a video stream with zero packets, or no video stream at
 /// all; `None` = ffprobe itself failed to run — the caller decides the
 /// fallback.
-pub async fn segment_has_video(ffprobe: &Path, segment: &Path) -> Option<bool> {
+async fn segment_has_video(ffprobe: &Path, segment: &Path) -> Option<bool> {
     // Bounded like the trickplay runner's `resolve_video_stream` probe — this
     // runs inside the slot-holding anchor retry, so an unbounded subprocess
     // would pin the single transcode slot on a stalled probe.
@@ -1054,7 +1050,7 @@ pub async fn segment_has_video(ffprobe: &Path, segment: &Path) -> Option<bool> {
 /// first segment that answers definitively decides; when every probe fails
 /// (ffprobe hiccup, a segment raced the flush) the playlist-only verdict
 /// stands, so a healthy session is never churned by a probe failure.
-pub async fn session_has_playable_content_with_ffprobe(session_dir: &Path, ffprobe: &Path) -> bool {
+async fn session_has_playable_content_with_ffprobe(session_dir: &Path, ffprobe: &Path) -> bool {
     let Ok(mut tiers) = tokio::fs::read_dir(session_dir).await else {
         return false;
     };
@@ -2553,5 +2549,134 @@ mod tests {
         );
         // Drop kills the child — no dangling process between tests.
         drop(handle);
+    }
+
+    #[test]
+    fn first_positive_segment_parses_the_referenced_file_only_for_real_extinf() {
+        // Junk (`#EXTINF:0`) and discontinuity/comment lines between the
+        // entry and its filename must not confuse the parser.
+        assert_eq!(
+            first_positive_segment("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:0.000000,\nseg_000.ts\n"),
+            None,
+            "EXTINF:0 is junk, not a segment"
+        );
+        assert_eq!(
+            first_positive_segment(
+                "#EXTM3U\n#EXTINF:6.000000,\n#EXT-X-DISCONTINUITY\nseg_001.ts\n"
+            )
+            .as_deref(),
+            Some("seg_001.ts"),
+            "the filename is the first non-comment line after a real EXTINF"
+        );
+        assert_eq!(first_positive_segment("#EXTM3U\n#EXT-X-ENDLIST\n"), None);
+    }
+
+    #[tokio::test]
+    async fn session_has_playable_content_distinguishes_real_segments_from_dead_anchor_junk() {
+        // A dead anchor (past the video's last frame) yields at most an
+        // `#EXTINF:0` junk segment (or nothing); a real session's playlist
+        // carries positive `#EXTINF` durations. The anchor-retry loop keys on
+        // this distinction.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let tier = tmp.path().join("1080p");
+        std::fs::create_dir_all(&tier).unwrap();
+
+        // Nothing written yet → no content.
+        assert!(!session_has_playable_content(tmp.path()).await);
+
+        // Junk: `#EXTINF:0.000000` (zero-frame anchor).
+        std::fs::write(
+            tier.join("playlist.m3u8"),
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:0.000000,\nseg_000.ts\n",
+        )
+        .unwrap();
+        assert!(
+            !session_has_playable_content(tmp.path()).await,
+            "EXTINF:0 is not content"
+        );
+
+        // A real positive-EXTINF playlist with no probing failure (the segment
+        // file is absent, so the probe fails and the playlist verdict stands)
+        // → content.
+        std::fs::write(
+            tier.join("playlist.m3u8"),
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6.000000,\nseg_001.ts\n",
+        )
+        .unwrap();
+        assert!(session_has_playable_content(tmp.path()).await);
+
+        // The master playlist at the session root is never mistaken for a tier
+        // playlist (it holds no EXTINF lines).
+        std::fs::write(
+            tmp.path().join("master.m3u8"),
+            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100,RESOLUTION=1920x1080\n1080p/playlist.m3u8\n",
+        )
+        .unwrap();
+        assert!(session_has_playable_content(tmp.path()).await);
+    }
+
+    /// Writes a session dir whose 1080p tier playlist references a real
+    /// (positive-EXTINF) `seg_000.ts` — the audio-only/video probes below
+    /// decide whether that segment counts as playable.
+    fn write_positive_session(session: &Path) {
+        let tier = session.join("1080p");
+        std::fs::create_dir_all(&tier).unwrap();
+        std::fs::write(
+            tier.join("playlist.m3u8"),
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6.000000,\nseg_000.ts\n",
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn session_has_playable_content_rejects_a_positive_extinf_audio_only_tail() {
+        // The 13RW-style dead zone: the anchor sits past the video's last
+        // frame but the audio track survives, so ffmpeg writes positive-
+        // EXTINF segments that are AUDIO ONLY. The playlist says "content" —
+        // a client handed such a session never receives a video frame and
+        // stalls at loading. The video probe must reject it so the anchor
+        // backs off into real video.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_positive_session(tmp.path());
+        let fake = crate::test_support::write_fake_ffprobe(tmp.path(), "echo 'audio,48'");
+        assert!(
+            !session_has_playable_content_with_ffprobe(tmp.path(), &fake).await,
+            "an audio-only tail is not playable content"
+        );
+    }
+
+    #[tokio::test]
+    async fn session_has_playable_content_accepts_a_segment_with_real_video() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_positive_session(tmp.path());
+        let fake = crate::test_support::write_fake_ffprobe(
+            tmp.path(),
+            "echo 'video,41'; echo 'audio,142'",
+        );
+        assert!(session_has_playable_content_with_ffprobe(tmp.path(), &fake).await);
+    }
+
+    #[tokio::test]
+    async fn session_has_playable_content_accepts_a_mapped_but_empty_video_stream() {
+        // Some ffmpeg builds write the mapped video stream's headers even
+        // when the dead anchor produced zero video packets (`nb_read_packets`
+        // prints N/A) — the empty stream must not count as playable.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_positive_session(tmp.path());
+        let fake = crate::test_support::write_fake_ffprobe(
+            tmp.path(),
+            "echo 'video,N/A'; echo 'audio,48'",
+        );
+        assert!(!session_has_playable_content_with_ffprobe(tmp.path(), &fake).await);
+    }
+
+    #[tokio::test]
+    async fn session_has_playable_content_falls_back_to_the_playlist_when_probing_fails() {
+        // ffprobe unavailable/hiccup: a healthy session must not be churned by
+        // the retry — the pre-probe (positive-EXTINF) verdict stands.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_positive_session(tmp.path());
+        let fake = crate::test_support::write_fake_ffprobe(tmp.path(), "exit 1");
+        assert!(session_has_playable_content_with_ffprobe(tmp.path(), &fake).await);
     }
 }

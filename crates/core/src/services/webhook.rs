@@ -375,11 +375,6 @@ fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
                 // so an internal target cannot slip through as v6.
                 || embedded_ipv4(v6)
                     .is_some_and(|v4| is_blocked_ip(std::net::IpAddr::V4(v4)))
-                // IPv4-mapped IPv6 (e.g. `[::ffff:127.0.0.1]`) must be
-                // checked against the embedded v4 address too.
-                || v6
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| is_blocked_ip(std::net::IpAddr::V4(v4)))
         }
     }
 }

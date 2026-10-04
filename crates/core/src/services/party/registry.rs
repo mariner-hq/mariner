@@ -6,7 +6,7 @@ use super::*;
 /// membership at serve time (no core-service cycle, plan §5.3).
 #[derive(Clone, Default)]
 pub struct PartyRegistry {
-    pub(crate) rooms: Arc<RwLock<HashMap<PartyId, Arc<Mutex<Party>>>>>,
+    pub(super) rooms: Arc<RwLock<HashMap<PartyId, Arc<Mutex<Party>>>>>,
 }
 
 impl PartyRegistry {

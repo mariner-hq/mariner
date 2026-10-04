@@ -410,6 +410,7 @@ async fn get_item_image_variant(
     responses(
         (status = 204, description = "Variant promoted — override written"),
         (status = 404, description = "Variant not found", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin only", body = ErrorBody),
         (status = 422, description = "Kind cannot be promoted or invalid value", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
     )

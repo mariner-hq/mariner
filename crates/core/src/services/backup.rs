@@ -195,12 +195,23 @@ impl BackupService {
     /// Resolve a stored backup file path, refusing anything outside
     /// `backups_dir` (defense in depth against a tampered row).
     ///
-    /// Canonicalizes the *parent* directory (which exists even when the file
-    /// was removed out of band, keeping `delete` idempotent) and joins the
-    /// file name, so the file itself need not exist. Async `tokio::fs` keeps
-    /// the blocking syscalls off the executor.
+    /// When the file exists it is canonicalized in full, so a symlink inside
+    /// `backups_dir` that points outside is resolved and rejected. When the
+    /// file is gone (removed out of band — `delete` must stay idempotent) the
+    /// *parent* directory is canonicalized and the file name joined, which
+    /// keeps the check meaningful without requiring the file. Async `tokio::fs`
+    /// keeps the blocking syscalls off the executor.
     async fn contained_path(&self, file_path: &str) -> Result<PathBuf, BackupError> {
+        let base = tokio::fs::canonicalize(&self.backups_dir)
+            .await
+            .map_err(|e| BackupError::RestoreFailed(format!("backups dir unavailable: {e}")))?;
         let candidate = PathBuf::from(file_path);
+        if let Ok(resolved) = tokio::fs::canonicalize(&candidate).await {
+            if !resolved.starts_with(&base) {
+                return Err(BackupError::InvalidPath(file_path.to_owned()));
+            }
+            return Ok(resolved);
+        }
         let file_name = candidate
             .file_name()
             .ok_or_else(|| BackupError::InvalidPath(file_path.to_owned()))?;
@@ -209,9 +220,6 @@ impl BackupService {
             .filter(|p| !p.as_os_str().is_empty())
             .map(Path::to_path_buf)
             .unwrap_or_else(|| self.backups_dir.clone());
-        let base = tokio::fs::canonicalize(&self.backups_dir)
-            .await
-            .map_err(|e| BackupError::RestoreFailed(format!("backups dir unavailable: {e}")))?;
         let parent = tokio::fs::canonicalize(&parent)
             .await
             .map_err(|e| BackupError::RestoreFailed(format!("backup dir unavailable: {e}")))?;
@@ -372,11 +380,13 @@ pub fn apply_pending_restore(db_path: &Path, backups_dir: &Path) -> Option<Strin
         .filter(|s| !s.is_empty());
     // A tampered marker must never point the boot-time copy outside the
     // backups directory (defense in depth, same rule as `contained_path`).
+    // Canonicalize the parent so a missing file reports "missing" below, not a
+    // spurious "outside backups_dir".
     let contained = backups_dir
         .canonicalize()
         .ok()
-        .zip(backup_path.canonicalize().ok())
-        .is_some_and(|(base, path)| path.starts_with(&base));
+        .zip(backup_path.parent().and_then(|p| p.canonicalize().ok()))
+        .is_some_and(|(base, parent)| parent.starts_with(&base));
     if !contained {
         tracing::error!(
             "pending restore references a path outside the backups directory; ignoring"

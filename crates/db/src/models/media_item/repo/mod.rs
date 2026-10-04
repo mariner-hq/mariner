@@ -19,8 +19,6 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 
 mod browse;
-/// Insert a new media item and return the full row with its generated id.
-// Used by the api crate's tests via the test-utils feature.
 mod crud;
 mod filters;
 mod health;
