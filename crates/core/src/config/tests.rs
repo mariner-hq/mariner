@@ -1,0 +1,1723 @@
+use super::*;
+use mariner_db::models::LibraryType;
+use std::env;
+use std::io::Write;
+use std::net::Ipv4Addr;
+
+/// All `MARINER_` env vars that the config system reads.
+///
+/// Kept in sync with `apply_env_overrides`. Every path in that function
+/// that calls `std::env::var("MARINER_...")` must have a corresponding
+/// entry here so that `with_clean_env` / `with_env_var` can save/restore
+/// it. If you add a new env var, add it here — see AGENTS.md.
+const MARINER_ENV_VARS: &[&str] = &[
+    "MARINER_SERVER__BIND_ADDRESS",
+    "MARINER_SERVER__PORT",
+    "MARINER_SERVER__NAME",
+    "MARINER_SERVER__TLS_CERT_PATH",
+    "MARINER_SERVER__TLS_KEY_PATH",
+    "MARINER_SERVER__TRUSTED_PROXIES",
+    "MARINER_SERVER__PUBLIC_URL",
+    "MARINER_LIBRARIES",
+    "MARINER_DATABASE__PATH",
+    "MARINER_DATABASE__BACKUPS_DIR",
+    "MARINER_LOG_LEVEL",
+    "MARINER_LOGGING__FORMAT",
+    "MARINER_LOGGING__FILE",
+    "MARINER_DOWNLOADS__CACHE_DIR",
+    "MARINER_DOWNLOADS__TTL_SECONDS",
+    "MARINER_SUBTITLES__CACHE_DIR",
+    "MARINER_PROVIDERS__TMDB__KEY",
+    "MARINER_PROVIDERS__TVDB__KEY",
+    "MARINER_HLS__CACHE_DIR",
+    "MARINER_HLS__SEGMENT_TTL_SECONDS",
+    "MARINER_HLS__PAUSE_GRACE_SECONDS",
+    "MARINER_HLS__TEARDOWN_GRACE_SECONDS",
+    "MARINER_HLS__FULL_GPU_LADDER",
+    "MARINER_HLS__AUDIO_PASSTHROUGH_CODECS",
+    "MARINER_HLS__OUTPUT_VIDEO_CODEC",
+    "MARINER_HLS__MAX_CONCURRENT_SESSIONS",
+    "MARINER_HLS__MAX_SESSIONS_PER_USER",
+    "MARINER_REMUX__CACHE_DIR",
+    "MARINER_REMUX__MAX_CONCURRENT",
+    "MARINER_REMUX__TTL_SECONDS",
+    "MARINER_TRICKPLAY__CACHE_DIR",
+    "MARINER_TRICKPLAY__INTERVAL_SECONDS",
+    "MARINER_TRICKPLAY__THUMB_WIDTH",
+    "MARINER_TRICKPLAY__THUMB_HEIGHT",
+    "MARINER_TRICKPLAY__TILE_COLUMNS",
+    "MARINER_TRICKPLAY__JPEG_QUALITY",
+    "MARINER_TRICKPLAY__MAX_CONCURRENT",
+    "MARINER_TRICKPLAY__FFMPEG_THREADS",
+    "MARINER_TRICKPLAY__FILTER_THREADS",
+    "MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS",
+    "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS",
+    "MARINER_TRICKPLAY__ENABLED",
+    "MARINER_IMAGES__CACHE_DIR",
+    "MARINER_IMAGES__ENABLED",
+    "MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS",
+    "MARINER_IMAGES__MAX_CACHE_MB",
+    "MARINER_IMAGES__PREFETCH",
+    "MARINER_HARDWARE__ENCODING__ENABLED",
+    "MARINER_HARDWARE__ENCODING__DEVICE",
+    "MARINER_HARDWARE__DECODING__ENABLED",
+    "MARINER_HARDWARE__DECODING__DEVICE",
+    "MARINER_HARDWARE__PROBE",
+    "MARINER_AUTH__SESSION_EXPIRY_HOURS",
+    "MARINER_OIDC__ISSUER_URL",
+    "MARINER_OIDC__CLIENT_ID",
+    "MARINER_OIDC__CLIENT_SECRET",
+    "MARINER_OIDC__REDIRECT_URI",
+    "MARINER_OIDC__AUTO_PROVISION",
+    "MARINER_ENRICHMENT__MAX_CONCURRENT",
+    "MARINER_ENRICHMENT__PER_ITEM_TIMEOUT_SECONDS",
+    "MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT",
+    "MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS",
+    "MARINER_ENRICHMENT__PROBE_ENABLED",
+    "MARINER_ENRICHMENT__METADATA_LANGUAGE",
+    "MARINER_ACTIVITY_FEED__RETENTION_DAYS",
+    "MARINER_ACTIVITY_FEED__MAX_ROWS",
+    "MARINER_MARKERS__ENABLED",
+    "MARINER_MARKERS__AUTO_DETECT",
+    "MARINER_MARKERS__MAX_CONCURRENT",
+    "MARINER_MARKERS__INTRO_SCAN_WINDOW_SECONDS",
+    "MARINER_MARKERS__CREDITS_SCAN_WINDOW_SECONDS",
+    "MARINER_MARKERS__INTRO_WINDOW_FRACTION",
+    "MARINER_MARKERS__CREDITS_WINDOW_FRACTION",
+    "MARINER_MARKERS__MIN_EPISODES_FOR_DETECTION",
+    "MARINER_MARKERS__CONSENSUS_RATIO",
+    "MARINER_MARKERS__FINGERPRINT_TOLERANCE",
+    "MARINER_MARKERS__MIN_SEASON_COVERAGE",
+    "MARINER_MARKERS__MAX_ANALYSIS_ATTEMPTS",
+    "MARINER_MARKERS__ANALYSIS_BACKOFF_BASE_SECONDS",
+    "MARINER_MARKERS__AUTO_DETECT_STRUCTURAL",
+    "MARINER_MARKERS__STRUCTURAL_MIN_RUN_SECONDS",
+    "MARINER_MARKERS__STRUCTURAL_END_ANCHOR_SECONDS",
+    "MARINER_MARKERS__STRUCTURAL_SCAN_FPS",
+    "MARINER_MARKERS__STRUCTURAL_USE_SILENCE_HINT",
+    "MARINER_MARKERS__BLACKDETECT_PIC_TH",
+    "MARINER_MARKERS__BLACKDETECT_REFINE_PIC_TH",
+    "MARINER_MARKERS__BLACKDETECT_PIX_TH",
+];
+
+/// Create a temporary directory for test artifacts.
+fn test_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mariner_test_config_{}", name));
+    // Clean up any leftovers from a previous failed run.
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Write a string to a file and return its path.
+fn write_config(dir: &Path, filename: &str, contents: &str) -> PathBuf {
+    let path = dir.join(filename);
+    let mut f = std::fs::File::create(&path).unwrap();
+    write!(f, "{}", contents).unwrap();
+    path
+}
+
+/// Save all `MARINER_` env vars, remove them, run `f`, then restore.
+/// This prevents parallel-test env-var pollution.
+fn with_clean_env(f: impl FnOnce()) {
+    let _lock = ENV_LOCK.lock().unwrap();
+    let saved: Vec<(&str, Option<String>)> = MARINER_ENV_VARS
+        .iter()
+        .map(|k| (*k, env::var(k).ok()))
+        .collect();
+    for k in MARINER_ENV_VARS {
+        env::remove_var(k);
+    }
+    f();
+    for (k, v) in saved {
+        match v {
+            Some(v) => env::set_var(k, v),
+            None => env::remove_var(k),
+        }
+    }
+}
+
+/// Run a closure with a single temporary environment variable set
+/// and all other `MARINER_` vars cleared. Restores everything after.
+fn with_env_var(key: &str, value: &str, f: impl FnOnce()) {
+    let _lock = ENV_LOCK.lock().unwrap();
+    let saved_all: Vec<(&str, Option<String>)> = MARINER_ENV_VARS
+        .iter()
+        .map(|k| (*k, env::var(k).ok()))
+        .collect();
+    // Clear everything first.
+    for k in MARINER_ENV_VARS {
+        env::remove_var(k);
+    }
+    // Set the one we care about.
+    env::set_var(key, value);
+    f();
+    // Restore everything.
+    for (k, v) in saved_all {
+        match v {
+            Some(v) => env::set_var(k, v),
+            None => env::remove_var(k),
+        }
+    }
+}
+
+// ── 1. Defaults alone produce a valid Config ──
+
+#[test]
+fn test_defaults() {
+    with_clean_env(|| {
+        let config = Config::load(None).expect("defaults should produce a valid config");
+
+        assert_eq!(
+            config.server.bind_address,
+            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+            "default bind address should be 127.0.0.1"
+        );
+        assert_eq!(config.server.port, 7797, "default port should be 7797");
+        assert!(
+            config.libraries.is_empty(),
+            "default libraries should be empty"
+        );
+        assert_eq!(
+            config.database.path,
+            PathBuf::from("./data/mariner.db"),
+            "default database path should be ./data/mariner.db"
+        );
+        assert_eq!(
+            config.log_level,
+            LogLevel::Info,
+            "default log level should be Info"
+        );
+        assert_eq!(
+            config.logging.format,
+            LogFormat::Text,
+            "default log format should be Text"
+        );
+        assert!(
+            config.logging.file.is_none(),
+            "default logging.file should be None (stderr only)"
+        );
+        assert_eq!(
+            config.subtitles.cache_dir,
+            PathBuf::from("./data/subtitles"),
+            "default subtitles.cache_dir should be ./data/subtitles"
+        );
+        assert_eq!(
+            config.hls.cache_dir,
+            PathBuf::from("./data/hls"),
+            "default hls.cache_dir should be ./data/hls"
+        );
+        assert_eq!(
+            config.hls.segment_ttl_seconds, 3600,
+            "default hls.segment_ttl_seconds should be 3600"
+        );
+        assert_eq!(
+            config.hls.pause_grace_seconds, 20,
+            "default hls.pause_grace_seconds should be 20"
+        );
+        assert_eq!(
+            config.hls.teardown_grace_seconds, 180,
+            "default hls.teardown_grace_seconds should be 180"
+        );
+        assert!(
+            config.hls.full_gpu_ladder,
+            "default hls.full_gpu_ladder should be true"
+        );
+        assert_eq!(
+            config.hls.max_concurrent_sessions, 1,
+            "default hls.max_concurrent_sessions should be 1"
+        );
+        assert_eq!(
+            config.hls.max_sessions_per_user, 1,
+            "default hls.max_sessions_per_user should be 1"
+        );
+        assert_eq!(
+            config.hls.audio_passthrough_codecs,
+            Vec::<String>::new(),
+            "default hls.audio_passthrough_codecs should be empty (Issue 12: passthrough off for Chrome)"
+        );
+        assert_eq!(
+            config.hls.output_video_codec, "h264",
+            "default hls.output_video_codec should be h264"
+        );
+        assert_eq!(
+            config.remux.cache_dir,
+            PathBuf::from("./data/remux"),
+            "default remux.cache_dir should be ./data/remux"
+        );
+        assert_eq!(
+            config.remux.max_concurrent, 2,
+            "default remux.max_concurrent should be 2"
+        );
+        assert_eq!(
+            config.remux.ttl_seconds, 604_800,
+            "default remux.ttl_seconds should be 604800 (7 days)"
+        );
+
+        // [hardware] defaults.
+        assert!(
+            config.hardware.encoding.enabled,
+            "default hardware.encoding.enabled should be true (auto-detect)"
+        );
+        assert_eq!(
+            config.hardware.encoding.device, "none",
+            "default hardware.encoding.device should be none (auto-detect)"
+        );
+        assert!(
+            config.hardware.decoding.enabled,
+            "default hardware.decoding.enabled should be true (auto-detect)"
+        );
+        assert_eq!(
+            config.hardware.decoding.device, "none",
+            "default hardware.decoding.device should be none (auto-detect)"
+        );
+        assert!(
+            config.hardware.probe,
+            "default hardware.probe should be true"
+        );
+    });
+}
+
+// ── 2. Config file overrides defaults ──
+
+#[test]
+fn test_config_file_overrides_defaults() {
+    with_clean_env(|| {
+        let dir = test_dir("config_file_overrides_defaults");
+        // Root-level keys MUST appear before any [section] header in TOML,
+        // otherwise they are parsed as belonging to the last opened table.
+        let toml = r#"libraries = ["/media/movies"]
+log_level = "debug"
+
+[server]
+bind_address = "0.0.0.0"
+port = 8080
+
+[database]
+path = "./custom/mariner.db"
+"#;
+        let path = write_config(&dir, "mariner.toml", toml);
+
+        let config = Config::load(Some(&path)).expect("valid config file should load successfully");
+
+        assert_eq!(
+            config.server.bind_address,
+            IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0))
+        );
+        assert_eq!(config.server.port, 8080);
+        assert_eq!(config.libraries, vec![PathBuf::from("/media/movies")]);
+        assert_eq!(config.database.path, PathBuf::from("./custom/mariner.db"));
+        assert_eq!(config.log_level, LogLevel::Debug);
+    });
+}
+
+// ── 3. Env var overrides a config file value ──
+
+#[test]
+fn test_env_var_overrides_config_file() {
+    let dir = test_dir("env_var_overrides_config_file");
+    let toml = r#"
+[server]
+port = 8080
+"#;
+    let path = write_config(&dir, "mariner.toml", toml);
+
+    with_env_var("MARINER_SERVER__PORT", "9999", || {
+        let config = Config::load(Some(&path)).expect("load should succeed");
+
+        // Port should be the env value, not the file value.
+        assert_eq!(config.server.port, 9999);
+        // Other fields should still come from the file / defaults.
+        assert_eq!(
+            config.server.bind_address,
+            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))
+        );
+    });
+}
+
+// ── 4. Malformed TOML returns ConfigError, not a panic ──
+
+#[test]
+fn test_malformed_toml_returns_error() {
+    with_clean_env(|| {
+        let dir = test_dir("malformed_toml_returns_error");
+        let path = write_config(&dir, "broken.toml", "[[server]]\nport = broken");
+
+        let err = Config::load(Some(&path)).unwrap_err();
+        match err {
+            ConfigError::ParseError(msg) => {
+                assert!(
+                    !msg.is_empty(),
+                    "parse error message should describe the problem"
+                );
+                // It should mention something about the broken content.
+                assert!(
+                    msg.contains("expected") || msg.contains("invalid") || msg.contains("break"),
+                    "parse error message should hint at the location or cause: got {msg:?}"
+                );
+            }
+            other => panic!("expected ParseError, got {other:?}"),
+        }
+    });
+}
+
+// ── 5. Explicit path to nonexistent file returns ConfigError ──
+
+#[test]
+fn test_explicit_path_nonexistent_returns_error() {
+    with_clean_env(|| {
+        let dir = test_dir("explicit_path_nonexistent_returns_error");
+        let nonexistent = dir.join("does_not_exist.toml");
+
+        let err = Config::load(Some(&nonexistent)).unwrap_err();
+        match err {
+            ConfigError::FileNotFound(msg) => {
+                assert!(
+                    msg.contains("does_not_exist.toml"),
+                    "error message should mention the path: got {msg:?}"
+                );
+            }
+            other => panic!("expected FileNotFound, got {other:?}"),
+        }
+    });
+}
+
+// ── 6. Invalid env var value returns ConfigError, not a panic ──
+
+#[test]
+fn test_env_var_invalid_value_returns_error() {
+    with_env_var("MARINER_SERVER__PORT", "notanumber", || {
+        let err = Config::load(None).unwrap_err();
+        match err {
+            ConfigError::InvalidEnvVar { key, value, .. } => {
+                assert_eq!(key, "MARINER_SERVER__PORT");
+                assert_eq!(value, "notanumber");
+            }
+            other => panic!("expected InvalidEnvVar, got {other:?}"),
+        }
+    });
+}
+
+#[test]
+fn test_env_var_invalid_log_level_returns_error() {
+    with_env_var("MARINER_LOG_LEVEL", "superverbose", || {
+        let err = Config::load(None).unwrap_err();
+        match err {
+            ConfigError::InvalidEnvVar { key, value, .. } => {
+                assert_eq!(key, "MARINER_LOG_LEVEL");
+                assert_eq!(value, "superverbose");
+            }
+            other => panic!("expected InvalidEnvVar, got {other:?}"),
+        }
+    });
+}
+
+#[test]
+fn test_env_var_invalid_log_format_returns_error() {
+    with_env_var("MARINER_LOGGING__FORMAT", "xml", || {
+        let err = Config::load(None).unwrap_err();
+        match err {
+            ConfigError::InvalidEnvVar { key, value, .. } => {
+                assert_eq!(key, "MARINER_LOGGING__FORMAT");
+                assert_eq!(value, "xml");
+            }
+            other => panic!("expected InvalidEnvVar, got {other:?}"),
+        }
+    });
+}
+
+// ── 6b. Logging env vars (format + file) ──
+
+#[test]
+fn test_logging_env_vars() {
+    with_env_var("MARINER_LOGGING__FORMAT", "json", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.logging.format,
+            LogFormat::Json,
+            "MARINER_LOGGING__FORMAT should set logging.format"
+        );
+    });
+
+    with_env_var("MARINER_LOGGING__FILE", "/var/log/mariner.log", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.logging.file.as_deref(),
+            Some(Path::new("/var/log/mariner.log")),
+            "MARINER_LOGGING__FILE should set logging.file"
+        );
+    });
+}
+
+// ── 6c. Subtitle env vars ──
+
+#[test]
+fn test_subtitles_env_var() {
+    with_env_var(
+        "MARINER_SUBTITLES__CACHE_DIR",
+        "/var/cache/mariner/subtitles",
+        || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.subtitles.cache_dir,
+                PathBuf::from("/var/cache/mariner/subtitles"),
+                "MARINER_SUBTITLES__CACHE_DIR should set subtitles.cache_dir"
+            );
+        },
+    );
+}
+
+// ── Downloads env vars ──
+
+#[test]
+fn test_downloads_env_vars() {
+    with_env_var(
+        "MARINER_DOWNLOADS__CACHE_DIR",
+        "/var/cache/mariner/downloads",
+        || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.downloads.cache_dir,
+                PathBuf::from("/var/cache/mariner/downloads"),
+                "MARINER_DOWNLOADS__CACHE_DIR should set downloads.cache_dir"
+            );
+        },
+    );
+
+    with_env_var("MARINER_DOWNLOADS__TTL_SECONDS", "43200", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.downloads.ttl_seconds, 43200,
+            "MARINER_DOWNLOADS__TTL_SECONDS should set downloads.ttl_seconds"
+        );
+    });
+}
+
+// ── 6d. HLS env vars ──
+
+#[test]
+fn test_hls_env_vars() {
+    with_env_var("MARINER_HLS__CACHE_DIR", "/var/cache/mariner/hls", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.hls.cache_dir,
+            PathBuf::from("/var/cache/mariner/hls"),
+            "MARINER_HLS__CACHE_DIR should set hls.cache_dir"
+        );
+    });
+
+    with_env_var("MARINER_HLS__SEGMENT_TTL_SECONDS", "1800", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.hls.segment_ttl_seconds, 1800,
+            "MARINER_HLS__SEGMENT_TTL_SECONDS should set hls.segment_ttl_seconds"
+        );
+    });
+
+    with_env_var("MARINER_HLS__PAUSE_GRACE_SECONDS", "45", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.hls.pause_grace_seconds, 45,
+            "MARINER_HLS__PAUSE_GRACE_SECONDS should set hls.pause_grace_seconds"
+        );
+    });
+
+    with_env_var("MARINER_HLS__TEARDOWN_GRACE_SECONDS", "240", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.hls.teardown_grace_seconds, 240,
+            "MARINER_HLS__TEARDOWN_GRACE_SECONDS should set hls.teardown_grace_seconds"
+        );
+    });
+
+    // Out-of-range grace values are rejected with a clear error,
+    // mirroring the admin-settings validation ranges (and the remux
+    // env-var rejection tests).
+    with_env_var("MARINER_HLS__PAUSE_GRACE_SECONDS", "0", || {
+        let err = Config::load(None).unwrap_err();
+        assert!(
+            matches!(err, ConfigError::InvalidEnvVar { .. }),
+            "0 must be rejected for hls.pause_grace_seconds"
+        );
+    });
+    with_env_var("MARINER_HLS__TEARDOWN_GRACE_SECONDS", "10", || {
+        let err = Config::load(None).unwrap_err();
+        assert!(
+            matches!(err, ConfigError::InvalidEnvVar { .. }),
+            "sub-30s teardown grace must be rejected"
+        );
+    });
+
+    with_env_var("MARINER_HLS__FULL_GPU_LADDER", "false", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert!(
+            !config.hls.full_gpu_ladder,
+            "MARINER_HLS__FULL_GPU_LADDER=false should set hls.full_gpu_ladder"
+        );
+    });
+
+    with_env_var("MARINER_HLS__MAX_CONCURRENT_SESSIONS", "3", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.hls.max_concurrent_sessions, 3,
+            "MARINER_HLS__MAX_CONCURRENT_SESSIONS should set hls.max_concurrent_sessions"
+        );
+    });
+
+    with_env_var("MARINER_HLS__MAX_SESSIONS_PER_USER", "2", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.hls.max_sessions_per_user, 2,
+            "MARINER_HLS__MAX_SESSIONS_PER_USER should set hls.max_sessions_per_user"
+        );
+    });
+
+    with_env_var(
+        "MARINER_HLS__AUDIO_PASSTHROUGH_CODECS",
+        "ac3,eac3,dts",
+        || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.hls.audio_passthrough_codecs,
+                vec!["ac3".to_owned(), "eac3".to_owned(), "dts".to_owned()],
+                "MARINER_HLS__AUDIO_PASSTHROUGH_CODECS should set hls.audio_passthrough_codecs"
+            );
+        },
+    );
+
+    with_env_var("MARINER_HLS__AUDIO_PASSTHROUGH_CODECS", "  ", || {
+        // Issue 12: an empty/whitespace value means "passthrough off" —
+        // the consumer compose's default, not a boot error.
+        let config = Config::load(None).expect("an empty codec list is the off state");
+        assert!(
+            config.hls.audio_passthrough_codecs.is_empty(),
+            "an empty codec list must leave passthrough off"
+        );
+    });
+
+    with_env_var("MARINER_HLS__OUTPUT_VIDEO_CODEC", "hevc", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.hls.output_video_codec, "hevc",
+            "MARINER_HLS__OUTPUT_VIDEO_CODEC should set hls.output_video_codec"
+        );
+    });
+
+    with_env_var("MARINER_HLS__OUTPUT_VIDEO_CODEC", "vp9", || {
+        let err = Config::load(None).expect_err("an unknown output codec is invalid");
+        assert!(
+            format!("{err}").contains("MARINER_HLS__OUTPUT_VIDEO_CODEC"),
+            "the error should name the offending env var: {err}"
+        );
+    });
+}
+
+// ── 6e. Remux env vars ──
+
+#[test]
+fn test_remux_env_vars() {
+    with_env_var(
+        "MARINER_REMUX__CACHE_DIR",
+        "/var/cache/mariner/remux",
+        || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.remux.cache_dir,
+                PathBuf::from("/var/cache/mariner/remux"),
+                "MARINER_REMUX__CACHE_DIR should set remux.cache_dir"
+            );
+        },
+    );
+
+    with_env_var("MARINER_REMUX__MAX_CONCURRENT", "4", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.remux.max_concurrent, 4,
+            "MARINER_REMUX__MAX_CONCURRENT should set remux.max_concurrent"
+        );
+    });
+
+    with_env_var("MARINER_REMUX__TTL_SECONDS", "86400", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.remux.ttl_seconds, 86400,
+            "MARINER_REMUX__TTL_SECONDS should set remux.ttl_seconds"
+        );
+    });
+
+    // Out-of-range values are rejected with a clear error, mirroring the
+    // admin-settings validation ranges.
+    with_env_var("MARINER_REMUX__MAX_CONCURRENT", "0", || {
+        let err = Config::load(None).unwrap_err();
+        assert!(
+            matches!(err, ConfigError::InvalidEnvVar { .. }),
+            "0 must be rejected for remux.max_concurrent"
+        );
+    });
+    with_env_var("MARINER_REMUX__TTL_SECONDS", "10", || {
+        let err = Config::load(None).unwrap_err();
+        assert!(
+            matches!(err, ConfigError::InvalidEnvVar { .. }),
+            "sub-minute TTL must be rejected"
+        );
+    });
+}
+
+// ── 6f. Trickplay env vars ──
+
+#[test]
+fn test_trickplay_env_vars() {
+    with_env_var(
+        "MARINER_TRICKPLAY__CACHE_DIR",
+        "/var/cache/mariner/trickplay",
+        || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.cache_dir,
+                PathBuf::from("/var/cache/mariner/trickplay"),
+                "MARINER_TRICKPLAY__CACHE_DIR should set trickplay.cache_dir"
+            );
+        },
+    );
+
+    with_env_var("MARINER_TRICKPLAY__INTERVAL_SECONDS", "15", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.trickplay.interval_seconds, 15,
+            "MARINER_TRICKPLAY__INTERVAL_SECONDS should set trickplay.interval_seconds"
+        );
+    });
+
+    with_env_var("MARINER_TRICKPLAY__THUMB_WIDTH", "160", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.trickplay.thumb_width, 160,
+            "MARINER_TRICKPLAY__THUMB_WIDTH should set trickplay.thumb_width"
+        );
+    });
+
+    with_env_var("MARINER_TRICKPLAY__THUMB_HEIGHT", "90", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.trickplay.thumb_height, 90,
+            "MARINER_TRICKPLAY__THUMB_HEIGHT should set trickplay.thumb_height"
+        );
+    });
+
+    with_env_var("MARINER_TRICKPLAY__TILE_COLUMNS", "5", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.trickplay.tile_columns, 5,
+            "MARINER_TRICKPLAY__TILE_COLUMNS should set trickplay.tile_columns"
+        );
+    });
+
+    with_env_var("MARINER_TRICKPLAY__JPEG_QUALITY", "5", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.trickplay.jpeg_quality, 5,
+            "MARINER_TRICKPLAY__JPEG_QUALITY should set trickplay.jpeg_quality"
+        );
+    });
+
+    with_env_var("MARINER_TRICKPLAY__MAX_CONCURRENT", "4", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.trickplay.max_concurrent, 4,
+            "MARINER_TRICKPLAY__MAX_CONCURRENT should set trickplay.max_concurrent"
+        );
+    });
+
+    with_env_var("MARINER_TRICKPLAY__FFMPEG_THREADS", "2", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.trickplay.ffmpeg_threads, 2,
+            "MARINER_TRICKPLAY__FFMPEG_THREADS should set trickplay.ffmpeg_threads"
+        );
+    });
+
+    with_env_var("MARINER_TRICKPLAY__FILTER_THREADS", "2", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.trickplay.filter_threads, 2,
+            "MARINER_TRICKPLAY__FILTER_THREADS should set trickplay.filter_threads"
+        );
+    });
+
+    with_env_var("MARINER_TRICKPLAY__ENABLED", "false", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert!(
+            !config.trickplay.enabled,
+            "MARINER_TRICKPLAY__ENABLED should disable trickplay"
+        );
+    });
+
+    with_env_var("MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS", "42", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.trickplay.hwaccel_time_budget_secs, 42,
+            "MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS should set trickplay.hwaccel_time_budget_secs"
+        );
+    });
+
+    with_env_var(
+        "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS",
+        "300",
+        || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+            config.trickplay.hwaccel_recovery_grace_secs, 300,
+            "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS should set trickplay.hwaccel_recovery_grace_secs"
+        );
+        },
+    );
+}
+
+#[test]
+fn test_hardware_env_vars() {
+    with_env_var("MARINER_HARDWARE__ENCODING__ENABLED", "false", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert!(
+            !config.hardware.encoding.enabled,
+            "MARINER_HARDWARE__ENCODING__ENABLED should disable hardware encoding"
+        );
+    });
+
+    with_env_var("MARINER_HARDWARE__ENCODING__DEVICE", "vaapi:1", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.hardware.encoding.device, "vaapi:1",
+            "MARINER_HARDWARE__ENCODING__DEVICE should set hardware.encoding.device"
+        );
+    });
+
+    with_env_var("MARINER_HARDWARE__DECODING__ENABLED", "false", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert!(
+            !config.hardware.decoding.enabled,
+            "MARINER_HARDWARE__DECODING__ENABLED should disable hardware decoding"
+        );
+    });
+
+    with_env_var("MARINER_HARDWARE__DECODING__DEVICE", "nvenc:0", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.hardware.decoding.device, "nvenc:0",
+            "MARINER_HARDWARE__DECODING__DEVICE should set hardware.decoding.device"
+        );
+    });
+
+    with_env_var("MARINER_HARDWARE__PROBE", "false", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert!(
+            !config.hardware.probe,
+            "MARINER_HARDWARE__PROBE should disable the startup probe"
+        );
+    });
+}
+
+#[test]
+fn test_provider_key_env_var_reaches_effective_defaults() {
+    // Regression: MARINER_PROVIDERS__TMDB__KEY alone (no mariner.toml) was
+    // applied to the empty default provider lists and dropped when `effective`
+    // substituted builtin_defaults, so the server never built a TMDb provider
+    // ("no TMDb key"). The key must land on the providers actually built.
+    with_env_var("MARINER_PROVIDERS__TMDB__KEY", "test-key", || {
+        let config = Config::load(None).expect("load should succeed");
+        for lt in [LibraryType::Movie, LibraryType::Tv] {
+            let cfg = config.providers.effective(&lt);
+            let tmdb = cfg
+                .match_providers
+                .iter()
+                .find(|e| e.name == "tmdb")
+                .expect("tmdb is in the builtin defaults for movie/tv");
+            assert_eq!(
+                tmdb.key.as_deref(),
+                Some("test-key"),
+                "MARINER_PROVIDERS__TMDB__KEY must reach the effective tmdb provider"
+            );
+        }
+    });
+}
+
+// ── 7. No explicit path and no default file → no error ──
+
+#[test]
+fn test_no_default_file_no_error() {
+    with_clean_env(|| {
+        // Don't create mariner.toml in the cwd. The load should succeed
+        // with pure defaults.
+        let config = Config::load(None).expect("no config file should not be an error");
+        assert_eq!(config.server.port, 7797);
+        assert!(config.libraries.is_empty());
+    });
+}
+
+// ── 8. Libraries via env var (semicolon-separated) ──
+
+#[test]
+fn test_libraries_via_env_var() {
+    with_env_var(
+        "MARINER_LIBRARIES",
+        "/media/movies;/media/tv;/media/music",
+        || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.libraries,
+                vec![
+                    PathBuf::from("/media/movies"),
+                    PathBuf::from("/media/tv"),
+                    PathBuf::from("/media/music"),
+                ]
+            );
+        },
+    );
+}
+
+// ── 9. Partial config file — unspecified fields keep defaults ──
+
+#[test]
+fn test_partial_config_file_keeps_defaults_for_missing_fields() {
+    with_clean_env(|| {
+        let dir = test_dir("partial_config_file_keeps_defaults");
+        let toml = r#"[server]
+port = 9000
+"#;
+        let path = write_config(&dir, "partial.toml", toml);
+
+        let config = Config::load(Some(&path)).expect("partial config should load");
+        // port came from the file
+        assert_eq!(config.server.port, 9000);
+        // bind_address should still be the default
+        assert_eq!(
+            config.server.bind_address,
+            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))
+        );
+        // log_level should be the default
+        assert_eq!(config.log_level, LogLevel::Info);
+    });
+}
+
+// ── 10. Example config — every field in its correct section ──────────
+//
+// This test mirrors the intended structure of mariner.toml.example. If
+// you add a new config field, the example file AND this test must both
+// be updated in lockstep — the test catches field-placement mistakes
+// (top-level key accidentally nested inside a [section]) that serde
+// would otherwise silently ignore.
+#[test]
+fn test_example_toml_structure() {
+    with_clean_env(|| {
+        let dir = test_dir("example_toml_structure");
+        // Top-level keys MUST precede the first [section] header.
+        // Every Config field is included below with a representative
+        // value so the test catches structural drift.
+        let toml = r#"libraries = ["/media/movies", "/media/tv"]
+log_level = "info"
+
+[server]
+bind_address = "0.0.0.0"
+port = 7797
+name = "Home Server"
+tls_cert_path = "/etc/ssl/certs/mariner.pem"
+tls_key_path = "/etc/ssl/private/mariner.key"
+trusted_proxies = ["10.0.0.1", "172.16.0.1"]
+public_url = "https://media.example.com"
+
+[database]
+path = "./data/mariner.db"
+backups_dir = "./data/backups"
+
+[logging]
+format = "json"
+file = "./data/mariner.log"
+
+[downloads]
+cache_dir = "./data/downloads"
+ttl_seconds = 86400
+
+[subtitles]
+cache_dir = "./data/subtitles"
+
+[hls]
+cache_dir = "./data/hls"
+segment_ttl_seconds = 7200
+pause_grace_seconds = 40
+teardown_grace_seconds = 240
+full_gpu_ladder = false
+max_concurrent_sessions = 2
+max_sessions_per_user = 1
+audio_passthrough_codecs = ["ac3", "eac3"]
+output_video_codec = "hevc"
+
+[remux]
+cache_dir = "./data/remux"
+max_concurrent = 3
+ttl_seconds = 1209600
+
+[trickplay]
+cache_dir = "./data/trickplay"
+interval_seconds = 10
+thumb_width = 320
+thumb_height = 180
+tile_columns = 10
+jpeg_quality = 5
+max_concurrent = 4
+ffmpeg_threads = 2
+filter_threads = 2
+enabled = false
+hwaccel_time_budget_secs = 45
+hwaccel_recovery_grace_secs = 900
+
+[markers]
+enabled = false
+auto_detect = false
+max_concurrent = 3
+intro_scan_window_seconds = 240
+credits_scan_window_seconds = 200
+intro_window_fraction = 0.4
+credits_window_fraction = 0.35
+min_episodes_for_detection = 4
+consensus_ratio = 0.7
+fingerprint_tolerance = 9
+min_season_coverage = 0.6
+max_analysis_attempts = 3
+analysis_backoff_base_seconds = 1800
+auto_detect_structural = false
+structural_min_run_seconds = 30
+structural_end_anchor_seconds = 90
+structural_scan_fps = 0.5
+structural_use_silence_hint = true
+blackdetect_pic_th = 0.8
+blackdetect_refine_pic_th = 0.85
+blackdetect_pix_th = 0.15
+
+[images]
+cache_dir = "./data/images"
+enabled = true
+max_concurrent_downloads = 6
+max_cache_mb = 4096
+prefetch = false
+
+[hardware]
+probe = false
+
+[hardware.encoding]
+enabled = true
+device = "vaapi:2"
+
+[hardware.decoding]
+enabled = false
+device = "none"
+
+[auth]
+session_expiry_hours = 168
+
+[activity_feed]
+retention_days = 30
+max_rows = 10000
+
+[oidc]
+issuer_url = "https://accounts.google.com"
+client_id = "test-client-id"
+client_secret = "test-secret"
+redirect_uri = "http://localhost:7797/api/v1/auth/oidc/callback"
+auto_provision = true
+
+[enrichment]
+max_concurrent = 3
+per_item_timeout_seconds = 90
+probe_max_concurrent = 4
+probe_timeout_seconds = 15
+probe_enabled = false
+metadata_language = "fr-FR"
+
+[providers.movie]
+match_providers = [{ name = "tmdb", key = "tmdb-key-123" }, { name = "tvdb" }]
+field_enrichers = [{ name = "wikipedia" }]
+
+[providers.tv]
+match_providers = [{ name = "tvdb", key = "tvdb-key-456" }, { name = "tmdb" }]
+field_enrichers = [{ name = "wikipedia" }]
+
+[providers.music]
+match_providers = [{ name = "musicbrainz" }, { name = "itunes" }]
+field_enrichers = [{ name = "wikipedia" }]
+"#;
+        let path = write_config(&dir, "example.toml", toml);
+
+        let config =
+            Config::load(Some(&path)).expect("example TOML should deserialize without errors");
+
+        // Top-level fields — must be populated from the TOML, not defaults.
+        assert_eq!(
+            config.libraries,
+            vec![PathBuf::from("/media/movies"), PathBuf::from("/media/tv"),],
+            "libraries should come from the top-level key"
+        );
+        assert_eq!(
+            config.log_level,
+            LogLevel::Info,
+            "log_level should come from the top-level key"
+        );
+
+        // [server] fields.
+        assert_eq!(
+            config.server.bind_address,
+            IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0))
+        );
+        assert_eq!(config.server.port, 7797);
+        assert_eq!(
+            config.server.name, "Home Server",
+            "server.name should come from the [server] section"
+        );
+
+        // TLS + remote-access fields.
+        assert_eq!(
+            config.server.tls_cert_path.as_deref(),
+            Some(Path::new("/etc/ssl/certs/mariner.pem")),
+            "tls_cert_path should come from the [server] section"
+        );
+        assert_eq!(
+            config.server.tls_key_path.as_deref(),
+            Some(Path::new("/etc/ssl/private/mariner.key")),
+            "tls_key_path should come from the [server] section"
+        );
+        assert_eq!(
+            config.server.trusted_proxies,
+            vec![
+                IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+                IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
+            ],
+            "trusted_proxies should come from the [server] section"
+        );
+        assert_eq!(
+            config.server.public_url.as_deref(),
+            Some("https://media.example.com"),
+            "public_url should come from the [server] section"
+        );
+
+        // [database] fields.
+        assert_eq!(config.database.path, PathBuf::from("./data/mariner.db"));
+        assert_eq!(
+            config.database.backups_dir,
+            PathBuf::from("./data/backups"),
+            "database.backups_dir should come from the [database] section"
+        );
+
+        // [logging] fields.
+        assert_eq!(
+            config.logging.format,
+            LogFormat::Json,
+            "logging.format should come from the [logging] section"
+        );
+        assert_eq!(
+            config.logging.file.as_deref(),
+            Some(Path::new("./data/mariner.log")),
+            "logging.file should come from the [logging] section"
+        );
+
+        // [downloads] fields.
+        assert_eq!(
+            config.downloads.cache_dir,
+            PathBuf::from("./data/downloads"),
+            "downloads.cache_dir should come from the [downloads] section"
+        );
+        assert_eq!(
+            config.downloads.ttl_seconds, 86400,
+            "downloads.ttl_seconds should come from the [downloads] section"
+        );
+
+        // [subtitles] fields.
+        assert_eq!(
+            config.subtitles.cache_dir,
+            PathBuf::from("./data/subtitles"),
+            "subtitles.cache_dir should come from the [subtitles] section"
+        );
+
+        // [hls] fields.
+        assert_eq!(
+            config.hls.cache_dir,
+            PathBuf::from("./data/hls"),
+            "hls.cache_dir should come from the [hls] section"
+        );
+        assert_eq!(
+            config.hls.segment_ttl_seconds, 7200,
+            "hls.segment_ttl_seconds should come from the [hls] section"
+        );
+        assert_eq!(
+            config.hls.pause_grace_seconds, 40,
+            "hls.pause_grace_seconds should come from the [hls] section"
+        );
+        assert_eq!(
+            config.hls.teardown_grace_seconds, 240,
+            "hls.teardown_grace_seconds should come from the [hls] section"
+        );
+        assert!(
+            !config.hls.full_gpu_ladder,
+            "hls.full_gpu_ladder should come from the [hls] section"
+        );
+        assert_eq!(
+            config.hls.max_concurrent_sessions, 2,
+            "hls.max_concurrent_sessions should come from the [hls] section"
+        );
+        assert_eq!(
+            config.hls.max_sessions_per_user, 1,
+            "hls.max_sessions_per_user should come from the [hls] section"
+        );
+        assert_eq!(
+            config.hls.audio_passthrough_codecs,
+            vec!["ac3".to_owned(), "eac3".to_owned()],
+            "hls.audio_passthrough_codecs should come from the [hls] section"
+        );
+        assert_eq!(
+            config.hls.output_video_codec, "hevc",
+            "hls.output_video_codec should come from the [hls] section"
+        );
+
+        // [remux] fields.
+        assert_eq!(
+            config.remux.cache_dir,
+            PathBuf::from("./data/remux"),
+            "remux.cache_dir should come from the [remux] section"
+        );
+        assert_eq!(
+            config.remux.max_concurrent, 3,
+            "remux.max_concurrent should come from the [remux] section"
+        );
+        assert_eq!(
+            config.remux.ttl_seconds, 1_209_600,
+            "remux.ttl_seconds should come from the [remux] section"
+        );
+
+        // [trickplay] fields.
+        assert_eq!(
+            config.trickplay.cache_dir,
+            PathBuf::from("./data/trickplay"),
+            "trickplay.cache_dir should come from the [trickplay] section"
+        );
+        assert_eq!(
+            config.trickplay.interval_seconds, 10,
+            "trickplay.interval_seconds should come from the [trickplay] section"
+        );
+        assert_eq!(
+            config.trickplay.thumb_width, 320,
+            "trickplay.thumb_width should come from the [trickplay] section"
+        );
+        assert_eq!(
+            config.trickplay.thumb_height, 180,
+            "trickplay.thumb_height should come from the [trickplay] section"
+        );
+        assert_eq!(
+            config.trickplay.tile_columns, 10,
+            "trickplay.tile_columns should come from the [trickplay] section"
+        );
+        assert_eq!(
+            config.trickplay.jpeg_quality, 5,
+            "trickplay.jpeg_quality should come from the [trickplay] section"
+        );
+        assert_eq!(
+            config.trickplay.max_concurrent, 4,
+            "trickplay.max_concurrent should come from the [trickplay] section"
+        );
+        assert_eq!(
+            config.trickplay.ffmpeg_threads, 2,
+            "trickplay.ffmpeg_threads should come from the [trickplay] section"
+        );
+        assert_eq!(
+            config.trickplay.filter_threads, 2,
+            "trickplay.filter_threads should come from the [trickplay] section"
+        );
+        assert!(
+            !config.trickplay.enabled,
+            "trickplay.enabled should come from the [trickplay] section"
+        );
+        assert_eq!(
+            config.trickplay.hwaccel_time_budget_secs, 45,
+            "trickplay.hwaccel_time_budget_secs should come from the [trickplay] section"
+        );
+        assert_eq!(
+            config.trickplay.hwaccel_recovery_grace_secs, 900,
+            "trickplay.hwaccel_recovery_grace_secs should come from the [trickplay] section"
+        );
+
+        // [markers] fields — the test catches structural drift:
+        // every field must load from TOML, not defaults.
+        assert!(
+            !config.markers.enabled,
+            "markers.enabled should come from the [markers] section"
+        );
+        assert!(
+            !config.markers.auto_detect,
+            "markers.auto_detect should come from the [markers] section"
+        );
+        assert_eq!(
+            config.markers.max_concurrent, 3,
+            "markers.max_concurrent should come from the [markers] section"
+        );
+        assert_eq!(
+            config.markers.intro_scan_window_seconds, 240,
+            "markers.intro_scan_window_seconds should come from the [markers] section"
+        );
+        assert_eq!(
+            config.markers.credits_scan_window_seconds, 200,
+            "markers.credits_scan_window_seconds should come from the [markers] section"
+        );
+        assert_eq!(
+            config.markers.intro_window_fraction, 0.4,
+            "markers.intro_window_fraction should come from the [markers] section"
+        );
+        assert_eq!(
+            config.markers.credits_window_fraction, 0.35,
+            "markers.credits_window_fraction should come from the [markers] section"
+        );
+        assert_eq!(
+            config.markers.min_episodes_for_detection, 4,
+            "markers.min_episodes_for_detection should come from the [markers] section"
+        );
+        assert_eq!(
+            config.markers.consensus_ratio, 0.7,
+            "markers.consensus_ratio should come from the [markers] section"
+        );
+        assert_eq!(
+            config.markers.min_season_coverage, 0.6,
+            "markers.min_season_coverage should come from the [markers] section"
+        );
+        assert_eq!(
+            config.markers.max_analysis_attempts, 3,
+            "markers.max_analysis_attempts should come from the [markers] section"
+        );
+        assert_eq!(
+            config.markers.analysis_backoff_base_seconds, 1800,
+            "markers.analysis_backoff_base_seconds should come from the [markers] section"
+        );
+
+        // [images] fields.
+        assert_eq!(
+            config.images.cache_dir,
+            PathBuf::from("./data/images"),
+            "images.cache_dir should come from the [images] section"
+        );
+        assert!(
+            config.images.enabled,
+            "images.enabled should come from the [images] section"
+        );
+        assert_eq!(
+            config.images.max_concurrent_downloads, 6,
+            "images.max_concurrent_downloads should come from the [images] section"
+        );
+        assert_eq!(
+            config.images.max_cache_mb, 4096,
+            "images.max_cache_mb should come from the [images] section"
+        );
+        assert!(
+            !config.images.prefetch,
+            "images.prefetch should come from the [images] section"
+        );
+
+        // [hardware] fields — the unified block owns encode + decode.
+        assert!(
+            config.hardware.encoding.enabled,
+            "hardware.encoding.enabled should come from the [hardware.encoding] section"
+        );
+        assert_eq!(
+            config.hardware.encoding.device, "vaapi:2",
+            "hardware.encoding.device should come from the [hardware.encoding] section"
+        );
+        assert!(
+            !config.hardware.decoding.enabled,
+            "hardware.decoding.enabled should come from the [hardware.decoding] section"
+        );
+        assert_eq!(
+            config.hardware.decoding.device, "none",
+            "hardware.decoding.device should come from the [hardware.decoding] section"
+        );
+        assert!(
+            !config.hardware.probe,
+            "hardware.probe should come from the [hardware] section"
+        );
+
+        // [auth] fields.
+        assert_eq!(
+            config.auth.session_expiry_hours, 168,
+            "auth.session_expiry_hours should come from the [auth] section"
+        );
+
+        // [activity_feed] fields.
+        assert_eq!(
+            config.activity_feed.retention_days, 30,
+            "activity_feed.retention_days should come from the [activity_feed] section"
+        );
+        assert_eq!(
+            config.activity_feed.max_rows, 10_000,
+            "activity_feed.max_rows should come from the [activity_feed] section"
+        );
+
+        // [oidc] fields.
+        assert_eq!(
+            config.oidc.issuer_url.as_deref(),
+            Some("https://accounts.google.com"),
+            "oidc.issuer_url should come from the [oidc] section"
+        );
+        assert_eq!(
+            config.oidc.client_id.as_deref(),
+            Some("test-client-id"),
+            "oidc.client_id should come from the [oidc] section"
+        );
+        assert!(
+            config.oidc.auto_provision,
+            "oidc.auto_provision should default to true"
+        );
+
+        // [enrichment] fields.
+        assert_eq!(
+            config.enrichment.max_concurrent, 3,
+            "enrichment.max_concurrent should come from the [enrichment] section"
+        );
+        assert_eq!(
+            config.enrichment.per_item_timeout_seconds, 90,
+            "enrichment.per_item_timeout_seconds should come from the [enrichment] section"
+        );
+        assert_eq!(
+            config.enrichment.probe_max_concurrent, 4,
+            "enrichment.probe_max_concurrent should come from the [enrichment] section"
+        );
+        assert_eq!(
+            config.enrichment.probe_timeout_seconds, 15,
+            "enrichment.probe_timeout_seconds should come from the [enrichment] section"
+        );
+        assert!(
+            !config.enrichment.probe_enabled,
+            "enrichment.probe_enabled should come from the [enrichment] section"
+        );
+        assert_eq!(
+            config.enrichment.metadata_language, "fr-FR",
+            "enrichment.metadata_language should come from the [enrichment] section"
+        );
+
+        // [providers] fields.
+        let movie = config.providers.effective(&LibraryType::Movie);
+        assert_eq!(movie.match_providers.len(), 2);
+        assert_eq!(movie.match_providers[0].name, "tmdb");
+        assert_eq!(
+            movie.match_providers[0].key.as_deref(),
+            Some("tmdb-key-123")
+        );
+        assert_eq!(movie.match_providers[1].name, "tvdb");
+        assert!(movie.match_providers[1].key.is_none());
+        assert_eq!(movie.field_enrichers.len(), 1);
+        assert_eq!(movie.field_enrichers[0].name, "wikipedia");
+
+        let tv = config.providers.effective(&LibraryType::Tv);
+        assert_eq!(tv.match_providers.len(), 2);
+        assert_eq!(tv.match_providers[0].name, "tvdb");
+        assert_eq!(tv.match_providers[0].key.as_deref(), Some("tvdb-key-456"));
+        assert_eq!(tv.match_providers[1].name, "tmdb");
+        assert!(tv.match_providers[1].key.is_none());
+
+        let music = config.providers.effective(&LibraryType::Music);
+        assert_eq!(music.match_providers.len(), 2);
+        assert_eq!(music.match_providers[0].name, "musicbrainz");
+        assert_eq!(music.match_providers[1].name, "itunes");
+    });
+}
+
+// ── 11. Editable-setting registry — every def round-trips ──────────────
+
+#[test]
+fn every_editable_setting_round_trips_get_and_set() {
+    with_clean_env(|| {
+        let mut config = Config::default();
+        let samples: &[(&str, serde_json::Value)] = &[
+            ("server.name", serde_json::json!("Rerun Box")),
+            ("auth.session_expiry_hours", serde_json::json!(24)),
+            ("log_level", serde_json::json!("debug")),
+            ("logging.format", serde_json::json!("json")),
+            ("activity_feed.retention_days", serde_json::json!(7)),
+            ("activity_feed.max_rows", serde_json::json!(500)),
+            ("downloads.ttl_seconds", serde_json::json!(0)),
+            ("trickplay.enabled", serde_json::json!(false)),
+            ("trickplay.jpeg_quality", serde_json::json!(10)),
+            ("trickplay.max_concurrent", serde_json::json!(4)),
+            ("trickplay.interval_seconds", serde_json::json!(20)),
+            ("trickplay.thumb_width", serde_json::json!(640)),
+            ("trickplay.thumb_height", serde_json::json!(360)),
+            ("trickplay.tile_columns", serde_json::json!(12)),
+            ("trickplay.ffmpeg_threads", serde_json::json!(4)),
+            ("trickplay.filter_threads", serde_json::json!(2)),
+            ("hardware.encoding.enabled", serde_json::json!(false)),
+            ("hardware.encoding.device", serde_json::json!("vaapi:2")),
+            ("hardware.decoding.enabled", serde_json::json!(false)),
+            ("hardware.decoding.device", serde_json::json!("none")),
+            ("hls.segment_ttl_seconds", serde_json::json!(7200)),
+            ("hls.pause_grace_seconds", serde_json::json!(40)),
+            ("hls.teardown_grace_seconds", serde_json::json!(240)),
+            ("hls.full_gpu_ladder", serde_json::json!(false)),
+            ("hls.max_concurrent_sessions", serde_json::json!(3)),
+            ("hls.max_sessions_per_user", serde_json::json!(2)),
+            (
+                "hls.audio_passthrough_codecs",
+                serde_json::json!(["ac3", "dts"]),
+            ),
+            ("hls.output_video_codec", serde_json::json!("hevc")),
+            ("remux.max_concurrent", serde_json::json!(4)),
+            ("remux.ttl_seconds", serde_json::json!(86400)),
+            ("oidc.auto_provision", serde_json::json!(false)),
+            ("enrichment.metadata_language", serde_json::json!("de-DE")),
+            ("enrichment.probe_enabled", serde_json::json!(false)),
+            ("enrichment.max_concurrent", serde_json::json!(4)),
+            ("enrichment.per_item_timeout_seconds", serde_json::json!(60)),
+            ("enrichment.probe_max_concurrent", serde_json::json!(16)),
+            ("enrichment.probe_timeout_seconds", serde_json::json!(10)),
+        ];
+        for (key, value) in samples {
+            let def = find_setting_def(key).expect("registry contains key");
+            config
+                .set_setting(def, value)
+                .unwrap_or_else(|e| panic!("set {key} failed: {e}"));
+            assert_eq!(
+                &config.get_setting(def),
+                value,
+                "get after set must round-trip {key}"
+            );
+        }
+    });
+}
+
+#[test]
+fn apply_db_overrides_skips_stale_keys_without_failing() {
+    // Regression: rows written by a previous registry (e.g. the old
+    // `hardware.enabled`/`accel`/`device` trio before the unified
+    // `[hardware]` block) are unknown now — they must be skipped with a
+    // warning, never crash startup (previously `apply_db_overrides`
+    // errored and `main` exited).
+    use mariner_db::models::app_setting::AppSetting;
+    let overrides = vec![
+        AppSetting {
+            key: "hardware.enabled".into(),
+            value: "true".into(),
+            updated_at: 0,
+        },
+        AppSetting {
+            key: "hardware.accel".into(),
+            value: "\"vaapi\"".into(),
+            updated_at: 0,
+        },
+        AppSetting {
+            key: "server.name".into(),
+            value: "\"New Box\"".into(),
+            updated_at: 0,
+        },
+    ];
+    let mut config = Config::default();
+    config
+        .apply_db_overrides(&overrides)
+        .expect("stale keys must be skipped, valid keys still applied");
+    assert_eq!(
+        config.server.name, "New Box",
+        "known key must still be applied alongside stale ones"
+    );
+    assert!(
+        config.hardware.encoding.enabled && config.hardware.decoding.enabled,
+        "stale rows must not mutate the unified hardware block"
+    );
+}
+
+#[test]
+fn registry_validates_ranges_and_types() {
+    let bad: &[(&str, serde_json::Value)] = &[
+        ("server.name", serde_json::json!("")),
+        ("auth.session_expiry_hours", serde_json::json!(0)),
+        ("activity_feed.retention_days", serde_json::json!(0)),
+        ("activity_feed.max_rows", serde_json::json!(10)),
+        ("downloads.ttl_seconds", serde_json::json!(30)),
+        ("trickplay.jpeg_quality", serde_json::json!(40)),
+        ("trickplay.max_concurrent", serde_json::json!(0)),
+        ("trickplay.interval_seconds", serde_json::json!(0)),
+        ("trickplay.thumb_width", serde_json::json!(16)),
+        ("trickplay.thumb_height", serde_json::json!(8)),
+        ("trickplay.tile_columns", serde_json::json!(0)),
+        ("hls.segment_ttl_seconds", serde_json::json!(10)),
+        ("hls.pause_grace_seconds", serde_json::json!(0)),
+        ("hls.teardown_grace_seconds", serde_json::json!(10)),
+        ("hls.max_concurrent_sessions", serde_json::json!(0)),
+        ("hls.max_sessions_per_user", serde_json::json!(0)),
+        ("hls.audio_passthrough_codecs", serde_json::json!("ac3")),
+        (
+            "hls.audio_passthrough_codecs",
+            serde_json::json!(["ac3", ""]),
+        ),
+        ("hls.output_video_codec", serde_json::json!("vp9")),
+        ("hls.output_video_codec", serde_json::json!("")),
+        ("remux.max_concurrent", serde_json::json!(0)),
+        ("remux.ttl_seconds", serde_json::json!(30)),
+        ("enrichment.max_concurrent", serde_json::json!(0)),
+        ("enrichment.per_item_timeout_seconds", serde_json::json!(2)),
+        ("enrichment.probe_max_concurrent", serde_json::json!(0)),
+        ("enrichment.probe_timeout_seconds", serde_json::json!(0)),
+        ("oidc.auto_provision", serde_json::json!("yes")),
+        ("log_level", serde_json::json!("loud")),
+        ("logging.format", serde_json::json!("yaml")),
+        ("trickplay.enabled", serde_json::json!("yes")),
+    ];
+    for (key, value) in bad {
+        let def = find_setting_def(key).expect("registry contains key");
+        assert!(
+            validate_setting(def, value).is_err(),
+            "{key} with {value} must be rejected"
+        );
+    }
+}
+
+// ── TLS validation ──
+
+#[test]
+fn test_tls_cert_without_key_is_error() {
+    with_clean_env(|| {
+        let dir = test_dir("tls_cert_without_key");
+        let toml = r#"
+[server]
+tls_cert_path = "/etc/ssl/certs/mariner.pem"
+"#;
+        let path = write_config(&dir, "mariner.toml", toml);
+        let result = Config::load(Some(&path));
+        match &result {
+            Err(ConfigError::InvalidConfig(msg)) => {
+                assert!(
+                    msg.contains("tls_key_path"),
+                    "expected message about missing tls_key_path, got: {msg}"
+                );
+            }
+            other => panic!("expected InvalidConfig, got {other:?}"),
+        }
+    });
+}
+
+#[test]
+fn test_tls_key_without_cert_is_error() {
+    with_clean_env(|| {
+        let dir = test_dir("tls_key_without_cert");
+        let toml = r#"
+[server]
+tls_key_path = "/etc/ssl/private/mariner.key"
+"#;
+        let path = write_config(&dir, "mariner.toml", toml);
+        let result = Config::load(Some(&path));
+        match &result {
+            Err(ConfigError::InvalidConfig(msg)) => {
+                assert!(
+                    msg.contains("tls_cert_path"),
+                    "expected message about missing tls_cert_path, got: {msg}"
+                );
+            }
+            other => panic!("expected InvalidConfig, got {other:?}"),
+        }
+    });
+}
+
+#[test]
+fn test_tls_both_set_is_valid() {
+    with_clean_env(|| {
+        let dir = test_dir("tls_both_set");
+        let toml = r#"
+[server]
+tls_cert_path = "/etc/ssl/certs/mariner.pem"
+tls_key_path = "/etc/ssl/private/mariner.key"
+"#;
+        let path = write_config(&dir, "mariner.toml", toml);
+        let config = Config::load(Some(&path)).expect("both TLS paths set should be valid");
+        assert_eq!(
+            config.server.tls_cert_path.as_deref(),
+            Some(Path::new("/etc/ssl/certs/mariner.pem"))
+        );
+        assert_eq!(
+            config.server.tls_key_path.as_deref(),
+            Some(Path::new("/etc/ssl/private/mariner.key"))
+        );
+    });
+}
+
+#[test]
+fn test_trusted_proxies_env_var_parses_comma_separated_ips() {
+    with_env_var(
+        "MARINER_SERVER__TRUSTED_PROXIES",
+        "10.0.0.1, 172.16.0.1 , 192.168.1.1",
+        || {
+            let config = Config::load(None).expect("valid config");
+            assert_eq!(
+                config.server.trusted_proxies,
+                vec![
+                    IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+                    IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
+                    IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
+                ],
+            );
+        },
+    );
+}
+
+#[test]
+fn test_trusted_proxies_env_var_empty_clears_list() {
+    with_env_var("MARINER_SERVER__TRUSTED_PROXIES", "", || {
+        let config = Config::load(None).expect("valid config");
+        assert!(config.server.trusted_proxies.is_empty());
+    });
+}
+
+#[test]
+fn test_trusted_proxies_env_var_invalid_ip_is_error() {
+    with_env_var(
+        "MARINER_SERVER__TRUSTED_PROXIES",
+        "10.0.0.1,not-an-ip",
+        || {
+            let result = Config::load(None);
+            assert!(
+                matches!(result, Err(ConfigError::InvalidEnvVar { .. })),
+                "expected InvalidEnvVar, got {result:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn test_public_url_env_var() {
+    with_env_var(
+        "MARINER_SERVER__PUBLIC_URL",
+        "https://media.example.com",
+        || {
+            let config = Config::load(None).expect("valid config");
+            assert_eq!(
+                config.server.public_url.as_deref(),
+                Some("https://media.example.com"),
+            );
+        },
+    );
+}
+
+#[test]
+fn test_tls_env_vars_pair() {
+    with_clean_env(|| {
+        std::env::set_var("MARINER_SERVER__TLS_CERT_PATH", "/certs/fullchain.pem");
+        std::env::set_var("MARINER_SERVER__TLS_KEY_PATH", "/certs/privkey.pem");
+        let config = Config::load(None).expect("valid config");
+        assert_eq!(
+            config.server.tls_cert_path.as_deref(),
+            Some(Path::new("/certs/fullchain.pem")),
+        );
+        assert_eq!(
+            config.server.tls_key_path.as_deref(),
+            Some(Path::new("/certs/privkey.pem")),
+        );
+    });
+}
+
+#[test]
+fn test_server_defaults_no_tls() {
+    with_clean_env(|| {
+        let config = Config::default();
+        assert!(config.server.tls_cert_path.is_none());
+        assert!(config.server.tls_key_path.is_none());
+        assert!(config.server.trusted_proxies.is_empty());
+        assert!(config.server.public_url.is_none());
+    });
+}
