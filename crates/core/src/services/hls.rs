@@ -22,6 +22,9 @@ use mariner_db::models::error::ModelError;
 use mariner_db::models::{media_item, technical_info};
 use mariner_media::hardware::LadderEncoder;
 use mariner_media::hls::{self, HlsError, RenditionTier};
+use mariner_media::hls::{
+    first_positive_segment, session_has_playable_content, session_has_playable_content_with_ffprobe,
+};
 use mariner_media::probe;
 use mariner_media::transcode::{audio_encoder_for, video_encoder_for};
 use std::collections::HashMap;
@@ -207,131 +210,6 @@ const ANCHOR_BACKOFF_S: f64 = 10.0;
 /// How many zero-content anchor back-offs run before the session is kept as-is
 /// (an anchor at 0 producing nothing is a genuinely broken source).
 const MAX_ANCHOR_BACKOFFS: u32 = 6;
-
-/// The name of the first segment a tier playlist references through a REAL
-/// (positive-duration) `#EXTINF` entry — the filename is the first non-
-/// comment, non-empty line after the entry. `None` when the playlist holds
-/// no real segments (a dead anchor writes at most an `#EXTINF:0` junk entry,
-/// or nothing at all).
-fn first_positive_segment(playlist: &str) -> Option<String> {
-    let lines: Vec<&str> = playlist.lines().collect();
-    for (i, line) in lines.iter().enumerate() {
-        let trimmed = line.trim_start();
-        if !trimmed.starts_with("#EXTINF:") {
-            continue;
-        }
-        let positive = trimmed
-            .strip_prefix("#EXTINF:")
-            .and_then(|rest| rest.split(',').next())
-            .and_then(|n| n.trim().parse::<f64>().ok())
-            .is_some_and(|value| value > 0.01);
-        if !positive {
-            continue;
-        }
-        for next in &lines[i + 1..] {
-            let next = next.trim();
-            if next.is_empty() || next.starts_with('#') {
-                continue;
-            }
-            return Some(next.to_string());
-        }
-    }
-    None
-}
-
-/// Whether a produced media segment actually carries video packets — ffprobe
-/// `-count_packets` over its video stream. A dead-zone tail session (anchor
-/// past the video's last frame) can write positive-`#EXTINF` segments that
-/// are AUDIO ONLY — an audio track running past the video end (observed: a
-/// ~19 s audio tail on 13RW S01E01, whose container duration outlives the
-/// video): the playlist says "content", but a client that never receives a
-/// video frame stalls at loading forever. `Some(true)` = real video packets;
-/// `Some(false)` = a video stream with zero packets, or no video stream at
-/// all; `None` = ffprobe itself failed to run — the caller decides the
-/// fallback.
-async fn segment_has_video(ffprobe: &Path, segment: &Path) -> Option<bool> {
-    // Bounded like the trickplay runner's `resolve_video_stream` probe — this
-    // runs inside the slot-holding anchor retry, so an unbounded subprocess
-    // would pin the single transcode slot on a stalled probe.
-    let output = match tokio::time::timeout(
-        std::time::Duration::from_secs(15),
-        tokio::process::Command::new(ffprobe)
-            .args([
-                "-v",
-                "error",
-                "-count_packets",
-                "-show_entries",
-                "stream=codec_type,nb_read_packets",
-                "-of",
-                "csv=p=0",
-            ])
-            .arg(segment)
-            .output(),
-    )
-    .await
-    {
-        Ok(Ok(out)) if out.status.success() => out,
-        _ => return None,
-    };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    for line in stdout.lines() {
-        let Some(rest) = line.trim().strip_prefix("video,") else {
-            continue;
-        };
-        // `nb_read_packets` prints "N/A" when the mapped video stream holds
-        // zero packets (a dead anchor's empty video track) — both shapes mean
-        // no playable video.
-        let packets = rest.trim().parse::<u64>().unwrap_or(0);
-        return Some(packets > 0);
-    }
-    Some(false)
-}
-
-/// Whether any rendition of the session has produced a REAL, playable
-/// segment — a media playlist under a tier dir with a positive-`#EXTINF`
-/// entry whose segment actually carries video packets. The anchor retry keys
-/// on this: a dead anchor makes ffmpeg exit in ~0.2 s having written at most
-/// an `#EXTINF:0` junk segment (or nothing at all) — or, when an audio track
-/// outlives the video, positive-`#EXTINF` audio-only segments — and neither
-/// may look like a healthy completed tail.
-///
-/// ffprobe is injectable for tests. All tiers encode the same source, so the
-/// first segment that answers definitively decides; when every probe fails
-/// (ffprobe hiccup, a segment raced the flush) the playlist-only verdict
-/// stands, so a healthy session is never churned by a probe failure.
-async fn session_has_playable_content_with_ffprobe(session_dir: &Path, ffprobe: &Path) -> bool {
-    let Ok(mut tiers) = tokio::fs::read_dir(session_dir).await else {
-        return false;
-    };
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    while let Ok(Some(entry)) = tiers.next_entry().await {
-        if !entry.file_type().await.map(|t| t.is_dir()).unwrap_or(false) {
-            continue;
-        }
-        let Ok(text) = tokio::fs::read_to_string(entry.path().join("playlist.m3u8")).await else {
-            continue;
-        };
-        if let Some(file) = first_positive_segment(&text) {
-            candidates.push(entry.path().join(file));
-        }
-    }
-    if candidates.is_empty() {
-        return false; // no real segments anywhere — the dead-anchor junk shape
-    }
-    for segment in &candidates {
-        if let Some(has_video) = segment_has_video(ffprobe, segment).await {
-            return has_video;
-        }
-    }
-    // Candidates existed but every probe failed — trust the playlist, as
-    // before the video check existed.
-    true
-}
-
-/// [`session_has_playable_content_with_ffprobe`] with ffprobe from `PATH`.
-async fn session_has_playable_content(session_dir: &Path) -> bool {
-    session_has_playable_content_with_ffprobe(session_dir, Path::new(probe::FFPROBE)).await
-}
 
 /// How long a paused player may go without a segment request before the
 /// transcode is suspended (SIGSTOP, Fix A). Default matches the config
