@@ -1,0 +1,933 @@
+use super::*;
+
+use serde::Deserialize;
+use serde::Serialize;
+use utoipa::ToSchema;
+/// Simple health-check body response.
+///
+/// Used by monitoring tools and load balancers to verify the service is
+/// running.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HealthResponse {
+    /// Always "ok" when the server is healthy.
+    pub status: String,
+}
+
+impl HealthResponse {
+    /// Create a healthy response.
+    pub fn healthy() -> Self {
+        HealthResponse {
+            status: "ok".to_owned(),
+        }
+    }
+}
+
+/// One activity-feed entry as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ActivityFeedEntryDto {
+    pub id: String,
+    /// The event's stable name (e.g. `library.scanned`).
+    pub event_name: String,
+    /// The serialized event object, including its `event` field.
+    pub event_data: serde_json::Value,
+    pub created_at: i64,
+}
+
+impl ActivityFeedEntryDto {
+    /// Build an entry DTO from a stored feed row.
+    pub fn from_entry(e: &mariner_core::ActivityFeedEntry) -> Self {
+        ActivityFeedEntryDto {
+            id: e.id.to_string(),
+            event_name: e.event_name.clone(),
+            event_data: serde_json::from_str(&e.event_data).unwrap_or(serde_json::Value::Null),
+            created_at: e.created_at,
+        }
+    }
+}
+
+/// Paginated activity feed.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ActivityFeedResponse {
+    pub items: Vec<ActivityFeedEntryDto>,
+    /// Total number of stored entries (for pagination metadata).
+    pub total: i64,
+}
+
+impl ActivityFeedResponse {
+    pub fn from_parts(items: Vec<ActivityFeedEntryDto>, total: i64) -> Self {
+        ActivityFeedResponse { items, total }
+    }
+}
+
+/// One webhook config as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WebhookConfigResponse {
+    pub id: String,
+    pub url: String,
+    pub event_types: Vec<String>,
+    pub created_by: String,
+    pub created_at: i64,
+    pub enabled: bool,
+}
+
+impl WebhookConfigResponse {
+    /// Build a config DTO from a stored webhook config row.
+    pub fn from_config(c: &mariner_core::WebhookConfig) -> Self {
+        WebhookConfigResponse {
+            id: c.id.to_string(),
+            url: c.url.clone(),
+            event_types: c.parsed_event_types(),
+            created_by: c.created_by.to_string(),
+            created_at: c.created_at,
+            enabled: c.enabled,
+        }
+    }
+}
+
+/// All webhook configs.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WebhookConfigsResponse {
+    pub items: Vec<WebhookConfigResponse>,
+}
+
+impl WebhookConfigsResponse {
+    /// Build the config-list DTO from the mapped config rows.
+    pub fn new(items: Vec<WebhookConfigResponse>) -> Self {
+        WebhookConfigsResponse { items }
+    }
+}
+
+// ── Admin: system info / storage ────────────────────────────────────────────
+
+/// Aggregate counters for the admin overview dashboard.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SystemCountsResponse {
+    pub libraries: i64,
+    pub items: i64,
+    pub missing_items: i64,
+    pub shows: i64,
+    /// Present items in movie-type libraries.
+    pub movies: i64,
+    pub users: i64,
+    pub active_sessions: i64,
+    pub active_downloads: i64,
+    pub total_media_bytes: i64,
+    /// Present MOVIE-library items needing a metadata match — the unified
+    /// needs-review union (flagged for review, on a filename fallback, or
+    /// never enriched). TV-library standalone files never count here — they
+    /// roll up into their parent show.
+    pub needs_review_movies: i64,
+    /// TV shows needing enrichment — no poster, or any present episode
+    /// lacking real metadata (whole-show count; episodes roll up).
+    pub needs_review_shows: i64,
+}
+
+impl SystemCountsResponse {
+    pub fn from_counts(c: &mariner_core::services::SystemCounts) -> Self {
+        SystemCountsResponse {
+            libraries: c.libraries,
+            items: c.items,
+            missing_items: c.missing_items,
+            shows: c.shows,
+            movies: c.movies,
+            users: c.users,
+            active_sessions: c.active_sessions,
+            active_downloads: c.active_downloads,
+            total_media_bytes: c.total_media_bytes,
+            needs_review_movies: c.needs_review_movies,
+            needs_review_shows: c.needs_review_shows,
+        }
+    }
+}
+
+/// Server identity + counters for the admin overview.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SystemInfoResponse {
+    pub version: String,
+    pub server_name: String,
+    pub os: String,
+    pub arch: String,
+    pub hostname: String,
+    pub uptime_seconds: u64,
+    pub counts: SystemCountsResponse,
+    pub oidc: Option<OidcStatusResponse>,
+}
+
+impl SystemInfoResponse {
+    // DTO-assembly convenience: all eight values come from one `SystemService`
+    // snapshot at the single call site; a context struct would add a type
+    // for one caller.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        version: String,
+        server_name: String,
+        os: String,
+        arch: String,
+        hostname: String,
+        uptime_seconds: u64,
+        counts: SystemCountsResponse,
+        oidc: Option<OidcStatusResponse>,
+    ) -> Self {
+        SystemInfoResponse {
+            version,
+            server_name,
+            os,
+            arch,
+            hostname,
+            uptime_seconds,
+            counts,
+            oidc,
+        }
+    }
+}
+
+/// Per-library storage footprint.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LibraryStorageResponse {
+    pub library_id: String,
+    pub name: String,
+    pub item_count: i64,
+    pub present_bytes: i64,
+    pub missing_count: i64,
+    /// `movie`/`tv`/`music`/`other` — lets the overview group storage by type.
+    pub library_type: String,
+}
+
+impl LibraryStorageResponse {
+    pub fn from_storage(l: &mariner_core::services::LibraryStorage) -> Self {
+        LibraryStorageResponse {
+            library_id: l.library_id.to_string(),
+            name: l.name.clone(),
+            item_count: l.item_count,
+            present_bytes: l.present_bytes,
+            missing_count: l.missing_count,
+            library_type: l.library_type.clone(),
+        }
+    }
+}
+
+/// One cache directory's on-disk size.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CacheUsageResponse {
+    pub name: String,
+    pub path: String,
+    pub bytes: u64,
+}
+
+impl CacheUsageResponse {
+    pub fn new(name: &str, path: &std::path::Path, bytes: u64) -> Self {
+        CacheUsageResponse {
+            name: name.to_owned(),
+            path: path.display().to_string(),
+            bytes,
+        }
+    }
+}
+
+/// Disk usage of a mounted filesystem.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DiskUsageResponse {
+    pub path: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub used_bytes: u64,
+}
+
+impl DiskUsageResponse {
+    pub fn from_usage(path: &std::path::Path, d: &mariner_core::system::DiskUsage) -> Self {
+        DiskUsageResponse {
+            path: path.display().to_string(),
+            total_bytes: d.total_bytes,
+            free_bytes: d.free_bytes,
+            used_bytes: d.used_bytes,
+        }
+    }
+}
+
+/// The admin storage page — everything on disk that Mariner owns.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StorageResponse {
+    pub libraries: Vec<LibraryStorageResponse>,
+    pub caches: Vec<CacheUsageResponse>,
+    pub data_dir: Option<DiskUsageResponse>,
+    pub total_present_bytes: i64,
+    pub total_missing_items: i64,
+}
+
+impl StorageResponse {
+    pub fn new(
+        libraries: Vec<LibraryStorageResponse>,
+        caches: Vec<CacheUsageResponse>,
+        data_dir: Option<DiskUsageResponse>,
+        total_present_bytes: i64,
+        total_missing_items: i64,
+    ) -> Self {
+        StorageResponse {
+            libraries,
+            caches,
+            data_dir,
+            total_present_bytes,
+            total_missing_items,
+        }
+    }
+}
+
+// ── Admin: sessions ─────────────────────────────────────────────────────────
+
+/// A download row as exposed to admins (any user, expired included).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminDownloadResponse {
+    pub id: String,
+    pub item_id: String,
+    pub title: String,
+    pub size: i64,
+    pub file_exists: bool,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub user_id: String,
+    pub username: String,
+    pub device_id: String,
+}
+
+impl AdminDownloadResponse {
+    /// Build an admin download DTO. `title` is the media item's effective
+    /// title; `file_exists` is computed in one stat pass by the handler.
+    pub fn from_download(
+        d: &mariner_core::DownloadWithUser,
+        title: &str,
+        file_exists: bool,
+    ) -> Self {
+        AdminDownloadResponse {
+            id: d.id.to_string(),
+            item_id: d.media_item_id.to_string(),
+            title: title.to_owned(),
+            size: d.file_size,
+            file_exists,
+            created_at: d.created_at,
+            expires_at: d.expires_at,
+            user_id: d.user_id.to_string(),
+            username: d.username.clone(),
+            device_id: d.device_id.clone(),
+        }
+    }
+}
+
+// ── Admin: settings ─────────────────────────────────────────────────────────
+
+/// One editable setting with provenance, as exposed to the settings UI.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SettingValueResponse {
+    pub key: String,
+    pub value: serde_json::Value,
+    /// "default" | "file" | "env" | "db" — where the value comes from.
+    pub source: String,
+    /// True = takes effect after a restart.
+    pub restart_required: bool,
+    pub kind: String,
+    pub section: String,
+}
+
+/// One read-only display value (bind/port, TLS, cache dirs, providers…).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReadOnlySettingResponse {
+    pub key: String,
+    pub value: serde_json::Value,
+}
+
+/// The full settings snapshot.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SettingsResponse {
+    pub editable: Vec<SettingValueResponse>,
+    pub read_only: Vec<ReadOnlySettingResponse>,
+}
+
+impl SettingValueResponse {
+    /// Build an editable-setting DTO from a snapshot entry.
+    pub fn from_editable(e: &mariner_core::services::EditableSettingInfo) -> Self {
+        SettingValueResponse {
+            key: e.key.to_owned(),
+            value: e.value.clone(),
+            source: match e.source {
+                mariner_core::config_store::Source::Default => "default",
+                mariner_core::config_store::Source::File => "file",
+                mariner_core::config_store::Source::Env => "env",
+                mariner_core::config_store::Source::Db => "db",
+            }
+            .to_owned(),
+            restart_required: e.restart_required,
+            kind: format!("{:?}", e.kind).to_lowercase(),
+            section: match e.section {
+                mariner_core::config::SettingSection::General => "general",
+                mariner_core::config::SettingSection::SignIn => "signin",
+                mariner_core::config::SettingSection::Session => "session",
+                mariner_core::config::SettingSection::Logging => "logging",
+                mariner_core::config::SettingSection::Downloads => "downloads",
+                mariner_core::config::SettingSection::Playback => "playback",
+                mariner_core::config::SettingSection::Hardware => "hardware",
+                mariner_core::config::SettingSection::Streaming => "streaming",
+                mariner_core::config::SettingSection::Enrichment => "enrichment",
+                mariner_core::config::SettingSection::Events => "events",
+            }
+            .to_owned(),
+        }
+    }
+}
+
+impl ReadOnlySettingResponse {
+    /// Build a read-only display-value DTO from a snapshot entry.
+    pub fn from_read_only(r: &mariner_core::services::ReadOnlySettingInfo) -> Self {
+        ReadOnlySettingResponse {
+            key: r.key.to_owned(),
+            value: r.value.clone(),
+        }
+    }
+}
+
+impl SettingsResponse {
+    /// Build the full settings-snapshot DTO.
+    pub fn from_snapshot(s: &mariner_core::services::SettingsSnapshot) -> Self {
+        SettingsResponse {
+            editable: s
+                .editable
+                .iter()
+                .map(SettingValueResponse::from_editable)
+                .collect(),
+            read_only: s
+                .read_only
+                .iter()
+                .map(ReadOnlySettingResponse::from_read_only)
+                .collect(),
+        }
+    }
+}
+
+/// The body for `PUT /api/v1/settings/{key}`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateSettingRequest {
+    pub value: serde_json::Value,
+}
+
+/// Result of a successful set/reset.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SettingAppliedResponse {
+    pub key: String,
+    pub value: serde_json::Value,
+    pub source: String,
+    pub restart_required: bool,
+    pub applied: bool,
+}
+
+impl SettingAppliedResponse {
+    /// Build from a service result; `applied` is always true on success.
+    pub fn from_applied(a: mariner_core::services::SettingApplied) -> Self {
+        SettingAppliedResponse {
+            key: a.key,
+            value: a.value,
+            source: match a.source {
+                mariner_core::config_store::Source::Default => "default",
+                mariner_core::config_store::Source::File => "file",
+                mariner_core::config_store::Source::Env => "env",
+                mariner_core::config_store::Source::Db => "db",
+            }
+            .to_owned(),
+            restart_required: a.restart_required,
+            applied: true,
+        }
+    }
+}
+
+// ── Admin: duplicates ───────────────────────────────────────────────────────
+
+/// One member of a duplicate group.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DuplicateItemResponse {
+    pub id: String,
+    pub title: Option<String>,
+    pub path: String,
+    pub library_name: String,
+    pub size: i64,
+}
+
+impl DuplicateItemResponse {
+    pub fn from_item(i: &mariner_core::DuplicateItem) -> Self {
+        DuplicateItemResponse {
+            id: i.id.to_string(),
+            title: i.title.clone(),
+            path: i.path.clone(),
+            library_name: i.library_name.clone(),
+            size: i.size,
+        }
+    }
+}
+
+/// A group of probable duplicate files (same size + duration).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DuplicateGroupResponse {
+    pub size: i64,
+    pub duration_seconds: f64,
+    pub item_count: i64,
+    pub items: Vec<DuplicateItemResponse>,
+}
+
+impl DuplicateGroupResponse {
+    /// Build a group DTO from the grouped repo row + its (already capped)
+    /// member rows in one place.
+    pub fn from_group_and_items(
+        group: &mariner_core::DuplicateGroup,
+        items: &[mariner_core::DuplicateItem],
+    ) -> Self {
+        DuplicateGroupResponse {
+            size: group.size,
+            duration_seconds: group.duration_seconds,
+            item_count: group.item_count,
+            items: items.iter().map(DuplicateItemResponse::from_item).collect(),
+        }
+    }
+}
+
+// ── Admin: health ───────────────────────────────────────────────────────────
+
+/// The machine reason a media item sits in a health bucket. A structured enum
+/// (not a free string) so the OpenAPI schema enumerates every value and a new
+/// bucket can't ship without its reason type also being registered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthReason {
+    /// The file disappeared from disk (`missing_since` set).
+    Missing,
+    /// Enrichment flagged the match for manual review.
+    NeedsReview,
+    /// The item is stuck with a filename-title fallback (`provider='fallback'`)
+    /// awaiting a manual re-match.
+    Fallback,
+}
+
+/// One item in a health bucket.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HealthItemResponse {
+    pub id: String,
+    pub title: Option<String>,
+    pub path: String,
+    /// Machine reason. One of `missing` | `needs_review` | `fallback`.
+    pub reason: HealthReason,
+}
+
+/// A health bucket (missing / needs_review / missing-metadata subgroup).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HealthGroupResponse {
+    pub count: i64,
+    pub items: Vec<HealthItemResponse>,
+}
+
+impl HealthGroupResponse {
+    /// `count` is the true bucket total — it may exceed `items.len` when
+    /// the item list is capped.
+    pub fn new(count: i64, items: Vec<HealthItemResponse>) -> Self {
+        HealthGroupResponse { count, items }
+    }
+}
+
+impl HealthItemResponse {
+    pub fn from_item(i: &mariner_core::HealthItem, reason: HealthReason) -> Self {
+        HealthItemResponse {
+            id: i.id.to_string(),
+            title: i.title.clone(),
+            path: i.path.clone(),
+            reason,
+        }
+    }
+}
+
+/// One whole-show row in the unified needs-review TV column. Episodes roll up
+/// into the show; standalone extras files are a badge, not a count.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct NeedsReviewShowResponse {
+    pub id: String,
+    pub title: String,
+    /// Why the show is flagged — e.g. "missing poster · 3 episodes without
+    /// metadata". Empty when no specific reason applies.
+    pub reason: Option<String>,
+    /// Standalone TV files (extras, unparseable) in this show's folder that
+    /// still need attention — info badge, NOT part of the review count.
+    pub unassigned_extras: i64,
+}
+
+/// One page of the unified needs-review list (Issue 6) — the health page's
+/// Movies / TV Shows columns. Exactly one of `items` / `shows` is populated
+/// per `type`; `orphan_extras` is TV-only.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct NeedsReviewPageResponse {
+    /// `"movie"` or `"tv"`.
+    pub r#type: String,
+    /// True bucket total across ALL pages.
+    pub total: i64,
+    /// 1-based page number echoed back.
+    pub page: i64,
+    /// Rows per page (echoed back).
+    pub limit: i64,
+    /// Movie-kind rows (each carries its `bucket`).
+    pub items: Vec<MetadataHealthItemResponse>,
+    /// TV-kind rows.
+    pub shows: Vec<NeedsReviewShowResponse>,
+    /// TV-kind: standalone files whose folder matched no show. Info only —
+    /// not a needs-review count.
+    pub orphan_extras: i64,
+}
+
+impl NeedsReviewPageResponse {
+    /// Build one needs-review page from the service result, keyed by the
+    /// column kind (movie → `items`, tv → `shows` + extras).
+    pub fn from_page(
+        kind: mariner_core::services::NeedsReviewKind,
+        page: u64,
+        limit: u64,
+        p: &mariner_core::services::NeedsReviewPage,
+    ) -> Self {
+        let (r#type, items, shows, orphan_extras) = match kind {
+            mariner_core::services::NeedsReviewKind::Movie => (
+                "movie".to_owned(),
+                p.items
+                    .iter()
+                    .map(|i| {
+                        MetadataHealthItemResponse::from_item_with_bucket(i, i.reason.as_deref())
+                    })
+                    .collect(),
+                Vec::new(),
+                0,
+            ),
+            mariner_core::services::NeedsReviewKind::Tv => (
+                "tv".to_owned(),
+                Vec::new(),
+                p.shows
+                    .iter()
+                    .map(|s| NeedsReviewShowResponse {
+                        id: s.id.to_string(),
+                        title: s.title.clone(),
+                        reason: (!s.reason.is_empty()).then(|| s.reason.clone()),
+                        unassigned_extras: s.unassigned_extras,
+                    })
+                    .collect(),
+                p.orphan_extras,
+            ),
+        };
+        NeedsReviewPageResponse {
+            r#type,
+            total: p.total,
+            page: page as i64,
+            limit: limit as i64,
+            items,
+            shows,
+            orphan_extras,
+        }
+    }
+}
+
+/// Per-library pipeline status for the health page.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LibraryPipelineStatusResponse {
+    pub library_id: String,
+    pub name: String,
+    pub scan_status: String,
+    pub enrichment_status: String,
+    pub enrichment_done: i64,
+    pub enrichment_total: i64,
+    pub enrichment_failed: i64,
+    pub probe_status: String,
+    pub probe_done: i64,
+    pub probe_total: i64,
+    pub probe_failed: i64,
+}
+
+impl LibraryPipelineStatusResponse {
+    pub fn from_library(l: &mariner_core::Library) -> Self {
+        LibraryPipelineStatusResponse {
+            library_id: l.id.to_string(),
+            name: l.name.clone(),
+            scan_status: l.scan_status.as_str().to_owned(),
+            enrichment_status: l.enrichment_status.as_str().to_owned(),
+            enrichment_done: l.enrichment_done,
+            enrichment_total: l.enrichment_total,
+            enrichment_failed: l.enrichment_failed,
+            probe_status: l.probe_status.as_str().to_owned(),
+            probe_done: l.probe_done,
+            probe_total: l.probe_total,
+            probe_failed: l.probe_failed,
+        }
+    }
+}
+
+/// The aggregate media health report.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HealthReportResponse {
+    pub checked_at: i64,
+    /// "ok" when every bucket is empty, else "attention".
+    pub summary: String,
+    pub missing: HealthGroupResponse,
+    /// Needs-review items and whole TV shows (episodes roll up into their show).
+    pub needs_review: BucketSplitResponse,
+    /// Items / shows stuck with a filename-title fallback
+    /// (`provider = 'fallback'`) awaiting a manual re-match.
+    pub fallback: BucketSplitResponse,
+    pub missing_metadata: MissingMetadataResponse,
+    pub libraries: Vec<LibraryPipelineStatusResponse>,
+}
+
+impl HealthReportResponse {
+    /// Assemble the report; `summary` is "ok" when every bucket is empty.
+    pub fn new(
+        checked_at: i64,
+        summary: String,
+        missing: HealthGroupResponse,
+        needs_review: BucketSplitResponse,
+        fallback: BucketSplitResponse,
+        missing_metadata: MissingMetadataResponse,
+        libraries: Vec<LibraryPipelineStatusResponse>,
+    ) -> Self {
+        HealthReportResponse {
+            checked_at,
+            summary,
+            missing,
+            needs_review,
+            fallback,
+            missing_metadata,
+            libraries,
+        }
+    }
+}
+
+// ── Admin: manual metadata resolve (health page) ────────────────────────────
+
+/// Body for `POST /admin/metadata/{item_id}/search` — search one named
+/// provider for the item's library type.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ProviderSearchRequest {
+    /// Provider display name (case-insensitive), e.g. "tmdb".
+    pub provider: String,
+    /// Free-text query sent to the provider.
+    pub query: String,
+}
+
+/// Body for `POST /admin/metadata/{item_id}/apply` — persist the provider
+/// entry identified by its provider id.
+/// Persist a provider entry (fetched by its provider id) for a media item.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ProviderApplyRequest {
+    /// Provider display name (case-insensitive), e.g. "tmdb".
+    pub provider: String,
+    /// Provider-specific identifier returned by the search step.
+    pub provider_id: String,
+}
+
+/// What a show still needs after a manual metadata apply — the apply
+/// endpoint reports this instead of a bare 204, so the admin doesn't have to
+/// re-check the health page to see whether the show cleared.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShowMetadataGapsResponse {
+    /// The show has no poster.
+    pub missing_poster: bool,
+    /// Present episodes still without real metadata (missing row / fallback /
+    /// needs-review flag).
+    pub incomplete_episodes: i64,
+    /// Those episodes' paths (capped) — the actionable list.
+    pub episodes: Vec<String>,
+}
+
+/// The metadata-apply response for a whole show: confirmation plus the
+/// remaining gaps.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ApplyShowMetadataResponse {
+    /// Always true when the body is present (a body means the apply succeeded).
+    pub applied: bool,
+    /// Remaining gaps after the apply.
+    pub remaining: ShowMetadataGapsResponse,
+}
+
+impl ApplyShowMetadataResponse {
+    /// Map the core repo's per-show gaps into the response body.
+    pub fn from_gaps(gaps: mariner_core::ShowMetadataGaps) -> Self {
+        ApplyShowMetadataResponse {
+            applied: true,
+            remaining: ShowMetadataGapsResponse {
+                missing_poster: gaps.missing_poster,
+                incomplete_episodes: gaps.incomplete_episodes,
+                episodes: gaps.incomplete_episode_paths,
+            },
+        }
+    }
+}
+
+/// One candidate returned by a provider search (the manual-resolve modal's
+/// pick list).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataCandidateResponse {
+    pub provider_id: String,
+    pub title: String,
+    pub year: Option<i64>,
+    /// "movie" | "tv" | "music" | other free text.
+    pub media_type: String,
+}
+
+/// The configured match providers (the modal's provider picker).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataProvidersResponse {
+    /// Distinct match-provider display names, sorted.
+    pub names: Vec<String>,
+    /// The default (first-configured) match provider per media type, keyed by
+    /// library type — the modal preselects this so the admin doesn't guess.
+    pub defaults: MetadataProviderDefaults,
+}
+
+/// The default match provider per resolvable media type.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataProviderDefaults {
+    /// First-configured movie match provider (e.g. "tmdb"), if any.
+    pub movie: Option<String>,
+    /// First-configured TV match provider (e.g. "tvdb"), if any.
+    pub tv: Option<String>,
+    /// First-configured music match provider (e.g. "musicbrainz"), if any.
+    pub music: Option<String>,
+}
+
+impl MetadataProviderDefaults {
+    pub fn new(movie: Option<String>, tv: Option<String>, music: Option<String>) -> Self {
+        MetadataProviderDefaults { movie, tv, music }
+    }
+}
+
+impl MetadataProvidersResponse {
+    /// Build the provider-picker DTO from the configured provider names and
+    /// the per-type defaults.
+    pub fn new(names: Vec<String>, defaults: MetadataProviderDefaults) -> Self {
+        MetadataProvidersResponse { names, defaults }
+    }
+}
+
+impl MetadataCandidateResponse {
+    pub fn from_result(r: &mariner_core::ProviderSearchResult) -> Self {
+        MetadataCandidateResponse {
+            provider_id: r.provider_id.clone(),
+            title: r.title.clone(),
+            year: r.year,
+            media_type: r.media_type.to_string(),
+        }
+    }
+}
+
+// ── Admin: backups ──────────────────────────────────────────────────────────
+
+/// One backup row.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BackupResponse {
+    pub id: String,
+    pub file_name: String,
+    pub size_bytes: i64,
+    pub created_at: i64,
+    pub created_by: Option<String>,
+}
+
+impl BackupResponse {
+    /// Build a backup DTO; `file_name` is the file's basename (server-constructed,
+    /// never user input).
+    pub fn from_backup(b: &mariner_core::Backup) -> Self {
+        let file_name = std::path::Path::new(&b.file_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("backup.db")
+            .to_owned();
+        BackupResponse {
+            id: b.id.to_string(),
+            file_name,
+            size_bytes: b.size_bytes,
+            created_at: b.created_at,
+            created_by: b.created_by.as_ref().map(|u| u.to_string()),
+        }
+    }
+}
+
+/// Restore-accepted response — the UI shows the restart banner.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RestoreAcceptedResponse {
+    pub restart_required: bool,
+    pub message: String,
+}
+
+impl RestoreAcceptedResponse {
+    /// Build the accepted-restore DTO; `message` is fixed UI copy.
+    pub fn new(restart_required: bool, message: String) -> Self {
+        RestoreAcceptedResponse {
+            restart_required,
+            message,
+        }
+    }
+}
+
+// ── Admin: watch stats ──────────────────────────────────────────────────────
+
+/// One calendar month of watched seconds.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MonthlyStatResponse {
+    /// "YYYY-MM".
+    pub month: String,
+    pub watched_seconds: i64,
+}
+
+impl MonthlyStatResponse {
+    pub fn from_month(m: &mariner_core::MonthlyWatchStat) -> Self {
+        MonthlyStatResponse {
+            month: m.month.clone(),
+            watched_seconds: m.watched_seconds,
+        }
+    }
+}
+
+/// Result of a webhook test delivery.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WebhookTestResponse {
+    pub delivered: bool,
+    /// Why delivery failed (upstream HTTP status or transport error) —
+    /// surfaced to the admin so the Test button diagnoses. `null` on success.
+    pub reason: Option<String>,
+}
+
+impl WebhookTestResponse {
+    /// Build the test-delivery DTO from the service result.
+    pub fn from_result(r: &mariner_core::services::webhook::WebhookTestResult) -> Self {
+        WebhookTestResponse {
+            delivered: r.delivered,
+            reason: r.reason.clone(),
+        }
+    }
+}
+
+// ── Scan schedules ──────────────────────────────────────────────────────────
+
+/// A per-library scan schedule.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScanScheduleResponse {
+    pub id: String,
+    pub library_id: String,
+    pub enabled: bool,
+    pub interval_minutes: i64,
+    pub next_run_at: Option<i64>,
+    pub last_run_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl ScanScheduleResponse {
+    /// Build from a domain schedule row.
+    pub fn from_schedule(s: &mariner_core::ScanSchedule) -> Self {
+        ScanScheduleResponse {
+            id: s.id.to_string(),
+            library_id: s.library_id.to_string(),
+            enabled: s.enabled,
+            interval_minutes: s.interval_minutes,
+            next_run_at: s.next_run_at,
+            last_run_at: s.last_run_at,
+            created_at: s.created_at,
+            updated_at: s.updated_at,
+        }
+    }
+}
+
+// ── HLS ─────────────────────────────────────────────────────────────────────
