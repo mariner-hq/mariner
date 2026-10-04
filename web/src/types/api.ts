@@ -3842,6 +3842,7 @@ export interface components {
          *     the detail's `recent_chat` backfill. Throw-away: dies with the room.
          */
         PartyChatMessageDto: {
+            avatar_key?: string | null;
             body: string;
             display_name: string;
             /**
@@ -3874,11 +3875,13 @@ export interface components {
         };
         /** @description A party participant as shown in seat lists and transport events. */
         PartyMemberDto: {
+            avatar_key?: string | null;
             display_name: string;
             user_id: string;
         };
         /** @description One seat (one user) in the party's seat stack. */
         PartySeatDto: {
+            avatar_key?: string | null;
             /** @description Whether at least one of the user's party-SSE connections is live. */
             connected: boolean;
             display_name: string;
@@ -3897,6 +3900,7 @@ export interface components {
         };
         /** @description One row of the party list (nav dropdown / item-page "join" affordance). */
         PartySummaryResponse: {
+            created_by_avatar_key?: string | null;
             created_by_name: string;
             id: string;
             item_id: string;

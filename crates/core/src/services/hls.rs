@@ -2747,6 +2747,7 @@ mod tests {
             user_id: uid.clone(),
             is_admin: false,
             display_name: "member".to_string(),
+            avatar_key: None,
             restriction: None,
         };
         let party = parties
@@ -2889,6 +2890,7 @@ mod tests {
             user_id: uid.clone(),
             is_admin: false,
             display_name: "member".to_string(),
+            avatar_key: None,
             restriction: None,
         };
         let (_tmp, cache) = test_cache_dir();

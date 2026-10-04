@@ -105,13 +105,27 @@ describe("usePartyRoom chat routing", () => {
 
     act(() => {
       FakeEventSource.instances[0].emit("party.chat", {
-        message: { id: 7, kind: "reaction", user_id: "u-2", display_name: "Bob", body: "🔥" },
+        message: {
+          id: 7,
+          kind: "reaction",
+          user_id: "u-2",
+          display_name: "Bob",
+          avatar_key: "7",
+          body: "🔥",
+        },
       });
     });
 
     await waitFor(() =>
       expect(queryClient.getQueryData<PartyChatMessage[]>(partyKeys.chat("p-1"))).toEqual([
-        { id: 7, kind: "reaction", user_id: "u-2", display_name: "Bob", body: "🔥" },
+        {
+          id: 7,
+          kind: "reaction",
+          user_id: "u-2",
+          display_name: "Bob",
+          avatar_key: "7",
+          body: "🔥",
+        },
       ]),
     );
     // The detail row is untouched by message volume (seats/transport render

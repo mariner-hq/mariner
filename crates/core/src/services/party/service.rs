@@ -66,6 +66,7 @@ impl PartyService {
                     .map(|s| PartyMemberView {
                         user_id: s.user_id.clone(),
                         display_name: s.display_name.clone(),
+                        avatar_key: s.avatar_key.clone(),
                     })
             }),
             session: Some(PartySessionView {
@@ -86,6 +87,7 @@ impl PartyService {
             .map(|s| PartySeatView {
                 user_id: s.user_id.clone(),
                 display_name: s.display_name.clone(),
+                avatar_key: s.avatar_key.clone(),
                 ready: s.ready,
                 connected: s.connected(),
             })
@@ -101,6 +103,7 @@ impl PartyService {
             created_by: PartyMemberView {
                 user_id: party.created_by.clone(),
                 display_name: party.created_by_name.clone(),
+                avatar_key: party.created_by_avatar_key.clone(),
             },
             seats: Self::seat_views(party),
             transport: Self::transport_view(party, now),
@@ -122,6 +125,7 @@ impl PartyService {
             // inflates the number.
             seat_count: party.seats.iter().filter(|s| s.connected()).count(),
             created_by_name: party.created_by_name.clone(),
+            created_by_avatar_key: party.created_by_avatar_key.clone(),
         }
     }
 
@@ -608,10 +612,12 @@ impl PartyService {
             duration_seconds: 0.0,
             created_by: actor.user_id.clone(),
             created_by_name: actor.display_name.clone(),
+            created_by_avatar_key: actor.avatar_key.clone(),
             state: PartyState::Lobby,
             seats: vec![Seat {
                 user_id: actor.user_id.clone(),
                 display_name: actor.display_name.clone(),
+                avatar_key: actor.avatar_key.clone(),
                 ready: false,
                 connections: 0,
                 // Grace from creation: a creator whose room SSE never opens
@@ -842,6 +848,7 @@ impl PartyService {
         party.seats.push(Seat {
             user_id: actor.user_id.clone(),
             display_name: actor.display_name.clone(),
+            avatar_key: actor.avatar_key.clone(),
             ready: false,
             connections: 0,
             // Grace from join, cleared when the joiner's room SSE opens.
@@ -1326,6 +1333,7 @@ impl PartyService {
             kind,
             user_id: actor.user_id.clone(),
             display_name: seat.display_name.clone(),
+            avatar_key: seat.avatar_key.clone(),
             body,
         };
         party.chat_seq += 1;

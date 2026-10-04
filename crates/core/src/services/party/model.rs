@@ -43,6 +43,8 @@ pub struct PartyChatMessage {
     /// Seat-snapshot display name at send time (same snapshot rule as every
     /// other room event).
     pub display_name: String,
+    /// Seat-snapshot avatar key at send time (same snapshot rule).
+    pub avatar_key: Option<String>,
     /// The text body, or the reaction emoji (whitelisted).
     pub body: String,
 }
@@ -53,6 +55,8 @@ pub struct Seat {
     /// Snapshot at join (a rename mid-party shows stale in room events until
     /// the next detail fetch — accepted, display-only).
     pub display_name: String,
+    /// The viewer profile's avatar key, snapshot at join.
+    pub avatar_key: Option<String>,
     pub ready: bool,
     /// Live party-SSE connections for this user; Connected while > 0. The SSE
     /// route owns this counter (plan §7.6).
@@ -121,6 +125,7 @@ pub struct Party {
     pub duration_seconds: f64,
     pub created_by: UserId,
     pub created_by_name: String,
+    pub created_by_avatar_key: Option<String>,
     pub state: PartyState,
     /// Join order — display order for the seat stack.
     pub seats: Vec<Seat>,
@@ -164,12 +169,14 @@ pub struct Party {
 pub struct PartyMemberView {
     pub user_id: UserId,
     pub display_name: String,
+    pub avatar_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PartySeatView {
     pub user_id: UserId,
     pub display_name: String,
+    pub avatar_key: Option<String>,
     pub ready: bool,
     pub connected: bool,
 }
@@ -212,4 +219,5 @@ pub struct PartySummary {
     pub state: PartyState,
     pub seat_count: usize,
     pub created_by_name: String,
+    pub created_by_avatar_key: Option<String>,
 }

@@ -9,8 +9,10 @@ use super::*;
 pub struct PartyActor {
     pub user_id: UserId,
     pub is_admin: bool,
-    /// Username/display-name snapshot for the seat label.
+    /// The viewer profile's display name — the party identity source.
     pub display_name: String,
+    /// The viewer profile's avatar key — carried into the seat snapshot.
+    pub avatar_key: Option<String>,
     pub restriction: Option<ContentRestriction>,
 }
 

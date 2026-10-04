@@ -178,6 +178,7 @@ impl Ctx {
                 .display_name
                 .clone()
                 .unwrap_or_else(|| user.username.clone()),
+            avatar_key: None,
             restriction: None,
         }
     }
@@ -200,6 +201,7 @@ fn admin_actor(uid: &UserId) -> PartyActor {
         user_id: uid.clone(),
         is_admin: true,
         display_name: "Admin".into(),
+        avatar_key: None,
         restriction: None,
     }
 }
@@ -905,6 +907,7 @@ async fn chat_ring_is_bounded_and_backfills_in_order() {
                 kind: PartyChatKind::Text,
                 user_id: mom.id.clone(),
                 display_name: "mom".into(),
+                avatar_key: None,
                 body: format!("m{i}"),
             });
         }

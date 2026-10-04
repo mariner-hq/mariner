@@ -3480,6 +3480,7 @@ impl HlsSessionResponse {
 pub struct PartyMemberDto {
     pub(crate) user_id: String,
     pub(crate) display_name: String,
+    pub(crate) avatar_key: Option<String>,
 }
 
 /// One seat (one user) in the party's seat stack.
@@ -3487,6 +3488,7 @@ pub struct PartyMemberDto {
 pub struct PartySeatDto {
     pub(crate) user_id: String,
     pub(crate) display_name: String,
+    pub(crate) avatar_key: Option<String>,
     pub(crate) ready: bool,
     /// Whether at least one of the user's party-SSE connections is live.
     pub(crate) connected: bool,
@@ -3518,6 +3520,7 @@ impl PartyTransportDto {
             paused_by: view.paused_by.as_ref().map(|m| PartyMemberDto {
                 user_id: m.user_id.to_string(),
                 display_name: m.display_name.clone(),
+                avatar_key: m.avatar_key.clone(),
             }),
             session: view.session.as_ref().map(|s| PartySessionDto {
                 session_id: s.session_id.clone(),
@@ -3539,6 +3542,7 @@ pub struct PartyChatMessageDto {
     pub(crate) kind: String,
     pub(crate) user_id: String,
     pub(crate) display_name: String,
+    pub(crate) avatar_key: Option<String>,
     pub(crate) body: String,
 }
 
@@ -3553,6 +3557,7 @@ impl PartyChatMessageDto {
             .to_string(),
             user_id: message.user_id.to_string(),
             display_name: message.display_name.clone(),
+            avatar_key: message.avatar_key.clone(),
             body: message.body.clone(),
         }
     }
@@ -3587,6 +3592,7 @@ impl PartyDetailResponse {
             created_by: PartyMemberDto {
                 user_id: view.created_by.user_id.to_string(),
                 display_name: view.created_by.display_name.clone(),
+                avatar_key: view.created_by.avatar_key.clone(),
             },
             seats: view
                 .seats
@@ -3594,6 +3600,7 @@ impl PartyDetailResponse {
                 .map(|s| PartySeatDto {
                     user_id: s.user_id.to_string(),
                     display_name: s.display_name.clone(),
+                    avatar_key: s.avatar_key.clone(),
                     ready: s.ready,
                     connected: s.connected,
                 })
@@ -3619,6 +3626,7 @@ pub struct PartySummaryResponse {
     pub(crate) state: String,
     pub(crate) seat_count: usize,
     pub(crate) created_by_name: String,
+    pub(crate) created_by_avatar_key: Option<String>,
 }
 
 impl PartySummaryResponse {
@@ -3631,6 +3639,7 @@ impl PartySummaryResponse {
             state: state_string(summary.state),
             seat_count: summary.seat_count,
             created_by_name: summary.created_by_name.clone(),
+            created_by_avatar_key: summary.created_by_avatar_key.clone(),
         }
     }
 }

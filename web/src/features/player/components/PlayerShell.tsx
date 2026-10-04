@@ -15,6 +15,7 @@ import { SkipMarkerPill } from "@/features/player/components/SkipMarkerPill";
 import { usePlayer } from "@/features/player/hooks/use-player";
 import { useItemExit } from "@/features/party/hooks/use-item-exit";
 import { itemDisplayTitle } from "@/lib/item-title";
+import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { isServableSubtitleFormat } from "@/features/player/lib/player-utils";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
@@ -311,6 +312,7 @@ export const PlayerShell = memo(function PlayerShell() {
       !hlsError ? (
         <PartyPauseCard
           actorName={pausedBy.display_name}
+          actorAvatar={avatarUrl(pausedBy.avatar_key)}
           pausedByMe={pausedByMe}
           isEpisode={item?.season_id != null && item.episode_number != null}
           chromeVisible={derived.showChrome}
