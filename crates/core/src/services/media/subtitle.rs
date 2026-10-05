@@ -52,6 +52,10 @@ pub const DEFAULT_SUBTITLES_CACHE_DIR: &str = "./data/subtitles";
 /// `TranscodeService` (2) and `ProbeService` (8).
 const MAX_CONCURRENT_SUBTITLE_JOBS: usize = 4;
 
+/// Number of shards for the per-track materialization locks — bounded memory
+/// (one mutex per shard, never one per track).
+const TRACK_LOCK_SHARDS: usize = 256;
+
 /// A servable subtitle file — the API handler reads `path` and serves it.
 #[derive(Debug, Clone)]
 pub struct ServedSubtitle {
@@ -199,7 +203,9 @@ pub struct SubtitleService {
     discovery_locks: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     /// Per-track materialization locks — serializes `serve` and the background
     /// warmer so they never write the same `.vtt` cache file concurrently.
-    track_locks: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// Fixed-size shards: bounded memory (collisions only occasionally
+    /// serialize two unrelated tracks).
+    track_locks: Arc<Vec<tokio::sync::Mutex<()>>>,
     /// External provider gateway for search/download (None = feature off).
     gateway: Option<mariner_providers::subtitles::SubtitleGateway>,
     /// Pre-extract discovered embedded text tracks in the background.
@@ -251,7 +257,11 @@ impl SubtitleService {
             cache_dir,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_SUBTITLE_JOBS)),
             discovery_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
-            track_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            track_locks: Arc::new(
+                (0..TRACK_LOCK_SHARDS)
+                    .map(|_| tokio::sync::Mutex::new(()))
+                    .collect(),
+            ),
             gateway: None,
             pre_extract: true,
             download_languages: Vec::new(),
@@ -553,6 +563,18 @@ impl SubtitleService {
                 path: PathBuf::from(cached),
             }),
             None => {
+                // Same per-track serialization as embedded: two concurrent
+                // first-serves of one sidecar must not write the same `.vtt`.
+                let _track_lock = self.acquire_track_lock(&track.id).await;
+                if let Some(cached) =
+                    subtitle::find_by_id_and_item(&self.pool, track.id.clone(), item_id.clone())
+                        .await?
+                        .and_then(|fresh| fresh.converted_path)
+                {
+                    return Ok(ServedSubtitle {
+                        path: PathBuf::from(cached),
+                    });
+                }
                 let output = self.convert_path(item_id.clone(), track.id.clone());
                 self.create_cache_dir(item_id).await?;
                 // Native text conversion first — no ffmpeg for SRT/ASS files.
@@ -996,17 +1018,12 @@ impl SubtitleService {
     }
 
     /// Acquire the per-track materialization lock (serve vs background warm).
-    async fn acquire_track_lock(&self, track_id: &SubtitleId) -> tokio::sync::OwnedMutexGuard<()> {
-        let lock = {
-            let mut map = self
-                .track_locks
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            map.entry(track_id.to_string())
-                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-                .clone()
-        };
-        lock.lock_owned().await
+    async fn acquire_track_lock(&self, track_id: &SubtitleId) -> tokio::sync::MutexGuard<'_, ()> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        track_id.to_string().hash(&mut hasher);
+        let index = (hasher.finish() as usize) % self.track_locks.len();
+        self.track_locks[index].lock().await
     }
 
     async fn acquire_job(&self) -> Result<tokio::sync::OwnedSemaphorePermit, SubtitleServiceError> {
@@ -1600,6 +1617,39 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         assert_eq!(runner.extract_to_vtt_calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_serve_of_one_embedded_track_materializes_once() {
+        let ctx = setup().await;
+        let runner = RecordingSubtitleRunner::with_embedded(vec![ProbedSubtitleStream {
+            track_index: 1,
+            codec: Some("subrip".to_owned()),
+            language: Some("eng".to_owned()),
+            forced: false,
+            is_default: true,
+            ..Default::default()
+        }]);
+        let service = service_with(&ctx, Arc::new(runner.clone()));
+        let item_id = insert_movie(&ctx, "conc_serve").await;
+        let rows = service
+            .list(item_id.clone(), None, None)
+            .await
+            .expect("list");
+        let track_id = rows[0].id.clone();
+
+        let (a, b) = tokio::join!(
+            service.serve(item_id.clone(), track_id.clone(), None, None),
+            service.serve(item_id.clone(), track_id.clone(), None, None),
+        );
+        let a = a.expect("serve a");
+        let b = b.expect("serve b");
+        assert_eq!(a.path, b.path, "both serves return the same cache file");
+        assert_eq!(
+            runner.extract_to_vtt_calls(),
+            1,
+            "the per-track lock must serialize materialization to one pass"
+        );
     }
 
     #[tokio::test]

@@ -97,6 +97,11 @@ fn ass_time(raw: &str) -> Option<String> {
     let m: u32 = parts[1].trim().parse().ok()?;
     let s: u32 = parts[2].trim().parse().ok()?;
     let centis: u32 = cs.trim().parse().ok()?;
+    // The ASS centiseconds field is two digits (0–99); reject anything larger
+    // rather than overflow/wrap the millisecond math.
+    if centis >= 100 {
+        return None;
+    }
     Some(format!("{h:02}:{m:02}:{s:02}.{:03}", centis * 10))
 }
 

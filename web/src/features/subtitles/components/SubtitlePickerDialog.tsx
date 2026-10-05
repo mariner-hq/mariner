@@ -287,7 +287,7 @@ export function SubtitlePickerDialog({
             {strings.subtitles.previewFailed}
           </p>
         )}
-        {previewKey && preview.data && (
+        {previewKey && !preview.isPending && preview.data !== undefined && (
           <div className="rounded-lg bg-surface-container">
             <div className="flex items-center justify-between border-b border-outline-variant/30 px-3 py-1.5">
               <span className="text-label-md uppercase tracking-wider text-on-surface-variant">

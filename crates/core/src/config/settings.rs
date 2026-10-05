@@ -26,6 +26,14 @@ pub enum SettingKind {
     Secret,
 }
 
+impl SettingKind {
+    /// Secret kinds are write-only: their value must never be published on an
+    /// event or echoed back to a client. Single source of the redaction rule.
+    pub fn is_secret(self) -> bool {
+        matches!(self, SettingKind::Secret)
+    }
+}
+
 /// Which settings-card an editable setting belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingSection {

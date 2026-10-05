@@ -268,14 +268,14 @@ impl SettingsService {
         if let Some(bus) = &self.events {
             bus.publish(&crate::events::SettingsUpdated {
                 key: key.to_owned(),
-                value: Self::event_value(def, &value),
+                value: Self::redacted_value(def, &value),
             })
             .await;
         }
 
         Ok(SettingApplied {
             key: key.to_owned(),
-            value: self.store.get(def),
+            value: Self::redacted_value(def, &self.store.get(def)),
             source: Source::Db,
             restart_required: !def.hot,
         })
@@ -291,14 +291,14 @@ impl SettingsService {
         if let Some(bus) = &self.events {
             bus.publish(&crate::events::SettingsUpdated {
                 key: key.to_owned(),
-                value: Self::event_value(def, &self.store.get(def)),
+                value: Self::redacted_value(def, &self.store.get(def)),
             })
             .await;
         }
 
         Ok(SettingApplied {
             key: key.to_owned(),
-            value: self.store.get(def),
+            value: Self::redacted_value(def, &self.store.get(def)),
             source: self.store.source(def),
             restart_required: !def.hot,
         })
@@ -307,8 +307,8 @@ impl SettingsService {
     /// The value to publish on the `settings.updated` event. Secret settings
     /// are write-only: their raw value must never reach the shared bus (SSE,
     /// webhooks, activity feed), so only a redacted marker is published.
-    fn event_value(def: &SettingDef, value: &Value) -> Value {
-        if def.kind == SettingKind::Secret {
+    fn redacted_value(def: &SettingDef, value: &Value) -> Value {
+        if def.kind.is_secret() {
             Value::Null
         } else {
             value.clone()
@@ -332,12 +332,12 @@ mod tests {
             .expect("secret setting def");
         let plain = crate::config::find_setting_def("server.name").expect("plain setting def");
         assert_eq!(
-            SettingsService::event_value(secret, &serde_json::json!("sk-live-secret")),
+            SettingsService::redacted_value(secret, &serde_json::json!("sk-live-secret")),
             serde_json::Value::Null,
             "secret values must never be published"
         );
         assert_eq!(
-            SettingsService::event_value(plain, &serde_json::json!("Box")),
+            SettingsService::redacted_value(plain, &serde_json::json!("Box")),
             serde_json::json!("Box")
         );
     }

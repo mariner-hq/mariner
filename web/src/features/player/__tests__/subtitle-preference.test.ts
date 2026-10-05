@@ -70,7 +70,7 @@ describe("selectSubtitleTrack", () => {
   });
 
   it("ignores non-servable formats", () => {
-    const pgs = track({ id: "pgs", format: "hdmv_pgs_subtitle", is_default: true });
+    const pgs = track({ id: "pgs", format: "hdmv_pgs_subtitle", is_default: true, servable: false });
     const vttDefault = track({ id: "vtt", format: "vtt", is_default: true });
     // The only default track is unservable → nothing selectable.
     expect(selectSubtitleTrack([pgs], "always", "", false, null)).toBeNull();

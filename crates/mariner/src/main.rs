@@ -632,7 +632,7 @@ async fn main() {
         if config.subtitles.download.enabled && !config.subtitles.download.api_key.is_empty() {
             use mariner_core::{OpenSubtitlesProvider, SubtitleGateway, SubtitleProviderError};
             let provider_name = config.subtitles.download.provider.as_str();
-            if provider_name != "opensubtitles" {
+            if !provider_name.eq_ignore_ascii_case("opensubtitles") {
                 tracing::warn!(
                     provider = %provider_name,
                     "unknown subtitle provider — download disabled (only \"opensubtitles\" is implemented)"

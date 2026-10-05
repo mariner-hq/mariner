@@ -1,5 +1,4 @@
 import type { components } from "@/types/api";
-import { isServableSubtitleFormat } from "@/features/player/lib/player-utils";
 
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
 
@@ -27,7 +26,7 @@ export function selectSubtitleTrack(
 ): SubtitleResponse | null {
   if (mode === "off") return null;
 
-  const servable = tracks.filter((track) => isServableSubtitleFormat(track.format));
+  const servable = tracks.filter((track) => track.servable);
   if (servable.length === 0) return null;
 
   const needsSubtitles =

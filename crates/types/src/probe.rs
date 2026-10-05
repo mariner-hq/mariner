@@ -70,7 +70,8 @@ fn normalize_chapter_title(title: &str) -> String {
 }
 
 /// Probed technical data for one media file — the data stored across
-/// `media_technical_info`, `media_audio_tracks` and `media_subtitle_tracks`.
+/// `media_technical_info`, `media_audio_tracks` and the `subtitles` table
+/// (embedded rows).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProbedTechnicalInfo {
     /// Container format as reported by ffprobe's `format.format_name`

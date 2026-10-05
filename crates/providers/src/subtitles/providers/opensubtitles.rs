@@ -14,7 +14,7 @@ use serde::Deserialize;
 use super::super::error::SubtitleProviderError;
 use super::super::traits::SubtitleProvider;
 use super::super::types::{SubtitleCandidate, SubtitleQuery};
-use crate::http_client::{build_image_http_client, HttpClient};
+use crate::http_client::{build_http_client, build_untrusted_download_client, HttpClient};
 use crate::traits::RateLimit;
 
 /// Default OpenSubtitles REST base URL.
@@ -27,7 +27,11 @@ const MAX_DOWNLOAD_BYTES: usize = 10 * 1024 * 1024;
 /// OpenSubtitles provider.
 #[derive(Clone)]
 pub struct OpenSubtitlesProvider {
+    /// API client (search / download-link). Normal transport.
     client: HttpClient,
+    /// Untrusted file-fetch client (redirects disabled, no proxy) — used only
+    /// for the provider-supplied download link.
+    download_client: HttpClient,
     base_url: String,
     api_key: String,
     user_agent: String,
@@ -39,9 +43,10 @@ impl OpenSubtitlesProvider {
     /// Build a provider with the default base URL.
     pub fn new(api_key: impl Into<String>) -> Result<Self, SubtitleProviderError> {
         Ok(Self {
-            // Redirects disabled + no proxy: the download link is provider
-            // data, so following a redirect could reach a private target (SSRF).
-            client: build_image_http_client()
+            client: build_http_client()
+                .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?,
+            // Untrusted link fetch: redirects disabled + no proxy (SSRF).
+            download_client: build_untrusted_download_client()
                 .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?,
             base_url: DEFAULT_BASE_URL.to_owned(),
             api_key: api_key.into(),
@@ -190,7 +195,7 @@ impl SubtitleProvider for OpenSubtitlesProvider {
         }
 
         let file = self
-            .client
+            .download_client
             .get(&link)
             .header("User-Agent", &self.user_agent)
             .send()

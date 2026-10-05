@@ -57,6 +57,16 @@ pub fn build_http_client() -> Result<HttpClient, ProviderError> {
 /// reach a private/loopback target (SSRF). A non-2xx origin response degrades
 /// to a 302 back to the stored URL instead.
 pub fn build_image_http_client() -> Result<HttpClient, ProviderError> {
+    build_untrusted_download_client()
+}
+
+/// Build a client for fetching an untrusted, provider-supplied URL (an artwork
+/// origin or a subtitle download link).
+///
+/// Redirects are disabled and the proxy is bypassed: following a redirect (or a
+/// proxy) could reach a private/loopback target (SSRF). Callers must validate
+/// the URL before fetching — this only constrains the transport.
+pub fn build_untrusted_download_client() -> Result<HttpClient, ProviderError> {
     reqwest::Client::builder()
         .timeout(DEFAULT_TIMEOUT)
         .user_agent("Mariner/0.1.0")

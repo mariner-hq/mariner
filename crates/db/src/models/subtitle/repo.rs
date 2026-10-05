@@ -204,6 +204,7 @@ pub async fn find_items_with_unconverted_embedded(
              WHERE s.source = 'embedded' AND s.converted_path IS NULL \
                AND s.track_index IS NOT NULL \
                AND s.format IN ('srt', 'ass', 'vtt') \
+               AND m.missing_since IS NULL \
              LIMIT ?1",
     )
     .bind(limit)

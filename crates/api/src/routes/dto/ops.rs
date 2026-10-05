@@ -349,7 +349,7 @@ pub struct SettingsResponse {
 impl SettingValueResponse {
     /// Build an editable-setting DTO from a snapshot entry.
     pub fn from_editable(e: &mariner_core::services::EditableSettingInfo) -> Self {
-        let secret = e.kind == mariner_core::config::SettingKind::Secret;
+        let secret = e.kind.is_secret();
         let is_set = !secret || !e.value.as_str().unwrap_or("").is_empty();
         SettingValueResponse {
             key: e.key.to_owned(),
@@ -435,7 +435,7 @@ impl SettingAppliedResponse {
     /// Build from a service result; `applied` is always true on success.
     pub fn from_applied(a: mariner_core::services::SettingApplied) -> Self {
         let secret = mariner_core::config::find_setting_def(&a.key)
-            .map(|d| d.kind == mariner_core::config::SettingKind::Secret)
+            .map(|d| d.kind.is_secret())
             .unwrap_or(false);
         SettingAppliedResponse {
             key: a.key,
