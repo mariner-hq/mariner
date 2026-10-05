@@ -13710,6 +13710,14 @@
               "null"
             ]
           },
+          "video_frame_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Average frame rate of the primary video stream, e.g. 23.976."
+          },
           "video_pix_fmt": {
             "type": [
               "string",

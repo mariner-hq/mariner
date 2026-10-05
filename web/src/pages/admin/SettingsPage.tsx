@@ -89,10 +89,10 @@ const ENRICHMENT_CARD_KEYS = [
 ];
 const EVENTS_CARD_KEYS = ["activity_feed.retention_days", "activity_feed.max_rows"];
 const SUBTITLES_CARD_KEYS = [
-  "subtitles.pre_extract",
+  "subtitles.download.languages",
   "subtitles.opensubtitles.enabled",
   "subtitles.opensubtitles.api_key",
-  "subtitles.download.languages",
+  "subtitles.pre_extract",
 ];
 
 /** Pick the card's settings from the snapshot, preserving registry order. */

@@ -77,6 +77,114 @@ pub fn native_extension(format: SubtitleFormat) -> Option<&'static str> {
     }
 }
 
+/// Normalize a user-supplied language (an ISO 639 code or a common English
+/// name) to a lowercase ISO 639-1 two-letter code, e.g. `"Arabic"` / `"ara"` /
+/// `"AR"` → `"ar"`. Returns `None` for anything unrecognized (never guessed).
+pub fn normalize_language(input: &str) -> Option<String> {
+    let s = input.trim().to_lowercase();
+    if s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Some(s);
+    }
+    if let Some((_, code)) = THREE_TO_TWO.iter().find(|(three, _)| *three == s) {
+        return Some((*code).to_owned());
+    }
+    if let Some((_, code)) = LANGUAGE_NAMES.iter().find(|(name, _)| *name == s) {
+        return Some((*code).to_owned());
+    }
+    None
+}
+
+/// Common ISO 639-2/3 → ISO 639-1 mappings (the spellings seen in filenames
+/// and provider payloads).
+const THREE_TO_TWO: &[(&str, &str)] = &[
+    ("ara", "ar"),
+    ("chi", "zh"),
+    ("zho", "zh"),
+    ("cze", "cs"),
+    ("ces", "cs"),
+    ("dan", "da"),
+    ("dut", "nl"),
+    ("nld", "nl"),
+    ("eng", "en"),
+    ("fin", "fi"),
+    ("fre", "fr"),
+    ("fra", "fr"),
+    ("ger", "de"),
+    ("deu", "de"),
+    ("gre", "el"),
+    ("ell", "el"),
+    ("heb", "he"),
+    ("hin", "hi"),
+    ("hun", "hu"),
+    ("ice", "is"),
+    ("isl", "is"),
+    ("ind", "id"),
+    ("ita", "it"),
+    ("jpn", "ja"),
+    ("kor", "ko"),
+    ("nor", "no"),
+    ("per", "fa"),
+    ("fas", "fa"),
+    ("pol", "pl"),
+    ("por", "pt"),
+    ("rum", "ro"),
+    ("ron", "ro"),
+    ("rus", "ru"),
+    ("spa", "es"),
+    ("swe", "sv"),
+    ("tha", "th"),
+    ("tur", "tr"),
+    ("ukr", "uk"),
+    ("urd", "ur"),
+    ("vie", "vi"),
+    ("wel", "cy"),
+    ("cym", "cy"),
+];
+
+/// Common English language names → ISO 639-1 (lowercased keys).
+const LANGUAGE_NAMES: &[(&str, &str)] = &[
+    ("arabic", "ar"),
+    ("bulgarian", "bg"),
+    ("chinese", "zh"),
+    ("croatian", "hr"),
+    ("czech", "cs"),
+    ("danish", "da"),
+    ("dutch", "nl"),
+    ("english", "en"),
+    ("estonian", "et"),
+    ("finnish", "fi"),
+    ("french", "fr"),
+    ("german", "de"),
+    ("greek", "el"),
+    ("hebrew", "he"),
+    ("hindi", "hi"),
+    ("hungarian", "hu"),
+    ("icelandic", "is"),
+    ("indonesian", "id"),
+    ("italian", "it"),
+    ("japanese", "ja"),
+    ("korean", "ko"),
+    ("latvian", "lv"),
+    ("lithuanian", "lt"),
+    ("norwegian", "no"),
+    ("persian", "fa"),
+    ("polish", "pl"),
+    ("portuguese", "pt"),
+    ("romanian", "ro"),
+    ("russian", "ru"),
+    ("serbian", "sr"),
+    ("slovak", "sk"),
+    ("slovenian", "sl"),
+    ("spanish", "es"),
+    ("swedish", "sv"),
+    ("thai", "th"),
+    ("turkish", "tr"),
+    ("ukrainian", "uk"),
+    ("urdu", "ur"),
+    ("vietnamese", "vi"),
+    ("welsh", "cy"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -227,6 +227,15 @@ impl From<SubtitleServiceError> for ApiError {
             SubtitleServiceError::DownloadDisabled => {
                 ApiError::UnprocessableEntity("subtitle download is not enabled".into())
             }
+            // Empty results are an honest 404, not a server error — the UI
+            // shows "no subtitles found" rather than "search unavailable".
+            SubtitleServiceError::Gateway(
+                mariner_core::SubtitleGatewayError::Exhausted
+                | mariner_core::SubtitleGatewayError::NoProvider,
+            )
+            | SubtitleServiceError::Provider(mariner_core::SubtitleProviderError::NotFound(_)) => {
+                ApiError::NotFound("no subtitles found".into())
+            }
             SubtitleServiceError::DownloadFailed(_)
             | SubtitleServiceError::Provider(_)
             | SubtitleServiceError::Gateway(_) => ApiError::Internal(e.to_string()),

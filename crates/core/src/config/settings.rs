@@ -11,6 +11,9 @@ pub enum SettingKind {
     /// A list of strings — the admin panel renders it as a comma-separated
     /// text field; the env var and the JSON value are arrays/commas.
     StringList,
+    /// A list of ISO 639-1 language codes. Values are normalized from codes or
+    /// common names (e.g. "Arabic" → "ar") before storage.
+    LanguageList,
     U64,
     U32,
     U8,
@@ -442,7 +445,7 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
     },
     SettingDef {
         key: "subtitles.download.languages",
-        kind: SettingKind::StringList,
+        kind: SettingKind::LanguageList,
         env_var: Some("MARINER_SUBTITLES__DOWNLOAD__LANGUAGES"),
         hot: false, // read when the download flow builds its query
         section: SettingSection::Subtitles,
@@ -483,6 +486,22 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                     .ok_or_else(|| err("expected a list of strings"))?;
                 if s.trim().is_empty() {
                     return Err(err("list entries must not be empty"));
+                }
+            }
+            Ok(())
+        }
+        SettingKind::LanguageList => {
+            let items = value
+                .as_array()
+                .ok_or_else(|| err("expected a list of language codes"))?;
+            for item in items {
+                let s = item
+                    .as_str()
+                    .ok_or_else(|| err("expected a list of language codes"))?;
+                if mariner_types::subtitle::normalize_language(s).is_none() {
+                    return Err(err(
+                        "unknown language — use an ISO 639 code (e.g. \"ar\") or a common name",
+                    ));
                 }
             }
             Ok(())

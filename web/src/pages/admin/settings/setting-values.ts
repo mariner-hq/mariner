@@ -3,7 +3,7 @@
 export const NUMERIC_KINDS = ["u64", "u32", "u8", "usize"] as const;
 
 /** String-list kinds — the payload conversion joins/splits on commas. */
-const STRING_LIST_KINDS = ["stringlist"] as const;
+const STRING_LIST_KINDS = ["stringlist", "languagelist"] as const;
 
 /** The value as an editable string — the source of truth for inputs/selects.
  *  String lists render as comma-separated text (WI-6's

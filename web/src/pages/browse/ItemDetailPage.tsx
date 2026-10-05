@@ -152,6 +152,7 @@ export function ItemDetailPage() {
                 <SubtitlePickerDialog
                   itemId={item.id}
                   itemTitle={itemDisplayTitle(item) ?? item.id}
+                  itemFps={technical?.summary?.video_frame_rate ?? null}
                   open={subtitlesOpen}
                   onClose={() => setSubtitlesOpen(false)}
                 />

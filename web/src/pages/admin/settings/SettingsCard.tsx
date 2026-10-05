@@ -40,6 +40,15 @@ const REVEAL_TOGGLE: Record<string, string | undefined> = {
   "subtitles.opensubtitles.api_key": "subtitles.opensubtitles.enabled",
 };
 
+/** Parent toggle key → its revealed child key (inverse of `REVEAL_TOGGLE`). */
+const PARENT_TO_CHILD: Record<string, string | undefined> = Object.entries(REVEAL_TOGGLE).reduce(
+  (acc, [child, parent]) => {
+    if (parent) acc[parent] = child;
+    return acc;
+  },
+  {} as Record<string, string | undefined>,
+);
+
 function errorMessage(error: unknown): string {
   return isApiError(error) ? error.message : strings.common.unknownError;
 }
@@ -169,6 +178,42 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
     setResetting(false);
   }
 
+  /** The current value of a toggle key (draft first, else snapshot). */
+  function toggleOn(key: string): boolean {
+    const value = key in drafts ? drafts[key] : settings.find((entry) => entry.key === key)?.value;
+    return value === true;
+  }
+
+  /** Render one field (label, hint, source badge, control). */
+  function renderField(setting: SettingValueResponse) {
+    const key = setting.key;
+    const label = settingLabel(key);
+    const hint = key in SETTING_HINTS ? SETTING_HINTS[key] : null;
+    const current = key in drafts ? drafts[key] : setting.value;
+    const options = isHardwareDriverKey(key)
+      ? hardwareDriverOptions(hardwareDevices ?? [], valueString(current))
+      : key === "hls.output_video_codec"
+        ? HLS_OUTPUT_CODEC_OPTIONS
+        : undefined;
+    return (
+      <SettingField
+        key={key}
+        setting={setting}
+        draft={draft(key)}
+        onDraftChange={(value) => {
+          setJustSavedRestartRequired(false);
+          setDrafts((prev) => ({ ...prev, [key]: value }));
+          setTouched((prev) => ({ ...prev, [key]: true }));
+        }}
+        label={label}
+        hint={hint}
+        error={errors[key]}
+        sourceText={`${strings.settings.settings.source}: ${SOURCE_LABELS[setting.source]}`}
+        options={options}
+      />
+    );
+  }
+
   return (
     <section aria-label={title} className="flex flex-col rounded-xl border border-outline-variant/30 bg-surface-container">
       <header className="flex items-center gap-3 border-b border-outline-variant/30 px-5 py-4">
@@ -180,42 +225,26 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
         <div className={fieldsClass}>
           {settings.map((setting) => {
             const key = setting.key;
-            const label = settingLabel(key);
-            const hint = key in SETTING_HINTS ? SETTING_HINTS[key] : null;
-            // Dependent rows only show while their parent toggle is on — the
-            // toggle's draft (or, untouched, its snapshot value) decides.
-            const toggleKey = REVEAL_TOGGLE[key] ?? hardwareDriverToggleKey(key);
-            if (toggleKey !== null) {
-              const toggleDraft =
-                toggleKey in drafts
-                  ? drafts[toggleKey]
-                  : settings.find((entry) => entry.key === toggleKey)?.value;
-              if (toggleDraft !== true) return null;
+            // A revealed child (provider API key) renders inside its parent
+            // toggle's row, never as its own grid cell.
+            if (REVEAL_TOGGLE[key] !== undefined) return null;
+            const childKey = PARENT_TO_CHILD[key];
+            if (childKey !== undefined) {
+              const childSetting = settings.find((entry) => entry.key === childKey);
+              return (
+                <div
+                  key={key}
+                  className="flex flex-col gap-4 sm:col-span-2 sm:flex-row sm:items-end"
+                >
+                  {renderField(setting)}
+                  {childSetting && toggleOn(key) ? renderField(childSetting) : null}
+                </div>
+              );
             }
-            const current = key in drafts ? drafts[key] : setting.value;
-            const options = isHardwareDriverKey(key)
-              ? hardwareDriverOptions(hardwareDevices ?? [], valueString(current))
-              : key === "hls.output_video_codec"
-                ? HLS_OUTPUT_CODEC_OPTIONS
-                : undefined;
-            return (
-              <SettingField
-                key={key}
-                setting={setting}
-                draft={draft(key)}
-                onDraftChange={(value) => {
-                  // Editing any field drops the card's just-saved restart badge.
-                  setJustSavedRestartRequired(false);
-                  setDrafts((prev) => ({ ...prev, [key]: value }));
-                  setTouched((prev) => ({ ...prev, [key]: true }));
-                }}
-                label={label}
-                hint={hint}
-                error={errors[key]}
-                sourceText={`${strings.settings.settings.source}: ${SOURCE_LABELS[setting.source]}`}
-                options={options}
-              />
-            );
+            // Hardware driver rows only show while their toggle is on.
+            const toggleKey = hardwareDriverToggleKey(key);
+            if (toggleKey !== null && !toggleOn(toggleKey)) return null;
+            return renderField(setting);
           })}
         </div>
         {children}

@@ -708,15 +708,19 @@ impl Config {
                 self.subtitles.download.api_key = value.as_str().unwrap_or("").to_owned();
             }
             "subtitles.download.languages" => {
-                self.subtitles.download.languages = value
-                    .as_array()
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(|v| v.as_str().map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let mut codes: Vec<String> = Vec::new();
+                if let Some(items) = value.as_array() {
+                    for item in items {
+                        if let Some(s) = item.as_str() {
+                            if let Some(code) = mariner_types::subtitle::normalize_language(s) {
+                                if !codes.contains(&code) {
+                                    codes.push(code);
+                                }
+                            }
+                        }
+                    }
+                }
+                self.subtitles.download.languages = codes;
             }
             other => {
                 debug_assert!(false, "set_setting called with unknown key: {other}");
@@ -901,8 +905,7 @@ impl Config {
         if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__LANGUAGES") {
             self.subtitles.download.languages = val
                 .split(',')
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
+                .filter_map(mariner_types::subtitle::normalize_language)
                 .collect();
         }
 

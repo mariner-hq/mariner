@@ -59,6 +59,7 @@ fn movie_probe() -> ProbedTechnicalInfo {
         audio_codec: Some("aac".to_string()),
         resolution_width: Some(1920),
         resolution_height: Some(1080),
+        video_frame_rate: None,
         duration_seconds: Some(123.456),
         video_profile: Some("High".to_string()),
         video_pix_fmt: Some("yuv420p".to_string()),
@@ -164,6 +165,7 @@ async fn audio_only_file_round_trips_null_video_fields() {
         chapters: vec![],
         resolution_width: None,
         resolution_height: None,
+        video_frame_rate: None,
         duration_seconds: Some(214.5),
         audio_tracks: vec![ProbedAudioTrack {
             track_index: 0,
@@ -225,6 +227,7 @@ async fn reprobing_updates_instead_of_duplicating_rows() {
         audio_sample_rate: None,
         resolution_width: Some(3840),
         resolution_height: Some(2160),
+        video_frame_rate: None,
         duration_seconds: Some(99.5),
         audio_tracks: vec![ProbedAudioTrack {
             track_index: 0,
@@ -295,6 +298,7 @@ async fn empty_probe_stores_summary_with_no_tracks() {
         audio_codec: None,
         resolution_width: Some(1920),
         resolution_height: Some(1080),
+        video_frame_rate: None,
         duration_seconds: Some(60.0),
         ..ProbedTechnicalInfo::default()
     };

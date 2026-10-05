@@ -3,7 +3,8 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { displayLanguage } from "@/lib/format";
+import { isApiError } from "@/lib/api";
+import { displayLanguage, languageFlag } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import {
   useDownloadSubtitle,
@@ -16,6 +17,9 @@ export interface SubtitlePickerDialogProps {
   itemId: string;
   /** The item's display title — the dialog's accessible description. */
   itemTitle: string;
+  /** The item's probed frame rate, shown in the header and used for the
+   *  "perfect match" tag. */
+  itemFps?: number | null;
   open: boolean;
   onClose: () => void;
 }
@@ -41,6 +45,7 @@ function formatCount(n: number): string {
 export function SubtitlePickerDialog({
   itemId,
   itemTitle,
+  itemFps,
   open,
   onClose,
 }: SubtitlePickerDialogProps) {
@@ -51,6 +56,13 @@ export function SubtitlePickerDialog({
   const [previewKey, setPreviewKey] = useState<string | null>(null);
 
   const candidates = search.data ?? [];
+  const searchErrorCode = isApiError(search.error) ? search.error.code : null;
+  const searchMessage =
+    searchErrorCode === "not_found"
+      ? strings.subtitles.noneFound
+      : searchErrorCode === "unprocessable_entity"
+        ? strings.subtitles.disabled
+        : strings.subtitles.searchFailed;
 
   return (
     <Dialog
@@ -59,10 +71,10 @@ export function SubtitlePickerDialog({
         if (!next) onClose();
       }}
       title={strings.subtitles.heading}
-      description={itemTitle}
+      description={itemFps != null ? `${itemTitle} · ${itemFps} fps` : itemTitle}
       className="max-w-2xl"
     >
-      <div className="max-h-[65vh] space-y-4 overflow-y-auto pr-1">
+      <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
         <div className="flex items-center justify-between gap-3">
           <h3 className="text-label-md uppercase tracking-wider text-on-surface-variant">
             {strings.subtitles.available}
@@ -99,13 +111,20 @@ export function SubtitlePickerDialog({
         )}
 
         {search.isError && (
-          <p role="alert" className="text-label-md text-error">
-            {strings.subtitles.searchFailed}
+          <p
+            role={searchErrorCode === "not_found" ? "status" : "alert"}
+            className={
+              searchErrorCode === "not_found"
+                ? "text-label-md text-on-surface-variant"
+                : "text-label-md text-error"
+            }
+          >
+            {searchMessage}
           </p>
         )}
 
         {candidates.length > 0 && (
-          <ul className="space-y-1">
+          <ul className="max-h-72 space-y-1 overflow-y-auto pr-1">
             {candidates.map((candidate) => {
               const key = `${candidate.provider}:${candidate.provider_file_id}`;
               const busy =
@@ -123,6 +142,10 @@ export function SubtitlePickerDialog({
               ]
                 .filter((part): part is string => part != null && part.length > 0)
                 .join(" · ");
+              const perfect =
+                itemFps != null &&
+                candidate.fps != null &&
+                Math.abs(candidate.fps - itemFps) < 0.05;
               return (
                 <li
                   key={key}
@@ -137,15 +160,24 @@ export function SubtitlePickerDialog({
                           candidate.language ??
                           candidate.provider}
                       </span>
-                      {candidate.language && <Badge variant="muted">{candidate.language}</Badge>}
-                      {candidate.forced && <Badge variant="muted">{strings.subtitles.forced}</Badge>}
+                      {perfect && (
+                        <Badge variant="default">{strings.subtitles.perfectMatch}</Badge>
+                      )}
                       {candidate.hearing_impaired && (
                         <Badge variant="muted">{strings.subtitles.sdH}</Badge>
                       )}
+                      {candidate.forced && <Badge variant="muted">{strings.subtitles.forced}</Badge>}
                     </div>
-                    {meta.length > 0 && (
-                      <p className="mt-0.5 truncate text-xs text-on-surface-variant">{meta}</p>
-                    )}
+                    <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-on-surface-variant">
+                      {candidate.language && (
+                        <>
+                          <span aria-hidden="true">{languageFlag(candidate.language)}</span>
+                          <span>{displayLanguage(candidate.language) ?? candidate.language}</span>
+                          {meta.length > 0 && <span aria-hidden="true">·</span>}
+                        </>
+                      )}
+                      {meta}
+                    </p>
                   </div>
                   <Button
                     variant="ghost"

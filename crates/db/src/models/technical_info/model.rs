@@ -39,6 +39,8 @@ pub struct MediaTechnicalInfo {
     pub resolution_width: Option<i64>,
     /// Height of the primary video stream in pixels.
     pub resolution_height: Option<i64>,
+    /// Average frame rate of the primary video stream, e.g. 23.976.
+    pub video_frame_rate: Option<f64>,
     /// Total duration in seconds, fractional.
     pub duration_seconds: Option<f64>,
     pub created_at: i64,

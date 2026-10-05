@@ -1144,6 +1144,8 @@ export const strings = {
     secretCopied: "Copied",
     secretSetPlaceholder: "•••••••• (set)",
     secretUnsetPlaceholder: "Not set",
+    languageAny: "Any language",
+    languageSearch: "Search languages…",
     settings: {
       serverCard: "Server",
       signInCard: "Sign-in",
@@ -1628,6 +1630,9 @@ export const strings = {
     findOnline: "Find subtitles online",
     searching: "Searching…",
     none: "No subtitle tracks for this title yet.",
+    noneFound: "No subtitles were found for this title.",
+    disabled: "Subtitle downloads are not enabled.",
+    perfectMatch: "Perfect match",
     searchFailed: "Subtitle search is unavailable.",
     download: "Download",
     downloading: "Downloading…",

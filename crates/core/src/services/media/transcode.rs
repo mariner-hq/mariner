@@ -474,6 +474,7 @@ mod tests {
             audio_sample_rate: None,
             resolution_width: Some(1920),
             resolution_height: Some(1080),
+            video_frame_rate: None,
             duration_seconds: Some(120.0),
             created_at: 1,
             updated_at: 1,

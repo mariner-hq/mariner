@@ -17,9 +17,9 @@ impl WriteActor {
                  (id, media_item_id, container, video_codec, video_profile, \
                   video_pix_fmt, color_transfer, color_primaries, \
                   audio_codec, audio_channels, audio_sample_rate, \
-                  resolution_width, resolution_height, duration_seconds, \
+                  resolution_width, resolution_height, video_frame_rate, duration_seconds, \
                   created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
                  ON CONFLICT(media_item_id) DO UPDATE SET \
                  container = excluded.container, \
                  video_codec = excluded.video_codec, \
@@ -32,6 +32,7 @@ impl WriteActor {
                  audio_sample_rate = excluded.audio_sample_rate, \
                  resolution_width = excluded.resolution_width, \
                  resolution_height = excluded.resolution_height, \
+                 video_frame_rate = excluded.video_frame_rate, \
                  duration_seconds = excluded.duration_seconds, \
                  updated_at = excluded.updated_at",
         )
@@ -48,6 +49,7 @@ impl WriteActor {
         .bind(probed.audio_sample_rate)
         .bind(probed.resolution_width)
         .bind(probed.resolution_height)
+        .bind(probed.video_frame_rate)
         .bind(probed.duration_seconds)
         .bind(now)
         .bind(now)

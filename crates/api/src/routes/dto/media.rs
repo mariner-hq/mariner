@@ -48,6 +48,8 @@ pub struct TechnicalSummaryResponse {
     pub audio_sample_rate: Option<i64>,
     pub resolution_width: Option<i64>,
     pub resolution_height: Option<i64>,
+    /// Average frame rate of the primary video stream, e.g. 23.976.
+    pub video_frame_rate: Option<f64>,
     pub duration_seconds: Option<f64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -84,6 +86,7 @@ impl TechnicalInfoResponse {
                 audio_sample_rate: detail.summary.audio_sample_rate,
                 resolution_width: detail.summary.resolution_width,
                 resolution_height: detail.summary.resolution_height,
+                video_frame_rate: detail.summary.video_frame_rate,
                 duration_seconds: detail.summary.duration_seconds,
                 created_at: detail.summary.created_at,
                 updated_at: detail.summary.updated_at,

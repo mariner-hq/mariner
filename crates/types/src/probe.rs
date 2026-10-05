@@ -97,6 +97,8 @@ pub struct ProbedTechnicalInfo {
     pub resolution_width: Option<i64>,
     /// Height of the primary video stream in pixels.
     pub resolution_height: Option<i64>,
+    /// Average frame rate of the primary video stream, e.g. 23.976.
+    pub video_frame_rate: Option<f64>,
     /// Total duration in seconds, fractional (from `format.duration`).
     pub duration_seconds: Option<f64>,
     /// Every audio stream in the file, in stream order.
@@ -124,6 +126,7 @@ impl Default for ProbedTechnicalInfo {
             audio_sample_rate: None,
             resolution_width: None,
             resolution_height: None,
+            video_frame_rate: None,
             duration_seconds: None,
             audio_tracks: Vec::new(),
             subtitle_tracks: Vec::new(),

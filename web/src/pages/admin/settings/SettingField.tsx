@@ -2,6 +2,7 @@ import { Info } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
 import { SecretInput } from "@/components/ui/SecretInput";
+import { LanguageSelect } from "@/pages/admin/settings/LanguageSelect";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
 import { strings } from "@/lib/strings";
@@ -88,6 +89,20 @@ export function SettingField({
             value={value}
             onChange={(event) => onDraftChange(event.target.value)}
             options={LOG_FORMAT_OPTIONS}
+          />
+        ) : setting.kind === "languagelist" ? (
+          <LanguageSelect
+            id={`setting-${key}`}
+            aria-label={label}
+            value={
+              Array.isArray(draft)
+                ? (draft as string[])
+                : Array.isArray(setting.value)
+                  ? (setting.value as string[])
+                  : []
+            }
+            onChange={onDraftChange}
+            className="shrink-0"
           />
         ) : setting.kind === "secret" ? (
           <SecretInput

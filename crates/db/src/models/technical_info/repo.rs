@@ -56,7 +56,7 @@ pub async fn find_optional_by_media_item_id(
         "SELECT id, media_item_id, container, video_codec, video_profile, \
                     video_pix_fmt, color_transfer, color_primaries, \
                     audio_codec, audio_channels, audio_sample_rate, \
-                    resolution_width, resolution_height, duration_seconds, \
+                    resolution_width, resolution_height, video_frame_rate, duration_seconds, \
                     created_at, updated_at \
              FROM media_technical_info WHERE media_item_id = ?1",
     )

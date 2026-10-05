@@ -4641,6 +4641,11 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
             video_codec?: string | null;
+            /**
+             * Format: double
+             * @description Average frame rate of the primary video stream, e.g. 23.976.
+             */
+            video_frame_rate?: number | null;
             video_pix_fmt?: string | null;
             video_profile?: string | null;
         };
