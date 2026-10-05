@@ -117,6 +117,9 @@ mod tests {
             hearing_impaired: false,
             forced: false,
             downloads: None,
+            fps: None,
+            uploader: None,
+            year: None,
         }
     }
 

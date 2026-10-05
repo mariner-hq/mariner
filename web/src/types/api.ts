@@ -4461,12 +4461,24 @@ export interface components {
             downloads?: number | null;
             forced: boolean;
             format?: string | null;
+            /**
+             * Format: double
+             * @description Frame rate the subtitle is timed for (e.g. 23.976), when known.
+             */
+            fps?: number | null;
             hearing_impaired: boolean;
             language?: string | null;
             provider: string;
             provider_file_id: string;
             release_name?: string | null;
             title?: string | null;
+            /** @description Uploader/author, when known. */
+            uploader?: string | null;
+            /**
+             * Format: int64
+             * @description The release year the provider matched, when known.
+             */
+            year?: number | null;
         };
         /** @description Request to download a provider subtitle candidate. */
         SubtitleDownloadRequest: {

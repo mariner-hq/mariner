@@ -1143,6 +1143,11 @@ async fn build_enrichment_service(
     // This picks up keys from env vars (MARINER_PROVIDERS__*), TOML file,
     // and legacy fields (auto-mapped in Config::load).
     fn resolve_key(config: &Config, provider_name: &str) -> Option<String> {
+        // A provider disabled in settings is treated as unconfigured — it is
+        // never constructed (and the pipeline falls through to the rest).
+        if !config.providers.provider_enabled(provider_name) {
+            return None;
+        }
         for lt in &[LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
             let cfg = config.providers.effective(lt);
             for entry in cfg.match_providers.iter().chain(cfg.field_enrichers.iter()) {

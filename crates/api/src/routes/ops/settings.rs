@@ -305,7 +305,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("PUT")
-                    .uri("/api/v1/settings/subtitles.download.api_key")
+                    .uri("/api/v1/settings/subtitles.opensubtitles.api_key")
                     .header("content-type", "application/json")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"value":"sk-secret-value"}"#))
@@ -337,7 +337,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|e| e["key"] == "subtitles.download.api_key")
+            .find(|e| e["key"] == "subtitles.opensubtitles.api_key")
             .expect("secret entry present");
         assert_eq!(entry["kind"], "secret");
         assert_eq!(entry["value"], serde_json::Value::Null);

@@ -96,13 +96,17 @@ impl SubtitleProvider for OpenSubtitlesProvider {
         if !query.languages.is_empty() {
             req = req.query(&[("languages", query.languages.join(","))]);
         }
+        // Prefer authoritative ids over a free-text query — a title search
+        // returns noisy/partial results. Only fall back to the title when no
+        // id is known. The file hash is deliberately NOT sent: it is a strict
+        // filter, so a file OpenSubtitles has never seen returns almost
+        // nothing (the "only two results" failure mode).
         if let Some(v) = &query.imdb_id {
-            req = req.query(&[("imdb_id", v.trim_start_matches("tt"))]);
-        }
-        if let Some(v) = &query.tmdb_id {
+            let v = v.trim_start_matches("tt");
+            req = req.query(&[("imdb_id", v)]);
+        } else if let Some(v) = &query.tmdb_id {
             req = req.query(&[("tmdb_id", v.as_str())]);
-        }
-        if let Some(v) = &query.title {
+        } else if let Some(v) = &query.title {
             req = req.query(&[("query", v.as_str())]);
         }
         if let Some(v) = query.year {
@@ -114,12 +118,8 @@ impl SubtitleProvider for OpenSubtitlesProvider {
         if let Some(v) = query.episode {
             req = req.query(&[("episode_number", v.to_string())]);
         }
-        if let Some(v) = &query.file_hash {
-            req = req.query(&[("moviehash", v.as_str())]);
-        }
-        if let Some(v) = query.file_size {
-            req = req.query(&[("moviebytesize", v.to_string())]);
-        }
+        // Best-match ordering: most-downloaded first (the Jellyfin default).
+        req = req.query(&[("order_by", "download_count"), ("order", "desc")]);
 
         let resp = req.send().await.map_err(map_reqwest)?;
         let status = resp.status();
@@ -275,6 +275,9 @@ fn parse_search_item(item: SearchItem) -> Option<SubtitleCandidate> {
         hearing_impaired: item.attributes.hearing_impaired,
         forced: item.attributes.foreign_parts_only,
         downloads: item.attributes.download_count,
+        fps: item.attributes.fps,
+        uploader: item.attributes.uploader.and_then(|u| u.name()),
+        year: item.attributes.feature_details.year,
     })
 }
 
@@ -303,7 +306,37 @@ struct Attributes {
     #[serde(default)]
     foreign_parts_only: bool,
     #[serde(default)]
+    fps: Option<f64>,
+    #[serde(default)]
+    uploader: Option<Uploader>,
+    #[serde(default)]
+    feature_details: FeatureDetails,
+    #[serde(default)]
     files: Vec<FileEntry>,
+}
+
+/// OpenSubtitles returns `uploader` as an object (with `name`) in v1; tolerate
+/// a bare string too so a shape change does not drop every candidate.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Uploader {
+    Name(String),
+    Object { name: Option<String> },
+}
+
+impl Uploader {
+    fn name(&self) -> Option<String> {
+        match self {
+            Uploader::Name(s) => Some(s.clone()),
+            Uploader::Object { name } => name.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct FeatureDetails {
+    #[serde(default)]
+    year: Option<i64>,
 }
 
 #[derive(Deserialize)]

@@ -209,6 +209,12 @@ pub struct SubtitleCandidateResponse {
     pub hearing_impaired: bool,
     pub forced: bool,
     pub downloads: Option<i64>,
+    /// Frame rate the subtitle is timed for (e.g. 23.976), when known.
+    pub fps: Option<f64>,
+    /// Uploader/author, when known.
+    pub uploader: Option<String>,
+    /// The release year the provider matched, when known.
+    pub year: Option<i64>,
 }
 
 impl SubtitleCandidateResponse {
@@ -224,6 +230,9 @@ impl SubtitleCandidateResponse {
             hearing_impaired: candidate.hearing_impaired,
             forced: candidate.forced,
             downloads: candidate.downloads,
+            fps: candidate.fps,
+            uploader: candidate.uploader.clone(),
+            year: candidate.year,
         }
     }
 }
@@ -259,6 +268,9 @@ impl SubtitleDownloadRequest {
             hearing_impaired: self.hearing_impaired,
             forced: self.forced,
             downloads: None,
+            fps: None,
+            uploader: None,
+            year: None,
         }
     }
 }

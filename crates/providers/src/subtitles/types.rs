@@ -29,7 +29,7 @@ pub struct SubtitleQuery {
 
 /// One candidate returned by a provider search — a ranked result the user
 /// picks from. Nothing is downloaded until [`download`](super::traits::SubtitleProvider::download).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SubtitleCandidate {
     /// Provider name (matches [`SubtitleProvider::name`](super::traits::SubtitleProvider::name)).
     pub provider: String,
@@ -49,6 +49,12 @@ pub struct SubtitleCandidate {
     pub forced: bool,
     /// Download count (ranking signal), when reported.
     pub downloads: Option<i64>,
+    /// Frame rate the subtitle is timed for (e.g. 23.976), when reported.
+    pub fps: Option<f64>,
+    /// Uploader/author name, when reported.
+    pub uploader: Option<String>,
+    /// The release year the provider matched, when reported.
+    pub year: Option<i64>,
 }
 
 const HASH_CHUNK: usize = 64 * 1024;

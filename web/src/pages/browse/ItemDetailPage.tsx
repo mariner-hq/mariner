@@ -143,12 +143,11 @@ export function ItemDetailPage() {
               <>
                 <Button
                   variant="outline"
-                  size="icon"
-                  aria-label={strings.subtitles.heading}
-                  title={strings.subtitles.heading}
+                  className="gap-2"
                   onClick={() => setSubtitlesOpen(true)}
                 >
                   <Captions className="h-4 w-4" aria-hidden="true" />
+                  {strings.subtitles.heading}
                 </Button>
                 <SubtitlePickerDialog
                   itemId={item.id}

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, Cpu, Download, FileOutput, Gauge, Image as ImageIcon, KeyRound, Languages, Play, Plug, Radio, Server, SkipForward, Sparkles, Terminal, Timer, Zap } from "lucide-react";
+import { Activity, Cpu, Download, FileOutput, Gauge, Image as ImageIcon, KeyRound, Languages, Play, Radio, Server, SkipForward, Sparkles, Terminal, Timer, Zap } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Button } from "@/components/ui/Button";
 import { ComingSoonPanel } from "@/components/admin/ComingSoonPanel";
@@ -82,14 +82,16 @@ const ENRICHMENT_CARD_KEYS = [
   "enrichment.per_item_timeout_seconds",
   "enrichment.probe_max_concurrent",
   "enrichment.probe_timeout_seconds",
+  "providers.tmdb.enabled",
+  "providers.tmdb.key",
+  "providers.tvdb.enabled",
+  "providers.tvdb.key",
 ];
 const EVENTS_CARD_KEYS = ["activity_feed.retention_days", "activity_feed.max_rows"];
-const PROVIDERS_CARD_KEYS = ["providers.tmdb.key", "providers.tvdb.key"];
 const SUBTITLES_CARD_KEYS = [
   "subtitles.pre_extract",
-  "subtitles.download.enabled",
-  "subtitles.download.provider",
-  "subtitles.download.api_key",
+  "subtitles.opensubtitles.enabled",
+  "subtitles.opensubtitles.api_key",
   "subtitles.download.languages",
 ];
 
@@ -116,7 +118,6 @@ const CARD_DEFINITIONS = [
   { titleKey: "streamingCard", icon: Radio, keys: STREAMING_CARD_KEYS },
   { titleKey: "remuxCard", icon: FileOutput, keys: REMUX_CARD_KEYS },
   { titleKey: "enrichmentCard", icon: Sparkles, keys: ENRICHMENT_CARD_KEYS },
-  { titleKey: "providersCard", icon: Plug, keys: PROVIDERS_CARD_KEYS },
   { titleKey: "downloads", icon: Download, keys: DOWNLOADS_CARD_KEYS },
   { titleKey: "images", icon: ImageIcon, keys: IMAGES_CARD_KEYS },
   { titleKey: "subtitlesCard", icon: Languages, keys: SUBTITLES_CARD_KEYS },
@@ -139,7 +140,6 @@ const CARD_TITLES: Record<CardTitleKey, string> = {
   streamingCard: strings.settings.settings.streamingCard,
   remuxCard: strings.settings.settings.remuxCard,
   enrichmentCard: strings.settings.settings.enrichmentCard,
-  providersCard: strings.settings.providers,
   subtitlesCard: strings.settings.subtitles,
   events: strings.settings.settings.events,
 };

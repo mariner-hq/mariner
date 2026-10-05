@@ -32,6 +32,14 @@ const HLS_OUTPUT_CODEC_OPTIONS: readonly SelectOption[] = [
   { value: "av1", label: "av1" },
 ];
 
+/** Dependent fields hidden until their parent toggle is on (the same reveal
+ *  behavior as the Hardware driver rows). */
+const REVEAL_TOGGLE: Record<string, string | undefined> = {
+  "providers.tmdb.key": "providers.tmdb.enabled",
+  "providers.tvdb.key": "providers.tvdb.enabled",
+  "subtitles.opensubtitles.api_key": "subtitles.opensubtitles.enabled",
+};
+
 function errorMessage(error: unknown): string {
   return isApiError(error) ? error.message : strings.common.unknownError;
 }
@@ -174,9 +182,9 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
             const key = setting.key;
             const label = settingLabel(key);
             const hint = key in SETTING_HINTS ? SETTING_HINTS[key] : null;
-            // Hardware driver rows only show while their enabled toggle is on
-            // — the toggle's draft (or, untouched, its snapshot value) decides.
-            const toggleKey = hardwareDriverToggleKey(key);
+            // Dependent rows only show while their parent toggle is on — the
+            // toggle's draft (or, untouched, its snapshot value) decides.
+            const toggleKey = REVEAL_TOGGLE[key] ?? hardwareDriverToggleKey(key);
             if (toggleKey !== null) {
               const toggleDraft =
                 toggleKey in drafts

@@ -24,6 +24,13 @@ function trackLabel(language: string | null | undefined, title: string | null | 
   return title ?? displayLanguage(language) ?? language ?? strings.player.default;
 }
 
+/** Compact download count (1234 → "1.2k"). */
+function formatCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
 /**
  * Subtitle picker modal (opened from the item-detail actions row, like the
  * artwork picker): the tracks already available for an item, plus an on-demand
@@ -104,23 +111,42 @@ export function SubtitlePickerDialog({
               const busy =
                 download.isPending &&
                 download.variables.provider_file_id === candidate.provider_file_id;
+              const downloads =
+                candidate.downloads != null
+                  ? `${formatCount(candidate.downloads)} ${strings.subtitles.downloads}`
+                  : null;
+              const meta = [
+                downloads,
+                candidate.fps != null ? `${candidate.fps} ${strings.subtitles.fps}` : null,
+                candidate.year != null ? String(candidate.year) : null,
+                candidate.uploader,
+              ]
+                .filter((part): part is string => part != null && part.length > 0)
+                .join(" · ");
               return (
                 <li
                   key={key}
-                  className="flex flex-wrap items-center gap-2 rounded-lg border border-outline-variant/40 px-3 py-2 text-sm"
+                  className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-outline-variant/40 px-3 py-2 text-sm"
                 >
-                  <span className="min-w-0 flex-1 truncate text-on-surface">
-                    {candidate.release_name ??
-                      candidate.title ??
-                      displayLanguage(candidate.language) ??
-                      candidate.language ??
-                      candidate.provider}
-                  </span>
-                  {candidate.language && <Badge variant="muted">{candidate.language}</Badge>}
-                  {candidate.forced && <Badge variant="muted">{strings.subtitles.forced}</Badge>}
-                  {candidate.hearing_impaired && (
-                    <Badge variant="muted">{strings.subtitles.sdH}</Badge>
-                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-on-surface">
+                        {candidate.release_name ??
+                          candidate.title ??
+                          displayLanguage(candidate.language) ??
+                          candidate.language ??
+                          candidate.provider}
+                      </span>
+                      {candidate.language && <Badge variant="muted">{candidate.language}</Badge>}
+                      {candidate.forced && <Badge variant="muted">{strings.subtitles.forced}</Badge>}
+                      {candidate.hearing_impaired && (
+                        <Badge variant="muted">{strings.subtitles.sdH}</Badge>
+                      )}
+                    </div>
+                    {meta.length > 0 && (
+                      <p className="mt-0.5 truncate text-xs text-on-surface-variant">{meta}</p>
+                    )}
+                  </div>
                   <Button
                     variant="ghost"
                     onClick={() => {

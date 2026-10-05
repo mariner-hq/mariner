@@ -65,10 +65,12 @@ Security and safety:
 ## Configuration
 
 See `[subtitles]` / `[subtitles.download]` in `mariner.toml.example`. These are
-also editable in the admin Settings UI (the **Subtitles** card), alongside the
-metadata provider keys (the **Metadata providers** card, e.g. TMDb/TVDb). API
-keys are **secret** settings: the value is stored server-side and never echoed
-back — the input is masked with show/hide and copy affordances, and the API
-reports only whether a key is set. Secret/provider changes apply after a
-restart. Profile language/forced preferences (MAR-155) select the initial track
+also editable in the admin Settings UI: the **Enrichment** card carries a
+per-provider toggle (TMDb/TVDb) whose API-key field appears only when the
+provider is on, and the **Subtitles** card carries pre-extraction plus an
+OpenSubtitles toggle whose key field is revealed the same way. API keys are
+**secret** settings: the value is stored server-side and never echoed back —
+the input is masked with show/hide and copy affordances, and the API reports
+only whether a key is set. Secret/provider changes apply after a restart.
+Profile language/forced preferences (MAR-155) select the initial track
 client-side; server-side selection is a future MAR-111 (burn-in) concern.

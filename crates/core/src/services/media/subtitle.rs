@@ -71,6 +71,29 @@ fn sniff_format(bytes: &[u8]) -> SubtitleFormat {
     }
 }
 
+/// Extract the `tt…` IMDb id from a canonical `provider_ids` key
+/// (`"imdb-tt0903747"` or a bare `"tt0903747"`).
+fn strip_imdb(key: &str) -> Option<String> {
+    let idx = key.find("tt")?;
+    let id = &key[idx..];
+    if id.len() > 2 && id[2..].chars().all(|c| c.is_ascii_digit()) {
+        Some(id.to_owned())
+    } else {
+        None
+    }
+}
+
+/// Extract the numeric TMDb id from a canonical key (`"tmdb-movie-123"` /
+/// `"tmdb-123"`).
+fn strip_tmdb(key: &str) -> Option<String> {
+    let last = key.rsplit('-').next()?;
+    if !last.is_empty() && last.chars().all(|c| c.is_ascii_digit()) {
+        Some(last.to_owned())
+    } else {
+        None
+    }
+}
+
 /// Keep a provider file id filesystem-safe.
 fn sanitize_download_id(id: &str) -> String {
     let safe: String = id
@@ -547,9 +570,10 @@ impl SubtitleService {
 
     /// Search the configured subtitle providers for an item.
     ///
-    /// The query is built from the item's metadata (title/year), its file
-    /// hash/size, and the configured languages. Remote ids (IMDb/TMDb) are a
-    /// follow-up enrichment — title+year+hash already give strong matching.
+    /// The query prefers authoritative remote ids (IMDb/TMDb from the
+    /// `provider_ids` registry) and falls back to title/year. The file hash is
+    /// not sent — it is a strict provider-side filter and starves results.
+    /// Candidates are returned best-match first (download count desc).
     pub async fn search(
         &self,
         item_id: ItemId,
@@ -574,8 +598,11 @@ impl SubtitleService {
             return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
         }
 
+        let (imdb_id, tmdb_id) = self.remote_ids(&item_id).await;
         let mut query = mariner_providers::subtitles::SubtitleQuery {
             languages: self.download_languages.clone(),
+            imdb_id,
+            tmdb_id,
             ..Default::default()
         };
         if let Ok(Some(metadata)) =
@@ -588,14 +615,32 @@ impl SubtitleService {
             query.title = Some(metadata.title.clone());
             query.year = metadata.year;
         }
-        if let Ok(meta) = std::fs::metadata(&item.path) {
-            query.file_size = Some(meta.len() as i64);
-        }
-        if let Ok(hash) = mariner_providers::subtitles::opensubtitles_hash(Path::new(&item.path)) {
-            query.file_hash = Some(hash);
-        }
 
-        Ok(gateway.search(&query).await?)
+        let mut candidates = gateway.search(&query).await?;
+        candidates.sort_by_key(|c| std::cmp::Reverse(c.downloads.unwrap_or(-1)));
+        Ok(candidates)
+    }
+
+    /// Resolve the item's IMDb/TMDb ids from the `provider_ids` registry
+    /// (movies and episodes both carry them).
+    async fn remote_ids(&self, item_id: &ItemId) -> (Option<String>, Option<String>) {
+        use mariner_db::models::provider_id::{self, ProviderIdEntity};
+        let id = item_id.to_string();
+        let mut imdb = None;
+        let mut tmdb = None;
+        for entity in [ProviderIdEntity::Movie, ProviderIdEntity::Episode] {
+            let Ok(rows) = provider_id::find_ids_for_entity(&self.pool, entity, &id).await else {
+                continue;
+            };
+            for row in rows {
+                match row.provider.as_str() {
+                    "imdb" if imdb.is_none() => imdb = strip_imdb(&row.provider_key),
+                    "tmdb" if tmdb.is_none() => tmdb = strip_tmdb(&row.provider_key),
+                    _ => {}
+                }
+            }
+        }
+        (imdb, tmdb)
     }
 
     /// Download a candidate and store it as a `downloaded` track.

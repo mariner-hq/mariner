@@ -13270,6 +13270,14 @@
               "null"
             ]
           },
+          "fps": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Frame rate the subtitle is timed for (e.g. 23.976), when known."
+          },
           "hearing_impaired": {
             "type": "boolean"
           },
@@ -13296,6 +13304,21 @@
               "string",
               "null"
             ]
+          },
+          "uploader": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Uploader/author, when known."
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The release year the provider matched, when known."
           }
         }
       },

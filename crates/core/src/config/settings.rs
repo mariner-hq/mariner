@@ -392,9 +392,23 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::SignIn,
     },
     SettingDef {
+        key: "providers.tmdb.enabled",
+        kind: SettingKind::Bool,
+        env_var: None,
+        hot: false, // providers constructed at startup
+        section: SettingSection::Providers,
+    },
+    SettingDef {
         key: "providers.tmdb.key",
         kind: SettingKind::Secret,
         env_var: Some("MARINER_PROVIDERS__TMDB__KEY"),
+        hot: false, // providers constructed at startup
+        section: SettingSection::Providers,
+    },
+    SettingDef {
+        key: "providers.tvdb.enabled",
+        kind: SettingKind::Bool,
+        env_var: None,
         hot: false, // providers constructed at startup
         section: SettingSection::Providers,
     },
@@ -413,21 +427,14 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Subtitles,
     },
     SettingDef {
-        key: "subtitles.download.enabled",
+        key: "subtitles.opensubtitles.enabled",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_SUBTITLES__DOWNLOAD__ENABLED"),
         hot: false, // provider gateway built at startup
         section: SettingSection::Subtitles,
     },
     SettingDef {
-        key: "subtitles.download.provider",
-        kind: SettingKind::String,
-        env_var: Some("MARINER_SUBTITLES__DOWNLOAD__PROVIDER"),
-        hot: false, // provider gateway built at startup
-        section: SettingSection::Subtitles,
-    },
-    SettingDef {
-        key: "subtitles.download.api_key",
+        key: "subtitles.opensubtitles.api_key",
         kind: SettingKind::Secret,
         env_var: Some("MARINER_SUBTITLES__DOWNLOAD__API_KEY"),
         hot: false, // provider gateway built at startup
