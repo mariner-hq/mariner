@@ -1,4 +1,4 @@
-use super::model::{MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo};
+use super::model::{MediaAudioTrack, MediaTechnicalInfo};
 use crate::models::error::ModelError;
 use crate::ItemId;
 use mariner_types::ProbedTechnicalInfo;
@@ -8,7 +8,7 @@ use sqlx::SqlitePool;
 ///
 /// Writes the summary row into `media_technical_info` (upsert on
 /// `media_item_id` — re-probing updates the existing row, preserving its
-/// `created_at`) and replaces all audio/subtitle track rows for the item, so
+/// `created_at`) and replaces the audio/subtitle track rows for the item, so
 /// re-probing never duplicates rows. All writes happen in a single
 /// transaction — a partial failure rolls back the whole probe result.
 ///
@@ -56,7 +56,7 @@ pub async fn find_optional_by_media_item_id(
         "SELECT id, media_item_id, container, video_codec, video_profile, \
                     video_pix_fmt, color_transfer, color_primaries, \
                     audio_codec, audio_channels, audio_sample_rate, \
-                    resolution_width, resolution_height, duration_seconds, \
+                    resolution_width, resolution_height, video_frame_rate, duration_seconds, \
                     created_at, updated_at \
              FROM media_technical_info WHERE media_item_id = ?1",
     )
@@ -74,22 +74,6 @@ pub async fn find_audio_tracks_by_media_item_id(
     sqlx::query_as::<_, MediaAudioTrack>(
         "SELECT id, media_item_id, track_index, codec, language, channels, created_at \
              FROM media_audio_tracks WHERE media_item_id = ?1 \
-             ORDER BY track_index",
-    )
-    .bind(media_item_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
-
-/// Find all probed subtitle tracks for a media item, ordered by track index.
-pub async fn find_subtitle_tracks_by_media_item_id(
-    pool: &SqlitePool,
-    media_item_id: ItemId,
-) -> Result<Vec<MediaSubtitleTrack>, ModelError> {
-    sqlx::query_as::<_, MediaSubtitleTrack>(
-        "SELECT id, media_item_id, track_index, codec, language, created_at \
-             FROM media_subtitle_tracks WHERE media_item_id = ?1 \
              ORDER BY track_index",
     )
     .bind(media_item_id)

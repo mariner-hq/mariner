@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Image, Play } from "lucide-react";
+import { ArrowLeft, Captions, Image, Play } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -9,6 +9,7 @@ import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useEpisodeArt } from "@/hooks/use-episode-poster";
 import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useResumeRow, useSeason, useTechnicalInfo } from "@/hooks/use-items";
+import { useLibrary } from "@/hooks/use-libraries";
 import { entryPosterCard } from "@/lib/library-item";
 import { itemDisplayTitle } from "@/lib/item-title";
 import type { PosterCardData } from "@/components/media/PosterCard";
@@ -19,6 +20,7 @@ import { GenreChips } from "./components/GenreChips";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
 import { TrailersSection } from "./components/TrailersSection";
 import { WatchTogetherButton } from "@/features/party/components/WatchTogetherButton";
+import { SubtitlePickerDialog } from "@/features/subtitles/components/SubtitlePickerDialog";
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
 import { extractYear } from "@/lib/format";
@@ -29,6 +31,11 @@ export function ItemDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/item/$id" });
   const navigate = useNavigate();
   const { data: item, isLoading } = useItem(id);
+  // The library type is the authoritative "can this item have subtitles?" —
+  // albums/track numbers are unreliable (a loose song has no album). Only
+  // movie/TV libraries carry video with subtitle tracks.
+  const { data: library } = useLibrary(item?.library_id ?? "");
+  const canHaveSubtitles = library?.type === "movie" || library?.type === "tv";
   const { data: currentUser } = useCurrentUser();
   // Art curation writes a metadata override, which the server gates to admins.
   const canPickArt = currentUser?.is_admin === true;
@@ -45,6 +52,7 @@ export function ItemDetailPage() {
   const [castExpanded, setCastExpanded] = useState(false);
   const [crewExpanded, setCrewExpanded] = useState(false);
   const [artOpen, setArtOpen] = useState(false);
+  const [subtitlesOpen, setSubtitlesOpen] = useState(false);
   const pinPoster = usePosterPin();
   // The continue-watching row (if any) — powers the Resume button's launch
   // hint. Called unconditionally (hooks must not follow early returns).
@@ -128,6 +136,28 @@ export function ItemDetailPage() {
             {/* Watch together — video items only (music tracks can't
                 be watched in a shared session server-side). */}
             {item.album_id == null && <WatchTogetherButton itemId={item.id} />}
+            {/* Subtitle picker — movie/TV libraries only (a loose song has no
+                album, so the library type is the honest gate); download is a
+                user action, playback selection stays in the player. */}
+            {canHaveSubtitles && (
+              <>
+                <Button
+                  variant="outline"
+                  className="gap-2"
+                  onClick={() => setSubtitlesOpen(true)}
+                >
+                  <Captions className="h-4 w-4" aria-hidden="true" />
+                  {strings.subtitles.heading}
+                </Button>
+                <SubtitlePickerDialog
+                  itemId={item.id}
+                  itemTitle={itemDisplayTitle(item) ?? item.id}
+                  itemFps={technical?.summary?.video_frame_rate ?? null}
+                  open={subtitlesOpen}
+                  onClose={() => setSubtitlesOpen(false)}
+                />
+              </>
+            )}
             <FavoriteButton item={item} />
             {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
             {/* Trailer sits in the actions row, next to Play. */}

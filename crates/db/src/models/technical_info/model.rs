@@ -1,11 +1,11 @@
 //! Probed technical/stream metadata data model.
 //!
 //! `media_technical_info` holds one summary row per media item (1:1);
-//! `media_audio_tracks` and `media_subtitle_tracks` hold one row per probed
-//! stream. All three tables are populated by the enrichment pipeline via
-//! `repo::store_probe_result` — never inline during scanning.
+//! `media_audio_tracks` holds one row per probed audio stream. Subtitle
+//! streams live in the unified `subtitles` table (`models::subtitle`).
+//! The summary/audio tables are populated by the probe write path.
 
-use crate::{ItemId, MediaAudioTrackId, MediaSubtitleTrackId, MediaTechnicalInfoId};
+use crate::{ItemId, MediaAudioTrackId, MediaTechnicalInfoId};
 
 /// The summary technical row for a media item — 1:1 with `media_items`.
 ///
@@ -39,6 +39,8 @@ pub struct MediaTechnicalInfo {
     pub resolution_width: Option<i64>,
     /// Height of the primary video stream in pixels.
     pub resolution_height: Option<i64>,
+    /// Average frame rate of the primary video stream, e.g. 23.976.
+    pub video_frame_rate: Option<f64>,
     /// Total duration in seconds, fractional.
     pub duration_seconds: Option<f64>,
     pub created_at: i64,
@@ -62,17 +64,5 @@ pub struct MediaAudioTrack {
     pub created_at: i64,
 }
 
-/// One probed subtitle stream for a media item.
-#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub struct MediaSubtitleTrack {
-    pub id: MediaSubtitleTrackId,
-    pub media_item_id: ItemId,
-    /// The stream index as reported by ffprobe (unique per file).
-    pub track_index: i64,
-    /// Codec identifier, e.g. "subrip", "ass".
-    /// `None` when ffprobe omitted `codec_name` for this stream (rare).
-    pub codec: Option<String>,
-    /// ISO 639 language tag from the stream's tags, if reported.
-    pub language: Option<String>,
-    pub created_at: i64,
-}
+// Subtitle tracks are no longer a probe-only table; they live in the unified
+// `subtitles` table and are read through `models::subtitle`.

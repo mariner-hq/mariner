@@ -66,7 +66,10 @@ sample rates are almost all 48 kHz, with some 44.1 kHz.
 ### Subtitles
 
 SRT (`subrip`) and `mov_text` dominate; **image subtitles (PGS/VobSub) sit on a
-significant share of items** — extraction + WebVTT conversion covers them.
+significant share of items** — these are listed by Mariner but are **not
+servable as WebVTT** (ffmpeg cannot convert bitmap subtitles to text), so they
+are shown disabled in the player. Text-subtitle extraction + WebVTT conversion
+covers SRT/ASS/SSA/VTT.
 `ass` is rare.
 
 ### Durations
@@ -215,7 +218,7 @@ Vulkan, V4L2-M2M, AMF, Mediacodec — the Linux artifact surface is
 | HW encode | VAAPI / NVENC / QSV | Verified working; CPU cost = scale/download round-trip |
 | SW fallback | ✓ | libx264 + native decoders; silent per-session fallback |
 | **Trickplay generation** | ✓ adaptive | `-skip_frame nokey` fast path for every codec incl. AV1; on an **empty sprite** (keyframe-less streams — some remux tools produce zero-keyframe files) retries once with a full decode. CPU bounded by `trickplay.max_concurrent` × `ffmpeg_threads` (auto = cores÷jobs, cap 4/job) |
-| Subtitles | ✓ | Extraction + WebVTT + HLS track selection |
+| Subtitles | ✓ | Text tracks (SRT/ASS/VTT): discovery, one-pass WebVTT extraction, background pre-extraction, and on-demand provider download. Bitmap (PGS/VobSub) tracks are listed but not servable. Player renders a custom WebVTT overlay |
 
 ---
 

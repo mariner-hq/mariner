@@ -16,6 +16,7 @@ pub mod naming;
 mod normalize;
 pub mod probe;
 pub mod providers;
+pub mod subtitle;
 
 pub use content_restriction::ContentRestriction;
 pub use domain::*;

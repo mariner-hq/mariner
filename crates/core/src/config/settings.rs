@@ -11,6 +11,9 @@ pub enum SettingKind {
     /// A list of strings — the admin panel renders it as a comma-separated
     /// text field; the env var and the JSON value are arrays/commas.
     StringList,
+    /// A list of ISO 639-1 language codes. Values are normalized from codes or
+    /// common names (e.g. "Arabic" → "ar") before storage.
+    LanguageList,
     U64,
     U32,
     U8,
@@ -18,6 +21,17 @@ pub enum SettingKind {
     Bool,
     LogLevel,
     LogFormat,
+    /// A write-only secret (API key). The settings API never echoes the
+    /// stored value back — it reports only whether one is set.
+    Secret,
+}
+
+impl SettingKind {
+    /// Secret kinds are write-only: their value must never be published on an
+    /// event or echoed back to a client. Single source of the redaction rule.
+    pub fn is_secret(self) -> bool {
+        matches!(self, SettingKind::Secret)
+    }
 }
 
 /// Which settings-card an editable setting belongs to.
@@ -33,6 +47,8 @@ pub enum SettingSection {
     Streaming,
     Enrichment,
     Events,
+    Providers,
+    Subtitles,
 }
 
 /// One runtime-editable setting.
@@ -386,6 +402,62 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         hot: false, // OIDC service built at startup
         section: SettingSection::SignIn,
     },
+    SettingDef {
+        key: "providers.tmdb.enabled",
+        kind: SettingKind::Bool,
+        env_var: None,
+        hot: false, // providers constructed at startup
+        section: SettingSection::Providers,
+    },
+    SettingDef {
+        key: "providers.tmdb.key",
+        kind: SettingKind::Secret,
+        env_var: Some("MARINER_PROVIDERS__TMDB__KEY"),
+        hot: false, // providers constructed at startup
+        section: SettingSection::Providers,
+    },
+    SettingDef {
+        key: "providers.tvdb.enabled",
+        kind: SettingKind::Bool,
+        env_var: None,
+        hot: false, // providers constructed at startup
+        section: SettingSection::Providers,
+    },
+    SettingDef {
+        key: "providers.tvdb.key",
+        kind: SettingKind::Secret,
+        env_var: Some("MARINER_PROVIDERS__TVDB__KEY"),
+        hot: false, // providers constructed at startup
+        section: SettingSection::Providers,
+    },
+    SettingDef {
+        key: "subtitles.pre_extract",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_SUBTITLES__PRE_EXTRACT"),
+        hot: false, // subtitle service built at startup
+        section: SettingSection::Subtitles,
+    },
+    SettingDef {
+        key: "subtitles.opensubtitles.enabled",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_SUBTITLES__DOWNLOAD__ENABLED"),
+        hot: false, // provider gateway built at startup
+        section: SettingSection::Subtitles,
+    },
+    SettingDef {
+        key: "subtitles.opensubtitles.api_key",
+        kind: SettingKind::Secret,
+        env_var: Some("MARINER_SUBTITLES__DOWNLOAD__API_KEY"),
+        hot: false, // provider gateway built at startup
+        section: SettingSection::Subtitles,
+    },
+    SettingDef {
+        key: "subtitles.download.languages",
+        kind: SettingKind::LanguageList,
+        env_var: Some("MARINER_SUBTITLES__DOWNLOAD__LANGUAGES"),
+        hot: false, // read when the download flow builds its query
+        section: SettingSection::Subtitles,
+    },
 ];
 
 /// Validate a raw JSON value against a setting definition — type + range.
@@ -426,6 +498,22 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
             }
             Ok(())
         }
+        SettingKind::LanguageList => {
+            let items = value
+                .as_array()
+                .ok_or_else(|| err("expected a list of language codes"))?;
+            for item in items {
+                let s = item
+                    .as_str()
+                    .ok_or_else(|| err("expected a list of language codes"))?;
+                if mariner_types::subtitle::normalize_language(s).is_none() {
+                    return Err(err(
+                        "unknown language — use an ISO 639 code (e.g. \"ar\") or a common name",
+                    ));
+                }
+            }
+            Ok(())
+        }
         SettingKind::Bool => value
             .as_bool()
             .map(|_| ())
@@ -440,6 +528,16 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
             .and_then(|s| s.parse::<LogFormat>().ok())
             .map(|_| ())
             .ok_or_else(|| err("expected one of: text, json")),
+        SettingKind::Secret => {
+            // Any string; an empty string clears the secret (and disables the
+            // feature that needs it). Reject whitespace-only to avoid a key
+            // that looks set but can never authenticate.
+            let s = value.as_str().ok_or_else(|| err("expected a string"))?;
+            if !s.is_empty() && s.chars().all(char::is_whitespace) {
+                return Err(err("must not be only whitespace"));
+            }
+            Ok(())
+        }
         SettingKind::U64 | SettingKind::U32 | SettingKind::U8 | SettingKind::Usize => {
             let n = value.as_u64().ok_or_else(|| err("expected an integer"))?;
             let (min, max): (u64, u64) = match def.key {

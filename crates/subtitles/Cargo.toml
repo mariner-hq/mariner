@@ -1,0 +1,9 @@
+[package]
+name = "mariner-subtitles"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+
+[dependencies]
+mariner-types = { path = "../types" }
+thiserror = { workspace = true }

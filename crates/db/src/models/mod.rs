@@ -87,7 +87,7 @@ pub use session::{NewSession, Session, SessionWithUser};
 pub use share_token::{NewShareToken, ShareScope, ShareToken};
 pub use smart_playlist::{NewSmartPlaylist, SmartPlaylist};
 pub use subtitle::{NewSubtitle, Subtitle, SubtitleSource};
-pub use technical_info::{MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo};
+pub use technical_info::{MediaAudioTrack, MediaTechnicalInfo};
 pub use trailer::Trailer;
 pub use trickplay::{TrickplayData, TrickplaySpriteResult};
 pub use tv_season::{NewTvSeason, TvSeason};

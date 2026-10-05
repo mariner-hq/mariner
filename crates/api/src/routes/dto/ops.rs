@@ -318,6 +318,8 @@ impl AdminDownloadResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SettingValueResponse {
     pub key: String,
+    /// The effective value. For a `secret` setting this is always `null` —
+    /// secrets are write-only and never echoed.
     pub value: serde_json::Value,
     /// "default" | "file" | "env" | "db" — where the value comes from.
     pub source: String,
@@ -325,6 +327,9 @@ pub struct SettingValueResponse {
     pub restart_required: bool,
     pub kind: String,
     pub section: String,
+    /// For `secret` settings: whether a non-empty value is currently set (so
+    /// the UI can show a "•••• set" affordance without revealing it).
+    pub is_set: bool,
 }
 
 /// One read-only display value (bind/port, TLS, cache dirs, providers…).
@@ -344,9 +349,15 @@ pub struct SettingsResponse {
 impl SettingValueResponse {
     /// Build an editable-setting DTO from a snapshot entry.
     pub fn from_editable(e: &mariner_core::services::EditableSettingInfo) -> Self {
+        let secret = e.kind.is_secret();
+        let is_set = !secret || !e.value.as_str().unwrap_or("").is_empty();
         SettingValueResponse {
             key: e.key.to_owned(),
-            value: e.value.clone(),
+            value: if secret {
+                serde_json::Value::Null
+            } else {
+                e.value.clone()
+            },
             source: match e.source {
                 mariner_core::config_store::Source::Default => "default",
                 mariner_core::config_store::Source::File => "file",
@@ -367,8 +378,11 @@ impl SettingValueResponse {
                 mariner_core::config::SettingSection::Streaming => "streaming",
                 mariner_core::config::SettingSection::Enrichment => "enrichment",
                 mariner_core::config::SettingSection::Events => "events",
+                mariner_core::config::SettingSection::Providers => "providers",
+                mariner_core::config::SettingSection::Subtitles => "subtitles",
             }
             .to_owned(),
+            is_set,
         }
     }
 }
@@ -420,9 +434,16 @@ pub struct SettingAppliedResponse {
 impl SettingAppliedResponse {
     /// Build from a service result; `applied` is always true on success.
     pub fn from_applied(a: mariner_core::services::SettingApplied) -> Self {
+        let secret = mariner_core::config::find_setting_def(&a.key)
+            .map(|d| d.kind.is_secret())
+            .unwrap_or(false);
         SettingAppliedResponse {
             key: a.key,
-            value: a.value,
+            value: if secret {
+                serde_json::Value::Null
+            } else {
+                a.value
+            },
             source: match a.source {
                 mariner_core::config_store::Source::Default => "default",
                 mariner_core::config_store::Source::File => "file",

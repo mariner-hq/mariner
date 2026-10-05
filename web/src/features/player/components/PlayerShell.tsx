@@ -16,7 +16,7 @@ import { usePlayer } from "@/features/player/hooks/use-player";
 import { useItemExit } from "@/features/party/hooks/use-item-exit";
 import { itemDisplayTitle } from "@/lib/item-title";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
-import { isServableSubtitleFormat } from "@/features/player/lib/player-utils";
+import { displayLanguage } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { AudioTrackOption } from "@/features/player/lib/settings-options";
@@ -241,16 +241,24 @@ export const PlayerShell = memo(function PlayerShell() {
 
   // Stable array identity so the memoized SettingsPanel can bail out of the
   // 4 Hz position-tick re-renders (the mapping is derived from subtitleTracks).
+  //
+  // Every track is listed — unservable bitmap tracks become disabled rows
+  // rather than silently vanishing (the resolver still auto-selects servable
+  // formats only). `servable`/`hearing_impaired` come straight from the DTO.
   const subtitleOptions = useMemo(
     () =>
-      subtitleTracks
-        .filter((track) => isServableSubtitleFormat(track.format))
-        .map((track) => ({
+      subtitleTracks.map((track) => {
+        const languageName = displayLanguage(track.language) ?? "";
+        return {
           id: track.id,
-          label: track.language ? track.language : strings.player.default,
+          label: languageName || track.language || strings.player.default,
+          languageName,
           language: track.language ?? "",
           forced: track.forced,
-        })),
+          servable: track.servable,
+          hearingImpaired: track.hearing_impaired,
+        };
+      }),
     [subtitleTracks],
   );
 

@@ -22,12 +22,80 @@ pub struct SubtitlesConfig {
     /// Default: `./data/subtitles`.
     #[serde(default = "default_subtitles_cache_dir")]
     pub cache_dir: PathBuf,
+
+    /// Pre-extract embedded text subtitles to WebVTT in the background after
+    /// discovery, so a track's first play is a cache read instead of a
+    /// full-file ffmpeg pass. Bounded by the subtitle job semaphore; bitmap
+    /// tracks are skipped. Requires a restart to apply.
+    ///
+    /// Default: `true`.
+    #[serde(default = "default_true")]
+    pub pre_extract: bool,
+
+    /// External provider download configuration.
+    #[serde(default)]
+    pub download: SubtitleDownloadConfig,
+}
+
+/// Provider subtitle download configuration (the `[subtitles.download]`
+/// section).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SubtitleDownloadConfig {
+    /// Enable provider subtitle search/download. Off by default — it requires
+    /// an API key and reaches the network.
+    ///
+    /// Default: `false`.
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// Provider name. Only `opensubtitles` is implemented.
+    ///
+    /// Default: `"opensubtitles"`.
+    #[serde(default = "default_subtitle_provider")]
+    pub provider: String,
+
+    /// Provider API key (never logged). Empty = the provider is not built.
+    ///
+    /// Env: `MARINER_SUBTITLES__DOWNLOAD__API_KEY`.
+    ///
+    /// Default: `""`.
+    #[serde(default)]
+    pub api_key: String,
+
+    /// Optional base URL override (self-hosted OpenSubtitles-compatible
+    /// endpoints). Default: the provider's built-in URL.
+    #[serde(default)]
+    pub base_url: Option<String>,
+
+    /// Preferred ISO 639-1 languages for search/download.
+    ///
+    /// Default: empty (no language filter).
+    #[serde(default)]
+    pub languages: Vec<String>,
+}
+
+impl Default for SubtitleDownloadConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: default_subtitle_provider(),
+            api_key: String::new(),
+            base_url: None,
+            languages: Vec::new(),
+        }
+    }
+}
+
+fn default_subtitle_provider() -> String {
+    "opensubtitles".to_owned()
 }
 
 impl Default for SubtitlesConfig {
     fn default() -> Self {
         Self {
             cache_dir: default_subtitles_cache_dir(),
+            pre_extract: true,
+            download: SubtitleDownloadConfig::default(),
         }
     }
 }

@@ -46,7 +46,7 @@ graph TD
 
 ## 2. Crate Architecture
 
-The workspace is one binary over an orchestration crate and six leaf crates
+The workspace is one binary over an orchestration crate and seven leaf crates
 (ADR-073). Dependencies point downward only; the graph is enforced by
 `scripts/check-crate-graph.sh` in `scripts/verify.sh`.
 
@@ -78,8 +78,9 @@ graph TD
 
     subgraph "leaf crates"
         DB[mariner-db<br/>models, repos, write actor, pool init]
-        PROVIDERS[mariner-providers<br/>metadata sources]
+        PROVIDERS[mariner-providers<br/>external content providers]
         MEDIA[mariner-media<br/>ffprobe/ffmpeg process layer]
+        SUBTITLES[mariner-subtitles<br/>native SRT/ASS→WebVTT]
         MARKERS[mariner-markers<br/>pure detection]
         NAMING[mariner-naming<br/>filename parsing]
         TYPES[mariner-types<br/>ids, enums, interchange structs]
@@ -138,9 +139,10 @@ graph TD
 | `mariner-naming` | `mariner-types` | — |
 | `mariner-providers` | `mariner-types` | DB, subprocess |
 | `mariner-media` | `mariner-types` | DB, network; may expose `tokio::process` handles |
+| `mariner-subtitles` | `mariner-types` | DB, network, subprocess |
 | `mariner-markers` | `mariner-types` | DB, subprocess |
 | `mariner-db` | `mariner-types` | core, api, other leaves |
-| `mariner-core` | all six leaves | api, axum |
+| `mariner-core` | all seven leaves | api, axum |
 | `api` | `mariner-core` only | other leaves, core's `boot` |
 | `mariner` | `api`, `mariner-core` | other leaves |
 | `mariner-bench` | core + leaves it needs | — |
@@ -448,6 +450,7 @@ erDiagram
         INTEGER audio_sample_rate
         INTEGER resolution_width
         INTEGER resolution_height
+        REAL video_frame_rate "nullable"
         REAL duration_seconds "fractional"
         INTEGER created_at
         INTEGER updated_at
@@ -463,33 +466,27 @@ erDiagram
         INTEGER created_at
     }
 
-    MEDIA_SUBTITLE_TRACKS {
-        TEXT id PK "UUID v7"
-        TEXT media_item_id FK "UNIQUE (media_item_id, track_index)"
-        INTEGER track_index
-        TEXT codec
-        TEXT language "nullable"
-        INTEGER created_at
-    }
-
     SUBTITLES {
         TEXT id PK "UUID v7"
         TEXT media_item_id FK "UNIQUE (media_item_id, source, track_index)"
         TEXT language "nullable"
+        TEXT title "nullable"
         TEXT format "srt|ass|vtt|raw codec"
-        TEXT source "embedded|external"
+        TEXT source "embedded|external|downloaded"
         INTEGER forced
         INTEGER is_default
+        INTEGER hearing_impaired
         INTEGER track_index "embedded only"
-        TEXT file_path "extracted/sidecar, nullable"
+        TEXT file_path "extracted/sidecar/download, nullable"
         TEXT converted_path "WebVTT cache, nullable"
+        TEXT provider "downloads, nullable"
+        TEXT provider_file_id "downloads, nullable"
         INTEGER created_at
         INTEGER updated_at
     }
 
     MEDIA_ITEMS ||--o| MEDIA_TECHNICAL_INFO : "ON DELETE CASCADE, 1:1"
     MEDIA_ITEMS ||--o{ MEDIA_AUDIO_TRACKS : "ON DELETE CASCADE"
-    MEDIA_ITEMS ||--o{ MEDIA_SUBTITLE_TRACKS : "ON DELETE CASCADE"
     MEDIA_ITEMS ||--o{ SUBTITLES : "ON DELETE CASCADE"
 
     TRICKPLAY_DATA {
@@ -709,8 +706,8 @@ erDiagram
 - **Scan-pipeline status (2026-08-14):** `libraries` persists each background pool's lifecycle — `enrichment_status`/`probe_status` (`idle | running | done`) plus the final item-only counters (`*_done`/`*_total`/`*_failed`), written at enqueue (`running` + snapshot total) and at pool completion (`done` + final counters) via the WriteActor. The server is the source of truth for pipeline state; SSE only refines live counters. Show tasks gate completion through the in-pool `pending_shows` counter — never the persisted item counters. A boot-time reconciliation (`LibraryService::reset_crash_leftover_pipeline_statuses`) flips crash-leftover `running` rows back to `idle` so the next scan takes the catch-up full pass. Re-scans are rejected with 409 (`ScanOrchestratorError::Busy`) while any scan-fed pool (enrichment, probe) is active — trickplay is deliberately NOT gated: it is never fed by scans (on-demand + the manual admin pass feed it), so its background activity must not block a re-scan. Scan-driven enrichment enqueues only items/shows new or changed this scan after the first completed run. Trickplay status persistence is deferred (Step 10 of `docs/plans/scan-pipeline-status.md`).
 - **Multiprovider ID registry + show-first enrichment (ADI-001 / ADR-067, 2026-08-24/25):** `provider_ids` (migration `20260824000001`) is a polymorphic registry — one row per `(entity_type, provider, provider_key)` for movies/shows/seasons/episodes/people/genres/companies. `entity_id` is **polymorphic and has no SQL FK**; the write-actor delete handlers (`delete_for_entity`) are the enforcement point (documented in the migration). Identity resolves through ids only — each entity's own provider id plus remote ids (IMDb-first bridge, D2); no name matching. `write_cast`/`write_crew`/`write_genres`/`write_companies` are id-first reconcile: reuse an existing row claiming any candidate id, seed every observed id, else create. People collapse cross-provider via a per-person IMDb harvest (TVDb `/people/{id}/extended`, TMDb `/person/{id}`); genres reconcile per-provider by id only (no shared genre id across TMDb/TVDb); companies are first-class (`20260824000005_companies.sql` + `media_x_company` join). TV enrichment is **show-first**: a TV-library scan enqueues one `EnrichmentTask::Show` per show (zero per-episode Item tasks) and `EnrichShowFull` writes the whole show→season→episode tree plus trailers (`media_item_trailers` in `20260824000002`, `tv_show_trailers`/`tv_season_trailers` in `…03`/`…04`) and provider ids in one serial command; episodes are matched to local files by `(season_number, episode_number)`, NFO/override-preserving, unmapped episodes skipped with a WARN (D3). Show tasks never inflate the item progress counters — `episodes_written` rides on `BulkEnrichmentProgress` (D7) and the scan-row UI surfaces it. Manual apply routes through the full write path (`EnrichShowFull`/`EnrichItemFull`) so manual picks record ids additively (D4).
 - **Cast & crew (MAR-020):** `people`, `media_item_cast`, and `media_item_crew` tables. CASCADE on both FK sides in join tables -- same deliberate exception pattern as MAR-016/MAR-019. No UNIQUE on `people.name` -- different actors can share names (dedup via provider_id). Same person can play multiple characters (different character_name rows) and hold multiple crew roles (different job rows) on the same item. Cast/crew attach at the `media_item_id` level uniformly, same convention as genres.
-- **Technical probing (MAR-021):** `media_technical_info` (1:1 with `media_items`) plus `media_audio_tracks`/`media_subtitle_tracks` hold ffprobe probe results -- file-level summary fields (container, primary video/audio codec, resolution, fractional duration) and one row per audio/subtitle stream, stored relationally so track queries don't require JSON deserialization. CASCADE on all three FKs -- probe data is derived from the file and meaningless without it (same exception pattern as MAR-016/019/020). Re-probing upserts the summary row and replaces track rows -- never duplicates. Summary/track columns are nullable (music has no video stream; ffprobe may omit fields). **Probing is not inline with scanning** -- it runs as a step of MAR-024's enrichment pipeline, keeping the fast local scan (MAR-004/005) untouched. **Probing is decoupled from metadata success (2026-08-01):** `enrich_library` probes every processed item regardless of whether provider metadata succeeded -- ffprobe is local and a metadata miss must not leave an item unprobed. The probe runner is injectable (`ProbeRunner` trait, default `FfprobeRunner`); probe outcomes are counted in `EnrichmentReport` (`items_probed` / `probe_failed`). A probe-if-missing guard skips unchanged files (stored probe `updated_at` ≥ file `mtime`), so bulk re-runs do not re-spawn ffprobe per item.
-- **Subtitles (MAR-030):** `subtitles` holds one row per servable subtitle track -- embedded streams (probed via ffprobe, with `forced`/`is_default` from the stream disposition) and co-located sidecar files (`.srt`/`.ass`/`.vtt` matching the media stem, optional language suffix like `Movie.en.srt`, optional `forced` marker). CASCADE on the FK -- a track row is derived from a specific file. **Discovery, extraction, and conversion are all on-demand** (first `GET /items/{id}/subtitles` triggers discovery, cached in the table; first serve extracts embedded tracks and converts SRT/ASS → WebVTT via ffmpeg, cached under `subtitles.cache_dir` -- default `./data/subtitles`, never in the media directory) -- kept out of scanning/enrichment for the same reason as probing: most tracks are never requested. Native-VTT sources pass through without invoking ffmpeg. `format` stores the normalized name (`srt`/`ass`/`vtt`) or the raw codec for non-convertible formats (`hdmv_pgs_subtitle` bitmap subs -- listed but rejected at serve time with 422). Sidecar language parsing is best-effort (full ISO 639-1 two-letter + curated common three-letter codes, lowercased; unrecognized suffixes store `NULL`, never a guess). **ASS styling is lossy-converted** to plain WebVTT cues -- a documented v1 limitation.
+- **Technical probing (MAR-021):** `media_technical_info` (1:1 with `media_items`) plus `media_audio_tracks` hold ffprobe probe results -- file-level summary fields (container, primary video/audio codec, resolution, fractional duration, primary video frame rate) and one row per audio stream, stored relationally so track queries don't require JSON deserialization. Embedded subtitle streams are stored in the unified `subtitles` table (see the Subtitles bullet). CASCADE on both FKs -- probe data is derived from the file and meaningless without it (same exception pattern as MAR-016/019/020). Re-probing upserts the summary row and replaces track rows -- never duplicates. Summary/track columns are nullable (music has no video stream; ffprobe may omit fields). **Probing is not inline with scanning** -- it runs as a step of MAR-024's enrichment pipeline, keeping the fast local scan (MAR-004/005) untouched. **Probing is decoupled from metadata success (2026-08-01):** `enrich_library` probes every processed item regardless of whether provider metadata succeeded -- ffprobe is local and a metadata miss must not leave an item unprobed. The probe runner is injectable (`ProbeRunner` trait, default `FfprobeRunner`); probe outcomes are counted in `EnrichmentReport` (`items_probed` / `probe_failed`). A probe-if-missing guard skips unchanged files (stored probe `updated_at` ≥ file `mtime`), so bulk re-runs do not re-spawn ffprobe per item.
+- **Subtitles (MAR-030 / MAR-139 / MAR-111):** `subtitles` is the single table for every track — embedded streams (written by the probe write path, with `forced`/`is_default`/`hearing_impaired`/`title` from the stream), co-located sidecar files (`.srt`/`.ass`/`.vtt` matching the media stem, optional language suffix like `Movie.en.srt`), and provider-`downloaded` files (`provider` + `provider_file_id`; a partial unique index dedupes them). CASCADE on the FK. For a probed item, `list` reads embedded rows from the DB and **never spawns ffprobe**; an unprobed item requests a probe. **Native text conversion** (`mariner-subtitles::to_webvtt`) converts sidecar SRT/ASS without ffmpeg; embedded tracks use a single-pass ffmpeg `extract_to_vtt` (no intermediate file), cached under `subtitles.cache_dir` (default `./data/subtitles`). A background pass pre-extracts embedded text tracks (`[subtitles] pre_extract`), and serve/warm serialize per track so they cannot race the same cache file. Native-VTT sources pass through. `format` is the normalized name (`srt`/`ass`/`vtt`) or the raw codec for non-convertible formats (`hdmv_pgs_subtitle` bitmap subs — listed with `servable=false`, rejected at serve time with 422). Optional provider download (OpenSubtitles) searches by IMDb/TMDb id (falling back to title/year), orders by download count, and exposes `fps`/`downloads`/SDH/forced; the download link is SSRF-guarded and fetched with a redirect-disabled client. Secrets (provider API keys) are write-only settings — never echoed. Sidecar language parsing is best-effort (full ISO 639-1 + curated common three-letter codes). **ASS styling is lossy-converted** — a documented v1 limitation.
 - **Trickplay thumbnails (MAR-044):** `trickplay_data` holds one row per media item (1:1) -- the sprite sheet JPEG path (relative to the configured `[trickplay] cache_dir`) and an inline JSON manifest mapping frame timestamp to grid position. CASCADE on the FK -- sprite data is derived from the file and meaningless without it. **Scans never feed trickplay (2026-08-25):** sprite generation is fed by **on-demand** (first `GET /items/:id/trickplay` 404s and kicks off background generation for the next request — the player polls every 5 s, 12 attempts, so the preview appears DURING the first watch) and the **manual admin pass** (`POST /api/v1/admin/trickplay/generate`, the "generate thumbnails now" action) — the DB is the durable queue (`trickplay_data` + probe freshness reconstruct the pending set), so a first scan stays probe/enrich-fast and never produces the old valueless partial generation. The freshness guard compares `source_mtime` against the source file's mtime, same pattern as probing. Generation reads `duration_seconds` from `media_technical_info` (must be probed first), computes frame count and grid layout, then spawns ffmpeg with the `fps` + `scale` + `tile` filter. The manifest is built mathematically from the generation parameters -- no separate manifest file. Generation is **polite and item-aware (2026-08-27)**: while a transcode session is live the worker pool parks its workers (250 ms poll) and defers queued sprites — EXCEPT for the item being watched, whose preview generates right away (one bounded decode alongside the encode is fine; on-demand generation provably runs during playback) — and an item with a task already queued or in flight is never enqueued again (repeated 404s must not pile up duplicate full-file decodes). Configurable via `[trickplay]`: `cache_dir`, `interval_seconds` (default 10), `thumb_width`/`thumb_height` (320×180), `tile_columns` (10). Served via `GET /items/:id/trickplay` (manifest JSON) and `GET /items/:id/trickplay/sprite.jpg` (JPEG sprite with 24h cache). 404 when not generated, 503 when the service is not configured.
 - **Skip intro/credits markers (MAR-045):** `media_markers` holds one row per
   (item, kind, source) — `kind` is `intro` | `credits` | `chapter` (generic on
@@ -1145,6 +1142,18 @@ Three layers, each overriding the previous:
 
 Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the list delimiter for `MARINER_LIBRARIES` (colon `:` would break Windows drive letters). An explicit path to a missing config file is an error; an absent default file is silently skipped.
 
+**`[subtitles]` / `[subtitles.download]` section** (subset runtime-editable in the admin Settings UI — `pre_extract`, `download.enabled`, `download.languages`, and the `download.api_key` secret; `cache_dir` is read-only, `download.provider`/`base_url` are file/env-only. Provider keys are write-only `Secret` settings never echoed back):
+
+| Field | Type | Default | Env var |
+|-------|------|---------|---------|
+| `cache_dir` | `PathBuf` | `./data/subtitles` | `MARINER_SUBTITLES__CACHE_DIR` |
+| `pre_extract` | `bool` | `true` | `MARINER_SUBTITLES__PRE_EXTRACT` |
+| `download.enabled` | `bool` | `false` | `MARINER_SUBTITLES__DOWNLOAD__ENABLED` |
+| `download.provider` | `String` | `"opensubtitles"` | `MARINER_SUBTITLES__DOWNLOAD__PROVIDER` |
+| `download.api_key` | `String` (secret) | `""` | `MARINER_SUBTITLES__DOWNLOAD__API_KEY` |
+| `download.base_url` | `Option<String>` | provider default | `MARINER_SUBTITLES__DOWNLOAD__BASE_URL` |
+| `download.languages` | `Vec<String>` (ISO 639-1) | `[]` | `MARINER_SUBTITLES__DOWNLOAD__LANGUAGES` |
+
 **`[oidc]` section** (optional -- OIDC is disabled when absent):
 
 | Field | Type | Default | Description |
@@ -1342,6 +1351,8 @@ graph TD
 | `ModelError::SubtitleNotFound` | 404 | `not_found` |
 | `ModelError::InvalidSubtitleSource` | 422 | `unprocessable_entity` |
 | `SubtitleServiceError::UnsupportedFormat` (non-WebVTT-convertible format) | 422 | `unprocessable_entity` |
+| `SubtitleServiceError::DownloadDisabled` (provider download not enabled) | 422 | `unprocessable_entity` |
+| `SubtitleServiceError::Gateway(Exhausted \| NoProvider)` / `Provider(NotFound)` (no subtitle results) | 404 | `not_found` |
 | `HlsServiceError::ItemNotFound` | 404 | `not_found` |
 | `HlsServiceError::NoActiveTiers` (source resolution too low for any HLS rendition) | 422 | `unprocessable_entity` |
 | `HlsServiceError::NoPlayableContent` (every anchor retry produced no playable video from the requested position) | 422 | `unprocessable_entity` |

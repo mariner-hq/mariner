@@ -11,8 +11,24 @@ const qualities = [
 ];
 
 const subtitles: SubtitleTrackOption[] = [
-  { id: "sub-1", label: "en", language: "en", forced: false },
-  { id: "sub-2", label: "fr", language: "fr", forced: true },
+  {
+    id: "sub-1",
+    label: "English",
+    languageName: "English",
+    language: "en",
+    forced: false,
+    servable: true,
+    hearingImpaired: false,
+  },
+  {
+    id: "sub-2",
+    label: "French",
+    languageName: "French",
+    language: "fr",
+    forced: true,
+    servable: true,
+    hearingImpaired: false,
+  },
 ];
 
 function renderPanel() {
@@ -165,6 +181,9 @@ describe("SettingsPanel", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: strings.player.subtitles }));
     expect(screen.getByRole("button", { name: strings.player.off })).toBeInTheDocument();
+    expect(screen.getByText("English")).toBeInTheDocument();
+    expect(screen.getByText("French")).toBeInTheDocument();
+    // The raw ISO code is the secondary line.
     expect(screen.getByText("en")).toBeInTheDocument();
     expect(screen.getByText("fr")).toBeInTheDocument();
     expect(screen.getByText(strings.player.forced)).toBeInTheDocument();

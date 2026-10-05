@@ -34,15 +34,15 @@ const updatePutMock = mocks("settings.update.put");
 /** Only the keys the simple page owns — everything else is invisible there. */
 const SETTINGS: SettingsResponse = {
   editable: [
-    { key: "server.name", value: "Mariner", source: "db", restart_required: false, kind: "string", section: "general" },
-    { key: "trickplay.enabled", value: true, source: "file", restart_required: false, kind: "bool", section: "playback" },
-    { key: "enrichment.probe_enabled", value: true, source: "default", restart_required: true, kind: "bool", section: "enrichment" },
-    { key: "hls.max_concurrent_sessions", value: 1, source: "default", restart_required: true, kind: "u32", section: "streaming" },
-    { key: "hardware.encoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", section: "hardware" },
-    { key: "hardware.decoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", section: "hardware" },
-    { key: "downloads.ttl_seconds", value: 604800, source: "default", restart_required: false, kind: "u64", section: "downloads" },
-    { key: "auth.session_expiry_hours", value: 168, source: "file", restart_required: false, kind: "u64", section: "session" },
-    { key: "activity_feed.retention_days", value: 30, source: "default", restart_required: false, kind: "u32", section: "events" },
+    { key: "server.name", value: "Mariner", source: "db", restart_required: false, kind: "string", is_set: true, section: "general" },
+    { key: "trickplay.enabled", value: true, source: "file", restart_required: false, kind: "bool", is_set: true, section: "playback" },
+    { key: "enrichment.probe_enabled", value: true, source: "default", restart_required: true, kind: "bool", is_set: true, section: "enrichment" },
+    { key: "hls.max_concurrent_sessions", value: 1, source: "default", restart_required: true, kind: "u32", is_set: true, section: "streaming" },
+    { key: "hardware.encoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", is_set: true, section: "hardware" },
+    { key: "hardware.decoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", is_set: true, section: "hardware" },
+    { key: "downloads.ttl_seconds", value: 604800, source: "default", restart_required: false, kind: "u64", is_set: true, section: "downloads" },
+    { key: "auth.session_expiry_hours", value: 168, source: "file", restart_required: false, kind: "u64", is_set: true, section: "session" },
+    { key: "activity_feed.retention_days", value: 30, source: "default", restart_required: false, kind: "u32", is_set: true, section: "events" },
   ],
   read_only: [],
 };

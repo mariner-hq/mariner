@@ -25,7 +25,6 @@
 - MAR-070 — Chapter marker browsing/jump-to-chapter
 - MAR-097 — First-run guided tour
 - MAR-098 — Roadmap/changelog screen
-- MAR-139 — Pre-extract + convert embedded subtitles at scan time (kills the 21–28 s first-serve latency)
 - MAR-140 — Post-play screen: resume / back to browse / next episode
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
 - MAR-142 — Remux webm output target for av1/vp9
@@ -47,7 +46,7 @@
 - MAR-066 — Parental screen-time limits (separate from content rating; overlaps MAR-109)
 - MAR-052 — QR-code device pairing
 - MAR-057 — Send-to-TV handoff
-- MAR-075 — Chromecast casting
+- MAR-075 — Chromecast casting (needs HLS subtitle renditions — `#EXT-X-MEDIA:TYPE=SUBTITLES` in the master playlist / an out-of-band wrapped master — so native/cast players get subtitles; the web player uses a JS WebVTT overlay and is unaffected)
 - MAR-065 — Local network auto-discovery for mobile app
 - MAR-083 — Gesture-based mobile remote control
 - MAR-096 — Client device management screen
@@ -68,7 +67,7 @@
 - MAR-110 — Metadata editor depth
 - MAR-156 — Per-library metadata language (split out of MAR-155: metadata language is a library attribute, not a profile preference; provider client bound per library at scan time)
 - MAR-134 — Alternate-title / script search
-- MAR-111 — Subtitle ecosystem (provider download, HW ASS burn-in)
+- MAR-111 — Subtitle ecosystem: provider download (OpenSubtitles, user-action only) shipped; remaining — verify the OpenSubtitles request/response shape against live docs with a real key (the provider ships unverified, off by default), additional providers (SubDL/Podnapisi/…), bitmap OCR / HW ASS burn-in (deferred; bitmap direction undecided)
 - MAR-112 — Real-time library watching (inotify)
 - MAR-113 — Embedded metadata + local media assets
 - MAR-133 — Scan-time artwork discovery + client upload

@@ -268,14 +268,14 @@ impl SettingsService {
         if let Some(bus) = &self.events {
             bus.publish(&crate::events::SettingsUpdated {
                 key: key.to_owned(),
-                value: value.clone(),
+                value: Self::redacted_value(def, &value),
             })
             .await;
         }
 
         Ok(SettingApplied {
             key: key.to_owned(),
-            value: self.store.get(def),
+            value: Self::redacted_value(def, &self.store.get(def)),
             source: Source::Db,
             restart_required: !def.hot,
         })
@@ -291,22 +291,54 @@ impl SettingsService {
         if let Some(bus) = &self.events {
             bus.publish(&crate::events::SettingsUpdated {
                 key: key.to_owned(),
-                value: self.store.get(def),
+                value: Self::redacted_value(def, &self.store.get(def)),
             })
             .await;
         }
 
         Ok(SettingApplied {
             key: key.to_owned(),
-            value: self.store.get(def),
+            value: Self::redacted_value(def, &self.store.get(def)),
             source: self.store.source(def),
             restart_required: !def.hot,
         })
+    }
+
+    /// The value to publish on the `settings.updated` event. Secret settings
+    /// are write-only: their raw value must never reach the shared bus (SSE,
+    /// webhooks, activity feed), so only a redacted marker is published.
+    fn redacted_value(def: &SettingDef, value: &Value) -> Value {
+        if def.kind.is_secret() {
+            Value::Null
+        } else {
+            value.clone()
+        }
     }
 
     /// Look up a setting def by key — 422 for unknown keys.
     fn lookup(&self, key: &str) -> Result<&'static SettingDef, SettingsError> {
         crate::config::find_setting_def(key)
             .ok_or_else(|| SettingsError::InvalidSettingKey(key.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_settings_are_redacted_from_published_events() {
+        let secret = crate::config::find_setting_def("subtitles.opensubtitles.api_key")
+            .expect("secret setting def");
+        let plain = crate::config::find_setting_def("server.name").expect("plain setting def");
+        assert_eq!(
+            SettingsService::redacted_value(secret, &serde_json::json!("sk-live-secret")),
+            serde_json::Value::Null,
+            "secret values must never be published"
+        );
+        assert_eq!(
+            SettingsService::redacted_value(plain, &serde_json::json!("Box")),
+            serde_json::json!("Box")
+        );
     }
 }

@@ -27,10 +27,11 @@
 - MAR-026 — Smart playlists
 - MAR-027 / MAR-028 / MAR-029 — Direct play / software / hardware (NVENC) transcoding
 - MAR-030 — Subtitle tracks
+- MAR-139 — Pre-extract + convert embedded subtitles: unified the embedded/sidecar/downloaded subtitle data into one `subtitles` table (probe writes embedded rows, `media_subtitle_tracks` dropped), native SRT/ASS→WebVTT conversion via the new `mariner-subtitles` leaf crate, one-pass embedded extraction, background pre-extraction warming (kills the 21–28 s first-serve latency), SDH/title flags, provider download surface (OpenSubtitles), and an item-detail subtitle picker modal with search/preview/download + fps perfect-match
 - MAR-031 — HLS adaptive-bitrate streaming
 - MAR-044 — Trickplay scrubbing thumbnails
 - MAR-045 — Skip intro/credits
-- MAR-046 — Offline downloads / mobile sync
+- MAR-046 — Offline downloads / mobile sync (follow-up: package the item's text subtitles as sidecar `.vtt` alongside the downloaded file so offline playback has subtitles)
 - MAR-119 — mkv→fMP4 remux
 - MAR-129 — AV1 playback verified on NAS
 - MAR-155 — User profiles, personas & preferences (ADR-072): 1:1 account↔profile, profile-owned content ceiling + avatar + preference registry, the self-service `me` tag, `/profile` page, player preference wiring, and the persona `kind` declaration (rendering deferred to MAR-081/MAR-089); feature doc `docs/features/user-profiles.md`
