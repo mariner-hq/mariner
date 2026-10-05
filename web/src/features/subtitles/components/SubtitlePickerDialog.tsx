@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { X } from "lucide-react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -24,11 +25,6 @@ export interface SubtitlePickerDialogProps {
   onClose: () => void;
 }
 
-function trackLabel(language: string | null | undefined, title: string | null | undefined): string {
-  return title ?? displayLanguage(language) ?? language ?? strings.player.default;
-}
-
-/** Compact download count (1234 → "1.2k"). */
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
@@ -85,23 +81,32 @@ export function SubtitlePickerDialog({
         </div>
 
         {tracks.data && tracks.data.length > 0 ? (
-          <ul className="space-y-1">
+          <ul className="max-h-72 space-y-1 overflow-y-auto pr-1">
             {tracks.data.map((track) => (
               <li
                 key={track.id}
                 className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-container px-3 py-2 text-sm text-on-surface"
               >
-                <span className="truncate">{trackLabel(track.language, track.title)}</span>
-                {track.language && (
-                  <span className="text-xs text-on-surface-variant">{track.language}</span>
-                )}
-                <Badge variant="muted">{track.format}</Badge>
-                {track.forced && <Badge variant="muted">{strings.subtitles.forced}</Badge>}
-                {track.hearing_impaired && <Badge variant="muted">{strings.subtitles.sdH}</Badge>}
-                {!track.servable && (
-                  <span className="text-xs text-on-surface-variant">
-                    {strings.subtitles.notSupported}
+                {track.language ? (
+                  <span className="flex items-center gap-1.5">
+                    <span aria-hidden="true">{languageFlag(track.language)}</span>
+                    <span className="truncate">
+                      {displayLanguage(track.language) ?? track.language}
+                    </span>
                   </span>
+                ) : (
+                  <span className="truncate">{track.title ?? strings.player.default}</span>
+                )}
+                {track.language && track.title && (
+                  <span className="truncate text-xs text-on-surface-variant">{track.title}</span>
+                )}
+                <Badge variant="outline">{track.format}</Badge>
+                {track.forced && <Badge variant="warning">{strings.subtitles.forced}</Badge>}
+                {track.hearing_impaired && (
+                  <Badge variant="accent">{strings.subtitles.sdH}</Badge>
+                )}
+                {!track.servable && (
+                  <Badge variant="muted">{strings.subtitles.notSupported}</Badge>
                 )}
               </li>
             ))}
@@ -164,9 +169,11 @@ export function SubtitlePickerDialog({
                         <Badge variant="default">{strings.subtitles.perfectMatch}</Badge>
                       )}
                       {candidate.hearing_impaired && (
-                        <Badge variant="muted">{strings.subtitles.sdH}</Badge>
+                        <Badge variant="accent">{strings.subtitles.sdH}</Badge>
                       )}
-                      {candidate.forced && <Badge variant="muted">{strings.subtitles.forced}</Badge>}
+                      {candidate.forced && (
+                        <Badge variant="warning">{strings.subtitles.forced}</Badge>
+                      )}
                     </div>
                     <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-on-surface-variant">
                       {candidate.language && (
@@ -207,9 +214,27 @@ export function SubtitlePickerDialog({
           </p>
         )}
         {previewKey && preview.data && (
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-surface-container p-3 text-xs text-on-surface-variant">
-            {preview.data}
-          </pre>
+          <div className="rounded-lg bg-surface-container">
+            <div className="flex items-center justify-between border-b border-outline-variant/30 px-3 py-1.5">
+              <span className="text-label-md uppercase tracking-wider text-on-surface-variant">
+                {strings.subtitles.preview}
+              </span>
+              <button
+                type="button"
+                aria-label={strings.common.closeDialog}
+                onClick={() => {
+                  setPreviewKey(null);
+                  preview.reset();
+                }}
+                className="rounded p-1 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap p-3 text-xs text-on-surface-variant">
+              {preview.data}
+            </pre>
+          </div>
         )}
         {download.isError && (
           <p role="alert" className="text-label-md text-error">
