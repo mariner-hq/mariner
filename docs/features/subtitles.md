@@ -4,12 +4,12 @@ Mariner discovers, converts, serves, and (optionally) downloads subtitles.
 
 ## Discovery
 
-On the first `GET /api/v1/items/{id}/subtitles`, the subtitle service runs
-discovery once and persists the rows in the `subtitles` table:
+`GET /api/v1/items/{id}/subtitles` returns the tracks known for an item:
 
-- **Embedded streams** — ffprobe enumerates the container's subtitle streams
-  with `language`, `title`, `forced`, `default`, and `hearing_impaired`
-  dispositions.
+- **Embedded streams** — written by the probe write path (ffprobe) with
+  `language`, `title`, `forced`, `default`, and `hearing_impaired`
+  dispositions. A probed item is served from the DB with no ffprobe call; an
+  unprobed item requests a probe and returns sidecars for that request.
 - **Sidecar files** — co-located files matching the media stem with an optional
   language / forced suffix (`Movie.en.srt`, `Movie.en.forced.srt`). Language
   detection is best-effort (common ISO 639-1/2 codes); an unrecognized suffix
@@ -51,8 +51,9 @@ search and download missing subtitles from OpenSubtitles:
 
 Security and safety:
 
-- The returned download link is validated against an SSRF guard (https/http
-  only, no userinfo, no private/loopback hosts).
+- The returned download link is fetched with a redirect-disabled, no-proxy
+  client after an SSRF guard (https/http only, no userinfo, no private /
+  loopback / link-local / CGNAT hosts, including IPv4-mapped and IPv6 forms).
 - Payloads are size-capped (10 MiB) and the format is sniffed server-side.
 - Downloads are deduplicated per `(item, provider, provider_file_id)`.
 - The API key is env/TOML configuration and is never logged.

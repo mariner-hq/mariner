@@ -83,7 +83,8 @@ pub async fn find_by_media_item_id(
                     hearing_impaired, track_index, file_path, converted_path, provider, \
                     provider_file_id, created_at, updated_at \
              FROM subtitles WHERE media_item_id = ?1 \
-             ORDER BY source, track_index, file_path",
+             ORDER BY CASE source WHEN 'embedded' THEN 0 WHEN 'external' THEN 1 ELSE 2 END, \
+                      track_index, file_path",
     )
     .bind(media_item_id)
     .fetch_all(pool)

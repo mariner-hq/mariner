@@ -97,7 +97,7 @@ export function SubtitlePickerDialog({
         if (!next) onClose();
       }}
       title={strings.subtitles.heading}
-      description={itemFps != null ? `${itemTitle} · ${itemFps} fps` : itemTitle}
+      description={itemFps != null ? `${itemTitle} · ${itemFps} ${strings.subtitles.fps}` : itemTitle}
       className="max-w-2xl"
     >
       <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
@@ -162,6 +162,7 @@ export function SubtitlePickerDialog({
           <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
+              aria-pressed={languageFilter === null}
               onClick={() => setLanguageFilter(null)}
               className={cn(
                 "rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
@@ -176,6 +177,7 @@ export function SubtitlePickerDialog({
               <button
                 key={code}
                 type="button"
+                aria-pressed={languageFilter === code}
                 onClick={() => setLanguageFilter(code)}
                 className={cn(
                   "flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
@@ -277,6 +279,9 @@ export function SubtitlePickerDialog({
           </ul>
         )}
 
+        {previewKey && preview.isPending && (
+          <p className="text-label-md text-on-surface-variant">{strings.subtitles.previewing}</p>
+        )}
         {previewKey && preview.isError && (
           <p role="alert" className="text-label-md text-error">
             {strings.subtitles.previewFailed}

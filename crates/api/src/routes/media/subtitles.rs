@@ -1,14 +1,14 @@
 //! Subtitle endpoints — discover and serve subtitle tracks as
 //! WebVTT for HTML5 `<track>` elements.
 //!
-//! - `GET /api/v1/items/{id}/subtitles` — list every discoverable track
-//!   (embedded streams via ffprobe + co-located sidecar files). The first
-//!   request for an item runs discovery; later requests read the cached
-//!   rows.
+//! - `GET /api/v1/items/{id}/subtitles` — list every discoverable track.
+//!   Embedded streams come from the probe write path (no ffprobe here);
+//!   sidecar files are scanned from the media directory. An item that has not
+//!   been probed yet requests a probe and returns sidecars meanwhile.
 //! - `GET /api/v1/items/{id}/subtitles/{track_id}` — serve the track's
-//!   WebVTT bytes. Embedded tracks are extracted from the container and
-//!   SRT/ASS sources are converted to WebVTT on first request, then served
-//!   from the cache (`subtitles.cache_dir`).
+//!   WebVTT bytes. Embedded tracks are materialized in one ffmpeg pass;
+//!   sidecar SRT/ASS is converted natively (ffmpeg fallback), cached under
+//!   `subtitles.cache_dir`.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -133,8 +133,10 @@ pub async fn serve_subtitle(
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/vtt; charset=utf-8")
         // Extracted/converted files are stable per (item, track) — a day-long
-        // client cache avoids re-fetching the same track on every player load.
-        .header(header::CACHE_CONTROL, "public, max-age=86400")
+        // cache avoids re-fetching on every player load. `private` (not
+        // `public`): the response is authorization- and restriction-gated.
+        .header(header::CACHE_CONTROL, "private, max-age=86400")
+        .header(header::VARY, "Cookie")
         .body(Body::from(bytes))
         .map_err(|e| ApiError::Internal(format!("failed to build subtitle response: {e}")))
 }

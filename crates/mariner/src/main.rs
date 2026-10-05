@@ -631,25 +631,33 @@ async fn main() {
                 .with_download_languages(config.subtitles.download.languages.clone());
         if config.subtitles.download.enabled && !config.subtitles.download.api_key.is_empty() {
             use mariner_core::{OpenSubtitlesProvider, SubtitleGateway, SubtitleProviderError};
-            match OpenSubtitlesProvider::new(config.subtitles.download.api_key.clone()) {
-                Ok(mut provider) => {
-                    if let Some(base) = &config.subtitles.download.base_url {
-                        provider = provider.with_base_url(base.clone());
+            let provider_name = config.subtitles.download.provider.as_str();
+            if provider_name != "opensubtitles" {
+                tracing::warn!(
+                    provider = %provider_name,
+                    "unknown subtitle provider — download disabled (only \"opensubtitles\" is implemented)"
+                );
+            } else {
+                match OpenSubtitlesProvider::new(config.subtitles.download.api_key.clone()) {
+                    Ok(mut provider) => {
+                        if let Some(base) = &config.subtitles.download.base_url {
+                            provider = provider.with_base_url(base.clone());
+                        }
+                        let gateway = SubtitleGateway::new()
+                            .with_providers(vec![std::sync::Arc::new(provider)]);
+                        subtitle_service = subtitle_service.with_gateway(gateway);
+                        tracing::info!(
+                            provider = %provider_name,
+                            languages = ?config.subtitles.download.languages,
+                            "subtitle provider download enabled"
+                        );
                     }
-                    let gateway =
-                        SubtitleGateway::new().with_providers(vec![std::sync::Arc::new(provider)]);
-                    subtitle_service = subtitle_service.with_gateway(gateway);
-                    tracing::info!(
-                        provider = %config.subtitles.download.provider,
-                        languages = ?config.subtitles.download.languages,
-                        "subtitle provider download enabled"
-                    );
-                }
-                Err(SubtitleProviderError::ProviderFailure(e)) => {
-                    tracing::warn!(error = %e, "subtitle provider client failed to build — download disabled");
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, "subtitle provider setup failed — download disabled");
+                    Err(SubtitleProviderError::ProviderFailure(e)) => {
+                        tracing::warn!(error = %e, "subtitle provider client failed to build — download disabled");
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "subtitle provider setup failed — download disabled");
+                    }
                 }
             }
         }

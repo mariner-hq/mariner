@@ -197,6 +197,9 @@ pub struct SubtitleService {
     /// concurrent `list()` calls for the same undiscovered item cannot both
     /// spawn ffprobe. See [`SubtitleService::acquire_discovery_lock`].
     discovery_locks: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// Per-track materialization locks — serializes `serve` and the background
+    /// warmer so they never write the same `.vtt` cache file concurrently.
+    track_locks: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     /// External provider gateway for search/download (None = feature off).
     gateway: Option<mariner_providers::subtitles::SubtitleGateway>,
     /// Pre-extract discovered embedded text tracks in the background.
@@ -248,6 +251,7 @@ impl SubtitleService {
             cache_dir,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_SUBTITLE_JOBS)),
             discovery_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            track_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
             gateway: None,
             pre_extract: true,
             download_languages: Vec::new(),
@@ -508,6 +512,19 @@ impl SubtitleService {
                     path: PathBuf::from(cached),
                 });
             }
+            // Serialize against the background warmer: without this, both can
+            // write the same deterministic `.vtt` and the API may read a
+            // half-written file.
+            let _track_lock = self.acquire_track_lock(&track.id).await;
+            if let Some(cached) =
+                subtitle::find_by_id_and_item(&self.pool, track.id.clone(), item_id.clone())
+                    .await?
+                    .and_then(|fresh| fresh.converted_path)
+            {
+                return Ok(ServedSubtitle {
+                    path: PathBuf::from(cached),
+                });
+            }
             let track_index = track.track_index.ok_or_else(|| {
                 SubtitleServiceError::Internal(format!(
                     "embedded subtitle track {track_id} has no track index"
@@ -539,9 +556,16 @@ impl SubtitleService {
                 let output = self.convert_path(item_id.clone(), track.id.clone());
                 self.create_cache_dir(item_id).await?;
                 // Native text conversion first — no ffmpeg for SRT/ASS files.
+                // The parse is CPU-bound; the file read is async, the convert
+                // runs on the blocking pool.
                 if matches!(format, SubtitleFormat::Srt | SubtitleFormat::Ass) {
                     if let Ok(text) = tokio::fs::read_to_string(&source).await {
-                        if let Ok(vtt) = mariner_subtitles::to_webvtt(format, &text) {
+                        let converted = tokio::task::spawn_blocking(move || {
+                            mariner_subtitles::to_webvtt(format, &text)
+                        })
+                        .await
+                        .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?;
+                        if let Ok(vtt) = converted {
                             tokio::fs::write(&output, vtt)
                                 .await
                                 .map_err(|e| SubtitleServiceError::IoError(e.to_string()))?;
@@ -686,11 +710,12 @@ impl SubtitleService {
         };
 
         let safe_id = sanitize_download_id(&candidate.provider_file_id);
+        let safe_provider = sanitize_download_id(&candidate.provider);
         self.create_cache_dir(item_id.clone()).await?;
         let output = self
             .cache_dir
             .join(item_id.to_string())
-            .join(format!("downloaded-{safe_id}.{ext}"));
+            .join(format!("downloaded-{safe_provider}-{safe_id}.{ext}"));
         tokio::fs::write(&output, &bytes)
             .await
             .map_err(|e| SubtitleServiceError::IoError(e.to_string()))?;
@@ -723,7 +748,10 @@ impl SubtitleService {
 
         let rows = subtitle::find_by_media_item_id(&self.pool, item_id).await?;
         rows.into_iter()
-            .find(|r| r.provider_file_id.as_deref() == Some(candidate.provider_file_id.as_str()))
+            .find(|r| {
+                r.provider.as_deref() == Some(candidate.provider.as_str())
+                    && r.provider_file_id.as_deref() == Some(candidate.provider_file_id.as_str())
+            })
             .ok_or_else(|| {
                 SubtitleServiceError::Internal("downloaded subtitle row not found".into())
             })
@@ -768,19 +796,26 @@ impl SubtitleService {
                 return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
             }
         }
+        if item.missing_since.is_some() {
+            return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
+        }
 
         let bytes = gateway.download(candidate).await?;
         if bytes.is_empty() {
             return Err(SubtitleServiceError::DownloadFailed("empty payload".into()));
         }
-        match sniff_format(&bytes) {
+        let format = sniff_format(&bytes);
+        match format {
             SubtitleFormat::Vtt => Ok(bytes),
             SubtitleFormat::Srt | SubtitleFormat::Ass => {
-                let format = sniff_format(&bytes);
-                let text = String::from_utf8_lossy(&bytes);
-                mariner_subtitles::to_webvtt(format, &text)
-                    .map(String::into_bytes)
-                    .map_err(|e| SubtitleServiceError::DownloadFailed(e.to_string()))
+                // Decode + parse (potentially 10 MiB) off the async worker.
+                tokio::task::spawn_blocking(move || {
+                    let text = String::from_utf8_lossy(&bytes);
+                    mariner_subtitles::to_webvtt(format, &text).map(String::into_bytes)
+                })
+                .await
+                .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
+                .map_err(|e| SubtitleServiceError::DownloadFailed(e.to_string()))
             }
             SubtitleFormat::Unsupported => Err(SubtitleServiceError::DownloadFailed(
                 "unrecognized subtitle format".into(),
@@ -886,6 +921,18 @@ impl SubtitleService {
         let this = self.clone();
         tokio::spawn(async move {
             for (track_id, track_index, output) in pending {
+                // Serialize against `serve`: acquire the per-track lock and
+                // re-check so a concurrent serve (or an earlier warm) that
+                // already materialized the file is not overwritten.
+                let _track_lock = this.acquire_track_lock(&track_id).await;
+                if let Ok(Some(fresh)) =
+                    subtitle::find_by_id_and_item(&this.pool, track_id.clone(), item_id.clone())
+                        .await
+                {
+                    if fresh.converted_path.is_some() {
+                        continue;
+                    }
+                }
                 if this.create_cache_dir(item_id.clone()).await.is_err() {
                     continue;
                 }
@@ -942,6 +989,20 @@ impl SubtitleService {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             map.entry(item_id.to_string())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        lock.lock_owned().await
+    }
+
+    /// Acquire the per-track materialization lock (serve vs background warm).
+    async fn acquire_track_lock(&self, track_id: &SubtitleId) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut map = self
+                .track_locks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            map.entry(track_id.to_string())
                 .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
                 .clone()
         };

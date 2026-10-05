@@ -16,7 +16,6 @@ import { usePlayer } from "@/features/player/hooks/use-player";
 import { useItemExit } from "@/features/party/hooks/use-item-exit";
 import { itemDisplayTitle } from "@/lib/item-title";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
-import { isServableSubtitleFormat } from "@/features/player/lib/player-utils";
 import { displayLanguage } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
@@ -245,28 +244,19 @@ export const PlayerShell = memo(function PlayerShell() {
   //
   // Every track is listed — unservable bitmap tracks become disabled rows
   // rather than silently vanishing (the resolver still auto-selects servable
-  // formats only). Until `servable`/`hearing_impaired` land in the generated
-  // schema they are read defensively, falling back to the format predicate.
+  // formats only). `servable`/`hearing_impaired` come straight from the DTO.
   const subtitleOptions = useMemo(
     () =>
       subtitleTracks.map((track) => {
         const languageName = displayLanguage(track.language) ?? "";
-        const servable =
-          "servable" in track && typeof track.servable === "boolean"
-            ? track.servable
-            : isServableSubtitleFormat(track.format);
-        const hearingImpaired =
-          "hearing_impaired" in track && typeof track.hearing_impaired === "boolean"
-            ? track.hearing_impaired
-            : false;
         return {
           id: track.id,
           label: languageName || track.language || strings.player.default,
           languageName,
           language: track.language ?? "",
           forced: track.forced,
-          servable,
-          hearingImpaired,
+          servable: track.servable,
+          hearingImpaired: track.hearing_impaired,
         };
       }),
     [subtitleTracks],

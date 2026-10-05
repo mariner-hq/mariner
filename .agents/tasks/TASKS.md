@@ -25,7 +25,6 @@
 - MAR-070 — Chapter marker browsing/jump-to-chapter
 - MAR-097 — First-run guided tour
 - MAR-098 — Roadmap/changelog screen
-- MAR-139 — Pre-extract + convert embedded subtitles at scan time (kills the 21–28 s first-serve latency)
 - MAR-140 — Post-play screen: resume / back to browse / next episode
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
 - MAR-142 — Remux webm output target for av1/vp9
@@ -68,7 +67,7 @@
 - MAR-110 — Metadata editor depth
 - MAR-156 — Per-library metadata language (split out of MAR-155: metadata language is a library attribute, not a profile preference; provider client bound per library at scan time)
 - MAR-134 — Alternate-title / script search
-- MAR-111 — Subtitle ecosystem (provider download, HW ASS burn-in)
+- MAR-111 — Subtitle ecosystem: provider download (OpenSubtitles, user-action only) shipped; remaining — verify the OpenSubtitles request/response shape against live docs with a real key (the provider ships unverified, off by default), additional providers (SubDL/Podnapisi/…), bitmap OCR / HW ASS burn-in (deferred; bitmap direction undecided)
 - MAR-112 — Real-time library watching (inotify)
 - MAR-113 — Embedded metadata + local media assets
 - MAR-133 — Scan-time artwork discovery + client upload

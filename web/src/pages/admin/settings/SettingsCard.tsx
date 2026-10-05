@@ -100,9 +100,13 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
     });
   }, [settings, touched]);
 
-  const dirty = settings.filter(
-    (setting) => touched[setting.key] && valueString(drafts[setting.key]) !== valueString(setting.value),
-  );
+  const dirty = settings.filter((setting) => {
+    if (!touched[setting.key]) return false;
+    if (valueString(drafts[setting.key]) !== valueString(setting.value)) return true;
+    // A stored secret is never echoed (snapshot value is null), so clearing it
+    // must count as a change even though "" === "" textually.
+    return setting.kind === "secret" && setting.is_set && valueString(drafts[setting.key]) === "";
+  });
   const numericEmpty = settings.some(
     (setting) =>
       NUMERIC_KINDS.some((numeric) => numeric === setting.kind) &&

@@ -46,7 +46,7 @@ impl ProvidersConfig {
                         LibraryType::Movie => &mut self.movie,
                         LibraryType::Tv => &mut self.tv,
                         LibraryType::Music => &mut self.music,
-                        _ => unreachable!(),
+                        _ => continue,
                     };
                     *target = cfg;
                 }
@@ -83,7 +83,7 @@ impl ProvidersConfig {
                 LibraryType::Movie => &mut self.movie,
                 LibraryType::Tv => &mut self.tv,
                 LibraryType::Music => &mut self.music,
-                _ => unreachable!(),
+                _ => continue,
             };
             *target = cfg;
         }
@@ -124,7 +124,7 @@ impl ProvidersConfig {
                 LibraryType::Movie => &mut self.movie,
                 LibraryType::Tv => &mut self.tv,
                 LibraryType::Music => &mut self.music,
-                _ => unreachable!(),
+                _ => continue,
             };
             *target = cfg;
         }

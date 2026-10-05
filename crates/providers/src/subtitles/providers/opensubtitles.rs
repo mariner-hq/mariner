@@ -14,7 +14,7 @@ use serde::Deserialize;
 use super::super::error::SubtitleProviderError;
 use super::super::traits::SubtitleProvider;
 use super::super::types::{SubtitleCandidate, SubtitleQuery};
-use crate::http_client::{build_http_client, HttpClient};
+use crate::http_client::{build_image_http_client, HttpClient};
 use crate::traits::RateLimit;
 
 /// Default OpenSubtitles REST base URL.
@@ -39,7 +39,9 @@ impl OpenSubtitlesProvider {
     /// Build a provider with the default base URL.
     pub fn new(api_key: impl Into<String>) -> Result<Self, SubtitleProviderError> {
         Ok(Self {
-            client: build_http_client()
+            // Redirects disabled + no proxy: the download link is provider
+            // data, so following a redirect could reach a private target (SSRF).
+            client: build_image_http_client()
                 .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?,
             base_url: DEFAULT_BASE_URL.to_owned(),
             api_key: api_key.into(),
@@ -52,11 +54,6 @@ impl OpenSubtitlesProvider {
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into().trim_end_matches('/').to_owned();
         self
-    }
-
-    /// Whether an API key is configured (empty key = provider disabled).
-    pub fn has_key(&self) -> bool {
-        !self.api_key.is_empty()
     }
 
     /// Allow loopback/private download hosts (tests only).
@@ -230,6 +227,12 @@ fn map_reqwest(e: reqwest::Error) -> SubtitleProviderError {
 
 /// Reject non-http(s), userinfo-bearing, or private/loopback download hosts
 /// unless explicitly allowed (tests).
+///
+/// This inspects the URL's literal host only — DNS is not resolved here, so a
+/// public hostname that resolves to a private address is not caught. The
+/// client is redirect-disabled and no-proxy (see `new`), which closes the
+/// redirect-based bypass; the residual DNS-rebinding surface is the provider's
+/// own domain, trusted by configuration.
 fn is_safe_download_url(raw: &str, allow_private: bool) -> bool {
     let Ok(url) = reqwest::Url::parse(raw) else {
         return false;
@@ -246,6 +249,9 @@ fn is_safe_download_url(raw: &str, allow_private: bool) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
+    // `host_str()` keeps the brackets on IPv6 literals; strip them before the
+    // IpAddr parse so `[::1]`/`[fc00::1]` are checked, not treated as hostnames.
+    let host = host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         return !is_private_ip(ip);
     }
@@ -255,11 +261,34 @@ fn is_safe_download_url(raw: &str, allow_private: bool) -> bool {
 
 fn is_private_ip(ip: std::net::IpAddr) -> bool {
     match ip {
-        std::net::IpAddr::V4(v4) => {
-            v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+        std::net::IpAddr::V4(v4) => is_private_v4(v4),
+        std::net::IpAddr::V6(v6) => {
+            // IPv4-mapped (::ffff:a.b.c.d) resolves to the embedded v4 address.
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_v4(v4);
+            }
+            let first = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (first & 0xfe00) == 0xfc00 // unique-local fc00::/7
+                || (first & 0xffc0) == 0xfe80 // link-local fe80::/10
         }
-        std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
     }
+}
+
+/// Private / reserved IPv4 ranges that must never be a download target.
+fn is_private_v4(v4: std::net::Ipv4Addr) -> bool {
+    let [a, b, ..] = v4.octets();
+    v4.is_private()
+        || v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || a == 0
+        || (a == 100 && (64..=127).contains(&b)) // CGNAT 100.64.0.0/10
+        || (a == 169 && b == 254) // link-local 169.254.0.0/16
 }
 
 fn parse_search_item(item: SearchItem) -> Option<SubtitleCandidate> {
@@ -366,6 +395,27 @@ mod tests {
         ));
         // Loopback allowed only with the test flag.
         assert!(is_safe_download_url("http://127.0.0.1/a.srt", true));
+    }
+
+    #[test]
+    fn ssrf_guard_covers_ipv6_and_reserved_v4_ranges() {
+        // IPv6 loopback / unspecified / ULA / link-local / multicast.
+        assert!(!is_safe_download_url("http://[::1]/a.srt", false));
+        assert!(!is_safe_download_url("http://[::]/a.srt", false));
+        assert!(!is_safe_download_url("http://[fc00::1]/a.srt", false));
+        assert!(!is_safe_download_url("http://[fe80::1]/a.srt", false));
+        assert!(!is_safe_download_url("http://[ff00::1]/a.srt", false));
+        // IPv4-mapped IPv6 → the embedded v4 address decides.
+        assert!(!is_safe_download_url(
+            "http://[::ffff:127.0.0.1]/a.srt",
+            false
+        ));
+        // Reserved v4 ranges.
+        assert!(!is_safe_download_url("http://169.254.1.1/a.srt", false));
+        assert!(!is_safe_download_url("http://100.64.0.1/a.srt", false));
+        assert!(!is_safe_download_url("http://0.0.0.0/a.srt", false));
+        // The url crate canonicalizes integer hosts to dotted v4.
+        assert!(!is_safe_download_url("http://2130706433/a.srt", false));
     }
 
     #[test]

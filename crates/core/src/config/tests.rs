@@ -1159,6 +1159,11 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(config.subtitles.download.provider, "opensubtitles");
         assert_eq!(config.subtitles.download.api_key, "test-key");
         assert_eq!(config.subtitles.download.languages, vec!["en", "fr"]);
+        assert_eq!(
+            config.subtitles.download.base_url.as_deref(),
+            Some("https://api.example.test/v1"),
+            "subtitles.download.base_url should come from the [subtitles.download] section"
+        );
 
         // [hls] fields.
         assert_eq!(

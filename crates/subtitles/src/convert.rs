@@ -8,9 +8,6 @@ pub enum ConvertError {
     /// The format has no native converter (bitmap subtitles, unknown codecs).
     #[error("unsupported subtitle format for native conversion: {0:?}")]
     Unsupported(SubtitleFormat),
-    /// The converter produced no cues.
-    #[error("subtitle conversion produced no cues")]
-    Empty,
 }
 
 /// Convert a text subtitle document to WebVTT.
@@ -160,5 +157,14 @@ mod tests {
     fn unsupported_format_errors() {
         let err = to_webvtt(SubtitleFormat::Unsupported, "x").expect_err("err");
         assert!(matches!(err, ConvertError::Unsupported(_)));
+    }
+
+    #[test]
+    fn srt_crlf_input_is_normalized() {
+        let srt = "1\r\n00:00:01,000 --> 00:00:03,000\r\nHi\r\n\r\n";
+        let vtt = to_webvtt(SubtitleFormat::Srt, srt).expect("convert");
+        assert!(vtt.starts_with("WEBVTT"));
+        assert!(vtt.contains("00:00:01.000 --> 00:00:03.000"));
+        assert!(!vtt.contains('\r'));
     }
 }

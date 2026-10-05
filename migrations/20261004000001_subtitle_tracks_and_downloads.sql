@@ -11,9 +11,9 @@
 -- pre-alpha in-place migration window (founding premise; MAR-131 consolidates
 -- history before 0.1.0).
 --
--- `media_subtitle_tracks` is intentionally left in place for now: the
--- technical-info surface still reads it. Unifying the two tables is a
--- follow-up (see docs/plans/subtitles.md).
+-- `media_subtitle_tracks` is dropped at the end of this migration: embedded
+-- subtitle rows move into the unified `subtitles` table, written by the probe
+-- write path.
 
 CREATE TABLE subtitles_new (
     id                TEXT PRIMARY KEY,

@@ -27,6 +27,7 @@
 - MAR-026 — Smart playlists
 - MAR-027 / MAR-028 / MAR-029 — Direct play / software / hardware (NVENC) transcoding
 - MAR-030 — Subtitle tracks
+- MAR-139 — Pre-extract + convert embedded subtitles: unified the embedded/sidecar/downloaded subtitle data into one `subtitles` table (probe writes embedded rows, `media_subtitle_tracks` dropped), native SRT/ASS→WebVTT conversion via the new `mariner-subtitles` leaf crate, one-pass embedded extraction, background pre-extraction warming (kills the 21–28 s first-serve latency), SDH/title flags, provider download surface (OpenSubtitles), and an item-detail subtitle picker modal with search/preview/download + fps perfect-match
 - MAR-031 — HLS adaptive-bitrate streaming
 - MAR-044 — Trickplay scrubbing thumbnails
 - MAR-045 — Skip intro/credits

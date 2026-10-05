@@ -65,6 +65,17 @@ export function SecretInput({
         spellCheck={false}
         className="min-w-0 flex-1 bg-transparent py-2 text-sm text-on-surface outline-none placeholder:text-on-surface-variant/60"
       />
+      {isSet && value.length === 0 && (
+        <button
+          type="button"
+          aria-label={strings.settings.secretClear}
+          title={strings.settings.secretClear}
+          onClick={() => onChange("")}
+          className="rounded px-1.5 py-1 text-xs font-medium text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+        >
+          {strings.settings.secretClear}
+        </button>
+      )}
       <button
         type="button"
         aria-label={visible ? strings.settings.secretHide : strings.settings.secretShow}
@@ -80,8 +91,8 @@ export function SecretInput({
       </button>
       <button
         type="button"
-        aria-label={strings.settings.secretCopy}
-        title={strings.settings.secretCopy}
+        aria-label={copied ? strings.settings.secretCopied : strings.settings.secretCopy}
+        title={copied ? strings.settings.secretCopied : strings.settings.secretCopy}
         onClick={copy}
         disabled={value.length === 0}
         className="rounded p-1.5 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:opacity-40"

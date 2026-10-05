@@ -82,7 +82,7 @@ pub fn native_extension(format: SubtitleFormat) -> Option<&'static str> {
 /// `"AR"` → `"ar"`. Returns `None` for anything unrecognized (never guessed).
 pub fn normalize_language(input: &str) -> Option<String> {
     let s = input.trim().to_lowercase();
-    if s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()) {
+    if s.len() == 2 && ISO_639_1_CODES.contains(&s.as_str()) {
         return Some(s);
     }
     if let Some((_, code)) = THREE_TO_TWO.iter().find(|(three, _)| *three == s) {
@@ -93,6 +93,23 @@ pub fn normalize_language(input: &str) -> Option<String> {
     }
     None
 }
+
+/// ISO 639-1 alpha-2 codes (the full 184-entry standard set). Shared with the
+/// sidecar/stream language parser in `mariner-media`.
+pub const ISO_639_1_CODES: &[&str] = &[
+    "aa", "ab", "ae", "af", "ak", "am", "an", "ar", "as", "av", "ay", "az", "ba", "be", "bg", "bh",
+    "bi", "bm", "bn", "bo", "br", "bs", "ca", "ce", "ch", "co", "cr", "cs", "cu", "cv", "cy", "da",
+    "de", "dv", "dz", "ee", "el", "en", "eo", "es", "et", "eu", "fa", "ff", "fi", "fj", "fo", "fr",
+    "fy", "ga", "gd", "gl", "gn", "gu", "gv", "ha", "he", "hi", "ho", "hr", "ht", "hu", "hy", "hz",
+    "ia", "id", "ie", "ig", "ii", "ik", "io", "is", "it", "iu", "ja", "jv", "ka", "kg", "ki", "kj",
+    "kk", "kl", "km", "kn", "ko", "kr", "ks", "ku", "kv", "kw", "ky", "la", "lb", "lg", "li", "ln",
+    "lo", "lt", "lu", "lv", "mg", "mh", "mi", "mk", "ml", "mn", "mr", "ms", "mt", "my", "na", "nb",
+    "nd", "ne", "ng", "nl", "nn", "no", "nr", "nv", "ny", "oc", "oj", "om", "or", "os", "pa", "pi",
+    "pl", "ps", "pt", "qu", "rm", "rn", "ro", "ru", "rw", "sa", "sc", "sd", "se", "sg", "si", "sk",
+    "sl", "sm", "sn", "so", "sq", "sr", "ss", "st", "su", "sv", "sw", "ta", "te", "tg", "th", "ti",
+    "tk", "tl", "tn", "to", "tr", "ts", "tt", "tw", "ty", "ug", "uk", "ur", "uz", "ve", "vi", "vo",
+    "wa", "wo", "xh", "yi", "yo", "za", "zh", "zu",
+];
 
 /// Common ISO 639-2/3 → ISO 639-1 mappings (the spellings seen in filenames
 /// and provider payloads).
@@ -221,5 +238,24 @@ mod tests {
         assert_eq!(native_extension(SubtitleFormat::Ass), Some("ass"));
         assert_eq!(native_extension(SubtitleFormat::Vtt), Some("vtt"));
         assert_eq!(native_extension(SubtitleFormat::Unsupported), None);
+    }
+
+    #[test]
+    fn normalize_language_maps_codes_and_names() {
+        assert_eq!(normalize_language("AR").as_deref(), Some("ar"));
+        assert_eq!(normalize_language(" en ").as_deref(), Some("en"));
+        assert_eq!(normalize_language("eng").as_deref(), Some("en"));
+        assert_eq!(normalize_language("deu").as_deref(), Some("de"));
+        assert_eq!(normalize_language("Arabic").as_deref(), Some("ar"));
+        assert_eq!(normalize_language("french").as_deref(), Some("fr"));
+    }
+
+    #[test]
+    fn normalize_language_rejects_unknown_values() {
+        // Two ASCII letters that are not ISO 639-1 must not be accepted.
+        assert_eq!(normalize_language("xx"), None);
+        assert_eq!(normalize_language("zz"), None);
+        assert_eq!(normalize_language("klingon"), None);
+        assert_eq!(normalize_language("12"), None);
     }
 }

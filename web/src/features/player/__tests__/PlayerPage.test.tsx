@@ -453,8 +453,8 @@ describe("PlayerPage", () => {
     const api = setupMocks();
     api("subtitles.items.subtitles.get").mockResolvedValue({
       data: [
-        { id: "sub-1", media_item_id: "item-1", language: "en", format: "vtt", source: "embedded", forced: false, is_default: true, created_at: 0, updated_at: 0 },
-        { id: "sub-2", media_item_id: "item-1", language: "fr", format: "vtt", source: "external", forced: true, is_default: false, created_at: 0, updated_at: 0 },
+        { id: "sub-1", media_item_id: "item-1", language: "en", format: "vtt", source: "embedded", forced: false, is_default: true, servable: true, hearing_impaired: false, created_at: 0, updated_at: 0 },
+        { id: "sub-2", media_item_id: "item-1", language: "fr", format: "vtt", source: "external", forced: true, is_default: false, servable: true, hearing_impaired: false, created_at: 0, updated_at: 0 },
       ],
       error: undefined,
     });
@@ -468,8 +468,8 @@ describe("PlayerPage", () => {
     expect(await screen.findByText("1080p")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: strings.player.subtitles }));
-    expect(screen.getByText("en")).toBeInTheDocument();
-    expect(screen.getByText("fr")).toBeInTheDocument();
+    expect(screen.getByText("English")).toBeInTheDocument();
+    expect(screen.getByText("French")).toBeInTheDocument();
     expect(screen.getByText(strings.player.forced)).toBeInTheDocument();
   });
 
@@ -481,8 +481,8 @@ describe("PlayerPage", () => {
     // servable-format filter.
     api("subtitles.items.subtitles.get").mockResolvedValue({
       data: [
-        { id: "sub-bitmap", media_item_id: "item-1", language: "en", format: "hdmv_pgs_subtitle", source: "embedded", forced: false, is_default: true, created_at: 0, updated_at: 0 },
-        { id: "sub-srt", media_item_id: "item-1", language: "de", format: "srt", source: "external", forced: false, is_default: true, created_at: 0, updated_at: 0 },
+        { id: "sub-bitmap", media_item_id: "item-1", language: "en", format: "hdmv_pgs_subtitle", source: "embedded", forced: false, is_default: true, servable: false, hearing_impaired: false, created_at: 0, updated_at: 0 },
+        { id: "sub-srt", media_item_id: "item-1", language: "de", format: "srt", source: "external", forced: false, is_default: true, servable: true, hearing_impaired: false, created_at: 0, updated_at: 0 },
       ],
       error: undefined,
     });
