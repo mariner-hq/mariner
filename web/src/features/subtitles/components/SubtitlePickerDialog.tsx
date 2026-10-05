@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 
 import { Badge } from "@/components/ui/Badge";
@@ -7,11 +7,13 @@ import { Dialog } from "@/components/ui/Dialog";
 import { isApiError } from "@/lib/api";
 import { displayLanguage, languageFlag } from "@/lib/format";
 import { strings } from "@/lib/strings";
+import { cn } from "@/lib/utils";
 import {
   useDownloadSubtitle,
   usePreviewSubtitle,
   useSearchSubtitles,
   useSubtitleTracks,
+  type SubtitleCandidate,
 } from "../hooks/use-subtitles";
 
 export interface SubtitlePickerDialogProps {
@@ -51,7 +53,35 @@ export function SubtitlePickerDialog({
   const preview = usePreviewSubtitle(itemId);
   const [previewKey, setPreviewKey] = useState<string | null>(null);
 
-  const candidates = search.data ?? [];
+  const candidates = useMemo(() => search.data ?? [], [search.data]);
+  const [languageFilter, setLanguageFilter] = useState<string | null>(null);
+
+  const languageOptions = useMemo(() => {
+    const codes = new Set<string>();
+    for (const candidate of candidates) {
+      if (candidate.language) codes.add(candidate.language);
+    }
+    return [...codes].sort();
+  }, [candidates]);
+
+  // Closest to the item's fps first (perfect matches at the top), then grouped
+  // by language, then most-downloaded. The language filter narrows first.
+  const visibleCandidates = useMemo(() => {
+    const fpsDistance = (candidate: SubtitleCandidate): number =>
+      itemFps != null && candidate.fps != null
+        ? Math.abs(candidate.fps - itemFps)
+        : Number.POSITIVE_INFINITY;
+    return candidates
+      .filter((candidate) => languageFilter == null || candidate.language === languageFilter)
+      .sort((a, b) => {
+        const distance = fpsDistance(a) - fpsDistance(b);
+        if (distance !== 0) return distance;
+        const languageA = a.language ?? "";
+        const languageB = b.language ?? "";
+        if (languageA !== languageB) return languageA.localeCompare(languageB);
+        return (b.downloads ?? -1) - (a.downloads ?? -1);
+      });
+  }, [candidates, languageFilter, itemFps]);
   const searchErrorCode = isApiError(search.error) ? search.error.code : null;
   const searchMessage =
     searchErrorCode === "not_found"
@@ -128,9 +158,48 @@ export function SubtitlePickerDialog({
           </p>
         )}
 
-        {candidates.length > 0 && (
+        {languageOptions.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setLanguageFilter(null)}
+              className={cn(
+                "rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
+                languageFilter === null
+                  ? "bg-secondary-container text-on-secondary-container"
+                  : "bg-surface-container-high text-on-surface-variant hover:text-on-surface",
+              )}
+            >
+              {strings.subtitles.allLanguages}
+            </button>
+            {languageOptions.map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setLanguageFilter(code)}
+                className={cn(
+                  "flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
+                  languageFilter === code
+                    ? "bg-secondary-container text-on-secondary-container"
+                    : "bg-surface-container-high text-on-surface-variant hover:text-on-surface",
+                )}
+              >
+                <span aria-hidden="true">{languageFlag(code)}</span>
+                {displayLanguage(code) ?? code}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {candidates.length > 0 && visibleCandidates.length === 0 && (
+          <p className="text-label-md text-on-surface-variant">
+            {strings.subtitles.noLanguageResults}
+          </p>
+        )}
+
+        {visibleCandidates.length > 0 && (
           <ul className="max-h-72 space-y-1 overflow-y-auto pr-1">
-            {candidates.map((candidate) => {
+            {visibleCandidates.map((candidate) => {
               const key = `${candidate.provider}:${candidate.provider_file_id}`;
               const busy =
                 download.isPending &&

@@ -1631,6 +1631,8 @@ export const strings = {
     searching: "Searching…",
     none: "No subtitle tracks for this title yet.",
     noneFound: "No subtitles were found for this title.",
+    noLanguageResults: "No results in this language.",
+    allLanguages: "All languages",
     disabled: "Subtitle downloads are not enabled.",
     perfectMatch: "Perfect match",
     searchFailed: "Subtitle search is unavailable.",

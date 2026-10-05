@@ -231,10 +231,14 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
             const childKey = PARENT_TO_CHILD[key];
             if (childKey !== undefined) {
               const childSetting = settings.find((entry) => entry.key === childKey);
+              // A provider occupies a full row: toggle in the left column, its
+              // API key in the right column (aligned with the card's grid).
+              // Toggle off → only the toggle shows; the next provider starts a
+              // fresh row.
               return (
                 <div
                   key={key}
-                  className="flex flex-col gap-4 sm:col-span-2 sm:flex-row sm:items-end"
+                  className="grid gap-x-5 gap-y-5 sm:col-span-2 sm:grid-cols-2"
                 >
                   {renderField(setting)}
                   {childSetting && toggleOn(key) ? renderField(childSetting) : null}
