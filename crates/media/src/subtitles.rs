@@ -74,6 +74,16 @@ pub trait SubtitleRunner: Send + Sync {
         output: &Path,
     ) -> Result<(), SubtitleError>;
 
+    /// Extract one embedded subtitle stream directly to WebVTT in a single
+    /// ffmpeg pass — no intermediate native file. This halves the first-serve
+    /// work versus `extract` + `convert_to_vtt` (each pass reads the source).
+    async fn extract_to_vtt(
+        &self,
+        input: &Path,
+        track_index: i64,
+        output: &Path,
+    ) -> Result<(), SubtitleError>;
+
     /// Convert a standalone subtitle file (SRT/ASS) to WebVTT.
     async fn convert_to_vtt(&self, input: &Path, output: &Path) -> Result<(), SubtitleError>;
 }
@@ -190,6 +200,41 @@ impl SubtitleRunner for FfmpegSubtitleRunner {
         Ok(())
     }
 
+    async fn extract_to_vtt(
+        &self,
+        input: &Path,
+        track_index: i64,
+        output: &Path,
+    ) -> Result<(), SubtitleError> {
+        let map_arg = format!("0:{track_index}");
+        let output = tokio::process::Command::new(&self.ffmpeg)
+            .arg("-hide_banner")
+            .arg("-loglevel")
+            .arg("error")
+            .arg("-i")
+            .arg(input)
+            .arg("-map")
+            .arg(&map_arg)
+            .arg("-c:s")
+            .arg("webvtt")
+            .arg("-y")
+            .arg(output)
+            .output()
+            .await
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => SubtitleError::FfmpegNotFound(self.ffmpeg.clone()),
+                _ => SubtitleError::SpawnError(e.to_string()),
+            })?;
+
+        if !output.status.success() {
+            return Err(SubtitleError::FfmpegFailed {
+                status: output.status.to_string(),
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            });
+        }
+        Ok(())
+    }
+
     async fn convert_to_vtt(&self, input: &Path, output: &Path) -> Result<(), SubtitleError> {
         let output = tokio::process::Command::new(&self.ffmpeg)
             .arg("-hide_banner")
@@ -223,7 +268,7 @@ impl SubtitleRunner for FfmpegSubtitleRunner {
 // ---------------------------------------------------------------------------
 
 /// A single embedded subtitle stream probed from the container.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProbedSubtitleStream {
     /// The stream index as reported by ffprobe (unique per file).
     pub track_index: i64,
@@ -231,89 +276,20 @@ pub struct ProbedSubtitleStream {
     pub codec: Option<String>,
     /// ISO 639 language tag from the stream's tags, if reported.
     pub language: Option<String>,
+    /// The stream's `tags.title`, if reported.
+    pub title: Option<String>,
     /// `disposition.forced` — forced tracks are shown even when subs are off.
     pub forced: bool,
     /// `disposition.default` — the player should enable this track by default.
     pub is_default: bool,
+    /// `disposition.hearing_impaired` — SDH/CC tracks.
+    pub hearing_impaired: bool,
 }
 
-/// Normalized subtitle format used to decide extraction/conversion behavior.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SubtitleFormat {
-    /// SubRip — extracted natively, converted to VTT on demand.
-    Srt,
-    /// Advanced SubStation Alpha — extracted natively, converted to VTT on
-    /// demand (styling is lossy).
-    Ass,
-    /// WebVTT — extracted natively, served as-is (no conversion).
-    Vtt,
-    /// Anything else (e.g. `hdmv_pgs_subtitle` bitmap subs) — listed at
-    /// discovery but not servable: ffmpeg cannot convert it to WebVTT.
-    Unsupported,
-}
-
-// ---------------------------------------------------------------------------
-// Format helpers
-// ---------------------------------------------------------------------------
-
-/// Map an ffprobe subtitle codec name to its normalized format.
-pub fn format_from_codec(codec: &str) -> SubtitleFormat {
-    match codec.to_lowercase().as_str() {
-        // "subrip" is SRT; "mov_text" is the MP4 text codec — both convert
-        // to WebVTT via the SRT path.
-        "subrip" | "mov_text" => SubtitleFormat::Srt,
-        "ass" | "ssa" => SubtitleFormat::Ass,
-        "webvtt" => SubtitleFormat::Vtt,
-        _ => SubtitleFormat::Unsupported,
-    }
-}
-
-/// Map a sidecar file extension (without the dot, lowercased) to a format.
-pub fn format_from_extension(ext: &str) -> SubtitleFormat {
-    match ext.to_lowercase().as_str() {
-        "srt" => SubtitleFormat::Srt,
-        "ass" | "ssa" => SubtitleFormat::Ass,
-        "vtt" => SubtitleFormat::Vtt,
-        _ => SubtitleFormat::Unsupported,
-    }
-}
-
-/// Parse a `subtitles.format` column value back into a format.
-///
-/// The column stores the normalized names ("srt"/"ass"/"vtt") for known
-/// formats and the raw codec for unsupported ones — anything not recognized
-/// here is [`SubtitleFormat::Unsupported`].
-pub fn format_from_string(s: &str) -> SubtitleFormat {
-    match s.to_lowercase().as_str() {
-        "srt" | "subrip" => SubtitleFormat::Srt,
-        "ass" | "ssa" => SubtitleFormat::Ass,
-        "vtt" | "webvtt" => SubtitleFormat::Vtt,
-        _ => SubtitleFormat::Unsupported,
-    }
-}
-
-/// The label stored in the `subtitles.format` column.
-///
-/// Known formats store their normalized name; unsupported formats store the
-/// raw codec (so the list response tells the client what it is).
-pub fn format_label(format: SubtitleFormat, raw: Option<&str>) -> String {
-    match format {
-        SubtitleFormat::Srt => "srt".to_owned(),
-        SubtitleFormat::Ass => "ass".to_owned(),
-        SubtitleFormat::Vtt => "vtt".to_owned(),
-        SubtitleFormat::Unsupported => raw.unwrap_or("unknown").to_owned(),
-    }
-}
-
-/// The standalone-file extension for an extractable format.
-pub fn native_extension(format: SubtitleFormat) -> Option<&'static str> {
-    match format {
-        SubtitleFormat::Srt => Some("srt"),
-        SubtitleFormat::Ass => Some("ass"),
-        SubtitleFormat::Vtt => Some("vtt"),
-        SubtitleFormat::Unsupported => None,
-    }
-}
+pub use mariner_types::subtitle::{
+    format_from_codec, format_from_extension, format_from_string, format_label, native_extension,
+    SubtitleFormat,
+};
 
 // ---------------------------------------------------------------------------
 // Sidecar filename matching (best-effort)
@@ -356,28 +332,14 @@ pub fn match_sidecar_stem(media_stem: &str, sidecar_stem: &str) -> Option<(Optio
 /// case-insensitive, returned lowercased. Unrecognized values yield `None`.
 pub fn language_code(s: &str) -> Option<String> {
     let lower = s.to_ascii_lowercase();
-    if ISO_639_1.contains(&lower.as_str()) || ISO_639_2_COMMON.contains(&lower.as_str()) {
+    if mariner_types::subtitle::ISO_639_1_CODES.contains(&lower.as_str())
+        || ISO_639_2_COMMON.contains(&lower.as_str())
+    {
         Some(lower)
     } else {
         None
     }
 }
-
-/// ISO 639-1 alpha-2 codes (the full 184-entry standard set).
-const ISO_639_1: &[&str] = &[
-    "aa", "ab", "ae", "af", "ak", "am", "an", "ar", "as", "av", "ay", "az", "ba", "be", "bg", "bh",
-    "bi", "bm", "bn", "bo", "br", "bs", "ca", "ce", "ch", "co", "cr", "cs", "cu", "cv", "cy", "da",
-    "de", "dv", "dz", "ee", "el", "en", "eo", "es", "et", "eu", "fa", "ff", "fi", "fj", "fo", "fr",
-    "fy", "ga", "gd", "gl", "gn", "gu", "gv", "ha", "he", "hi", "ho", "hr", "ht", "hu", "hy", "hz",
-    "ia", "id", "ie", "ig", "ii", "ik", "io", "is", "it", "iu", "ja", "jv", "ka", "kg", "ki", "kj",
-    "kk", "kl", "km", "kn", "ko", "kr", "ks", "ku", "kv", "kw", "ky", "la", "lb", "lg", "li", "ln",
-    "lo", "lt", "lu", "lv", "mg", "mh", "mi", "mk", "ml", "mn", "mr", "ms", "mt", "my", "na", "nb",
-    "nd", "ne", "ng", "nl", "nn", "no", "nr", "nv", "ny", "oc", "oj", "om", "or", "os", "pa", "pi",
-    "pl", "ps", "pt", "qu", "rm", "rn", "ro", "ru", "rw", "sa", "sc", "sd", "se", "sg", "si", "sk",
-    "sl", "sm", "sn", "so", "sq", "sr", "ss", "st", "su", "sv", "sw", "ta", "te", "tg", "th", "ti",
-    "tk", "tl", "tn", "to", "tr", "ts", "tt", "tw", "ty", "ug", "uk", "ur", "uz", "ve", "vi", "vo",
-    "wa", "wo", "xh", "yi", "yo", "za", "zh", "zu",
-];
 
 /// Common ISO 639-2/639-3 three-letter codes (curated — the full standard is
 /// ~500 entries; these cover the codes commonly seen in sidecar filenames).
@@ -464,6 +426,8 @@ struct FfprobeStream {
 struct FfprobeTags {
     #[serde(default)]
     language: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
 }
 
 /// Stream dispositions as reported by ffprobe's `-show_streams` output
@@ -474,6 +438,8 @@ struct FfprobeDisposition {
     forced: Option<i64>,
     #[serde(default, rename = "default")]
     is_default: Option<i64>,
+    #[serde(default)]
+    hearing_impaired: Option<i64>,
 }
 
 /// Parse ffprobe's `-show_streams` JSON output, keeping only subtitle streams.
@@ -494,8 +460,10 @@ pub fn parse_ffprobe_subtitle_streams(
             track_index: stream.index.unwrap_or(ordinal as i64),
             codec: stream.codec_name.clone(),
             language: stream.tags.language.clone(),
+            title: stream.tags.title.clone(),
             forced: stream.disposition.forced.unwrap_or(0) != 0,
             is_default: stream.disposition.is_default.unwrap_or(0) != 0,
+            hearing_impaired: stream.disposition.hearing_impaired.unwrap_or(0) != 0,
         });
     }
     Ok(streams)
@@ -539,6 +507,15 @@ impl SubtitleRunner for StubSubtitleRunner {
         std::fs::write(output, b"WEBVTT\n\n").map_err(|e| SubtitleError::SpawnError(e.to_string()))
     }
 
+    async fn extract_to_vtt(
+        &self,
+        _input: &Path,
+        _track_index: i64,
+        output: &Path,
+    ) -> Result<(), SubtitleError> {
+        std::fs::write(output, b"WEBVTT\n\n").map_err(|e| SubtitleError::SpawnError(e.to_string()))
+    }
+
     async fn convert_to_vtt(&self, input: &Path, output: &Path) -> Result<(), SubtitleError> {
         let bytes = std::fs::read(input).map_err(|e| SubtitleError::SpawnError(e.to_string()))?;
         std::fs::write(output, bytes).map_err(|e| SubtitleError::SpawnError(e.to_string()))
@@ -571,6 +548,7 @@ pub struct RecordingSubtitleRunner {
     discover_calls: Arc<AtomicUsize>,
     extract_calls: Arc<AtomicUsize>,
     convert_calls: Arc<AtomicUsize>,
+    extract_to_vtt_calls: Arc<AtomicUsize>,
     /// Optional pause inside `discover_embedded` — concurrency tests widen
     /// the race window so the per-item discovery lock is genuinely contended.
     discover_delay: Option<std::time::Duration>,
@@ -607,6 +585,12 @@ impl RecordingSubtitleRunner {
     /// How many times `extract` has been called.
     pub fn extract_calls(&self) -> usize {
         self.extract_calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// How many times `extract_to_vtt` has been called.
+    pub fn extract_to_vtt_calls(&self) -> usize {
+        self.extract_to_vtt_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// How many times `convert_to_vtt` has been called.
@@ -647,6 +631,18 @@ impl SubtitleRunner for RecordingSubtitleRunner {
             SubtitleFormat::Unsupported => "unsupported",
         };
         std::fs::write(output, contents).map_err(|e| SubtitleError::SpawnError(e.to_string()))
+    }
+
+    async fn extract_to_vtt(
+        &self,
+        _input: &Path,
+        _track_index: i64,
+        output: &Path,
+    ) -> Result<(), SubtitleError> {
+        self.extract_to_vtt_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::fs::write(output, "WEBVTT\n\n00:01.000 --> 00:03.000\nHello world\n")
+            .map_err(|e| SubtitleError::SpawnError(e.to_string()))
     }
 
     async fn convert_to_vtt(&self, input: &Path, output: &Path) -> Result<(), SubtitleError> {

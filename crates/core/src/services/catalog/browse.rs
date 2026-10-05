@@ -19,9 +19,8 @@ use mariner_db::models::library;
 use mariner_db::models::media_item;
 use mariner_db::models::metadata_override;
 use mariner_db::models::person;
-use mariner_db::models::technical_info::{
-    self, MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo,
-};
+use mariner_db::models::subtitle::{self, Subtitle};
+use mariner_db::models::technical_info::{self, MediaAudioTrack, MediaTechnicalInfo};
 use mariner_db::models::tv_season::{self, TvSeason};
 use mariner_db::models::tv_show::{self, TvShow};
 use mariner_db::models::{Genre, MediaItem, SearchMatch};
@@ -501,7 +500,7 @@ impl BrowseService {
         let (summary, audio_tracks, subtitle_tracks) = tokio::try_join!(
             technical_info::find_optional_by_media_item_id(&self.pool, item_id.clone()),
             technical_info::find_audio_tracks_by_media_item_id(&self.pool, item_id.clone()),
-            technical_info::find_subtitle_tracks_by_media_item_id(&self.pool, item_id),
+            subtitle::find_embedded_by_media_item_id(&self.pool, item_id),
         )?;
 
         Ok(summary.map(|summary| TechnicalInfoDetail {
@@ -565,8 +564,9 @@ pub struct TechnicalInfoDetail {
     pub summary: MediaTechnicalInfo,
     /// Probed audio streams, ordered by track index.
     pub audio_tracks: Vec<MediaAudioTrack>,
-    /// Probed subtitle streams, ordered by track index.
-    pub subtitle_tracks: Vec<MediaSubtitleTrack>,
+    /// Probed subtitle streams (unified `subtitles` rows, source `embedded`),
+    /// ordered by track index.
+    pub subtitle_tracks: Vec<Subtitle>,
 }
 
 /// Shared enrichment helper used by other services (e.g. search) that need

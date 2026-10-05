@@ -1459,6 +1459,7 @@ dependencies = [
  "mariner-media",
  "mariner-naming",
  "mariner-providers",
+ "mariner-subtitles",
  "mariner-types",
  "openidconnect",
  "password-hash",
@@ -1544,6 +1545,14 @@ dependencies = [
  "tokio",
  "tracing",
  "wiremock",
+]
+
+[[package]]
+name = "mariner-subtitles"
+version = "0.1.0"
+dependencies = [
+ "mariner-types",
+ "thiserror 2.0.19",
 ]
 
 [[package]]

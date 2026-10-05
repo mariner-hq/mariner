@@ -49,6 +49,11 @@ export const itemKeys = {
   images: (id: string) => ["items", id, "images"] as const,
 };
 
+export const subtitleKeys = {
+  /** Discoverable subtitle tracks for one media item. */
+  list: (id: string) => ["items", id, "subtitles"] as const,
+};
+
 export const showKeys = {
   detail: (id: string) => ["shows", id] as const,
   /** A season with its parent show (season detail page). */

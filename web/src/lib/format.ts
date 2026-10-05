@@ -154,6 +154,30 @@ export function displayRegion(code: string | null | undefined): string | null {
   }
 }
 
+/** Common language → flag emoji (best-effort; `null` when unknown). The
+ *  language→country mapping is the conventional one (en→GB, ar→SA, …). */
+const LANGUAGE_COUNTRY: Record<string, string> = {
+  en: "GB", fr: "FR", de: "DE", es: "ES", it: "IT", pt: "PT", nl: "NL",
+  ru: "RU", uk: "UA", pl: "PL", cs: "CZ", sk: "SK", hu: "HU", ro: "RO",
+  bg: "BG", el: "GR", tr: "TR", ar: "SA", he: "IL", fa: "IR", hi: "IN",
+  bn: "BD", ur: "PK", ta: "IN", te: "IN", zh: "CN", ja: "JP", ko: "KR",
+  th: "TH", vi: "VN", id: "ID", ms: "MY", sv: "SE", no: "NO", da: "DK",
+  fi: "FI", is: "IS", et: "EE", lv: "LV", lt: "LT", sr: "RS", hr: "HR",
+  sl: "SI", sq: "AL", mk: "MK", cy: "GB", ga: "IE",
+};
+
+/** "en" → "🇬🇧", "ar" → "🇸🇦". `null` when the language has no mapped flag. */
+export function languageFlag(code: string | null | undefined): string | null {
+  if (!code) return null;
+  const country = LANGUAGE_COUNTRY[code.toLowerCase()];
+  if (!country) return null;
+  return country
+    .toUpperCase()
+    .split("")
+    .map((c) => String.fromCodePoint(0x1f1e6 + c.charCodeAt(0) - 65))
+    .join("");
+}
+
 /** Compact money label: "$250.0M", "$12,345". */
 export function formatCurrency(value: number | null | undefined): string | null {
   if (value == null) return null;

@@ -689,6 +689,7 @@ impl ProbeRunner for OkProbeRunner {
             audio_sample_rate: None,
             resolution_width: Some(1920),
             resolution_height: Some(1080),
+            video_frame_rate: None,
             duration_seconds: Some(5400.0),
             audio_tracks: vec![mariner_media::probe::ProbedAudioTrack {
                 track_index: 1,
@@ -1124,6 +1125,7 @@ mod tests {
                     audio_codec: None,
                     resolution_width: None,
                     resolution_height: None,
+                    video_frame_rate: None,
                     duration_seconds: None,
                     ..ProbedTechnicalInfo::default()
                 })

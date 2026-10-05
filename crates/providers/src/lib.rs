@@ -1,9 +1,9 @@
-//! Metadata provider interface and shared types.
+//! External content providers.
 //!
-//! Every metadata source implements one of the provider traits defined in
-//! [`traits`]: [`MatchProvider`], [`FieldEnricher`], or [`ArtworkFetcher`].
+//! Two provider families share one crate and one network/HTTP/pacing/error
+//! framework:
 //!
-//! Provider implementations:
+//! ## Metadata ([`providers`](crate::providers), [`traits`](crate::traits))
 //!
 //! - [`providers::TmdbProvider`] — The Movie Database (TMDb) v3 API
 //! - [`providers::TvdbProvider`] — TVDb v4 API
@@ -12,6 +12,11 @@
 //! - [`providers::WikipediaEnricher`] — Wikipedia/Wikidata field enrichment
 //! - [`providers::StubProvider`] — canned in-memory data for testing
 //! - [`providers::NotFoundProvider`] — always returns NotFound
+//!
+//! ## Subtitles ([`subtitles`])
+//!
+//! - [`subtitles::OpenSubtitlesProvider`] — OpenSubtitles REST v1
+//! - [`subtitles::StubSubtitleProvider`] / [`subtitles::NotFoundSubtitleProvider`]
 
 pub mod error;
 pub mod gateway;
@@ -19,6 +24,7 @@ pub mod http_client;
 mod nfo;
 mod pacing;
 pub mod providers;
+pub mod subtitles;
 pub mod traits;
 pub mod types;
 

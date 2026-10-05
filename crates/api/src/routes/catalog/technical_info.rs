@@ -124,6 +124,7 @@ mod tests {
                 audio_sample_rate: Some(48000),
                 resolution_width: Some(1920),
                 resolution_height: Some(1080),
+                video_frame_rate: None,
                 duration_seconds: Some(8888.0),
                 audio_tracks: vec![
                     ProbedAudioTrack {
@@ -143,6 +144,7 @@ mod tests {
                     track_index: 1,
                     codec: Some("subrip".to_owned()),
                     language: Some("eng".to_owned()),
+                    ..Default::default()
                 }],
                 chapters: vec![],
             },

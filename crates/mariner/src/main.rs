@@ -624,10 +624,66 @@ async fn main() {
     // default, which this replacement discards.
     {
         use mariner_core::services::SubtitleService;
-        state = state.with_subtitles(
+        let mut subtitle_service =
             SubtitleService::with_cache_dir(pool.clone(), config.subtitles.cache_dir.clone())
-                .with_write_actor(write_actor_handle.clone()),
-        );
+                .with_write_actor(write_actor_handle.clone())
+                .with_pre_extract(config.subtitles.pre_extract)
+                .with_download_languages(config.subtitles.download.languages.clone());
+        if config.subtitles.download.enabled && !config.subtitles.download.api_key.is_empty() {
+            use mariner_core::{OpenSubtitlesProvider, SubtitleGateway, SubtitleProviderError};
+            let provider_name = config.subtitles.download.provider.as_str();
+            if !provider_name.eq_ignore_ascii_case("opensubtitles") {
+                tracing::warn!(
+                    provider = %provider_name,
+                    "unknown subtitle provider — download disabled (only \"opensubtitles\" is implemented)"
+                );
+            } else {
+                match OpenSubtitlesProvider::new(config.subtitles.download.api_key.clone()) {
+                    Ok(mut provider) => {
+                        if let Some(base) = &config.subtitles.download.base_url {
+                            provider = provider.with_base_url(base.clone());
+                        }
+                        let gateway = SubtitleGateway::new()
+                            .with_providers(vec![std::sync::Arc::new(provider)]);
+                        subtitle_service = subtitle_service.with_gateway(gateway);
+                        tracing::info!(
+                            provider = %provider_name,
+                            languages = ?config.subtitles.download.languages,
+                            "subtitle provider download enabled"
+                        );
+                    }
+                    Err(SubtitleProviderError::ProviderFailure(e)) => {
+                        tracing::warn!(error = %e, "subtitle provider client failed to build — download disabled");
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "subtitle provider setup failed — download disabled");
+                    }
+                }
+            }
+        }
+        if let Some(probe_pool) = state.probe_pool.clone() {
+            subtitle_service = subtitle_service.with_probe_pool(probe_pool);
+        }
+        // Background convergence: warm embedded text subtitles that have not
+        // been materialized yet (items already visited warm on `list`).
+        if config.subtitles.pre_extract {
+            let warm = subtitle_service.clone();
+            tokio::spawn(async move {
+                loop {
+                    match warm.warm_pending(200).await {
+                        Ok(0) => {}
+                        Ok(n) => {
+                            tracing::info!(items = n, "subtitle pre-extraction: warmed a batch")
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "subtitle pre-extraction pass failed")
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
+                }
+            });
+        }
+        state = state.with_subtitles(subtitle_service);
     }
 
     // Wire the HLS service with the configured cache dir + TTL and the
@@ -1095,6 +1151,11 @@ async fn build_enrichment_service(
     // This picks up keys from env vars (MARINER_PROVIDERS__*), TOML file,
     // and legacy fields (auto-mapped in Config::load).
     fn resolve_key(config: &Config, provider_name: &str) -> Option<String> {
+        // A provider disabled in settings is treated as unconfigured — it is
+        // never constructed (and the pipeline falls through to the rest).
+        if !config.providers.provider_enabled(provider_name) {
+            return None;
+        }
         for lt in &[LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
             let cfg = config.providers.effective(lt);
             for entry in cfg.match_providers.iter().chain(cfg.field_enrichers.iter()) {

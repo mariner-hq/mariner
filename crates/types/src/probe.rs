@@ -70,7 +70,8 @@ fn normalize_chapter_title(title: &str) -> String {
 }
 
 /// Probed technical data for one media file — the data stored across
-/// `media_technical_info`, `media_audio_tracks` and `media_subtitle_tracks`.
+/// `media_technical_info`, `media_audio_tracks` and the `subtitles` table
+/// (embedded rows).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProbedTechnicalInfo {
     /// Container format as reported by ffprobe's `format.format_name`
@@ -97,6 +98,8 @@ pub struct ProbedTechnicalInfo {
     pub resolution_width: Option<i64>,
     /// Height of the primary video stream in pixels.
     pub resolution_height: Option<i64>,
+    /// Average frame rate of the primary video stream, e.g. 23.976.
+    pub video_frame_rate: Option<f64>,
     /// Total duration in seconds, fractional (from `format.duration`).
     pub duration_seconds: Option<f64>,
     /// Every audio stream in the file, in stream order.
@@ -124,6 +127,7 @@ impl Default for ProbedTechnicalInfo {
             audio_sample_rate: None,
             resolution_width: None,
             resolution_height: None,
+            video_frame_rate: None,
             duration_seconds: None,
             audio_tracks: Vec::new(),
             subtitle_tracks: Vec::new(),
@@ -146,7 +150,7 @@ pub struct ProbedAudioTrack {
 }
 
 /// A single subtitle stream probed from the file.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProbedSubtitleTrack {
     /// The stream index as reported by ffprobe (unique per file).
     pub track_index: i64,
@@ -154,6 +158,14 @@ pub struct ProbedSubtitleTrack {
     pub codec: Option<String>,
     /// ISO 639 language tag from the stream's tags, if reported.
     pub language: Option<String>,
+    /// The stream's `tags.title`, if reported (e.g. "English (SDH)").
+    pub title: Option<String>,
+    /// `disposition.forced` — forced tracks are shown even when subtitles are off.
+    pub forced: bool,
+    /// `disposition.default` — the player should enable this track by default.
+    pub is_default: bool,
+    /// `disposition.hearing_impaired` — SDH/CC tracks.
+    pub hearing_impaired: bool,
 }
 
 /// One embedded chapter probed from the file (`ffprobe -show_chapters`).

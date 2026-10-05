@@ -19,8 +19,8 @@ use crate::util::normalize_genre_name;
 use crate::{
     AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
     MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
-    MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId, PersonId, ProfileId,
-    ProviderIdRowId, SeasonId, ShowId, TrailerId, UserId,
+    MediaMetadataId, MediaTechnicalInfoId, PersonId, ProfileId, ProviderIdRowId, SeasonId, ShowId,
+    SubtitleId, TrailerId, UserId,
 };
 use futures_util::FutureExt;
 use mariner_types::probe::classify_chapter;

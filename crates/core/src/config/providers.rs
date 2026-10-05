@@ -46,11 +46,87 @@ impl ProvidersConfig {
                         LibraryType::Movie => &mut self.movie,
                         LibraryType::Tv => &mut self.tv,
                         LibraryType::Music => &mut self.music,
-                        _ => unreachable!(),
+                        _ => continue,
                     };
                     *target = cfg;
                 }
             }
+        }
+    }
+
+    /// Whether a named provider is enabled in its library-type pipeline
+    /// (defaults to `true` when the entry is unknown/absent).
+    pub fn provider_enabled(&self, name: &str) -> bool {
+        use mariner_db::models::LibraryType;
+        for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
+            let cfg = self.effective(&lt);
+            if let Some(entry) = cfg.match_providers.iter().find(|e| e.name == name) {
+                return entry.enabled;
+            }
+        }
+        true
+    }
+
+    /// Enable/disable a named provider across every library type.
+    /// Materializes the effective pipeline first (same reason as
+    /// `set_provider_key`).
+    pub fn set_provider_enabled(&mut self, name: &str, enabled: bool) {
+        use mariner_db::models::LibraryType;
+        for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
+            let mut cfg = self.effective(&lt);
+            for entry in &mut cfg.match_providers {
+                if entry.name == name {
+                    entry.enabled = enabled;
+                }
+            }
+            let target = match lt {
+                LibraryType::Movie => &mut self.movie,
+                LibraryType::Tv => &mut self.tv,
+                LibraryType::Music => &mut self.music,
+                _ => continue,
+            };
+            *target = cfg;
+        }
+    }
+
+    /// The configured API key for a named provider (first non-empty across
+    /// library types), if any. Backs the editable `providers.<name>.key`
+    /// settings.
+    pub fn provider_key(&self, name: &str) -> Option<String> {
+        use mariner_db::models::LibraryType;
+        for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
+            let cfg = self.effective(&lt);
+            if let Some(entry) = cfg.match_providers.iter().find(|e| e.name == name) {
+                if let Some(key) = &entry.key {
+                    if !key.is_empty() {
+                        return Some(key.clone());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Set (or clear, with `None`) the API key for a named provider across
+    /// every library type. Materializes the effective pipeline first so a
+    /// default-only install lands the key on the providers it actually builds
+    /// (same reason as `apply_env_overrides`).
+    pub fn set_provider_key(&mut self, name: &str, key: Option<String>) {
+        use mariner_db::models::LibraryType;
+        for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
+            let mut cfg = self.effective(&lt);
+            for entry in &mut cfg.match_providers {
+                if entry.name == name {
+                    entry.key = key.clone();
+                }
+            }
+            let target = match lt {
+                LibraryType::Movie => &mut self.movie,
+                LibraryType::Tv => &mut self.tv,
+                LibraryType::Music => &mut self.music,
+                _ => continue,
+            };
+            *target = cfg;
         }
     }
 
@@ -78,6 +154,7 @@ impl ProvidersConfig {
         use mariner_db::models::LibraryType;
         let e = |name: &str| ProviderEntry {
             name: name.to_string(),
+            enabled: true,
             key: None,
             kind: None,
         };
@@ -118,8 +195,17 @@ pub struct LibraryProviderConfig {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ProviderEntry {
     pub name: String,
+    /// Whether this provider is active in the pipeline. A disabled provider
+    /// stays in the config (so it can be re-enabled) but is never constructed.
+    /// Defaults to `true` for backward compatibility.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
     #[serde(default)]
     pub key: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
 }

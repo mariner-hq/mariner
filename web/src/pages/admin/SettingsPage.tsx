@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, Cpu, Download, FileOutput, Gauge, Image as ImageIcon, KeyRound, Play, Radio, Server, SkipForward, Sparkles, Terminal, Timer, Zap } from "lucide-react";
+import { Activity, Cpu, Download, FileOutput, Gauge, Image as ImageIcon, KeyRound, Languages, Play, Radio, Server, SkipForward, Sparkles, Terminal, Timer, Zap } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Button } from "@/components/ui/Button";
 import { ComingSoonPanel } from "@/components/admin/ComingSoonPanel";
@@ -82,8 +82,18 @@ const ENRICHMENT_CARD_KEYS = [
   "enrichment.per_item_timeout_seconds",
   "enrichment.probe_max_concurrent",
   "enrichment.probe_timeout_seconds",
+  "providers.tmdb.enabled",
+  "providers.tmdb.key",
+  "providers.tvdb.enabled",
+  "providers.tvdb.key",
 ];
 const EVENTS_CARD_KEYS = ["activity_feed.retention_days", "activity_feed.max_rows"];
+const SUBTITLES_CARD_KEYS = [
+  "subtitles.pre_extract",
+  "subtitles.download.languages",
+  "subtitles.opensubtitles.enabled",
+  "subtitles.opensubtitles.api_key",
+];
 
 /** Pick the card's settings from the snapshot, preserving registry order. */
 function pickSettings(editable: SettingValueResponse[], keys: readonly string[]): SettingValueResponse[] {
@@ -110,6 +120,7 @@ const CARD_DEFINITIONS = [
   { titleKey: "enrichmentCard", icon: Sparkles, keys: ENRICHMENT_CARD_KEYS },
   { titleKey: "downloads", icon: Download, keys: DOWNLOADS_CARD_KEYS },
   { titleKey: "images", icon: ImageIcon, keys: IMAGES_CARD_KEYS },
+  { titleKey: "subtitlesCard", icon: Languages, keys: SUBTITLES_CARD_KEYS },
   { titleKey: "logging", icon: Terminal, keys: LOGGING_CARD_KEYS },
   { titleKey: "events", icon: Activity, keys: EVENTS_CARD_KEYS },
 ] as const;
@@ -129,6 +140,7 @@ const CARD_TITLES: Record<CardTitleKey, string> = {
   streamingCard: strings.settings.settings.streamingCard,
   remuxCard: strings.settings.settings.remuxCard,
   enrichmentCard: strings.settings.settings.enrichmentCard,
+  subtitlesCard: strings.settings.subtitles,
   events: strings.settings.settings.events,
 };
 

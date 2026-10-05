@@ -150,6 +150,9 @@ export function createClientMockShape() {
         subtitles: {
           get: vi.fn(),
           getById: { get: vi.fn() },
+          search: { get: vi.fn() },
+          download: { post: vi.fn() },
+          preview: { post: vi.fn() },
         },
       },
     },

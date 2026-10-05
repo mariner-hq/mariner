@@ -1269,6 +1269,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/subtitles/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Download a provider subtitle candidate and store it as a track. */
+        post: operations["download_subtitle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{id}/subtitles/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview a provider subtitle candidate as WebVTT without storing it. */
+        post: operations["preview_subtitle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{id}/subtitles/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search external subtitle providers for an item.
+         * @description Returns candidate tracks from the configured providers for the user to
+         *     pick from. Requires provider download to be enabled in config.
+         */
+        get: operations["search_subtitles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/subtitles/{track_id}": {
         parameters: {
             query?: never;
@@ -4207,6 +4262,11 @@ export interface components {
         };
         /** @description One editable setting with provenance, as exposed to the settings UI. */
         SettingValueResponse: {
+            /**
+             * @description For `secret` settings: whether a non-empty value is currently set (so
+             *     the UI can show a "•••• set" affordance without revealing it).
+             */
+            is_set: boolean;
             key: string;
             kind: string;
             /** @description True = takes effect after a restart. */
@@ -4214,6 +4274,10 @@ export interface components {
             section: string;
             /** @description "default" | "file" | "env" | "db" — where the value comes from. */
             source: string;
+            /**
+             * @description The effective value. For a `secret` setting this is always `null` —
+             *     secrets are write-only and never echoed.
+             */
             value: unknown;
         };
         /** @description The full settings snapshot. */
@@ -4391,6 +4455,41 @@ export interface components {
             /** Format: int64 */
             total_present_bytes: number;
         };
+        /** @description One provider subtitle search result. */
+        SubtitleCandidateResponse: {
+            /** Format: int64 */
+            downloads?: number | null;
+            forced: boolean;
+            format?: string | null;
+            /**
+             * Format: double
+             * @description Frame rate the subtitle is timed for (e.g. 23.976), when known.
+             */
+            fps?: number | null;
+            hearing_impaired: boolean;
+            language?: string | null;
+            provider: string;
+            provider_file_id: string;
+            release_name?: string | null;
+            title?: string | null;
+            /** @description Uploader/author, when known. */
+            uploader?: string | null;
+            /**
+             * Format: int64
+             * @description The release year the provider matched, when known.
+             */
+            year?: number | null;
+        };
+        /** @description Request to download a provider subtitle candidate. */
+        SubtitleDownloadRequest: {
+            forced?: boolean;
+            hearing_impaired?: boolean;
+            language?: string | null;
+            provider: string;
+            provider_file_id: string;
+            release_name?: string | null;
+            title?: string | null;
+        };
         /**
          * @description One discoverable subtitle track as exposed over the API.
          *
@@ -4408,14 +4507,26 @@ export interface components {
              *     (e.g. `hdmv_pgs_subtitle` — listed but not servable as WebVTT).
              */
             format: string;
+            /** @description Hearing-impaired / SDH track. */
+            hearing_impaired: boolean;
             id: string;
             /** @description The player should enable this track by default. */
             is_default: boolean;
             /** @description ISO 639 code (lowercased); `null` when unknown or unrecognized. */
             language?: string | null;
             media_item_id: string;
-            /** @description `embedded` (in the container) or `external` (sidecar file). */
+            /**
+             * @description True when the format can be served as WebVTT. Bitmap subtitles are
+             *     listed but `false`.
+             */
+            servable: boolean;
+            /**
+             * @description `embedded` (in the container), `external` (sidecar file), or
+             *     `downloaded` (provider-fetched, cached on disk).
+             */
             source: string;
+            /** @description Human-readable title (stream tag or provider release name), if any. */
+            title?: string | null;
             /**
              * Format: int64
              * @description ffprobe stream index for embedded tracks; `null` for sidecars.
@@ -4424,10 +4535,21 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
-        /** @description One probed subtitle stream as exposed over the API. */
+        /**
+         * @description One probed subtitle stream as exposed over the API (from the unified
+         *     `subtitles` table, source `embedded`).
+         */
         SubtitleTrackResponse: {
-            codec?: string | null;
+            forced: boolean;
+            /**
+             * @description Normalized format (`srt`/`ass`/`vtt`) or the raw codec for unsupported
+             *     formats.
+             */
+            format: string;
+            hearing_impaired: boolean;
+            is_default: boolean;
             language?: string | null;
+            title?: string | null;
             /** Format: int64 */
             track_index: number;
         };
@@ -4519,6 +4641,11 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
             video_codec?: string | null;
+            /**
+             * Format: double
+             * @description Average frame rate of the primary video stream, e.g. 23.976.
+             */
+            video_frame_rate?: number | null;
             video_pix_fmt?: string | null;
             video_profile?: string | null;
         };
@@ -8149,6 +8276,164 @@ export interface operations {
                 };
             };
             /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download_subtitle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubtitleDownloadRequest"];
+            };
+        };
+        responses: {
+            /** @description Stored subtitle track */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleResponse"];
+                };
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Subtitle download not enabled */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_subtitle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubtitleDownloadRequest"];
+            };
+        };
+        responses: {
+            /** @description Preview WebVTT */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/vtt": unknown;
+                };
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Subtitle download not enabled */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    search_subtitles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Provider subtitle candidates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleCandidateResponse"][];
+                };
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Subtitle download not enabled */
             422: {
                 headers: {
                     [name: string]: unknown;

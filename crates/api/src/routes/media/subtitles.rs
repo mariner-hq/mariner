@@ -1,23 +1,23 @@
 //! Subtitle endpoints — discover and serve subtitle tracks as
 //! WebVTT for HTML5 `<track>` elements.
 //!
-//! - `GET /api/v1/items/{id}/subtitles` — list every discoverable track
-//!   (embedded streams via ffprobe + co-located sidecar files). The first
-//!   request for an item runs discovery; later requests read the cached
-//!   rows.
+//! - `GET /api/v1/items/{id}/subtitles` — list every discoverable track.
+//!   Embedded streams come from the probe write path (no ffprobe here);
+//!   sidecar files are scanned from the media directory. An item that has not
+//!   been probed yet requests a probe and returns sidecars meanwhile.
 //! - `GET /api/v1/items/{id}/subtitles/{track_id}` — serve the track's
-//!   WebVTT bytes. Embedded tracks are extracted from the container and
-//!   SRT/ASS sources are converted to WebVTT on first request, then served
-//!   from the cache (`subtitles.cache_dir`).
+//!   WebVTT bytes. Embedded tracks are materialized in one ffmpeg pass;
+//!   sidecar SRT/ASS is converted natively (ffmpeg fallback), cached under
+//!   `subtitles.cache_dir`.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::SubtitleResponse;
+use crate::routes::dto::{SubtitleCandidateResponse, SubtitleDownloadRequest, SubtitleResponse};
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::SubtitleService;
@@ -31,6 +31,15 @@ use crate::error::ErrorBody;
 pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/items/:id/subtitles", get(list_subtitles))
+        .route("/api/v1/items/:id/subtitles/search", get(search_subtitles))
+        .route(
+            "/api/v1/items/:id/subtitles/download",
+            post(download_subtitle),
+        )
+        .route(
+            "/api/v1/items/:id/subtitles/preview",
+            post(preview_subtitle),
+        )
         .route("/api/v1/items/:id/subtitles/:track_id", get(serve_subtitle))
 }
 
@@ -124,10 +133,132 @@ pub async fn serve_subtitle(
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/vtt; charset=utf-8")
         // Extracted/converted files are stable per (item, track) — a day-long
-        // client cache avoids re-fetching the same track on every player load.
-        .header(header::CACHE_CONTROL, "public, max-age=86400")
+        // cache avoids re-fetching on every player load. `private` (not
+        // `public`): the response is authorization- and restriction-gated.
+        .header(header::CACHE_CONTROL, "private, max-age=86400")
+        .header(header::VARY, "Cookie")
         .body(Body::from(bytes))
         .map_err(|e| ApiError::Internal(format!("failed to build subtitle response: {e}")))
+}
+
+/// Search external subtitle providers for an item.
+///
+/// Returns candidate tracks from the configured providers for the user to
+/// pick from. Requires provider download to be enabled in config.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/subtitles/search",
+    params(("id" = String, Path, description = "Media item id")),
+    responses(
+        (status = 200, description = "Provider subtitle candidates", body = [SubtitleCandidateResponse]),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Subtitle download not enabled", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "subtitles"
+)]
+pub async fn search_subtitles(
+    State(service): State<SubtitleService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<SubtitleCandidateResponse>>, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let candidates = service
+        .search(
+            ItemId::parse_str(&id)?,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
+        .await?;
+    Ok(Json(
+        candidates
+            .iter()
+            .map(SubtitleCandidateResponse::from_candidate)
+            .collect(),
+    ))
+}
+
+/// Download a provider subtitle candidate and store it as a track.
+#[utoipa::path(
+    post,
+    path = "/api/v1/items/{id}/subtitles/download",
+    params(("id" = String, Path, description = "Media item id")),
+    request_body = SubtitleDownloadRequest,
+    responses(
+        (status = 200, description = "Stored subtitle track", body = SubtitleResponse),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Subtitle download not enabled", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "subtitles"
+)]
+pub async fn download_subtitle(
+    State(service): State<SubtitleService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<SubtitleDownloadRequest>,
+) -> Result<Json<SubtitleResponse>, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let candidate = body.to_candidate();
+    let track = service
+        .download(
+            ItemId::parse_str(&id)?,
+            &candidate,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
+        .await?;
+    Ok(Json(SubtitleResponse::from_subtitle(&track)))
+}
+
+/// Preview a provider subtitle candidate as WebVTT without storing it.
+#[utoipa::path(
+    post,
+    path = "/api/v1/items/{id}/subtitles/preview",
+    params(("id" = String, Path, description = "Media item id")),
+    request_body = SubtitleDownloadRequest,
+    responses(
+        (status = 200, description = "Preview WebVTT", content_type = "text/vtt"),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Subtitle download not enabled", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "subtitles"
+)]
+pub async fn preview_subtitle(
+    State(service): State<SubtitleService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<SubtitleDownloadRequest>,
+) -> Result<Response, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let candidate = body.to_candidate();
+    let bytes = service
+        .preview(
+            ItemId::parse_str(&id)?,
+            &candidate,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
+        .await?;
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/vtt; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(bytes))
+        .map_err(|e| ApiError::Internal(format!("failed to build preview response: {e}")))
 }
 
 #[cfg(test)]
@@ -153,6 +284,7 @@ mod tests {
             language: Some("eng".to_owned()),
             forced: false,
             is_default: true,
+            ..Default::default()
         }]
     }
 
@@ -179,7 +311,11 @@ mod tests {
         // Dummy media file so sidecar discovery can scan its directory.
         let media_path = media_dir.path().join("Movie.mkv");
         std::fs::write(&media_path, b"dummy media").expect("write media");
-        std::fs::write(media_dir.path().join("Movie.en.srt"), b"sidecar cue").expect("write srt");
+        std::fs::write(
+            media_dir.path().join("Movie.en.srt"),
+            b"1\n00:00:01,000 --> 00:00:03,000\nsidecar cue\n\n",
+        )
+        .expect("write srt");
         std::fs::write(media_dir.path().join("Movie.vtt"), b"WEBVTT\n\nvtt cue")
             .expect("write vtt");
 

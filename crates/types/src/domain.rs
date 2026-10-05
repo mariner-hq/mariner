@@ -212,10 +212,6 @@ id_type!(
     MediaAudioTrackId,
     "A media audio track row's unique identifier."
 );
-id_type!(
-    MediaSubtitleTrackId,
-    "A media subtitle track row's unique identifier."
-);
 id_type!(UserFavoriteId, "A user favorite row's unique identifier.");
 id_type!(PlaybackStateId, "A playback state row's unique identifier.");
 id_type!(SubtitleId, "A subtitle track row's unique identifier.");

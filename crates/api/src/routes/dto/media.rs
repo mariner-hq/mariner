@@ -1,9 +1,9 @@
 use super::*;
 
 use mariner_core::services::{HlsSessionInfo, TechnicalInfoDetail, TrickplayGenerateReport};
+use mariner_core::MediaAudioTrack;
 use mariner_core::PlaybackState;
 use mariner_core::Subtitle;
-use mariner_core::{MediaAudioTrack, MediaSubtitleTrack};
 use serde::Deserialize;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -16,12 +16,19 @@ pub struct AudioTrackResponse {
     pub channels: Option<i64>,
 }
 
-/// One probed subtitle stream as exposed over the API.
+/// One probed subtitle stream as exposed over the API (from the unified
+/// `subtitles` table, source `embedded`).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SubtitleTrackResponse {
     pub track_index: i64,
-    pub codec: Option<String>,
+    /// Normalized format (`srt`/`ass`/`vtt`) or the raw codec for unsupported
+    /// formats.
+    pub format: String,
     pub language: Option<String>,
+    pub title: Option<String>,
+    pub forced: bool,
+    pub is_default: bool,
+    pub hearing_impaired: bool,
 }
 
 /// A media item's probed technical summary.
@@ -41,6 +48,8 @@ pub struct TechnicalSummaryResponse {
     pub audio_sample_rate: Option<i64>,
     pub resolution_width: Option<i64>,
     pub resolution_height: Option<i64>,
+    /// Average frame rate of the primary video stream, e.g. 23.976.
+    pub video_frame_rate: Option<f64>,
     pub duration_seconds: Option<f64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -77,6 +86,7 @@ impl TechnicalInfoResponse {
                 audio_sample_rate: detail.summary.audio_sample_rate,
                 resolution_width: detail.summary.resolution_width,
                 resolution_height: detail.summary.resolution_height,
+                video_frame_rate: detail.summary.video_frame_rate,
                 duration_seconds: detail.summary.duration_seconds,
                 created_at: detail.summary.created_at,
                 updated_at: detail.summary.updated_at,
@@ -89,7 +99,7 @@ impl TechnicalInfoResponse {
             subtitle_tracks: detail
                 .subtitle_tracks
                 .iter()
-                .map(SubtitleTrackResponse::from_track)
+                .map(SubtitleTrackResponse::from_subtitle)
                 .collect(),
         }
     }
@@ -118,12 +128,16 @@ impl AudioTrackResponse {
 }
 
 impl SubtitleTrackResponse {
-    /// Build a `SubtitleTrackResponse` from a domain track row.
-    pub fn from_track(track: &MediaSubtitleTrack) -> Self {
+    /// Build a `SubtitleTrackResponse` from a unified subtitle row.
+    pub fn from_subtitle(track: &Subtitle) -> Self {
         SubtitleTrackResponse {
-            track_index: track.track_index,
-            codec: track.codec.clone(),
+            track_index: track.track_index.unwrap_or_default(),
+            format: track.format.clone(),
             language: track.language.clone(),
+            title: track.title.clone(),
+            forced: track.forced,
+            is_default: track.is_default,
+            hearing_impaired: track.hearing_impaired,
         }
     }
 }
@@ -139,15 +153,23 @@ pub struct SubtitleResponse {
     pub media_item_id: String,
     /// ISO 639 code (lowercased); `null` when unknown or unrecognized.
     pub language: Option<String>,
+    /// Human-readable title (stream tag or provider release name), if any.
+    pub title: Option<String>,
     /// `srt` / `ass` / `vtt`, or the raw codec for unsupported formats
     /// (e.g. `hdmv_pgs_subtitle` — listed but not servable as WebVTT).
     pub format: String,
-    /// `embedded` (in the container) or `external` (sidecar file).
+    /// `embedded` (in the container), `external` (sidecar file), or
+    /// `downloaded` (provider-fetched, cached on disk).
     pub source: String,
+    /// True when the format can be served as WebVTT. Bitmap subtitles are
+    /// listed but `false`.
+    pub servable: bool,
     /// Forced tracks are shown even when subtitles are off.
     pub forced: bool,
     /// The player should enable this track by default.
     pub is_default: bool,
+    /// Hearing-impaired / SDH track.
+    pub hearing_impaired: bool,
     /// ffprobe stream index for embedded tracks; `null` for sidecars.
     pub track_index: Option<i64>,
     pub created_at: i64,
@@ -161,13 +183,97 @@ impl SubtitleResponse {
             id: track.id.to_string(),
             media_item_id: track.media_item_id.to_string(),
             language: track.language.clone(),
+            title: track.title.clone(),
             format: track.format.clone(),
             source: track.source.as_str().to_owned(),
+            // The `format` column stores normalized names for servable formats
+            // and the raw codec otherwise — the single source of truth for
+            // "can this be served as WebVTT".
+            servable: matches!(track.format.as_str(), "srt" | "ass" | "vtt"),
             forced: track.forced,
             is_default: track.is_default,
+            hearing_impaired: track.hearing_impaired,
             track_index: track.track_index,
             created_at: track.created_at,
             updated_at: track.updated_at,
+        }
+    }
+}
+
+/// One provider subtitle search result.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SubtitleCandidateResponse {
+    pub provider: String,
+    pub provider_file_id: String,
+    pub language: Option<String>,
+    pub format: Option<String>,
+    pub title: Option<String>,
+    pub release_name: Option<String>,
+    pub hearing_impaired: bool,
+    pub forced: bool,
+    pub downloads: Option<i64>,
+    /// Frame rate the subtitle is timed for (e.g. 23.976), when known.
+    pub fps: Option<f64>,
+    /// Uploader/author, when known.
+    pub uploader: Option<String>,
+    /// The release year the provider matched, when known.
+    pub year: Option<i64>,
+}
+
+impl SubtitleCandidateResponse {
+    /// Build from a provider candidate.
+    pub fn from_candidate(candidate: &mariner_core::SubtitleCandidate) -> Self {
+        Self {
+            provider: candidate.provider.clone(),
+            provider_file_id: candidate.provider_file_id.clone(),
+            language: candidate.language.clone(),
+            format: candidate.format.clone(),
+            title: candidate.title.clone(),
+            release_name: candidate.release_name.clone(),
+            hearing_impaired: candidate.hearing_impaired,
+            forced: candidate.forced,
+            downloads: candidate.downloads,
+            fps: candidate.fps,
+            uploader: candidate.uploader.clone(),
+            year: candidate.year,
+        }
+    }
+}
+
+/// Request to download a provider subtitle candidate.
+#[derive(Debug, serde::Deserialize, ToSchema)]
+pub struct SubtitleDownloadRequest {
+    pub provider: String,
+    pub provider_file_id: String,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub release_name: Option<String>,
+    #[serde(default)]
+    pub forced: bool,
+    #[serde(default)]
+    pub hearing_impaired: bool,
+}
+
+impl SubtitleDownloadRequest {
+    /// Build a provider candidate from the request (provenance only — the
+    /// server re-validates by downloading and sniffing the format).
+    pub fn to_candidate(&self) -> mariner_core::SubtitleCandidate {
+        mariner_core::SubtitleCandidate {
+            provider: self.provider.clone(),
+            provider_file_id: self.provider_file_id.clone(),
+            language: self.language.clone(),
+            format: None,
+            title: self.title.clone(),
+            release_name: self.release_name.clone(),
+            hearing_impaired: self.hearing_impaired,
+            forced: self.forced,
+            downloads: None,
+            fps: None,
+            uploader: None,
+            year: None,
         }
     }
 }

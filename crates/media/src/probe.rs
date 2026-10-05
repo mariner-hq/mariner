@@ -235,6 +235,7 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
     let mut audio_sample_rate = None;
     let mut resolution_width = None;
     let mut resolution_height = None;
+    let mut video_frame_rate = None;
     let mut audio_tracks = Vec::new();
     let mut subtitle_tracks = Vec::new();
     let mut chapters = Vec::new();
@@ -254,6 +255,7 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
                     color_primaries = stream.color_primaries.clone();
                     resolution_width = stream.width;
                     resolution_height = stream.height;
+                    video_frame_rate = stream.avg_frame_rate.as_deref().and_then(parse_frame_rate);
                 }
             }
             Some("audio") => {
@@ -279,6 +281,10 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
                     track_index: index,
                     codec: stream.codec_name.clone(),
                     language: stream.tags.language.clone(),
+                    title: stream.tags.title.clone(),
+                    forced: stream.disposition.forced.unwrap_or(0) != 0,
+                    is_default: stream.disposition.is_default.unwrap_or(0) != 0,
+                    hearing_impaired: stream.disposition.hearing_impaired.unwrap_or(0) != 0,
                 });
             }
             // Data/attachment/unknown streams carry no playback-relevant
@@ -320,6 +326,7 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
         audio_sample_rate,
         resolution_width,
         resolution_height,
+        video_frame_rate,
         duration_seconds: format
             .and_then(|f| f.duration.as_deref())
             .and_then(|d| d.parse::<f64>().ok()),
@@ -327,6 +334,22 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
         subtitle_tracks,
         chapters,
     })
+}
+
+/// Parse an ffprobe rational frame rate (e.g. `"24000/1001"`) to a rounded
+/// f64. Returns `None` for `0/0`, non-positive, or implausible rates.
+fn parse_frame_rate(raw: &str) -> Option<f64> {
+    let (num, den) = raw.split_once('/')?;
+    let num: f64 = num.trim().parse().ok()?;
+    let den: f64 = den.trim().parse().ok()?;
+    if num <= 0.0 || den <= 0.0 {
+        return None;
+    }
+    let fps = num / den;
+    if !(1.0..=240.0).contains(&fps) {
+        return None;
+    }
+    Some((fps * 1000.0).round() / 1000.0)
 }
 
 // ---------------------------------------------------------------------------
@@ -354,16 +377,32 @@ struct FfprobeStream {
     color_transfer: Option<String>,
     color_primaries: Option<String>,
     channels: Option<i64>,
+    /// ffprobe emits frame rate as a rational string, e.g. "24000/1001".
+    avg_frame_rate: Option<String>,
     /// ffprobe emits sample rate as a string, e.g. "48000".
     sample_rate: Option<String>,
     #[serde(default)]
     tags: FfprobeTags,
+    #[serde(default)]
+    disposition: FfprobeDisposition,
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct FfprobeTags {
     #[serde(default)]
     language: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct FfprobeDisposition {
+    #[serde(default)]
+    forced: Option<i64>,
+    #[serde(default, rename = "default")]
+    is_default: Option<i64>,
+    #[serde(default)]
+    hearing_impaired: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]

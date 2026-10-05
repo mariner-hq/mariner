@@ -46,12 +46,6 @@ export function isResumable(state: PlaybackStateResponse | null): boolean {
   return Boolean(state && !state.completed && state.position_seconds > 0);
 }
 
-/** Whether a subtitle track's format is servable (the server converts
- *  srt/ass/vtt to WebVTT; anything else 422s on fetch). */
-export function isServableSubtitleFormat(format: string | undefined): boolean {
-  return format === "srt" || format === "ass" || format === "vtt";
-}
-
 /** Validate a parsed localStorage value against the SubtitleStyle shape — a
  *  stale app version, a manual edit, or another app's key collision must
  *  never inject an invalid value. Unknown fields fall back per-field instead

@@ -3916,6 +3916,212 @@
         }
       }
     },
+    "/api/v1/items/{id}/subtitles/download": {
+      "post": {
+        "tags": [
+          "subtitles"
+        ],
+        "summary": "Download a provider subtitle candidate and store it as a track.",
+        "operationId": "download_subtitle",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitleDownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Stored subtitle track",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Subtitle download not enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/subtitles/preview": {
+      "post": {
+        "tags": [
+          "subtitles"
+        ],
+        "summary": "Preview a provider subtitle candidate as WebVTT without storing it.",
+        "operationId": "preview_subtitle",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitleDownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Preview WebVTT",
+            "content": {
+              "text/vtt": {}
+            }
+          },
+          "404": {
+            "description": "Item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Subtitle download not enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/subtitles/search": {
+      "get": {
+        "tags": [
+          "subtitles"
+        ],
+        "summary": "Search external subtitle providers for an item.",
+        "description": "Returns candidate tracks from the configured providers for the user to\npick from. Requires provider download to be enabled in config.",
+        "operationId": "search_subtitles",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provider subtitle candidates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SubtitleCandidateResponse"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Subtitle download not enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/subtitles/{track_id}": {
       "get": {
         "tags": [
@@ -12582,9 +12788,14 @@
           "source",
           "restart_required",
           "kind",
-          "section"
+          "section",
+          "is_set"
         ],
         "properties": {
+          "is_set": {
+            "type": "boolean",
+            "description": "For `secret` settings: whether a non-empty value is currently set (so\nthe UI can show a \"•••• set\" affordance without revealing it)."
+          },
           "key": {
             "type": "string"
           },
@@ -12602,7 +12813,9 @@
             "type": "string",
             "description": "\"default\" | \"file\" | \"env\" | \"db\" — where the value comes from."
           },
-          "value": {}
+          "value": {
+            "description": "The effective value. For a `secret` setting this is always `null` —\nsecrets are write-only and never echoed."
+          }
         }
       },
       "SettingsResponse": {
@@ -13031,6 +13244,124 @@
           }
         }
       },
+      "SubtitleCandidateResponse": {
+        "type": "object",
+        "description": "One provider subtitle search result.",
+        "required": [
+          "provider",
+          "provider_file_id",
+          "hearing_impaired",
+          "forced"
+        ],
+        "properties": {
+          "downloads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "forced": {
+            "type": "boolean"
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fps": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Frame rate the subtitle is timed for (e.g. 23.976), when known."
+          },
+          "hearing_impaired": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_file_id": {
+            "type": "string"
+          },
+          "release_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uploader": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Uploader/author, when known."
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The release year the provider matched, when known."
+          }
+        }
+      },
+      "SubtitleDownloadRequest": {
+        "type": "object",
+        "description": "Request to download a provider subtitle candidate.",
+        "required": [
+          "provider",
+          "provider_file_id"
+        ],
+        "properties": {
+          "forced": {
+            "type": "boolean"
+          },
+          "hearing_impaired": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_file_id": {
+            "type": "string"
+          },
+          "release_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "SubtitleResponse": {
         "type": "object",
         "description": "One discoverable subtitle track as exposed over the API.\n\nServer-side cache paths (`file_path` / `converted_path`) are deliberately\nnot exposed — they leak the server's filesystem layout. Clients list\ntracks, then fetch a track's WebVTT via `GET /items/{id}/subtitles/{id}`.",
@@ -13039,8 +13370,10 @@
           "media_item_id",
           "format",
           "source",
+          "servable",
           "forced",
           "is_default",
+          "hearing_impaired",
           "created_at",
           "updated_at"
         ],
@@ -13056,6 +13389,10 @@
           "format": {
             "type": "string",
             "description": "`srt` / `ass` / `vtt`, or the raw codec for unsupported formats\n(e.g. `hdmv_pgs_subtitle` — listed but not servable as WebVTT)."
+          },
+          "hearing_impaired": {
+            "type": "boolean",
+            "description": "Hearing-impaired / SDH track."
           },
           "id": {
             "type": "string"
@@ -13074,9 +13411,20 @@
           "media_item_id": {
             "type": "string"
           },
+          "servable": {
+            "type": "boolean",
+            "description": "True when the format can be served as WebVTT. Bitmap subtitles are\nlisted but `false`."
+          },
           "source": {
             "type": "string",
-            "description": "`embedded` (in the container) or `external` (sidecar file)."
+            "description": "`embedded` (in the container), `external` (sidecar file), or\n`downloaded` (provider-fetched, cached on disk)."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Human-readable title (stream tag or provider release name), if any."
           },
           "track_index": {
             "type": [
@@ -13094,18 +13442,35 @@
       },
       "SubtitleTrackResponse": {
         "type": "object",
-        "description": "One probed subtitle stream as exposed over the API.",
+        "description": "One probed subtitle stream as exposed over the API (from the unified\n`subtitles` table, source `embedded`).",
         "required": [
-          "track_index"
+          "track_index",
+          "format",
+          "forced",
+          "is_default",
+          "hearing_impaired"
         ],
         "properties": {
-          "codec": {
+          "forced": {
+            "type": "boolean"
+          },
+          "format": {
+            "type": "string",
+            "description": "Normalized format (`srt`/`ass`/`vtt`) or the raw codec for unsupported\nformats."
+          },
+          "hearing_impaired": {
+            "type": "boolean"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "language": {
             "type": [
               "string",
               "null"
             ]
           },
-          "language": {
+          "title": {
             "type": [
               "string",
               "null"
@@ -13344,6 +13709,14 @@
               "string",
               "null"
             ]
+          },
+          "video_frame_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Average frame rate of the primary video stream, e.g. 23.976."
           },
           "video_pix_fmt": {
             "type": [

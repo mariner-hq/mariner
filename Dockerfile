@@ -43,6 +43,7 @@ COPY crates/types/Cargo.toml crates/types/Cargo.toml
 COPY crates/naming/Cargo.toml crates/naming/Cargo.toml
 COPY crates/providers/Cargo.toml crates/providers/Cargo.toml
 COPY crates/media/Cargo.toml crates/media/Cargo.toml
+COPY crates/subtitles/Cargo.toml crates/subtitles/Cargo.toml
 COPY crates/markers/Cargo.toml crates/markers/Cargo.toml
 COPY crates/db/Cargo.toml crates/db/Cargo.toml
 COPY crates/core/Cargo.toml crates/core/Cargo.toml
@@ -54,11 +55,11 @@ COPY crates/mariner-bench/Cargo.toml crates/mariner-bench/Cargo.toml
 # at least one target per package); overwritten by the real COPY below.
 # Library crates get a lib.rs, the two binary crates a main.rs.
 RUN mkdir -p crates/types/src crates/naming/src crates/providers/src crates/media/src \
-             crates/markers/src crates/db/src crates/core/src crates/api/src \
+             crates/subtitles/src crates/markers/src crates/db/src crates/core/src crates/api/src \
              crates/mariner/src crates/mariner-bench/src \
     && touch crates/types/src/lib.rs crates/naming/src/lib.rs \
              crates/providers/src/lib.rs crates/media/src/lib.rs \
-             crates/markers/src/lib.rs crates/db/src/lib.rs \
+             crates/subtitles/src/lib.rs crates/markers/src/lib.rs crates/db/src/lib.rs \
              crates/core/src/lib.rs crates/api/src/lib.rs \
              crates/mariner/src/main.rs crates/mariner-bench/src/main.rs
 

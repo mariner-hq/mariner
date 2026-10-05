@@ -16,7 +16,6 @@ import {
   attemptPlay,
   BASE_LIVE,
   isResumable,
-  isServableSubtitleFormat,
   sessionWindowStart,
   type LiveState,
 } from "@/features/player/lib/player-utils";
@@ -1084,7 +1083,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
      while subtitles are off (forced tracks display regardless). ---- */
   const effectiveSubtitleId =
     subtitle ??
-    subtitleTracks?.find((track) => track.forced && isServableSubtitleFormat(track.format))?.id ??
+    subtitleTracks?.find((track) => track.forced && track.servable)?.id ??
     null;
 
   /* ---- The stage: video + chrome (page mode) or the mini-player card.

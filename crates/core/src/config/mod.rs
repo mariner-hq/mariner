@@ -188,6 +188,20 @@ fn default_oidc_redirect_uri() -> String {
     "http://localhost:7797/api/v1/auth/oidc/callback".to_owned()
 }
 
+/// Parse a boolean environment-variable value (`1/true/yes/on` vs
+/// `0/false/no/off`, case-insensitive).
+fn parse_env_bool(key: &str, val: &str) -> Result<bool, ConfigError> {
+    match val.to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => Err(ConfigError::InvalidEnvVar {
+            key: key.to_owned(),
+            value: val.to_owned(),
+            detail: "expected a boolean".to_owned(),
+        }),
+    }
+}
+
 const fn default_oidc_auto_provision() -> bool {
     true
 }
@@ -460,6 +474,28 @@ impl Config {
             "remux.max_concurrent" => serde_json::json!(self.remux.max_concurrent),
             "remux.ttl_seconds" => serde_json::json!(self.remux.ttl_seconds),
             "oidc.auto_provision" => serde_json::json!(self.oidc.auto_provision),
+            "providers.tmdb.enabled" => {
+                serde_json::json!(self.providers.provider_enabled("tmdb"))
+            }
+            "providers.tmdb.key" => {
+                serde_json::json!(self.providers.provider_key("tmdb").unwrap_or_default())
+            }
+            "providers.tvdb.enabled" => {
+                serde_json::json!(self.providers.provider_enabled("tvdb"))
+            }
+            "providers.tvdb.key" => {
+                serde_json::json!(self.providers.provider_key("tvdb").unwrap_or_default())
+            }
+            "subtitles.pre_extract" => serde_json::json!(self.subtitles.pre_extract),
+            "subtitles.opensubtitles.enabled" => {
+                serde_json::json!(self.subtitles.download.enabled)
+            }
+            "subtitles.opensubtitles.api_key" => {
+                serde_json::json!(self.subtitles.download.api_key)
+            }
+            "subtitles.download.languages" => {
+                serde_json::json!(self.subtitles.download.languages)
+            }
             other => {
                 debug_assert!(false, "get_setting called with unknown key: {other}");
                 serde_json::Value::Null
@@ -632,6 +668,60 @@ impl Config {
             "oidc.auto_provision" => {
                 self.oidc.auto_provision = value.as_bool().unwrap_or(true);
             }
+            "providers.tmdb.enabled" => {
+                self.providers
+                    .set_provider_enabled("tmdb", value.as_bool().unwrap_or(true));
+            }
+            "providers.tmdb.key" => {
+                let key = value.as_str().unwrap_or("");
+                self.providers.set_provider_key(
+                    "tmdb",
+                    if key.is_empty() {
+                        None
+                    } else {
+                        Some(key.to_owned())
+                    },
+                );
+            }
+            "providers.tvdb.enabled" => {
+                self.providers
+                    .set_provider_enabled("tvdb", value.as_bool().unwrap_or(true));
+            }
+            "providers.tvdb.key" => {
+                let key = value.as_str().unwrap_or("");
+                self.providers.set_provider_key(
+                    "tvdb",
+                    if key.is_empty() {
+                        None
+                    } else {
+                        Some(key.to_owned())
+                    },
+                );
+            }
+            "subtitles.pre_extract" => {
+                self.subtitles.pre_extract = value.as_bool().unwrap_or(true);
+            }
+            "subtitles.opensubtitles.enabled" => {
+                self.subtitles.download.enabled = value.as_bool().unwrap_or(false);
+            }
+            "subtitles.opensubtitles.api_key" => {
+                self.subtitles.download.api_key = value.as_str().unwrap_or("").to_owned();
+            }
+            "subtitles.download.languages" => {
+                let mut codes: Vec<String> = Vec::new();
+                if let Some(items) = value.as_array() {
+                    for item in items {
+                        if let Some(s) = item.as_str() {
+                            if let Some(code) = mariner_types::subtitle::normalize_language(s) {
+                                if !codes.contains(&code) {
+                                    codes.push(code);
+                                }
+                            }
+                        }
+                    }
+                }
+                self.subtitles.download.languages = codes;
+            }
             other => {
                 debug_assert!(false, "set_setting called with unknown key: {other}");
                 return Err(ConfigError::InvalidConfig(format!(
@@ -795,6 +885,28 @@ impl Config {
         // ── subtitles ──
         if let Ok(val) = std::env::var("MARINER_SUBTITLES__CACHE_DIR") {
             self.subtitles.cache_dir = PathBuf::from(val);
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__PRE_EXTRACT") {
+            self.subtitles.pre_extract = parse_env_bool("MARINER_SUBTITLES__PRE_EXTRACT", &val)?;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__ENABLED") {
+            self.subtitles.download.enabled =
+                parse_env_bool("MARINER_SUBTITLES__DOWNLOAD__ENABLED", &val)?;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__PROVIDER") {
+            self.subtitles.download.provider = val;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__API_KEY") {
+            self.subtitles.download.api_key = val;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__BASE_URL") {
+            self.subtitles.download.base_url = Some(val);
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__LANGUAGES") {
+            self.subtitles.download.languages = val
+                .split(',')
+                .filter_map(mariner_types::subtitle::normalize_language)
+                .collect();
         }
 
         // ── hls ──
