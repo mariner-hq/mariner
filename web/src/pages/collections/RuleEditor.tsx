@@ -1,6 +1,7 @@
 import { Trash2 } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { PersonPicker } from "@/components/browse/PersonPicker";
+import { ProviderScoreControl } from "@/components/browse/ProviderScoreControl";
 import { useGenres } from "@/hooks/use-genres";
 import { useLibraries } from "@/hooks/use-libraries";
 import {
@@ -138,6 +139,32 @@ function ValueControl({
         selected={values}
         label={label}
         onChange={(ids) => onChange({ type: "text_list", value: ids })}
+      />
+    );
+  }
+
+  if (control === "provider_score") {
+    const current =
+      clause.value.type === "provider_score"
+        ? clause.value.value
+        : { provider: "tmdb", metric: "user_rating", threshold: Number.NaN };
+    return (
+      <ProviderScoreControl
+        value={{
+          provider: current.provider,
+          metric: current.metric,
+          threshold: Number.isFinite(current.threshold) ? String(current.threshold) : "",
+        }}
+        onChange={(next) =>
+          onChange({
+            type: "provider_score",
+            value: {
+              provider: next.provider,
+              metric: next.metric,
+              threshold: next.threshold === "" ? Number.NaN : Number(next.threshold),
+            },
+          })
+        }
       />
     );
   }

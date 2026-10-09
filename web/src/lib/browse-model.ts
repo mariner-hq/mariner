@@ -126,6 +126,7 @@ export const FILTER_FIELDS = [
   "network",
   "original_language",
   "country",
+  "provider_score",
 ] as const;
 export type FilterField = (typeof FILTER_FIELDS)[number];
 
@@ -145,7 +146,11 @@ export type FilterValue =
   | { type: "number"; value: number }
   | { type: "float"; value: number }
   | { type: "bool"; value: boolean }
-  | { type: "text_list"; value: string[] };
+  | { type: "text_list"; value: string[] }
+  | {
+      type: "provider_score";
+      value: { provider: string; metric: string; threshold: number };
+    };
 
 /**
  * Filter params — the URL *is* the filter state, as one plain param per
@@ -187,6 +192,7 @@ const FILTER_OPERATORS: Record<FilterField, readonly FilterOperator[]> = {
   network: ["contains"],
   original_language: ["eq", "not_eq", "in", "not_in"],
   country: ["eq", "not_eq", "in", "not_in"],
+  provider_score: ["gt", "gte", "lt", "lte"],
 };
 
 /** Whether `field` may be filtered with `operator`. */
@@ -253,6 +259,13 @@ function parseParam(key: string, raw: string): Omit<FilterClause, "id"> | null {
 
 /** Decode one param payload; `null` when it cannot be a value for the field. */
 function parseValue(field: FilterField, operator: FilterOperator, raw: string): FilterValue | null {
+  if (field === "provider_score") {
+    // Encoded as `provider:metric:threshold` (e.g. `rt:critic_rating:80`).
+    const [provider, metric, rawThreshold] = raw.split(":");
+    const threshold = Number(rawThreshold);
+    if (!provider || !metric || !Number.isFinite(threshold)) return null;
+    return { type: "provider_score", value: { provider, metric, threshold } };
+  }
   if (operator === "in" || operator === "not_in") {
     const values = raw
       .split(",")
@@ -351,6 +364,29 @@ export function setTextParam(
   return withParam(params, paramKey(field, operator), text.length === 0 ? null : text);
 }
 
+/** Set (blank/invalid clears) a per-provider score bound. Encoded in the URL
+ *  as `provider:metric:threshold`. */
+export function setProviderScoreParam(
+  params: FilterParams,
+  operator: "gt" | "gte" | "lt" | "lte",
+  provider: string,
+  metric: string,
+  threshold: string,
+): FilterParams {
+  const trimmed = threshold.trim();
+  const amount = Number(trimmed);
+  const valid =
+    provider.trim().length > 0 &&
+    metric.trim().length > 0 &&
+    trimmed.length > 0 &&
+    Number.isFinite(amount);
+  return withParam(
+    params,
+    paramKey("provider_score", operator),
+    valid ? `${provider.trim()}:${metric.trim()}:${trimmed}` : null,
+  );
+}
+
 /** Drop one clause param (a chip's `×`). */
 export function withoutParam(params: FilterParams, key: string): FilterParams {
   return withParam(params, key, null);
@@ -374,6 +410,8 @@ function scalarText(value: FilterValue): string {
     case "float":
     case "bool":
       return String(value.value);
+    case "provider_score":
+      return `${value.value.provider} ${value.value.metric} ${value.value.threshold}`;
   }
 }
 
@@ -409,6 +447,8 @@ function fieldLabel(field: FilterField): string {
       return strings.browse.filterLibrary;
     case "person":
       return strings.browse.filterPerson;
+    case "provider_score":
+      return strings.browse.filterProviderScore;
     default:
       return field;
   }
@@ -440,6 +480,13 @@ export function clauseLabel(clause: FilterClause, lookups: FilterLookups = {}): 
       return strings.browse.filterLanguageChip(scalarText(value));
     case "country":
       return strings.browse.filterCountryChip(scalarText(value));
+    case "provider_score": {
+      if (value.type !== "provider_score") break;
+      const { provider, metric, threshold } = value.value;
+      const symbol =
+        operator === "gt" ? ">" : operator === "gte" ? "≥" : operator === "lt" ? "<" : "≤";
+      return strings.browse.filterProviderScoreChip(`${provider} ${metric} ${symbol} ${threshold}`);
+    }
     default:
       break;
   }

@@ -33,7 +33,14 @@ export interface RuleDraft {
 }
 
 /** How a field's value is edited. */
-export type FilterControl = "text" | "number" | "float" | "bool" | "list" | "person";
+export type FilterControl =
+  | "text"
+  | "number"
+  | "float"
+  | "bool"
+  | "list"
+  | "person"
+  | "provider_score";
 
 interface FieldSpec {
   field: FilterField;
@@ -137,6 +144,12 @@ const FIELD_SPECS: readonly FieldSpec[] = [
     operators: ["eq"],
   },
   {
+    field: "provider_score",
+    label: strings.collections.ruleFieldLabels.provider_score,
+    control: "provider_score",
+    operators: ["gte", "lte"],
+  },
+  {
     field: "watched",
     label: strings.collections.ruleFieldLabels.watched,
     control: "bool",
@@ -182,6 +195,12 @@ function emptyValue(control: FilterControl): FilterValue {
       return { type: "text_list", value: [] };
     case "person":
       return { type: "text_list", value: [] };
+    case "provider_score":
+      // Empty threshold is `NaN` (an untouched rule contributes nothing).
+      return {
+        type: "provider_score",
+        value: { provider: "tmdb", metric: "user_rating", threshold: Number.NaN },
+      };
     case "text":
       return { type: "text", value: "" };
   }
@@ -199,6 +218,12 @@ function clauseHasValue(clause: FilterClause): boolean {
       return true;
     case "text_list":
       return clause.value.value.length > 0;
+    case "provider_score":
+      return (
+        clause.value.value.provider.length > 0 &&
+        clause.value.value.metric.length > 0 &&
+        Number.isFinite(clause.value.value.threshold)
+      );
   }
 }
 
@@ -292,6 +317,16 @@ function summarizeClause(
         return strings.collections.ruleAdded(tagged.value);
       }
       return strings.collections.ruleFieldSummary(label, operatorLabel, String(tagged.value));
+    case "provider_score": {
+      const score = tagged.value as { provider?: unknown; metric?: unknown; threshold?: unknown };
+      if (typeof score.provider !== "string" || typeof score.threshold !== "number") return "";
+      const metric = typeof score.metric === "string" ? score.metric : "";
+      return strings.collections.ruleFieldSummary(
+        label,
+        operatorLabel,
+        `${score.provider} ${metric} ${score.threshold}`,
+      );
+    }
     default:
       return "";
   }
@@ -404,6 +439,21 @@ function toValue(raw: unknown): FilterValue | null {
             value: tagged.value.filter((entry): entry is string => typeof entry === "string"),
           }
         : null;
+    case "provider_score": {
+      const record = asRecord(tagged.value);
+      if (!record) return null;
+      const provider = typeof record.provider === "string" ? record.provider : "";
+      const metric = typeof record.metric === "string" ? record.metric : "";
+      if (!provider || !metric) return null;
+      return {
+        type: "provider_score",
+        value: {
+          provider,
+          metric,
+          threshold: typeof record.threshold === "number" ? record.threshold : Number.NaN,
+        },
+      };
+    }
     default:
       return null;
   }

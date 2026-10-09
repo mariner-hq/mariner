@@ -2,6 +2,7 @@ import { SlidersHorizontal } from "lucide-react";
 import { Popover } from "@/components/ui/Popover";
 import { TOOLBAR_CONTROL_CLASSES } from "@/components/browse/browse-options";
 import { PersonPicker } from "@/components/browse/PersonPicker";
+import { ProviderScoreControl } from "@/components/browse/ProviderScoreControl";
 import { useGenres } from "@/hooks/use-genres";
 import { useLibraries } from "@/hooks/use-libraries";
 import { CONTENT_RATINGS, LIBRARY_TYPE_LABELS, LIBRARY_TYPES } from "@/lib/constants";
@@ -11,6 +12,7 @@ import {
   filterClauses,
   setListParam,
   setNumberParam,
+  setProviderScoreParam,
   setTextParam,
   type FilterClause,
   type FilterField,
@@ -45,6 +47,24 @@ function textValue(
 ): string {
   const clause = clauses.find((entry) => entry.field === field && entry.operator === operator);
   return clause && clause.value.type === "text" ? clause.value.value : "";
+}
+
+/** The per-provider score clause's editable value (provider/metric/threshold). */
+function providerScoreValue(clauses: FilterClause[]): {
+  provider: string;
+  metric: string;
+  threshold: string;
+} {
+  const clause = clauses.find((entry) => entry.value.type === "provider_score");
+  if (clause && clause.value.type === "provider_score") {
+    const { provider, metric, threshold } = clause.value.value;
+    return {
+      provider,
+      metric,
+      threshold: Number.isFinite(threshold) ? String(threshold) : "",
+    };
+  }
+  return { provider: "tmdb", metric: "user_rating", threshold: "" };
 }
 
 /** The studio/origin text filters — one clause identity each. */
@@ -108,6 +128,10 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
     onChange(setTextParam(filters, field, operator, raw));
   }
 
+  function setProviderScore(next: { provider: string; metric: string; threshold: string }) {
+    onChange(setProviderScoreParam(filters, "gte", next.provider, next.metric, next.threshold));
+  }
+
   const kinds = listValues(clauses, "kind");
   const genreIds = listValues(clauses, "genre");
   const ratings = listValues(clauses, "content_rating");
@@ -119,11 +143,13 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
   const ratingMax = rangeValue(clauses, "rating", "lte");
   const marinerMin = rangeValue(clauses, "mariner_score", "gte");
   const marinerMax = rangeValue(clauses, "mariner_score", "lte");
+  const providerScore = providerScoreValue(clauses);
 
   const activeCount = clauses.filter((clause) =>
     (LIST_FIELDS as readonly string[]).includes(clause.field) ||
     clause.field === "library" ||
     clause.field === "person" ||
+    clause.field === "provider_score" ||
     clause.field === "year" ||
     clause.field === "rating" ||
     clause.field === "mariner_score" ||
@@ -262,6 +288,10 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
             label={strings.browse.filterPerson}
             onChange={(ids) => setList("person", ids)}
           />
+        </FilterGroup>
+
+        <FilterGroup label={strings.browse.filterProviderScore}>
+          <ProviderScoreControl value={providerScore} onChange={setProviderScore} />
         </FilterGroup>
 
         <FilterGroup label={strings.browse.filterMore}>

@@ -8,6 +8,7 @@ import {
   parseSortToken,
   setListParam,
   setNumberParam,
+  setProviderScoreParam,
   setTextParam,
   serializeSortList,
   sortToken,
@@ -213,5 +214,25 @@ describe("chip labels", () => {
   it("falls back to a field/value summary for vocabulary the sheet does not build", () => {
     const [runtime] = filterClauses({ runtime_gte: "90" });
     expect(clauseLabel(runtime)).toBe("runtime: 90");
+  });
+});
+
+describe("per-provider score clauses", () => {
+  it("round-trips a provider score clause through the URL", () => {
+    const params = setProviderScoreParam({}, "gte", "rottentomatoes", "critic_rating", "80");
+    expect(params).toEqual({ provider_score_gte: "rottentomatoes:critic_rating:80" });
+
+    const [clause] = filterClauses(params);
+    expect(clause.field).toBe("provider_score");
+    expect(clause.value).toEqual({
+      type: "provider_score",
+      value: { provider: "rottentomatoes", metric: "critic_rating", threshold: 80 },
+    });
+    expect(clauseLabel(clause)).toContain("80");
+  });
+
+  it("drops an incomplete provider score param", () => {
+    expect(filterClauses({ provider_score_gte: "rottentomatoes:critic_rating" })).toEqual([]);
+    expect(setProviderScoreParam({}, "gte", "rottentomatoes", "critic_rating", "")).toEqual({});
   });
 });
