@@ -48,7 +48,7 @@ or bad value is a 422 before any write), the defaults returned when a
 profile has no override, and the UI grouping. The registry is the contract,
 mirroring `EDITABLE_SETTINGS`.
 
-Wave 1 (eight keys, sections Playback / Subtitles / Accessibility):
+Wave 1 (eight keys, sections Playback / Subtitles):
 
 | Key | Kind | Default |
 |---|---|---|
