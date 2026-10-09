@@ -7,17 +7,20 @@
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
-    ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse, HealthGroupResponse,
-    HealthItemResponse, HealthReason, HealthReportResponse, LibraryPipelineStatusResponse,
-    MetadataCandidateResponse, MetadataHealthGroupResponse, MetadataHealthItemResponse,
-    MetadataProviderDefaults, MetadataProvidersResponse, MissingMetadataResponse,
-    NeedsReviewPageResponse, ProviderApplyRequest, ProviderSearchRequest,
-    TrickplayGenerateResponse,
+    ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse,
+    DuplicateResolutionResponse, HealthGroupResponse, HealthItemResponse, HealthReason,
+    HealthReportResponse, LibraryPipelineStatusResponse, MetadataCandidateResponse,
+    MetadataHealthGroupResponse, MetadataHealthItemResponse, MetadataProviderDefaults,
+    MetadataProvidersResponse, MissingMetadataResponse, NeedsReviewPageResponse,
+    ProviderApplyRequest, ProviderSearchRequest, ResolveDuplicatesRequest,
+    TrickplayGenerateResponse, UndoDuplicateResolutionRequest,
 };
 use axum::extract::{Path, Query, State};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
-use mariner_core::services::{EnrichmentService, NeedsReviewKind, ServiceError, TrickplayService};
+use mariner_core::services::{
+    DuplicateService, EnrichmentService, NeedsReviewKind, ServiceError, TrickplayService,
+};
 use mariner_core::{ItemId, LibraryId, ShowId};
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -30,6 +33,15 @@ use crate::error::ErrorBody;
 pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/admin/duplicates", get(get_duplicates))
+        .route("/api/v1/admin/duplicates/resolve", post(resolve_duplicates))
+        .route(
+            "/api/v1/admin/duplicates/resolved",
+            get(get_resolved_duplicates),
+        )
+        .route(
+            "/api/v1/admin/duplicates/undo",
+            post(undo_duplicate_resolution),
+        )
         .route("/api/v1/admin/health", get(get_health))
         .route("/api/v1/admin/needs-review", get(get_needs_review))
         .route(
@@ -145,17 +157,101 @@ pub fn validate_provider_id_shape(provider_id: &str) -> bool {
     )
 )]
 async fn get_duplicates(
-    State(state): State<crate::AppState>,
+    State(service): State<DuplicateService>,
     auth: AuthUser,
 ) -> Result<Json<Vec<DuplicateGroupResponse>>, ApiError> {
     require_admin(&auth)?;
-    let groups = state.system_service.duplicate_groups(100, 20).await?;
+    let groups = service.list_unresolved(100, 20).await?;
     Ok(Json(
         groups
             .into_iter()
             .map(|(group, items)| DuplicateGroupResponse::from_group_and_items(&group, &items))
             .collect(),
     ))
+}
+
+/// Resolve a duplicate group — acknowledge (keep all) or remove the listed
+/// members — recording it so the group never returns. Admin only.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/duplicates/resolve",
+    request_body = ResolveDuplicatesRequest,
+    tag = "admin",
+    responses(
+        (status = 200, description = "Group resolved", body = DuplicateResolutionResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 422, description = "Invalid action or item id"),
+    )
+)]
+async fn resolve_duplicates(
+    State(service): State<DuplicateService>,
+    auth: AuthUser,
+    Json(body): Json<ResolveDuplicatesRequest>,
+) -> Result<Json<DuplicateResolutionResponse>, ApiError> {
+    require_admin(&auth)?;
+    let mut item_ids = Vec::with_capacity(body.item_ids.len());
+    for id in &body.item_ids {
+        item_ids.push(ItemId::parse_str(id)?);
+    }
+    let resolution = service
+        .resolve(
+            &body.group_key,
+            body.action.as_str(),
+            &item_ids,
+            Some(auth.user.username.clone()),
+        )
+        .await?;
+    Ok(Json(DuplicateResolutionResponse::from_resolution(
+        &resolution,
+    )))
+}
+
+/// Every resolved duplicate group, newest first — the admin's undo list.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/duplicates/resolved",
+    tag = "admin",
+    responses(
+        (status = 200, description = "Resolved groups", body = Vec<DuplicateResolutionResponse>),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+    )
+)]
+async fn get_resolved_duplicates(
+    State(service): State<DuplicateService>,
+    auth: AuthUser,
+) -> Result<Json<Vec<DuplicateResolutionResponse>>, ApiError> {
+    require_admin(&auth)?;
+    let resolved = service.list_resolved().await?;
+    Ok(Json(
+        resolved
+            .iter()
+            .map(DuplicateResolutionResponse::from_resolution)
+            .collect(),
+    ))
+}
+
+/// Undo a resolution so the group returns to the queue. Idempotent. Admin only.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/duplicates/undo",
+    request_body = UndoDuplicateResolutionRequest,
+    tag = "admin",
+    responses(
+        (status = 204, description = "Resolution reverted (or was not set)"),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+    )
+)]
+async fn undo_duplicate_resolution(
+    State(service): State<DuplicateService>,
+    auth: AuthUser,
+    Json(body): Json<UndoDuplicateResolutionRequest>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    require_admin(&auth)?;
+    service.undo(&body.group_key).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 /// Aggregate media health: missing items, needs-review items, per-library
@@ -632,6 +728,128 @@ mod tests {
                 .unwrap();
             assert_eq!(res.status(), StatusCode::OK, "{path} works for admin");
         }
+    }
+
+    #[tokio::test]
+    async fn duplicates_resolve_and_undo_round_trip() {
+        use mariner_core::LibraryType;
+
+        let (state, token, db) = crate::test_helpers::authenticated_test_state().await;
+        let lib =
+            mariner_core::test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "")
+                .await;
+        let t = mariner_core::test_support::now_secs();
+        for path in ["/movies/dup_a.mkv", "/movies/dup_b.mkv"] {
+            let item = mariner_core::test_support::seed_media_item(&db.handle, &lib.id, path).await;
+            mariner_core::test_support::insert_media_metadata(
+                &db.handle,
+                &mariner_core::NewMediaMetadata::builder()
+                    .media_item_id(item.id)
+                    .title("Same Movie".to_owned())
+                    .provider(Some("tmdb".to_owned()))
+                    .provider_id(Some("603".to_owned()))
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .expect("metadata"),
+            )
+            .await
+            .expect("insert metadata");
+        }
+
+        let app = router().with_state(state);
+        let cookie = format!("mariner_session={token}");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/duplicates")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body.as_array().unwrap().len(), 1);
+        assert_eq!(body[0]["group_key"], "identity:tmdb:603");
+        assert_eq!(body[0]["reason"], "identity");
+
+        // Resolve with acknowledge.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/duplicates/resolve")
+                    .header("cookie", &cookie)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"group_key":"identity:tmdb:603","action":"acknowledge"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let resolved = body_json(res).await;
+        assert_eq!(resolved["action"], "acknowledge");
+
+        // The group no longer appears; the resolved list has it.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/duplicates")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(body_json(res).await.as_array().unwrap().is_empty());
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/duplicates/resolved")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(body_json(res).await.as_array().unwrap().len(), 1);
+
+        // Undo restores it to the queue.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/duplicates/undo")
+                    .header("cookie", &cookie)
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"group_key":"identity:tmdb:603"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/duplicates")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(body_json(res).await.as_array().unwrap().len(), 1);
     }
 
     #[tokio::test]

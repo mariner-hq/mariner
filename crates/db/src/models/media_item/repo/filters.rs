@@ -47,7 +47,7 @@ pub fn push_show_library_filter(builder: &mut QueryBuilder<Sqlite>, allowed: Opt
     builder.push(")");
 }
 
-/// Push the ADR-076 presentability predicate for a media-item query: an item
+/// Push the the visibility policy presentability predicate for a media-item query: an item
 /// is presentable when it has a `media_metadata` row that is not a bare
 /// fallback (a `fallback` row whose title is empty and which carries no title
 /// override). Non-presentable items are hidden from every user-facing listing.
@@ -71,7 +71,7 @@ pub fn push_metadata_present_item(builder: &mut QueryBuilder<Sqlite>) {
     );
 }
 
-/// Push the ADR-076 presentability predicate for a TV-show query: the show
+/// Push the the visibility policy presentability predicate for a TV-show query: the show
 /// itself carries usable metadata, or at least one present episode does. A
 /// missing episode never hides a show that otherwise has metadata.
 ///

@@ -481,9 +481,15 @@ impl DuplicateItemResponse {
     }
 }
 
-/// A group of probable duplicate files (same size + duration).
+/// A group of probable duplicate files.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DuplicateGroupResponse {
+    /// Canonical identity of the group (`identity:<provider>:<provider_id>` or
+    /// `size:<size>:<duration>`) — the key used to resolve/undo it.
+    pub group_key: String,
+    /// How the group was detected: `identity` (same provider match) or
+    /// `size_duration` (same size + probed duration).
+    pub reason: String,
     pub size: i64,
     pub duration_seconds: f64,
     pub item_count: i64,
@@ -498,12 +504,70 @@ impl DuplicateGroupResponse {
         items: &[mariner_core::DuplicateItem],
     ) -> Self {
         DuplicateGroupResponse {
+            group_key: group.group_key.clone(),
+            reason: group.reason.clone(),
             size: group.size,
             duration_seconds: group.duration_seconds,
             item_count: group.item_count,
             items: items.iter().map(DuplicateItemResponse::from_item).collect(),
         }
     }
+}
+
+/// A resolved duplicate group — the admin's undo list entry.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DuplicateResolutionResponse {
+    pub group_key: String,
+    /// `acknowledge` (kept everything) or `remove` (members deleted).
+    pub action: String,
+    pub resolved_by: Option<String>,
+    pub resolved_at: i64,
+}
+
+impl DuplicateResolutionResponse {
+    pub fn from_resolution(r: &mariner_core::DuplicateResolution) -> Self {
+        DuplicateResolutionResponse {
+            group_key: r.group_key.clone(),
+            action: r.action.clone(),
+            resolved_by: r.resolved_by.clone(),
+            resolved_at: r.resolved_at,
+        }
+    }
+}
+
+/// The action an admin takes on a duplicate group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DuplicateResolutionAction {
+    /// Keep everything; just stop flagging the group.
+    Acknowledge,
+    /// Delete the listed members (DB rows only) and stop flagging the group.
+    Remove,
+}
+
+impl DuplicateResolutionAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DuplicateResolutionAction::Acknowledge => "acknowledge",
+            DuplicateResolutionAction::Remove => "remove",
+        }
+    }
+}
+
+/// Body for `POST /admin/duplicates/resolve`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ResolveDuplicatesRequest {
+    pub group_key: String,
+    pub action: DuplicateResolutionAction,
+    /// Members to delete when `action` is `remove`; ignored otherwise.
+    #[serde(default)]
+    pub item_ids: Vec<String>,
+}
+
+/// Body for `POST /admin/duplicates/undo`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UndoDuplicateResolutionRequest {
+    pub group_key: String,
 }
 
 // ── Admin: health ───────────────────────────────────────────────────────────

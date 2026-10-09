@@ -420,7 +420,7 @@ pub struct ItemResponse {
     pub provider_id: Option<String>,
     pub provider: Option<String>,
     /// True when the provider match was auto-selected from ambiguous results
-    /// and still needs human review (ADR-076) — drives the best-effort badge.
+    /// and still needs human review (the visibility policy) — drives the best-effort badge.
     pub needs_review: bool,
     pub release_date: Option<String>,
     pub vote_average: Option<f64>,
@@ -1084,7 +1084,7 @@ pub struct ShowResponse {
     pub title: String,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
-    /// True when any present episode still needs human review (ADR-076).
+    /// True when any present episode still needs human review (the visibility policy).
     pub needs_review: bool,
     pub poster_url: Option<String>,
     /// Landscape artwork — the poster stays the universal fallback.
@@ -1121,7 +1121,7 @@ pub struct SeasonResponse {
     pub show_id: String,
     pub season_number: i64,
     pub provider_id: Option<String>,
-    /// True when any present episode still needs human review (ADR-076).
+    /// True when any present episode still needs human review (the visibility policy).
     pub needs_review: bool,
     pub poster_url: Option<String>,
     /// Landscape artwork — usually inherits the show's backdrop in the UI.
@@ -1226,7 +1226,7 @@ impl ShowResponse {
         }
     }
 
-    /// Set the show's best-effort-review flag (ADR-076).
+    /// Set the show's best-effort-review flag (the visibility policy).
     pub fn with_needs_review(mut self, needs_review: bool) -> Self {
         self.needs_review = needs_review;
         self
@@ -1261,7 +1261,7 @@ impl SeasonResponse {
         }
     }
 
-    /// Set the season's best-effort-review flag (ADR-076).
+    /// Set the season's best-effort-review flag (the visibility policy).
     pub fn with_needs_review(mut self, needs_review: bool) -> Self {
         self.needs_review = needs_review;
         self

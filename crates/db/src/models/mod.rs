@@ -13,6 +13,7 @@ pub mod browse_query;
 pub mod collection;
 pub mod company;
 pub mod download;
+pub mod duplicate_resolution;
 pub mod error;
 pub mod favorite;
 pub mod genre;
@@ -54,6 +55,7 @@ pub use browse_query::{
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
 pub use company::{Company, MediaItemCompany, NewCompany, NewMediaItemCompany};
 pub use download::{Download, DownloadWithUser, NewDownload};
+pub use duplicate_resolution::DuplicateResolution;
 pub use error::ModelError;
 pub use favorite::UserFavorite;
 pub use genre::{

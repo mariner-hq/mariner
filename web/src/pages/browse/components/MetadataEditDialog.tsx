@@ -105,7 +105,7 @@ function OverrideField({
   );
 }
 
-/** The per-field metadata editor (MAR-110): title, year, runtime and overview
+/** The per-field metadata editor: title, year, runtime and overview
  *  overrides layered on top of the provider row. Artwork stays in the separate
  *  art picker. The fetch is gated on `open`. */
 export function MetadataEditDialog({ itemId, open, onClose, itemTitle }: MetadataEditDialogProps) {

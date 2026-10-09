@@ -315,7 +315,7 @@ fn entry_presentable(entry: &LibraryItem, require_backdrop: bool) -> bool {
     }
 }
 
-/// ADR-076: whether an enriched item carries usable metadata. A real provider
+/// the visibility policy: whether an enriched item carries usable metadata. A real provider
 /// match or a fallback row with a non-empty title is usable (a `needs_review`
 /// match still surfaces, with a badge); a missing row or a bare empty-title
 /// fallback is not. User-action rails (continue-watching, up-next) use this so

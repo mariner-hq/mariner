@@ -505,6 +505,7 @@ pub enum TableName {
     MediaItemCompanies,
     MediaMarkers,
     MarkerAnalysis,
+    DuplicateResolutions,
 }
 
 impl TableName {
@@ -553,6 +554,7 @@ impl TableName {
             TableName::MediaItemCompanies => "media_item_companies",
             TableName::MediaMarkers => "media_markers",
             TableName::MarkerAnalysis => "marker_analysis",
+            TableName::DuplicateResolutions => "duplicate_resolutions",
         }
     }
 }

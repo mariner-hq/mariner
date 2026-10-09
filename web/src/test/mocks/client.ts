@@ -186,7 +186,12 @@ export function createClientMockShape() {
       restore: { post: vi.fn() },
     },
     admin: {
-      duplicates: { get: vi.fn() },
+      duplicates: {
+        get: vi.fn(),
+        resolve: { post: vi.fn() },
+        resolved: { get: vi.fn() },
+        undo: { post: vi.fn() },
+      },
       health: { get: vi.fn() },
       needs_review: { get: vi.fn() },
       metadata: {

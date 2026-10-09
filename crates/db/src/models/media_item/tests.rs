@@ -1282,7 +1282,7 @@ async fn find_duplicate_groups_groups_same_size_and_duration() {
     let d = seed_probed_item(&db, &lib, "/movies/d.mkv", 2_000_000, 90.0).await;
     let _e = seed_probed_item(&db, &lib, "/movies/e.mkv", 3_000_000, 60.0).await;
 
-    let groups = find_duplicate_groups(&db.pool, 100, 20)
+    let groups = find_duplicate_groups(&db.pool, 100, 20, &[])
         .await
         .expect("query");
     assert_eq!(groups.len(), 1, "only one duplicate group");
@@ -1308,17 +1308,59 @@ async fn find_duplicate_groups_caps_groups_and_items() {
     seed_probed_item(&db, &lib, "/movies/g2a.mkv", 2_000_000, 200.0).await;
     seed_probed_item(&db, &lib, "/movies/g2b.mkv", 2_000_000, 200.0).await;
 
-    let groups = find_duplicate_groups(&db.pool, 1, 20)
+    let groups = find_duplicate_groups(&db.pool, 1, 20, &[])
         .await
         .expect("capped");
     assert_eq!(groups.len(), 1, "group cap applies");
 
-    let groups = find_duplicate_groups(&db.pool, 100, 1)
+    let groups = find_duplicate_groups(&db.pool, 100, 1, &[])
         .await
         .expect("capped");
     for (_, items) in &groups {
         assert!(items.len() <= 1, "item cap applies");
     }
+}
+
+#[tokio::test]
+async fn find_duplicate_groups_prefers_provider_identity() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    // Same provider match, different sizes — identity groups them anyway.
+    let a = test_support::seed_media_item(&db.handle, &lib.id, "/movies/a.mkv").await;
+    let b = test_support::seed_media_item(&db.handle, &lib.id, "/movies/b.mkv").await;
+    let t = test_support::now_secs();
+    for item in [&a, &b] {
+        test_support::insert_media_metadata(
+            &db.handle,
+            &crate::models::NewMediaMetadata::builder()
+                .media_item_id(item.id.clone())
+                .title("Same Movie".to_owned())
+                .provider(Some("tmdb".to_owned()))
+                .provider_id(Some("603".to_owned()))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
+        )
+        .await
+        .expect("insert metadata");
+    }
+
+    let groups = find_duplicate_groups(&db.pool, 100, 20, &[])
+        .await
+        .expect("query");
+    assert_eq!(groups.len(), 1);
+    let (group, items) = &groups[0];
+    assert_eq!(group.reason, "identity");
+    assert_eq!(group.group_key, "identity:tmdb:603");
+    assert_eq!(items.len(), 2);
+
+    // A resolved key excludes the group.
+    let excluded = find_duplicate_groups(&db.pool, 100, 20, &["identity:tmdb:603".to_owned()])
+        .await
+        .expect("query");
+    assert!(excluded.is_empty());
 }
 
 #[tokio::test]

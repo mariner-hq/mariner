@@ -5,6 +5,7 @@
 pub mod activity_feed;
 pub mod backup;
 pub mod cache_cleaner;
+pub mod duplicates;
 pub mod maintenance;
 pub mod schedule;
 pub mod settings;

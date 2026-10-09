@@ -8,6 +8,18 @@ export const client = {
     duplicates: {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/admin/duplicates", { ...init }),
+      resolve: {
+        post: (body: components["schemas"]["ResolveDuplicatesRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/duplicates/resolve", { body, ...init }),
+      },
+      resolved: {
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/duplicates/resolved", { ...init }),
+      },
+      undo: {
+        post: (body: components["schemas"]["UndoDuplicateResolutionRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/duplicates/undo", { body, ...init }),
+      },
     },
     health: {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

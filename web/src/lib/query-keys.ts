@@ -176,6 +176,7 @@ export const backupKeys = {
 /** Duplicate groups (admin Duplicates page). */
 export const duplicateKeys = {
   all: ["duplicates"] as const,
+  resolved: ["duplicates", "resolved"] as const,
 };
 
 /** Media health report (admin Health page). */

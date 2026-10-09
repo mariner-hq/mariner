@@ -76,6 +76,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/duplicates/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve a duplicate group — acknowledge (keep all) or remove the listed
+         *     members — recording it so the group never returns. Admin only.
+         */
+        post: operations["resolve_duplicates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/duplicates/resolved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every resolved duplicate group, newest first — the admin's undo list. */
+        get: operations["get_resolved_duplicates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/duplicates/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo a resolution so the group returns to the queue. Idempotent. Admin only. */
+        post: operations["undo_duplicate_resolution"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/health": {
         parameters: {
             query?: never;
@@ -3108,13 +3162,23 @@ export interface components {
             media_item_id: string;
             user_id: string;
         };
-        /** @description A group of probable duplicate files (same size + duration). */
+        /** @description A group of probable duplicate files. */
         DuplicateGroupResponse: {
             /** Format: double */
             duration_seconds: number;
+            /**
+             * @description Canonical identity of the group (`identity:<provider>:<provider_id>` or
+             *     `size:<size>:<duration>`) — the key used to resolve/undo it.
+             */
+            group_key: string;
             /** Format: int64 */
             item_count: number;
             items: components["schemas"]["DuplicateItemResponse"][];
+            /**
+             * @description How the group was detected: `identity` (same provider match) or
+             *     `size_duration` (same size + probed duration).
+             */
+            reason: string;
             /** Format: int64 */
             size: number;
         };
@@ -3126,6 +3190,20 @@ export interface components {
             /** Format: int64 */
             size: number;
             title?: string | null;
+        };
+        /**
+         * @description The action an admin takes on a duplicate group.
+         * @enum {string}
+         */
+        DuplicateResolutionAction: "acknowledge" | "remove";
+        /** @description A resolved duplicate group — the admin's undo list entry. */
+        DuplicateResolutionResponse: {
+            /** @description `acknowledge` (kept everything) or `remove` (members deleted). */
+            action: string;
+            group_key: string;
+            /** Format: int64 */
+            resolved_at: number;
+            resolved_by?: string | null;
         };
         /**
          * @description Standard JSON error body returned by all API endpoints.
@@ -4141,6 +4219,13 @@ export interface components {
             password: string;
             username: string;
         };
+        /** @description Body for `POST /admin/duplicates/resolve`. */
+        ResolveDuplicatesRequest: {
+            action: components["schemas"]["DuplicateResolutionAction"];
+            group_key: string;
+            /** @description Members to delete when `action` is `remove`; ignored otherwise. */
+            item_ids?: string[];
+        };
         /** @description Restore-accepted response — the UI shows the restart banner. */
         RestoreAcceptedResponse: {
             message: string;
@@ -4788,6 +4873,10 @@ export interface components {
             episodes: components["schemas"]["ItemResponse"][];
             season: components["schemas"]["SeasonResponse"];
         };
+        /** @description Body for `POST /admin/duplicates/undo`. */
+        UndoDuplicateResolutionRequest: {
+            group_key: string;
+        };
         /** @description Update a library (admin only). Omitted fields keep their values. */
         UpdateLibraryRequest: {
             name?: string | null;
@@ -5036,6 +5125,121 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DuplicateGroupResponse"][];
                 };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    resolve_duplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveDuplicatesRequest"];
+            };
+        };
+        responses: {
+            /** @description Group resolved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuplicateResolutionResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid action or item id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_resolved_duplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resolved groups */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuplicateResolutionResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    undo_duplicate_resolution: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoDuplicateResolutionRequest"];
+            };
+        };
+        responses: {
+            /** @description Resolution reverted (or was not set) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Authentication required */
             401: {

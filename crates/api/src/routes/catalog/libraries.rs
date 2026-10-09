@@ -1016,7 +1016,7 @@ mod tests {
         let body = body_json(res).await;
         assert!(
             body["items"].as_array().unwrap().is_empty(),
-            "an item without usable metadata is hidden from listings (ADR-076)"
+            "an item without usable metadata is hidden from listings"
         );
     }
 

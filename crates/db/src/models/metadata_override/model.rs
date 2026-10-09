@@ -85,7 +85,7 @@ pub struct EffectiveMetadata {
     /// Non-overridable: the provider name (e.g. "tmdb", "tvdb").
     pub provider: Option<String>,
     /// Whether the provider match was auto-selected from ambiguous results and
-    /// still needs human review (ADR-076). Surfaces a best-effort badge on the
+    /// still needs human review (the visibility policy). Surfaces a best-effort badge on the
     /// detail pages rather than a broken card.
     pub needs_review: bool,
     /// Non-overridable: release date from provider.

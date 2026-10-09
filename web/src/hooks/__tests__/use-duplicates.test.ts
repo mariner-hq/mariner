@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
-import { makeItem } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
-import { useDuplicates, useRemoveDuplicateItem } from "@/hooks/use-duplicates";
-import { useLibraries } from "@/hooks/use-libraries";
-import { useItem } from "@/hooks/use-items";
+import {
+  useDuplicates,
+  useResolveDuplicates,
+  useResolvedDuplicates,
+  useUndoDuplicateResolution,
+} from "@/hooks/use-duplicates";
+import { duplicateKeys, libraryKeys } from "@/lib/query-keys";
 import { apiOk } from "@/test/api";
 import type { components } from "@/types/api";
 
@@ -21,11 +27,13 @@ vi.mock("@/lib/client", () => {
 const mocks = createClientMocksFromRef(clientRef);
 
 const duplicatesMock = mocks("admin.duplicates.get");
-const librariesMock = mocks("libraries.list.get");
-const itemMock = mocks("items.getById.get");
-const deleteItemMock = mocks("items.deleteById.delete");
+const resolvedMock = mocks("admin.duplicates.resolved.get");
+const resolveMock = mocks("admin.duplicates.resolve.post");
+const undoMock = mocks("admin.duplicates.undo.post");
 
 const GROUP: DuplicateGroupResponse = {
+  group_key: "identity:tmdb:603",
+  reason: "identity",
   size: 4_294_967_296,
   duration_seconds: 5400,
   item_count: 2,
@@ -35,15 +43,20 @@ const GROUP: DuplicateGroupResponse = {
   ],
 };
 
+function createWrapper(queryClient: QueryClient) {
+  return ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: queryClient }, children);
+}
+
 beforeEach(() => {
   duplicatesMock.mockReset();
-  librariesMock.mockReset();
-  itemMock.mockReset();
-  deleteItemMock.mockReset();
+  resolvedMock.mockReset();
+  resolveMock.mockReset();
+  undoMock.mockReset();
 });
 
 describe("use-duplicates hooks", () => {
-  it("useDuplicates returns the duplicate groups from the API", async () => {
+  it("useDuplicates returns the unresolved groups", async () => {
     duplicatesMock.mockResolvedValue(apiOk([GROUP]));
 
     const { result } = renderHookWithProvider(() => useDuplicates());
@@ -52,61 +65,57 @@ describe("use-duplicates hooks", () => {
     expect(result.current.data).toEqual([GROUP]);
   });
 
-  it("useDuplicates surfaces an API error with no data", async () => {
-    duplicatesMock.mockRejectedValue({ code: "forbidden", message: "Admin only" });
+  it("useResolvedDuplicates returns the resolved list", async () => {
+    resolvedMock.mockResolvedValue(apiOk([]));
 
-    const { result } = renderHookWithProvider(() => useDuplicates());
-    await vi.waitFor(() => expect(result.current.isError).toBe(true));
+    const { result } = renderHookWithProvider(() => useResolvedDuplicates());
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(result.current.data).toBeUndefined();
+    expect(result.current.data).toEqual([]);
   });
 
-  it("useRemoveDuplicateItem surfaces a failed delete without refetching duplicates", async () => {
-    duplicatesMock.mockResolvedValue(apiOk([GROUP]));
-    deleteItemMock.mockResolvedValue({
+  it("useResolveDuplicates posts the resolution and invalidates the lists", async () => {
+    resolveMock.mockResolvedValue(
+      apiOk({ group_key: GROUP.group_key, action: "remove", resolved_by: "admin", resolved_at: 5 }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const { result } = renderHook(() => useResolveDuplicates(), { wrapper: createWrapper(queryClient) });
+    await result.current.mutateAsync({ groupKey: GROUP.group_key, action: "remove", itemIds: ["item-2"] });
+
+    expect(resolveMock).toHaveBeenCalledWith({
+      group_key: GROUP.group_key,
+      action: "remove",
+      item_ids: ["item-2"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: duplicateKeys.all });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: duplicateKeys.resolved });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: libraryKeys.all });
+  });
+
+  it("useUndoDuplicateResolution posts the undo", async () => {
+    undoMock.mockResolvedValue(apiOk(undefined));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const { result } = renderHook(() => useUndoDuplicateResolution(), { wrapper: createWrapper(queryClient) });
+    await result.current.mutateAsync(GROUP.group_key);
+
+    expect(undoMock).toHaveBeenCalledWith({ group_key: GROUP.group_key });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: duplicateKeys.all });
+  });
+
+  it("useResolveDuplicates surfaces a rejected resolve", async () => {
+    resolveMock.mockResolvedValue({
       data: undefined,
-      error: { code: "not_found", message: "item not found" },
+      error: { code: "invalid_field_value", message: "bad action" },
       response: new Response(),
     });
 
-    const { result } = renderHookWithProvider(() => ({
-      duplicates: useDuplicates(),
-      remove: useRemoveDuplicateItem(),
-    }));
-    await vi.waitFor(() => expect(result.current.duplicates.isSuccess).toBe(true));
-    const duplicatesCalls = duplicatesMock.mock.calls.length;
-
-    await expect(result.current.remove.mutateAsync("item-1")).rejects.toMatchObject({ code: "not_found" });
-
-    expect(deleteItemMock).toHaveBeenCalledWith("item-1");
-    expect(duplicatesMock.mock.calls.length).toBe(duplicatesCalls);
-  });
-
-  it("useRemoveDuplicateItem deletes the item and refetches duplicates, libraries, and the item detail", async () => {
-    duplicatesMock.mockResolvedValue(apiOk([GROUP]));
-    librariesMock.mockResolvedValue(apiOk([]));
-    itemMock.mockResolvedValue(apiOk(makeItem({ id: "item-1" })));
-    deleteItemMock.mockResolvedValue(apiOk(undefined));
-
-    const { result } = renderHookWithProvider(() => ({
-      duplicates: useDuplicates(),
-      libraries: useLibraries(),
-      detail: useItem("item-1"),
-      remove: useRemoveDuplicateItem(),
-    }));
-    await vi.waitFor(() => expect(result.current.duplicates.isSuccess).toBe(true));
-    await vi.waitFor(() => expect(result.current.libraries.isSuccess).toBe(true));
-    await vi.waitFor(() => expect(result.current.detail.isSuccess).toBe(true));
-
-    const duplicatesCalls = duplicatesMock.mock.calls.length;
-    const librariesCalls = librariesMock.mock.calls.length;
-    const itemCalls = itemMock.mock.calls.length;
-
-    await result.current.remove.mutateAsync("item-1");
-
-    expect(deleteItemMock).toHaveBeenCalledWith("item-1");
-    await vi.waitFor(() => expect(duplicatesMock.mock.calls.length).toBeGreaterThan(duplicatesCalls));
-    await vi.waitFor(() => expect(librariesMock.mock.calls.length).toBeGreaterThan(librariesCalls));
-    await vi.waitFor(() => expect(itemMock.mock.calls.length).toBeGreaterThan(itemCalls));
+    const { result } = renderHookWithProvider(() => useResolveDuplicates());
+    await expect(
+      result.current.mutateAsync({ groupKey: GROUP.group_key, action: "acknowledge", itemIds: [] }),
+    ).rejects.toMatchObject({ code: "invalid_field_value" });
   });
 });

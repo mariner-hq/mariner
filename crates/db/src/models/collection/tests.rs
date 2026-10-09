@@ -104,7 +104,7 @@ async fn insert_test_media_item(
     item.id
 }
 
-/// ADR-076: a media item is hidden from listings until it has usable metadata.
+/// the visibility policy: a media item is hidden from listings until it has usable metadata.
 /// Collection tests exercise scope/collapse, so give their items a real row.
 async fn give_metadata(
     handle: &crate::write_actor::WriteActorHandle,

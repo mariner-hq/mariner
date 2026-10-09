@@ -119,7 +119,7 @@ pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
 }
 
 /// Whether any present episode of the show carries a `needs_review` flag
-/// (ADR-076) — drives the best-effort-match badge on the show-detail page.
+/// (the visibility policy) — drives the best-effort-match badge on the show-detail page.
 pub async fn needs_review(pool: &SqlitePool, show_id: ShowId) -> Result<bool, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT EXISTS (\

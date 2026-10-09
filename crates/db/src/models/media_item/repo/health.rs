@@ -2,111 +2,254 @@
 
 use super::*;
 
-/// Probable duplicate detection (v1): present, probed items grouped by
-/// `(size, duration_seconds)` with more than one member. Unprobed items have
-/// no duration and are excluded — the UI copy says so honestly. Capped at
-/// `max_groups` groups / `max_items_per_group` members.
+/// Probable duplicate detection (the duplicate-review policy). Identity-first: items sharing a real
+/// `(provider, provider_id)` are the same title encoded differently. Rows with
+/// no provider match fall back to `(size, duration_seconds)`. Each group
+/// carries a canonical `group_key` (for durable resolution) and the `reason`
+/// tier that formed it. Groups whose key is in `exclude_keys` (resolved) are
+/// skipped. Capped at `max_groups` / `max_items_per_group`.
 pub async fn find_duplicate_groups(
     pool: &SqlitePool,
     max_groups: i64,
     max_items_per_group: i64,
+    exclude_keys: &[String],
 ) -> Result<Vec<(DuplicateGroup, Vec<DuplicateItem>)>, ModelError> {
-    // Every group's members in ONE query (no per-group round trips): the
-    // window function caps each group at `max_items_per_group` in SQL so the
-    // fetch stays bounded even when a group has hundreds of members. Group
-    // order is item_count DESC, size DESC; members are ordered by library
-    // then path inside each group.
-    #[derive(Debug, sqlx::FromRow)]
-    struct RankedDuplicateItem {
-        id: ItemId,
-        title: Option<String>,
-        path: String,
-        library_name: String,
-        size: i64,
-        duration_seconds: f64,
-        item_count: i64,
+    let mut groups =
+        find_identity_duplicate_groups(pool, max_groups, max_items_per_group, exclude_keys).await?;
+    let seen_ids: Vec<ItemId> = groups
+        .iter()
+        .flat_map(|(_, items)| items.iter().map(|item| item.id.clone()))
+        .collect();
+    let remaining = max_groups - groups.len() as i64;
+    if remaining > 0 {
+        groups.extend(
+            find_size_duration_duplicate_groups(
+                pool,
+                remaining,
+                max_items_per_group,
+                exclude_keys,
+                &seen_ids,
+            )
+            .await?,
+        );
     }
-    let rows: Vec<RankedDuplicateItem> = sqlx::query_as::<_, RankedDuplicateItem>(
-        "WITH dups(size, duration_seconds, item_count) AS (\
-            SELECT mi.size, ti.duration_seconds, COUNT(*) \
-            FROM media_items mi \
-            JOIN media_technical_info ti ON ti.media_item_id = mi.id \
-            WHERE mi.missing_since IS NULL AND ti.duration_seconds IS NOT NULL \
-            GROUP BY mi.size, ti.duration_seconds \
-            HAVING COUNT(*) > 1 \
-            ORDER BY COUNT(*) DESC, mi.size DESC \
-            LIMIT ?1 \
-         ), ranked AS (\
-            SELECT mi.id AS id, mm.title AS title, mi.path AS path, \
-                   l.name AS library_name, mi.size AS size, \
-                   ti.duration_seconds AS duration_seconds, d.item_count, \
-                   ROW_NUMBER() OVER (\
-                     PARTITION BY mi.size, ti.duration_seconds \
-                     ORDER BY l.name, mi.path \
-                   ) AS rn \
-            FROM media_items mi \
-            JOIN media_technical_info ti ON ti.media_item_id = mi.id \
-            LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
-            JOIN libraries l ON l.id = mi.library_id \
-            JOIN dups d ON d.size = mi.size AND d.duration_seconds = ti.duration_seconds \
-            WHERE mi.missing_since IS NULL \
-         ) \
-         SELECT id, title, path, library_name, size, duration_seconds, item_count \
-         FROM ranked WHERE rn <= ?2 \
-         ORDER BY item_count DESC, size DESC, duration_seconds DESC, library_name, path",
-    )
-    .bind(max_groups)
-    .bind(max_items_per_group)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(groups)
+}
 
-    if rows.is_empty() {
-        return Ok(Vec::new());
-    }
+/// A duplicate group's member as fetched — one flat row per member. The group
+/// key and true `item_count` repeat across the members' rows.
+#[derive(Debug, sqlx::FromRow)]
+struct RankedDuplicateItem {
+    id: ItemId,
+    title: Option<String>,
+    path: String,
+    library_name: String,
+    size: i64,
+    duration_seconds: f64,
+    group_key: String,
+    item_count: i64,
+}
 
-    // Re-group the flat rows by (size, duration) — the ORDER BY keeps each
-    // group contiguous. `item_count` on the first row of each group is the
-    // group's true size (from the dups CTE), not the capped fetch.
+/// Re-group flat ranked rows into `(group, members)` pairs. The query orders
+/// each group's rows contiguously, so a single pass suffices.
+fn assemble_duplicate_groups(
+    rows: Vec<RankedDuplicateItem>,
+    reason: &str,
+) -> Vec<(DuplicateGroup, Vec<DuplicateItem>)> {
     let mut result: Vec<(DuplicateGroup, Vec<DuplicateItem>)> = Vec::new();
-    let mut current_key: Option<(i64, f64)> = None;
-    let mut current_count = 0i64;
-    let mut current_items: Vec<DuplicateItem> = Vec::new();
+    let mut current: Option<(String, i64, i64, f64, Vec<DuplicateItem>)> = None;
     for row in rows {
-        let key = (row.size, row.duration_seconds);
-        if current_key != Some(key) {
-            if let Some((size, duration_seconds)) = current_key {
+        let same_group = current
+            .as_ref()
+            .is_some_and(|(key, ..)| key == &row.group_key);
+        if !same_group {
+            if let Some((group_key, item_count, size, duration_seconds, items)) = current.take() {
                 result.push((
                     DuplicateGroup {
+                        group_key,
+                        reason: reason.to_owned(),
                         size,
                         duration_seconds,
-                        item_count: current_count,
+                        item_count,
                     },
-                    std::mem::take(&mut current_items),
+                    items,
                 ));
             }
-            current_key = Some(key);
-            current_count = row.item_count;
+            current = Some((
+                row.group_key.clone(),
+                row.item_count,
+                row.size,
+                row.duration_seconds,
+                Vec::new(),
+            ));
         }
-        current_items.push(DuplicateItem {
-            id: row.id,
-            title: row.title,
-            path: row.path,
-            library_name: row.library_name,
-            size: row.size,
-        });
+        if let Some((_, _, _, _, items)) = current.as_mut() {
+            items.push(DuplicateItem {
+                id: row.id,
+                title: row.title,
+                path: row.path,
+                library_name: row.library_name,
+                size: row.size,
+            });
+        }
     }
-    if let Some((size, duration_seconds)) = current_key {
+    if let Some((group_key, item_count, size, duration_seconds, items)) = current {
         result.push((
             DuplicateGroup {
+                group_key,
+                reason: reason.to_owned(),
                 size,
                 duration_seconds,
-                item_count: current_count,
+                item_count,
             },
-            current_items,
+            items,
         ));
     }
-    Ok(result)
+    result
+}
+
+/// Push `AND <expr> NOT IN (<keys>)` for a non-empty exclude list.
+fn push_key_exclusion(builder: &mut QueryBuilder<Sqlite>, expr: &str, keys: &[String]) {
+    if keys.is_empty() {
+        return;
+    }
+    builder.push(" AND ");
+    builder.push(expr);
+    builder.push(" NOT IN (");
+    let mut separated = builder.separated(", ");
+    for key in keys {
+        separated.push_bind(key.clone());
+    }
+    separated.push_unseparated(")");
+}
+
+/// Push `AND mi.id NOT IN (<ids>)` for a non-empty item-id list.
+fn push_id_exclusion(builder: &mut QueryBuilder<Sqlite>, ids: &[ItemId]) {
+    if ids.is_empty() {
+        return;
+    }
+    builder.push(" AND mi.id NOT IN (");
+    let mut separated = builder.separated(", ");
+    for id in ids {
+        separated.push_bind(id.clone());
+    }
+    separated.push_unseparated(")");
+}
+
+/// Tier 1: items sharing a real `(provider, provider_id)` — same title across
+/// encodes. `group_key` is `identity:<provider>:<provider_id>`.
+async fn find_identity_duplicate_groups(
+    pool: &SqlitePool,
+    max_groups: i64,
+    max_items_per_group: i64,
+    exclude_keys: &[String],
+) -> Result<Vec<(DuplicateGroup, Vec<DuplicateItem>)>, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "WITH ident(provider, provider_id, item_count) AS (\
+           SELECT mm.provider, mm.provider_id, COUNT(*) \
+           FROM media_metadata mm \
+           JOIN media_items mi ON mi.id = mm.media_item_id \
+           WHERE mi.missing_since IS NULL \
+             AND mm.provider IS NOT NULL AND mm.provider <> 'fallback' \
+             AND mm.provider_id IS NOT NULL",
+    );
+    push_key_exclusion(
+        &mut builder,
+        "('identity:' || mm.provider || ':' || mm.provider_id)",
+        exclude_keys,
+    );
+    builder.push(
+        " GROUP BY mm.provider, mm.provider_id HAVING COUNT(*) > 1 \
+           ORDER BY COUNT(*) DESC, mm.provider, mm.provider_id LIMIT ",
+    );
+    builder.push_bind(max_groups);
+    builder.push(
+        "), ranked AS (\
+           SELECT mi.id AS id, mm.title AS title, mi.path AS path, \
+                  l.name AS library_name, mi.size AS size, \
+                  COALESCE(ti.duration_seconds, 0.0) AS duration_seconds, \
+                  'identity:' || mm.provider || ':' || mm.provider_id AS group_key, \
+                  d.item_count AS item_count, \
+                  ROW_NUMBER() OVER (PARTITION BY mm.provider, mm.provider_id ORDER BY l.name, mi.path) AS rn \
+           FROM media_metadata mm \
+           JOIN media_items mi ON mi.id = mm.media_item_id \
+           JOIN libraries l ON l.id = mi.library_id \
+           LEFT JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+           JOIN ident d ON d.provider = mm.provider AND d.provider_id = mm.provider_id \
+           WHERE mi.missing_since IS NULL\
+         ) \
+         SELECT id, title, path, library_name, size, duration_seconds, group_key, item_count \
+         FROM ranked WHERE rn <= ",
+    );
+    builder.push_bind(max_items_per_group);
+    builder.push(" ORDER BY item_count DESC, group_key, library_name, path");
+
+    let rows = builder
+        .build_query_as::<RankedDuplicateItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(assemble_duplicate_groups(rows, "identity"))
+}
+
+/// Tier 2: present probed items sharing `(size, duration_seconds)` — only for
+/// rows not already in an identity group and not resolved.
+/// `group_key` is `size:<size>:<duration_seconds>`.
+async fn find_size_duration_duplicate_groups(
+    pool: &SqlitePool,
+    max_groups: i64,
+    max_items_per_group: i64,
+    exclude_keys: &[String],
+    exclude_ids: &[ItemId],
+) -> Result<Vec<(DuplicateGroup, Vec<DuplicateItem>)>, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "WITH dups(size, duration_seconds, item_count) AS (\
+           SELECT mi.size, ti.duration_seconds, COUNT(*) \
+           FROM media_items mi \
+           JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+           WHERE mi.missing_since IS NULL AND ti.duration_seconds IS NOT NULL",
+    );
+    push_id_exclusion(&mut builder, exclude_ids);
+    push_key_exclusion(
+        &mut builder,
+        "('size:' || mi.size || ':' || ti.duration_seconds)",
+        exclude_keys,
+    );
+    builder.push(
+        " GROUP BY mi.size, ti.duration_seconds HAVING COUNT(*) > 1 \
+           ORDER BY COUNT(*) DESC, mi.size DESC LIMIT ",
+    );
+    builder.push_bind(max_groups);
+    builder.push(
+        "), ranked AS (\
+           SELECT mi.id AS id, mm.title AS title, mi.path AS path, \
+                  l.name AS library_name, mi.size AS size, \
+                  ti.duration_seconds AS duration_seconds, \
+                  'size:' || mi.size || ':' || ti.duration_seconds AS group_key, \
+                  d.item_count AS item_count, \
+                  ROW_NUMBER() OVER (PARTITION BY mi.size, ti.duration_seconds ORDER BY l.name, mi.path) AS rn \
+           FROM media_items mi \
+           JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+           LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+           JOIN libraries l ON l.id = mi.library_id \
+           JOIN dups d ON d.size = mi.size AND d.duration_seconds = ti.duration_seconds \
+           WHERE mi.missing_since IS NULL",
+    );
+    push_id_exclusion(&mut builder, exclude_ids);
+    builder.push(
+        ") \
+         SELECT id, title, path, library_name, size, duration_seconds, group_key, item_count \
+         FROM ranked WHERE rn <= ",
+    );
+    builder.push_bind(max_items_per_group);
+    builder.push(" ORDER BY item_count DESC, size DESC, duration_seconds DESC, library_name, path");
+
+    let rows = builder
+        .build_query_as::<RankedDuplicateItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(assemble_duplicate_groups(rows, "size_duration"))
 }
 
 /// Present items whose file disappeared from disk (`missing_since` set).
@@ -303,9 +446,15 @@ pub async fn find_tv_library_standalone_issues(
 /// callers but a production TV-browsing endpoint should use a paginated variant
 /// (to be added when TV endpoints are built).
 // Used by this crate's tests only.
-/// A group of duplicate media items: same probed duration and same file size.
+/// A group of duplicate media items — same provider identity, or (for
+/// unenriched rows) the same probed duration and file size.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct DuplicateGroup {
+    /// Canonical identity: `identity:<provider>:<provider_id>` or
+    /// `size:<size>:<duration>`. Durable across rescans — the resolution key.
+    pub group_key: String,
+    /// Which tier formed the group: `identity` or `size_duration`.
+    pub reason: String,
     pub size: i64,
     pub duration_seconds: f64,
     pub item_count: i64,

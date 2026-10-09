@@ -850,7 +850,7 @@ pub async fn seed_tv_show(
     }
 }
 
-/// Seed a TV show carrying real provider metadata, so it passes the ADR-076
+/// Seed a TV show carrying real provider metadata, so it passes the the visibility policy
 /// presentability predicate without needing any enriched episodes.
 pub async fn seed_enriched_tv_show(
     handle: &crate::write_actor::WriteActorHandle,

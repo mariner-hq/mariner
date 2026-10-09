@@ -20,10 +20,10 @@ pub use util::{normalize_genre_name, now_secs};
 
 pub use mariner_types::{
     ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, CompanyId,
-    DetectionMethod, DownloadId, GenreId, ImageId, ItemId, LibraryId, LibraryType, MarkerKind,
-    MarkerSource, MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId, MediaItemCrewId,
-    MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaTechnicalInfoId, MetadataOverrideId,
-    PartyId, PersonId, PlaybackStateId, ProfileId, ProviderIdRowId, ScanScheduleId, SeasonId,
-    SessionId, ShowId, SmartPlaylistId, SubtitleId, TrailerId, TrickplayId, UserFavoriteId, UserId,
-    WebhookConfigId,
+    DetectionMethod, DownloadId, DuplicateResolutionId, GenreId, ImageId, ItemId, LibraryId,
+    LibraryType, MarkerKind, MarkerSource, MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId,
+    MediaItemCrewId, MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaTechnicalInfoId,
+    MetadataOverrideId, PartyId, PersonId, PlaybackStateId, ProfileId, ProviderIdRowId,
+    ScanScheduleId, SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId, TrailerId,
+    TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
 };

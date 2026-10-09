@@ -25,7 +25,8 @@ pub use media::{
     download, hls, markers, playback, probe, remux, stream, subtitle, transcode, trickplay,
 };
 pub use ops::{
-    activity_feed, backup, cache_cleaner, maintenance, schedule, settings, system, webhook,
+    activity_feed, backup, cache_cleaner, duplicates, maintenance, schedule, settings, system,
+    webhook,
 };
 pub use social::{party, share};
 
@@ -43,6 +44,7 @@ pub use browse::{
 pub use cache_cleaner::CacheCleaner;
 pub use collection::{CollectionService, CollectionWithCount};
 pub use download::{DownloadService, DownloadServiceError, ServedDownload};
+pub use duplicates::DuplicateService;
 pub use enrichment::{
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
     EnrichmentTask, EnrichmentWorkerPool,

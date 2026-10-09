@@ -8,13 +8,12 @@ misses same-title files encoded differently and cannot be resolved durably —
 
 - **Detection is identity-first**, in tiers:
   1. same `(provider, provider_id)` (same title, any encode);
-  2. same sampled `file_hash` (a copied/moved identical file);
-  3. same `(size, duration_seconds)` as a last resort for unenriched rows.
-  Each group names the tier it was formed by.
-- **The `file_hash` is the existing sampled subtitle hash** (size + first/last
-  64 KiB), reused rather than adding a full-file digest. It is intentionally
-  not a re-encode detector; identity is for that. The pure function lives in a
-  leaf crate so probe and providers can both call it (ADR-021).
+  2. same `(size, duration_seconds)` for unenriched rows.
+  Each group names the tier it was formed by (`identity` / `size_duration`).
+  A content-fingerprint tier (the sampled subtitle hash) is a planned
+  follow-up: it needs a probe-computed hash column and is deferred so v0.1.0
+  pays no probe IO cost — identity already catches same-title duplicates, and
+  size+duration still covers unenriched rows.
 - **One resolution action, persisted.** A duplicate group is resolved by a
   `duplicate_resolutions` row keyed by a stable canonical `group_key`:
   acknowledge (keep both) or remove selected members. Resolved groups leave
@@ -27,7 +26,7 @@ misses same-title files encoded differently and cannot be resolved durably —
 
 ## Consequences
 
-- A content hash column joins `media_items`; probe writes it, and unprobed
-  rows fall through to the size/duration tier.
-- The duplicate capability is its own service (`ops/duplicates.rs`); detection
-  stays out of unrelated health code.
+- The duplicate capability lives in `ops/duplicates.rs` (`DuplicateService`);
+  detection stays out of unrelated health code.
+- A future fingerprint tier adds a probe-computed hash column; the resolution
+  table and API need no change.

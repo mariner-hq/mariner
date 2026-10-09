@@ -68,7 +68,7 @@ async fn seed_rated_movie(
     item.id
 }
 
-/// ADR-076: give an item a real metadata row so a show rolls up as
+/// the visibility policy: give an item a real metadata row so a show rolls up as
 /// presentable (episodes/tests that only exercise scope/collapse).
 async fn give_metadata(db: &TestDb, item_id: &ItemId, title: &str) {
     let t = test_support::now_secs();
