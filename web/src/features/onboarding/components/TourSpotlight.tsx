@@ -1,26 +1,28 @@
+import { cssVars } from "@/lib/utils";
+
 /**
- * Dims the page while keeping the current step's target visible. The highlight
- * is one transparent box with a huge spread shadow, so there is no separate
- * scrim and no SVG mask to maintain. With no target (hidden on this viewport)
- * it falls back to a plain scrim and the callout centers itself.
+ * Dims the page while keeping the current step's target visible. The visual
+ * highlight is one transparent box with a huge spread shadow (geometry from
+ * `--tour-*` custom properties — no inline layout styles). The full-viewport
+ * scrim captures pointer events so the overlay is a coherent modal: pointer
+ * and keyboard users are blocked from the background alike.
  */
 export function TourSpotlight({ rect }: { rect: DOMRect | null }) {
-  if (!rect) {
-    return <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-[60] bg-overlay-scrim" />;
-  }
-
-  const padding = 8;
   return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none fixed z-[60] rounded-2xl ring-2 ring-accent-sea-glass/70 transition-all duration-200 ease-out motion-reduce:transition-none"
-      style={{
-        top: rect.top - padding,
-        left: rect.left - padding,
-        width: rect.width + padding * 2,
-        height: rect.height + padding * 2,
-        boxShadow: "0 0 0 9999px var(--color-overlay-scrim)",
-      }}
-    />
+    <>
+      <div aria-hidden="true" className="z-tour-scrim fixed inset-0 cursor-default" />
+      {rect && (
+        <div
+          aria-hidden="true"
+          className="tour-spotlight transition-tour-spotlight pointer-events-none fixed rounded-2xl ring-2 ring-accent-sea-glass/70 duration-200 ease-out motion-reduce:transition-none"
+          style={cssVars({
+            "--tour-top": `${rect.top - 8}px`,
+            "--tour-left": `${rect.left - 8}px`,
+            "--tour-width": `${rect.width + 16}px`,
+            "--tour-height": `${rect.height + 16}px`,
+          })}
+        />
+      )}
+    </>
   );
 }

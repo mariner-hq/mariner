@@ -39,7 +39,7 @@ import { HomePage } from "@/pages/shell/HomePage";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { strings } from "@/lib/strings";
 import { apiOk } from "@/test/api";
-import { TOUR_COMPLETION_KEY } from "@/features/onboarding/lib/tour-preference";
+import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 
 const mocks = createClientMocks(clientRef.current!);
 const homeGetMock = mocks("home.list.get");

@@ -1,20 +1,26 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useModalFocus } from "@/hooks/use-modal-focus";
-import { TourCallout } from "./components/TourCallout";
 import { TourSpotlight } from "./components/TourSpotlight";
 import { useAnchoredRect } from "./hooks/use-anchored-rect";
 import { useTourTarget } from "./hooks/use-tour-target";
 import { useWelcomeTour } from "./hooks/use-welcome-tour";
 import { TOUR_STEPS } from "./lib/tour-steps";
 
+// The positioning library is only needed once the tour opens, so the callout
+// (its only @floating-ui consumer) is split out of the entry bundle. The
+// spotlight needs no positioning library — just the already-measured rect.
+const TourCallout = lazy(() =>
+  import("./components/TourCallout").then((module) => ({ default: module.TourCallout })),
+);
+
 /**
  * First-run guided tour: anchored callouts over the home surface. Mounted by
  * HomePage once it has content; completion is stored per account, so the tour
  * is first-run per user, not per device.
  */
-export function WelcomeTour({ enabled }: { enabled: boolean }) {
-  const { active, stepIndex, stepCount, next, back, finish } = useWelcomeTour(enabled);
+export function WelcomeTour() {
+  const { active, stepIndex, stepCount, saveError, next, back, finish } = useWelcomeTour();
   const step = TOUR_STEPS[stepIndex];
   const element = useTourTarget(step.target, active);
   const rect = useAnchoredRect(element);
@@ -45,16 +51,19 @@ export function WelcomeTour({ enabled }: { enabled: boolean }) {
   return createPortal(
     <>
       <TourSpotlight rect={rect} />
-      <TourCallout
-        step={step}
-        reference={element}
-        index={stepIndex}
-        count={stepCount}
-        panelRef={panelRef}
-        onNext={next}
-        onBack={back}
-        onFinish={finish}
-      />
+      <Suspense fallback={null}>
+        <TourCallout
+          step={step}
+          rect={rect}
+          index={stepIndex}
+          count={stepCount}
+          panelRef={panelRef}
+          saveError={saveError}
+          onNext={next}
+          onBack={back}
+          onFinish={finish}
+        />
+      </Suspense>
     </>,
     document.body,
   );

@@ -13,7 +13,7 @@ import {
   useResetPreference,
   useSetPreference,
 } from "@/features/profile/hooks/use-preferences";
-import { TOUR_COMPLETION_KEY } from "@/features/onboarding/lib/tour-preference";
+import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { useEasyReading } from "@/features/profile/hooks/use-easy-reading";
 import { asPersonaKind } from "@/features/personas/lib/persona";
 import {
@@ -90,10 +90,9 @@ export function ProfilePage() {
 
   /** Reset the account-scoped tour flag and land on home, where the tour runs. */
   function replayTour() {
-    setPreference.mutate(
-      { key: TOUR_COMPLETION_KEY, value: false },
-      { onSuccess: () => void navigate({ to: "/" }) },
-    );
+    resetPreference.mutate(TOUR_COMPLETION_KEY, {
+      onSuccess: () => void navigate({ to: "/" }),
+    });
   }
 
   const nameSaveError = isApiError(updateProfile.error) ? updateProfile.error.message : null;
@@ -209,12 +208,12 @@ export function ProfilePage() {
             label={strings.profile.easyReading.label}
           />
         </div>
+      </ProfileSection>
+
+      <ProfileSection title={strings.profile.tour.title}>
         <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-medium text-on-surface">{strings.profile.tour.title}</p>
-            <p className="text-xs text-on-surface-variant">{strings.profile.tour.hint}</p>
-          </div>
-          <Button variant="outline" size="sm" onClick={replayTour} disabled={setPreference.isPending}>
+          <p className="text-sm text-on-surface-variant">{strings.profile.tour.hint}</p>
+          <Button variant="outline" size="sm" onClick={replayTour} disabled={resetPreference.isPending}>
             {strings.profile.tour.replay}
           </Button>
         </div>

@@ -309,6 +309,10 @@ properties in components. Adding or changing one updates this file **and**
 | `activity-bar-height` | Profile activity-chart bar height — the component sets only `--activity-bar-height` (via `cssVars`), never `height:` inline |
 | `min-h-viewport-remaining` | Full-surface loading state — viewport height minus page chrome (`calc(100vh - 12rem)`) so the centered spinner sits inside the content area |
 | `min-h-party` | Party page's content-centered column — keeps the hero above the fold (70vh) |
+| `.tour-spotlight` | Guided-tour highlight box — geometry (top/left/width/height) comes from `--tour-*` custom properties the component sets via `cssVars`, never inline layout styles; the dim is a huge spread shadow in `--color-overlay-scrim` |
+| `transition-tour-spotlight` | Guided-tour spotlight geometry transition (top/left/width/height) — collapses under `prefers-reduced-motion` |
+| `z-tour-scrim` / `z-tour-callout` | Guided-tour layers (60/61) — above the app's `z-40`/`z-50` chrome (rail, top bar, dialogs, tooltips) |
+| `max-w-tour-callout` | Guided-tour callout width cap (`calc(100vw - 2rem)`) so it never touches the viewport edges |
 | `.progress-indeterminate` | Indeterminate progress sweep (scan file-walk — no denominator yet); the global `prefers-reduced-motion` rule collapses the animation |
 | `.party-breathe` | Party nav-indicator pulse while any party is active — color-only breathing between `--color-on-surface-variant` and `--color-accent-sea-glass` (2.4s, via the tokens — not literals); the global `prefers-reduced-motion` rule collapses the animation |
 | `.party-reaction-float` | Party reaction burst over the picture — an emoji floats up and fades (2.8s, via the tokens where used); the fly garnish of a reaction whose chat line is the record. The layer opts out under `prefers-reduced-motion` in JS; the global CSS rule collapses it as a backstop |

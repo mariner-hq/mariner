@@ -219,7 +219,7 @@ export function HomePage() {
 
   return (
     <div className="space-y-12 py-4">
-      <WelcomeTour enabled={!nothingToShow} />
+      <WelcomeTour />
 
       {featured.length > 0 && (
         <section data-tour="featured" className="space-y-4">

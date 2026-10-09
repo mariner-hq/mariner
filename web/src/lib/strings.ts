@@ -176,6 +176,7 @@ export const strings = {
         playback: "Playback",
         subtitles: "Subtitles",
         accessibility: "Accessibility",
+        onboarding: "Onboarding",
       },
     },
     /** Preferred-subtitle-language option labels, keyed by ISO 639-1 code. */
@@ -1527,7 +1528,6 @@ export const strings = {
   roadmap: {
     title: "Roadmap & Changelog",
     body: "What's new in Mariner.",
-    releases: "Releases",
     version: (version: string) => `Mariner ${version}`,
     latest: "Latest",
     released: (date: string) => `Released ${date}`,
@@ -1542,11 +1542,11 @@ export const strings = {
   },
   tour: {
     title: "Welcome to Mariner",
-    body: "A quick look at where everything lives.",
     next: "Next",
     back: "Back",
     done: "Got it",
     skip: "Skip tour",
+    saveError: "Couldn't save your progress — try again.",
     stepOf: (current: number, total: number) => `${current} of ${total}`,
     steps: {
       featured: {

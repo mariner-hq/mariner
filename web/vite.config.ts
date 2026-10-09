@@ -40,6 +40,10 @@ export default defineConfig({
           // chunk caches long-term (it changes rarely) and keeps the player
           // bundle under the size warning.
           if (id.includes("hls.js")) return "hls";
+          // @floating-ui/react's path also contains "/react/" — keep it out of
+          // the preloaded React vendor chunk so it rides only its lazy chunk
+          // (the onboarding tour callout).
+          if (id.includes("@floating-ui")) return undefined;
           if (id.includes("/react/") || id.includes("react-dom") || id.includes("react/jsx")) return "react";
           return undefined;
         },

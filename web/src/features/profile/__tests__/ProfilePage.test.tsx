@@ -7,7 +7,7 @@ import { authSession } from "@/test/mocks/auth";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { ProfilePage } from "@/features/profile/ProfilePage";
 import { strings } from "@/lib/strings";
-import { TOUR_COMPLETION_KEY } from "@/features/onboarding/lib/tour-preference";
+import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import type * as TanStackRouter from "@tanstack/react-router";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -28,7 +28,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 
 const mocks = createClientMocksFromRef(clientRef);
 const prefsGet = mocks("me.preferences.get");
-const prefPut = mocks("me.preferences.update.put");
+const prefReset = mocks("me.preferences.deleteById.delete");
 const statsGet = mocks("me.stats.get");
 const sessionsGet = mocks("me.sessions.get");
 
@@ -47,11 +47,11 @@ const PREFS = {
 
 beforeEach(() => {
   prefsGet.mockReset();
-  prefPut.mockReset();
+  prefReset.mockReset();
   statsGet.mockReset();
   sessionsGet.mockReset();
   navigateRef.current.mockReset();
-  prefPut.mockResolvedValue(
+  prefReset.mockResolvedValue(
     apiOk({ key: TOUR_COMPLETION_KEY, value: false, source: "default", applied: true }),
   );
   vi.mocked(useCurrentUser).mockReturnValue(
@@ -121,7 +121,7 @@ describe("ProfilePage", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: strings.profile.tour.replay }));
 
-    await waitFor(() => expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: false }));
+    await waitFor(() => expect(prefReset).toHaveBeenCalledWith(TOUR_COMPLETION_KEY));
     await waitFor(() => expect(navigateRef.current).toHaveBeenCalledWith({ to: "/" }));
   });
 });
