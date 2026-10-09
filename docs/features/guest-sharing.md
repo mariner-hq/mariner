@@ -1,9 +1,9 @@
 # Guest Sharing (MAR-036)
 
 A lighter-weight sharing mechanism than MAR-033 accounts: an admin issues a
-signed, time-limited token scoped to **exactly one library or one media item**,
-and a guest consumes it through unauthenticated endpoints that serve nothing
-outside the token's scope.
+signed, time-limited token scoped to **exactly one library, one media item, or
+the whole server**, and a guest consumes it through unauthenticated endpoints
+that serve nothing outside the token's scope.
 
 ## Token model -- scope, expiry, revocation
 
@@ -24,8 +24,9 @@ outside the token's scope.
   access. Guest streams create **no playback session and publish no
   `StreamStarted` event** (the authenticated stream route owns those).
 - **Stateless validation.** Every guest request validates the token fresh:
-  unknown / expired / revoked → 401 `unauthorized` with a distinct message
-  (the guest UI can tell "link expired" from "link revoked"); a valid token
+  unknown / expired / revoked → 401 with a distinct machine-readable code
+  (`share_token_invalid` / `share_token_expired` / `share_token_revoked`) — the
+  guest UI branches on the code, not the message; a valid token
   used outside its scope → 403 `forbidden`. `find_by_token` deliberately
   returns rows regardless of expiry/revocation -- `ShareService::validate`
   applies the checks so the two rejection reasons stay distinguishable.
