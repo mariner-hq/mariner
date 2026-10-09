@@ -149,6 +149,7 @@ async fn start_hls_session(
         &started.info,
         started.duration_seconds,
         started.start_seconds,
+        "/api/v1",
     );
     let json = match serde_json::to_vec(&body) {
         Ok(json) => json,

@@ -2250,10 +2250,10 @@ export interface paths {
         get: operations["list_share_tokens"];
         put?: never;
         /**
-         * Issue a signed, time-limited share token scoped to one library or one
-         *     item. Admin only.
+         * Issue a signed, time-limited share token scoped to one library, one item,
+         *     or the whole server. Admin only.
          * @description The returned token value is the share link secret — embed it in a link
-         *     like `{base_url}/api/v1/share/{token}` and send it to the guest.
+         *     like `{base_url}/share/{token}` and send it to the guest.
          */
         post: operations["create_share_token"];
         delete?: never;
@@ -4534,7 +4534,7 @@ export interface components {
              * @description Revocation timestamp (Unix seconds); null = active.
              */
             revoked_at?: number | null;
-            /** @description `"library"` or `"item"` — what the token grants access to. */
+            /** @description `"library"`, `"item"`, or `"server"` — what the token grants access to. */
             scope_type: string;
             /** @description The token value — embed it in the share link sent to the guest. */
             token: string;
@@ -11359,7 +11359,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Library or item not found */
+            /** @description Library or item not found (library/item scopes only) */
             404: {
                 headers: {
                     [name: string]: unknown;

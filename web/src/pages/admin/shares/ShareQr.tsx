@@ -9,15 +9,15 @@ const QRCodeSVG = lazy(async () => {
 });
 
 /** A real, scannable QR code for a share link. */
-export function ShareQr({ value, size = 160 }: { value: string; size?: number }) {
+export function ShareQr({ value }: { value: string }) {
   return (
     <div
       role="img"
       aria-label={strings.admin.shares.scanToJoin}
       className="inline-flex rounded-md bg-white p-2"
     >
-      <Suspense fallback={<div style={{ width: size, height: size }} className="animate-pulse bg-surface-container" />}>
-        <QRCodeSVG value={value} size={size} />
+      <Suspense fallback={<div className="size-40 animate-pulse bg-surface-container" />}>
+        <QRCodeSVG value={value} size={160} />
       </Suspense>
     </div>
   );

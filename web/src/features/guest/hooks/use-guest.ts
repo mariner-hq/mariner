@@ -8,6 +8,7 @@ import {
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { guestKeys } from "@/lib/query-keys";
+import { clientSessionId } from "@/features/player/lib/client-session";
 import { withGuestArt } from "@/features/guest/lib/guest-art";
 import type { components } from "@/types/api";
 
@@ -23,22 +24,10 @@ type SubtitleResponse = components["schemas"]["SubtitleResponse"];
 /** Page size for the guest browse lists (the API caps at 100). */
 const GUEST_PAGE_SIZE = 50;
 
-/** Per-tab identity for the same-client session replacement, mirroring the
- *  authenticated player. Guest tabs share the module's session id key. */
-function clientSessionId(): string {
-  const key = "mariner.guest.client_session_id";
-  try {
-    const existing = window.sessionStorage.getItem(key);
-    if (existing) return existing;
-    const generated = crypto.randomUUID();
-    window.sessionStorage.setItem(key, generated);
-    return generated;
-  } catch {
-    // Private mode / blocked storage — a per-call id still lets the server
-    // replace sessions; it just loses the same-tab dedup.
-    return crypto.randomUUID();
-  }
-}
+/** Guest data is browse-stable for a viewing session; refetching every loaded
+ *  page on window focus (the React Query default) would re-run queries for no
+ *  benefit, and for the HLS session would mint a new transcode. */
+const GUEST_QUERY_OPTIONS = { refetchOnWindowFocus: false } as const;
 
 /** Resolve a share token's scope: the shared library, item, or the full
  *  server. The page branches on `scope_type`. */
@@ -50,6 +39,7 @@ export function useGuestScope(token: string): UseQueryResult<GuestShareResponse,
       // Item art is session-gated too — rewrite it onto the guest route.
       return scope.item ? { ...scope, item: withGuestArt(token, scope.item) } : scope;
     },
+    ...GUEST_QUERY_OPTIONS,
     enabled: token.length > 0,
     retry: false,
   });
@@ -90,6 +80,7 @@ export function useGuestLibraryItems(
       const loaded = allPages.reduce((count, page) => count + page.items.length, 0);
       return loaded < lastPage.total ? loaded : undefined;
     },
+    ...GUEST_QUERY_OPTIONS,
     enabled: token.length > 0,
     placeholderData: keepPreviousData,
   });
@@ -104,6 +95,7 @@ export function useGuestItem(
     queryKey: guestKeys.item(token, id),
     queryFn: async () =>
       withGuestArt(token, assertOk(await client.share.items.getById.get(token, id))),
+    ...GUEST_QUERY_OPTIONS,
     enabled: token.length > 0 && id.length > 0,
   });
 }
@@ -123,6 +115,7 @@ export function useGuestShow(
         seasons: detail.seasons.map((season) => withGuestArt(token, season)),
       };
     },
+    ...GUEST_QUERY_OPTIONS,
     enabled: token.length > 0 && id.length > 0,
   });
 }
@@ -148,6 +141,7 @@ export function useGuestSeasonItems(
       const loaded = allPages.reduce((count, page) => count + page.items.length, 0);
       return loaded < lastPage.total ? loaded : undefined;
     },
+    ...GUEST_QUERY_OPTIONS,
     enabled: token.length > 0 && seasonId.length > 0,
     placeholderData: keepPreviousData,
   });
@@ -161,6 +155,7 @@ export function useGuestSubtitles(
   return useQuery({
     queryKey: guestKeys.subtitles(token, id),
     queryFn: async () => assertOk(await client.share.items.subtitles.get(token, id)),
+    ...GUEST_QUERY_OPTIONS,
     enabled: token.length > 0 && id.length > 0,
   });
 }
@@ -173,6 +168,7 @@ export function useGuestTechnicalInfo(
   return useQuery({
     queryKey: guestKeys.technicalInfo(token, id),
     queryFn: async () => assertOk(await client.share.items.technical_info.get(token, id)),
+    ...GUEST_QUERY_OPTIONS,
     enabled: token.length > 0 && id.length > 0,
   });
 }
@@ -193,6 +189,7 @@ export function useGuestHls(
           client_session_id: clientSessionId(),
         }),
       ),
+    ...GUEST_QUERY_OPTIONS,
     enabled: token.length > 0 && id.length > 0 && startSeconds !== null,
     staleTime: 0,
     retry: false,

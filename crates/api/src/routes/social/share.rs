@@ -139,6 +139,18 @@ fn require_scope_id<'a>(
         })
 }
 
+/// Per-token rate limit for the guest surfaces that can spawn expensive work
+/// (transcode/remux/ffprobe/ffmpeg). Call AFTER the token is validated, so a
+/// garbage token never consumes a limiter key.
+fn guest_rate_limit(state: &crate::AppState, token: &str) -> Result<(), ApiError> {
+    state
+        .guest_stream_rate_limiter
+        .check(token)
+        .map_err(|retry_after| {
+            ApiError::TooManyRequests(format!("too many requests — retry in {retry_after}s"))
+        })
+}
+
 /// Query for the guest library-items listing: pagination plus the library
 /// selector a server-scoped token must provide (`library` tokens ignore it).
 #[derive(Debug, Deserialize)]
@@ -182,11 +194,11 @@ async fn list_share_tokens(
     ))
 }
 
-/// Issue a signed, time-limited share token scoped to one library or one
-/// item. Admin only.
+/// Issue a signed, time-limited share token scoped to one library, one item,
+/// or the whole server. Admin only.
 ///
 /// The returned token value is the share link secret — embed it in a link
-/// like `{base_url}/api/v1/share/{token}` and send it to the guest.
+/// like `{base_url}/share/{token}` and send it to the guest.
 #[utoipa::path(
     post,
     path = "/api/v1/share-tokens",
@@ -195,7 +207,7 @@ async fn list_share_tokens(
         (status = 201, description = "Share token created", body = ShareTokenResponse),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
-        (status = 404, description = "Library or item not found"),
+        (status = 404, description = "Library or item not found (library/item scopes only)"),
         (status = 422, description = "Invalid scope_type or expiry"),
         (status = 500, description = "Internal server error"),
     ),
@@ -453,7 +465,18 @@ async fn get_share_library_items(
         limit: params.limit,
     });
     // A non-empty `q` is a case-insensitive title search, run through the same
-    // compound engine the library grid uses.
+    // compound engine the library grid uses. Bound the length so a caller
+    // can't hand the engine an arbitrarily large match pattern.
+    if params
+        .q
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|q| q.len() > 120)
+    {
+        return Err(ApiError::UnprocessableEntity(
+            "search query must be at most 120 characters".into(),
+        ));
+    }
     let filter = params
         .q
         .as_deref()
@@ -569,9 +592,16 @@ async fn guest_stream(
     let item_id = ItemId::parse_str(&id)?;
     let range_value = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
 
-    // Bounded guest stream access (forty-five-fc High mitigation): a share
-    // link is bearer access, so per-token rate limiting caps how fast any
-    // single link can drive the transcode/remux machinery.
+    // Validate the token BEFORE consuming rate-limit budget: an invalid token
+    // must 401, and an attacker-supplied garbage token must never burn a
+    // limiter key (that path is the `MAX_KEYS` fail-closed DoS vector).
+    share
+        .validate_scope_for_item(&token, item_id.clone())
+        .await?;
+
+    // Bounded guest stream access: a share link is bearer access, so per-token
+    // rate limiting caps how fast any single link can drive the transcode/remux
+    // machinery.
     match state.guest_stream_rate_limiter.check(&token) {
         Ok(()) => {}
         Err(retry_after) => {
@@ -580,10 +610,6 @@ async fn guest_stream(
             )));
         }
     }
-
-    share
-        .validate_scope_for_item(&token, item_id.clone())
-        .await?;
 
     // Guests carry no per-user content restriction — the token's scope IS the
     // access control (an admin explicitly chose what to share), so the grant
@@ -677,6 +703,12 @@ async fn guest_hls_session(
 ) -> Result<Response, ApiError> {
     let item_id = ItemId::parse_str(&id)?;
 
+    // Validate the token before consuming limiter budget (see guest_stream).
+    state
+        .share_service
+        .validate_scope_for_item(&token, item_id.clone())
+        .await?;
+
     // Same per-token bound as guest direct streaming: a share link is bearer
     // access, so cap how fast one link can drive the transcode machinery.
     match state.guest_stream_rate_limiter.check(&token) {
@@ -687,11 +719,6 @@ async fn guest_hls_session(
             )));
         }
     }
-
-    state
-        .share_service
-        .validate_scope_for_item(&token, item_id.clone())
-        .await?;
 
     // A negative or non-finite start position is a client error — never let
     // it reach ffmpeg's `-ss` (the service clamps the valid range further).
@@ -733,6 +760,7 @@ async fn guest_hls_session(
         &started.info,
         started.duration_seconds,
         started.start_seconds,
+        &format!("/api/v1/share/{token}"),
     );
     let json = match serde_json::to_vec(&body) {
         Ok(json) => json,
@@ -840,12 +868,11 @@ async fn get_guest_show(
     State(state): State<crate::AppState>,
     Path((token, id)): Path<(String, String)>,
 ) -> Result<Json<ShowDetailResponse>, ApiError> {
+    // Validate the token BEFORE resolving the show (401 ahead of any 404).
+    let validated = state.share_service.validate(&token).await?;
     let show_id = ShowId::parse_str(&id)?;
     let detail = state.show_service.get_show(show_id, None).await?;
-    state
-        .share_service
-        .validate_scope_for_library(&token, &detail.show.library_id)
-        .await?;
+    ShareService::ensure_library_in_scope(&validated, &detail.show.library_id)?;
     Ok(Json(ShowDetailResponse::from_detail(&detail)))
 }
 
@@ -874,15 +901,14 @@ async fn get_guest_season_items(
     Path((token, id)): Path<(String, String)>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+    // Validate the token BEFORE resolving the season (401 ahead of any 404).
+    let validated = state.share_service.validate(&token).await?;
     let season_id = SeasonId::parse_str(&id)?;
     let library_id = state
         .show_service
         .library_id_for_season(season_id.clone())
         .await?;
-    state
-        .share_service
-        .validate_scope_for_library(&token, &library_id)
-        .await?;
+    ShareService::ensure_library_in_scope(&validated, &library_id)?;
 
     let (offset, limit) = clamp_pagination(params);
     let result = state
@@ -915,16 +941,16 @@ async fn get_guest_item_image(
     State(state): State<crate::AppState>,
     Path((token, id, kind)): Path<(String, String, String)>,
 ) -> Result<Response, ApiError> {
-    let service = state
-        .image_service
-        .as_ref()
-        .ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     checked_kind(&kind)?;
     let item_id = ItemId::parse_str(&id)?;
     state
         .share_service
         .validate_scope_for_item(&token, item_id.clone())
         .await?;
+    let service = state
+        .image_service
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     match service.resolve_item(&item_id, &kind).await {
         Ok(resolution) => respond(resolution, &id, &kind).await,
         Err(e) => Err(api_error(e, &id, &kind)),
@@ -953,20 +979,18 @@ async fn get_guest_show_image(
     State(state): State<crate::AppState>,
     Path((token, id, kind)): Path<(String, String, String)>,
 ) -> Result<Response, ApiError> {
-    let service = state
-        .image_service
-        .as_ref()
-        .ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
+    let validated = state.share_service.validate(&token).await?;
     checked_kind(&kind)?;
     let show_id = ShowId::parse_str(&id)?;
     let library_id = state
         .show_service
         .library_id_for_show(show_id.clone())
         .await?;
-    state
-        .share_service
-        .validate_scope_for_library(&token, &library_id)
-        .await?;
+    ShareService::ensure_library_in_scope(&validated, &library_id)?;
+    let service = state
+        .image_service
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     match service.resolve_show(&show_id, &kind).await {
         Ok(resolution) => respond(resolution, &id, &kind).await,
         Err(e) => Err(api_error(e, &id, &kind)),
@@ -995,20 +1019,18 @@ async fn get_guest_season_image(
     State(state): State<crate::AppState>,
     Path((token, id, kind)): Path<(String, String, String)>,
 ) -> Result<Response, ApiError> {
-    let service = state
-        .image_service
-        .as_ref()
-        .ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
+    let validated = state.share_service.validate(&token).await?;
     checked_kind(&kind)?;
     let season_id = SeasonId::parse_str(&id)?;
     let library_id = state
         .show_service
         .library_id_for_season(season_id.clone())
         .await?;
-    state
-        .share_service
-        .validate_scope_for_library(&token, &library_id)
-        .await?;
+    ShareService::ensure_library_in_scope(&validated, &library_id)?;
+    let service = state
+        .image_service
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     match service.resolve_season(&season_id, &kind).await {
         Ok(resolution) => respond(resolution, &id, &kind).await,
         Err(e) => Err(api_error(e, &id, &kind)),
@@ -1042,6 +1064,9 @@ async fn get_guest_subtitles(
         .share_service
         .validate_scope_for_item(&token, item_id.clone())
         .await?;
+    // Subtitle discovery triggers an ffprobe + sidecar scan on a cache miss;
+    // bound it per token like the other expensive guest surfaces.
+    guest_rate_limit(&state, &token)?;
     // No viewer: the token's scope is the authorization (guests get no
     // parental restriction).
     let tracks = state.subtitle_service.list(item_id, None, None).await?;
@@ -1079,6 +1104,8 @@ async fn get_guest_subtitle_track(
         .share_service
         .validate_scope_for_item(&token, item_id.clone())
         .await?;
+    // Serving a track can materialize it via ffmpeg on a cache miss.
+    guest_rate_limit(&state, &token)?;
     let served = state
         .subtitle_service
         .serve(item_id, SubtitleId::parse_str(&track_id)?, None, None)

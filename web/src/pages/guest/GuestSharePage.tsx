@@ -35,7 +35,7 @@ export function GuestSharePage() {
     return (
       <div className="maritime-gradient vignette relative flex min-h-screen flex-col items-center justify-center gap-6 overflow-hidden p-6 text-center">
         <WavePattern className="h-16 w-32 text-accent-sea-glass" />
-        <EmptyState title={title} body={strings.guest.landingBody} className="min-h-0 py-8" />
+        <EmptyState title={title} className="min-h-0 py-8" />
       </div>
     );
   }

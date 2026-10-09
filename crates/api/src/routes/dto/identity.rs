@@ -177,7 +177,7 @@ impl PreferenceAppliedResponse {
 pub struct ShareTokenResponse {
     /// The token value — embed it in the share link sent to the guest.
     pub token: String,
-    /// `"library"` or `"item"` — what the token grants access to.
+    /// `"library"`, `"item"`, or `"server"` — what the token grants access to.
     pub scope_type: String,
     /// The shared library id (`scope_type == "library"`); null otherwise.
     pub library_id: Option<String>,

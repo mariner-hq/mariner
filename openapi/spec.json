@@ -7298,8 +7298,8 @@
         "tags": [
           "share-tokens"
         ],
-        "summary": "Issue a signed, time-limited share token scoped to one library or one\nitem. Admin only.",
-        "description": "The returned token value is the share link secret — embed it in a link\nlike `{base_url}/api/v1/share/{token}` and send it to the guest.",
+        "summary": "Issue a signed, time-limited share token scoped to one library, one item,\nor the whole server. Admin only.",
+        "description": "The returned token value is the share link secret — embed it in a link\nlike `{base_url}/share/{token}` and send it to the guest.",
         "operationId": "create_share_token",
         "requestBody": {
           "content": {
@@ -7329,7 +7329,7 @@
             "description": "Admin only"
           },
           "404": {
-            "description": "Library or item not found"
+            "description": "Library or item not found (library/item scopes only)"
           },
           "422": {
             "description": "Invalid scope_type or expiry"
@@ -13557,7 +13557,7 @@
           },
           "scope_type": {
             "type": "string",
-            "description": "`\"library\"` or `\"item\"` — what the token grants access to."
+            "description": "`\"library\"`, `\"item\"`, or `\"server\"` — what the token grants access to."
           },
           "token": {
             "type": "string",

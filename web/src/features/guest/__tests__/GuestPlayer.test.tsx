@@ -101,4 +101,14 @@ describe("GuestPlayer", () => {
 
     expect(await screen.findByText(strings.guest.expired)).toBeInTheDocument();
   });
+
+  it("shows the revoked copy for a revoked token", async () => {
+    itemGetMock.mockResolvedValue({
+      error: { code: "share_token_revoked", message: "revoked" },
+    });
+
+    renderPlayer();
+
+    expect(await screen.findByText(strings.guest.revoked)).toBeInTheDocument();
+  });
 });

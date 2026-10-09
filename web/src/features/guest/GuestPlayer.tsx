@@ -16,6 +16,7 @@ import {
   useGuestSubtitles,
   useGuestTechnicalInfo,
 } from "@/features/guest/hooks/use-guest";
+import { guestInvalidReason } from "@/features/guest/lib/guest-errors";
 
 type TechnicalSummary = components["schemas"]["TechnicalSummaryResponse"];
 
@@ -76,11 +77,14 @@ export function GuestPlayer() {
   const servableTracks = (subtitles.data ?? []).filter((track) => track.servable);
 
   // Decide direct/remux/HLS once the cached probe settles (again on retry).
+  // `item.status` is a dependency because the `<video>` only mounts after the
+  // item resolves — deciding before then would run `decidePlaybackMode(null)`
+  // and force HLS for direct-playable media.
   useEffect(() => {
-    if (tech.status === "pending") return;
+    if (tech.status === "pending" || item.status !== "success") return;
     const summary = tech.data?.summary ?? null;
     setMode(decidePlaybackMode(videoRef.current, summary));
-  }, [tech.status, tech.data, reloadKey]);
+  }, [tech.status, tech.data, item.status, reloadKey]);
 
   const hls = useGuestHls(token, id, mode === "hls" ? 0 : null);
 
@@ -219,10 +223,16 @@ export function GuestPlayer() {
     return <LoadingState label={strings.common.loading} className="min-h-screen" />;
   }
   if (item.status === "error") {
+    const reason = guestInvalidReason(item.error);
+    const title =
+      reason === "expired"
+        ? strings.guest.expired
+        : reason === "revoked"
+          ? strings.guest.revoked
+          : strings.guest.invalidLink;
     return (
       <ErrorState
-        title={strings.guest.expired}
-        body={strings.guest.revoked}
+        title={title}
         action={
           <button
             type="button"
@@ -275,7 +285,7 @@ export function GuestPlayer() {
       <div className="relative flex flex-1 items-center justify-center">
         <video
           ref={videoRef}
-          className="h-full max-h-[calc(100vh-4rem)] w-full bg-black"
+          className="h-full w-full bg-black"
           controls
           autoPlay
           playsInline

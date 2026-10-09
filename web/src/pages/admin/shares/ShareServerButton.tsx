@@ -54,7 +54,7 @@ export function ShareServerButton() {
       </Button>
       {error && (
         <p role="alert" className="text-sm text-error">
-          {strings.admin.users.errorSaving}
+          {strings.admin.shares.inviteError}
         </p>
       )}
 

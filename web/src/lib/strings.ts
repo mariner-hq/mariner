@@ -883,6 +883,7 @@ export const strings = {
       scanToJoin: "Scan to join",
       invite: "Share my server",
       inviteHint: "Creates a 7-day link to your whole server.",
+      inviteError: "Couldn't create the invite — try again.",
       active: "Active",
       expired: "Expired",
       revoked: "Revoked",

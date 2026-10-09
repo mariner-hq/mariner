@@ -256,27 +256,21 @@ impl ShareService {
         Ok(token)
     }
 
-    /// Validate a token and check that a whole library is inside its scope:
-    /// a library token must be exactly that library, a server token covers
-    /// any library, and an item token covers none (it grants exactly one
-    /// item). Used by the guest show/season browse routes, which resolve the
-    /// owning library before listing.
-    pub async fn validate_scope_for_library(
-        &self,
-        token: &str,
+    /// The pure scope check for an ALREADY-validated token. Callers that must
+    /// resolve the entity's owning library first still validate the token up
+    /// front (so an invalid token 401s before the entity lookup can 404), then
+    /// call this — one token read, no existence oracle.
+    pub fn ensure_library_in_scope(
+        token: &ShareToken,
         library_id: &LibraryId,
-    ) -> Result<ShareToken, ServiceError> {
-        let token = self.validate(token).await?;
+    ) -> Result<(), ServiceError> {
         match token.scope {
-            ShareScope::Server => {}
-            ShareScope::Library => {
-                if token.library_id.as_ref() != Some(library_id) {
-                    return Err(ModelError::ShareTokenScopeMismatch.into());
-                }
+            ShareScope::Server => Ok(()),
+            ShareScope::Library if token.library_id.as_ref() == Some(library_id) => Ok(()),
+            ShareScope::Library | ShareScope::Item => {
+                Err(ModelError::ShareTokenScopeMismatch.into())
             }
-            ShareScope::Item => return Err(ModelError::ShareTokenScopeMismatch.into()),
         }
-        Ok(token)
     }
 
     /// Validate a token and resolve the item it grants access to.
@@ -746,5 +740,33 @@ mod tests {
             "expires_at should be now + 3600, got {expires_at}"
         );
         svc.validate(&token.token).await.expect("still valid");
+    }
+
+    #[test]
+    fn ensure_library_in_scope_enforces_the_scope_lattice() {
+        use mariner_db::models::share_token::ShareToken;
+
+        let target = LibraryId::new();
+        let other = LibraryId::new();
+        let base = |scope: ShareScope, library_id: Option<LibraryId>| ShareToken {
+            token: "t".to_owned(),
+            scope,
+            library_id,
+            item_id: Some(ItemId::new()),
+            created_by: UserId::new(),
+            created_at: 0,
+            expires_at: None,
+            revoked_at: None,
+        };
+
+        let server = base(ShareScope::Server, None);
+        assert!(ShareService::ensure_library_in_scope(&server, &target).is_ok());
+
+        let library = base(ShareScope::Library, Some(target.clone()));
+        assert!(ShareService::ensure_library_in_scope(&library, &target).is_ok());
+        assert!(ShareService::ensure_library_in_scope(&library, &other).is_err());
+
+        let item = base(ShareScope::Item, None);
+        assert!(ShareService::ensure_library_in_scope(&item, &target).is_err());
     }
 }

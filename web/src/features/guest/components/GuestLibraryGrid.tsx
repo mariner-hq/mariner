@@ -8,7 +8,7 @@ import { LoadingState } from "@/components/ui/LoadingState";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useGuestLibraryItems } from "@/features/guest/hooks/use-guest";
-import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useDebouncedValue } from "@/features/guest/hooks/use-debounced-value";
 import { strings } from "@/lib/strings";
 
 /** The shared-library grid. Movies/music open the token player directly; TV
