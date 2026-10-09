@@ -401,6 +401,16 @@ html[data-reading="on"] body {
   --muted-foreground: #d8dee9;
 }
 
+/* Persona shell (MAR-089/081): the grandparent persona forces the readable
+   type scale + contrast (independent of the Easy Reading toggle), and the
+   tile nav replaces the rail. */
+html[data-persona="grandparent"] {
+  font-size: 18px;
+}
+html[data-persona="grandparent"] body {
+  --muted-foreground: #d8dee9;
+}
+
 /* design-system.md §8/§13: respect reduced-motion globally — no exceptions. */
 @media (prefers-reduced-motion: reduce) {
   *,

@@ -13,6 +13,10 @@ import { usePartyPresenceSync } from "@/features/party/hooks/use-party-presence"
 import { useCurrentProfile } from "@/features/profile/hooks/use-profile";
 import { useEasyReading, EasyReadingProvider } from "@/features/profile/hooks/use-easy-reading";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
+import { asPersonaKind } from "@/features/personas/lib/persona";
+import { shellFor } from "@/features/personas/lib/shells";
+import { PersonaTileNav } from "@/features/personas/components/PersonaTileNav";
+import { PersonaProvider } from "@/features/personas/hooks/use-persona";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -62,6 +66,18 @@ function AppShellChrome() {
   const avatarSrc = avatarUrl(profile?.avatar_key ?? null);
   const isAdmin = user?.is_admin ?? false;
 
+  // The viewer's persona selects the shell layout and capability flags; the
+  // attribute drives the CSS token/scale overrides (grandparent type scale).
+  const persona = asPersonaKind(profile?.kind);
+  const variant = shellFor(persona);
+
+  useEffect(() => {
+    document.documentElement.dataset.persona = persona;
+    return () => {
+      delete document.documentElement.dataset.persona;
+    };
+  }, [persona]);
+
   const onSearch = useCallback(
     (query: string) => {
       const q = query.trim();
@@ -91,8 +107,9 @@ function AppShellChrome() {
   const activity = useMemo(() => feed.slice(0, 3), [feed]);
 
   return (
-    <PosterHoverProvider>
-      <div className="min-h-screen">
+    <PersonaProvider kind={persona}>
+      <PosterHoverProvider>
+        <div className="min-h-screen">
         <a
           href="#main-content"
           className="sr-only z-50 rounded-md bg-surface-container-high px-4 py-2 text-sm text-on-surface focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
@@ -114,12 +131,18 @@ function AppShellChrome() {
           railCollapsed={railCollapsed}
           onToggleRail={toggleRail}
         />
-        <ShellRail isAdmin={isAdmin} collapsed={railCollapsed} />
+        {variant.layout === "rail" ? (
+          <ShellRail isAdmin={isAdmin} collapsed={railCollapsed} />
+        ) : (
+          <PersonaTileNav nav={variant.nav} largeTargets={variant.capabilities.largeTargets} />
+        )}
         <main
           id="main-content"
           className={cn(
-            "pb-24 pt-24 transition-padding duration-300 ease-out",
-            railCollapsed ? "lg:pl-28" : "lg:pl-72",
+            "pb-24 transition-padding duration-300 ease-out",
+            variant.layout === "rail"
+              ? cn("pt-24", railCollapsed ? "lg:pl-28" : "lg:pl-72")
+              : "pt-44 lg:pt-48",
           )}
         >
           <div className="content-main px-gutter-mobile md:px-gutter-desktop">
@@ -134,7 +157,8 @@ function AppShellChrome() {
           </div>
         </main>
         <ShellBottomNav isAdmin={isAdmin} />
-      </div>
-    </PosterHoverProvider>
+        </div>
+      </PosterHoverProvider>
+    </PersonaProvider>
   );
 }

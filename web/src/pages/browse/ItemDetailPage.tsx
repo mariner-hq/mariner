@@ -20,6 +20,7 @@ import { GenreChips } from "./components/GenreChips";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
 import { TrailersSection } from "./components/TrailersSection";
 import { WatchTogetherButton } from "@/features/party/components/WatchTogetherButton";
+import { usePersonaCapabilities } from "@/features/personas/hooks/use-persona";
 import { SubtitlePickerDialog } from "@/features/subtitles/components/SubtitlePickerDialog";
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
@@ -37,6 +38,7 @@ export function ItemDetailPage() {
   const { data: library } = useLibrary(item?.library_id ?? "");
   const canHaveSubtitles = library?.type === "movie" || library?.type === "tv";
   const { data: currentUser } = useCurrentUser();
+  const { canSeeRatingText } = usePersonaCapabilities();
   // Art curation writes a metadata override, which the server gates to admins.
   const canPickArt = currentUser?.is_admin === true;
   const progressMap = useProgressMap();
@@ -110,7 +112,11 @@ export function ItemDetailPage() {
         title={itemDisplayTitle(item) ?? item.id}
         tagline={item.tagline}
         meta={[
-          strings.detail.yearAndRating(effectiveYear, item.content_rating),
+          canSeeRatingText
+            ? strings.detail.yearAndRating(effectiveYear, item.content_rating)
+            : effectiveYear !== null
+              ? String(effectiveYear)
+              : null,
           runtimeMinutes ? strings.detail.runtime(runtimeMinutes) : null,
         ]
           .filter(Boolean)
