@@ -3342,6 +3342,51 @@
         }
       }
     },
+    "/api/v1/items/{id}/download/options": {
+      "get": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "The quality tiers available for an item's download, given its source\nresolution. Subtitle tracks for the burn-in selector come from the item's\nsubtitle listing.",
+        "operationId": "download_options",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Available download quality tiers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadOptionsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item not found"
+          },
+          "422": {
+            "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/enrich": {
       "post": {
         "tags": [
@@ -9683,6 +9728,20 @@
             "type": "integer",
             "format": "int64"
           },
+          "subtitle_track_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Subtitle track burned into the video, if one was selected."
+          },
+          "tier_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Quality tier name from the shared HLS ladder, if chosen."
+          },
           "title": {
             "type": "string"
           },
@@ -10689,6 +10748,21 @@
           }
         }
       },
+      "DownloadOptionsResponse": {
+        "type": "object",
+        "description": "The download options for an item — the quality tiers available given the\nsource resolution. Subtitle tracks come from the item's subtitle listing.",
+        "required": [
+          "tiers"
+        ],
+        "properties": {
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DownloadTierResponse"
+            }
+          }
+        }
+      },
       "DownloadRequest": {
         "type": "object",
         "required": [
@@ -10697,6 +10771,20 @@
         "properties": {
           "device_id": {
             "type": "string"
+          },
+          "subtitle_track_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A subtitle track to burn into the video, from the item's existing\ntracks. Omitted = no burned subtitles."
+          },
+          "tier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Quality tier name (from `GET /items/{id}/download/options`). Omitted =\n720p (or the best rung for below-ladder sources)."
           }
         }
       },
@@ -10707,6 +10795,7 @@
           "id",
           "user_id",
           "media_item_id",
+          "title",
           "device_id",
           "file_size",
           "created_at",
@@ -10734,8 +10823,54 @@
           "media_item_id": {
             "type": "string"
           },
+          "subtitle_track_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Subtitle track burned into the video, if one was selected."
+          },
+          "tier_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Quality tier name from the shared HLS ladder (e.g. `\"720p\"`), if chosen."
+          },
+          "title": {
+            "type": "string",
+            "description": "The media item's effective display title."
+          },
           "user_id": {
             "type": "string"
+          }
+        }
+      },
+      "DownloadTierResponse": {
+        "type": "object",
+        "description": "One selectable download quality tier.",
+        "required": [
+          "name",
+          "width",
+          "height",
+          "video_bitrate_kbps"
+        ],
+        "properties": {
+          "height": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tier label, e.g. `\"720p\"` (or `\"source\"` for below-ladder content)."
+          },
+          "video_bitrate_kbps": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "width": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

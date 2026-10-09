@@ -1312,6 +1312,8 @@ pub async fn seed_download(
             device_id: device_id.to_owned(),
             file_path: file_path.to_owned(),
             file_size,
+            tier_name: None,
+            subtitle_track_id: None,
             created_at: now,
             expires_at,
         },

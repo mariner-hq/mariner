@@ -2,13 +2,15 @@ use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
-use crate::services::ServiceError;
-use crate::{DownloadId, ItemId, UserId};
+use crate::services::{ServiceError, SubtitleService};
+use crate::{DownloadId, ItemId, SubtitleId, UserId};
 use mariner_db::models::download::{self, Download, DownloadWithUser, NewDownload};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::media_item;
 use mariner_db::models::media_metadata;
+use mariner_db::models::technical_info;
 use mariner_db::write_actor::WriteActorHandle;
+use mariner_media::hls::{resolve_tiers, RenditionTier, RENDITION_LADDER};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
@@ -39,6 +41,10 @@ pub enum DownloadServiceError {
 
     #[error("download expired")]
     DownloadExpired(String),
+
+    /// The requested quality tier is not available for this source.
+    #[error("download quality is not available: {0}")]
+    InvalidTier(String),
 
     #[error("transcode failed: {0}")]
     TranscodeFailed(String),
@@ -80,6 +86,9 @@ pub struct DownloadService {
     /// Runtime config store — when present, the hot `downloads.ttl_seconds`
     /// override is read at every request.
     config_store: Option<Arc<ConfigStore>>,
+    /// Subtitle service — resolves a selected track to a burn-in file. `None`
+    /// disables the subtitle-burn option (downloads still work without it).
+    subtitle_service: Option<SubtitleService>,
 }
 
 impl DownloadService {
@@ -91,7 +100,15 @@ impl DownloadService {
             ttl_seconds,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOAD_JOBS)),
             config_store: None,
+            subtitle_service: None,
         }
+    }
+
+    /// Attach the subtitle service — enables burning a selected track into the
+    /// offline rendition.
+    pub fn with_subtitle_service(mut self, service: SubtitleService) -> Self {
+        self.subtitle_service = Some(service);
+        self
     }
 
     /// Attach the runtime config store — enables the hot TTL override.
@@ -144,12 +161,19 @@ impl DownloadService {
     /// Request a download for a media item — transcode, cache, and track.
     /// `is_admin` gates the grant check: an ungranted standard user
     /// gets the same 404 as a missing item.
+    ///
+    /// `tier` selects a rung of the shared HLS ladder (defaults to 720p when
+    /// omitted or unknown for the source); `subtitle_track_id` burns an
+    /// available track into the video (never fetched from a provider here —
+    /// the user picks from the item's existing tracks).
     pub async fn request_download(
         &self,
         user_id: UserId,
         is_admin: bool,
         item_id: ItemId,
         device_id: &str,
+        tier: Option<&str>,
+        subtitle_track_id: Option<&SubtitleId>,
     ) -> Result<Download, DownloadServiceError> {
         let item = media_item::find_by_id(&self.pool, item_id.clone())
             .await
@@ -183,6 +207,23 @@ impl DownloadService {
             )));
         }
 
+        let selected_tier = self.select_tier(&item_id, tier).await?;
+        let burn_path = match subtitle_track_id {
+            Some(track_id) => Some(
+                self.subtitle_service
+                    .as_ref()
+                    .ok_or_else(|| {
+                        DownloadServiceError::Internal(
+                            "subtitle burn-in is not configured".to_owned(),
+                        )
+                    })?
+                    .materialize_for_burn(item_id.clone(), track_id.clone())
+                    .await
+                    .map_err(|e| DownloadServiceError::Internal(e.to_string()))?,
+            ),
+            None => None,
+        };
+
         tokio::fs::create_dir_all(&self.cache_dir)
             .await
             .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;
@@ -192,7 +233,14 @@ impl DownloadService {
         let download_id = DownloadId::new();
         let output_path = self.cache_dir.join(format!("{}.mp4", download_id));
 
-        let file_size = self.transcode_to_file(&source_path, &output_path).await?;
+        let file_size = self
+            .transcode_to_file(
+                &source_path,
+                &output_path,
+                &selected_tier,
+                burn_path.as_deref(),
+            )
+            .await?;
 
         let new_download = NewDownload {
             user_id,
@@ -200,6 +248,8 @@ impl DownloadService {
             device_id: device_id.to_owned(),
             file_path: output_path.to_string_lossy().to_string(),
             file_size,
+            tier_name: Some(selected_tier.name.to_owned()),
+            subtitle_track_id: subtitle_track_id.map(|id| id.to_string()),
             created_at: now,
             expires_at,
         };
@@ -392,10 +442,76 @@ impl DownloadService {
     // Internals
     // ------------------------------------------------------------------
 
+    /// The quality tiers available for an item's download: the source-aware
+    /// HLS ladder (capped at the source resolution), or the fixed ladder when
+    /// the item has not been probed.
+    pub async fn download_tiers(
+        &self,
+        item_id: ItemId,
+    ) -> Result<Vec<RenditionTier>, DownloadServiceError> {
+        // 404 semantics for unknown/missing items.
+        let item = media_item::find_by_id(&self.pool, item_id.clone())
+            .await
+            .map_err(DownloadServiceError::from)?;
+        if item.missing_since.is_some() {
+            return Err(DownloadServiceError::FileMissing(item_id.to_string()));
+        }
+        let tech = technical_info::find_optional_by_media_item_id(&self.pool, item_id)
+            .await
+            .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?;
+        Ok(match tech {
+            Some(info) => {
+                let width = info.resolution_width.unwrap_or(0).max(0) as u32;
+                let height = info.resolution_height.unwrap_or(0).max(0) as u32;
+                let tiers = resolve_tiers(width, height);
+                if tiers.is_empty() {
+                    RENDITION_LADDER.to_vec()
+                } else {
+                    tiers
+                }
+            }
+            None => RENDITION_LADDER.to_vec(),
+        })
+    }
+
+    /// Pick the rendition tier for a download: the source-aware ladder,
+    /// narrowed to `requested` (defaulting to 720p, then the first available
+    /// rung, then the fixed 720p rung). An unknown requested name is an error.
+    async fn select_tier(
+        &self,
+        item_id: &ItemId,
+        requested: Option<&str>,
+    ) -> Result<RenditionTier, DownloadServiceError> {
+        let tiers = self.download_tiers(item_id.clone()).await?;
+        let fixed_720p = || {
+            RENDITION_LADDER
+                .iter()
+                .find(|t| t.name == "720p")
+                .cloned()
+                .unwrap_or_else(|| RENDITION_LADDER[0].clone())
+        };
+        match requested {
+            Some(name) => tiers
+                .iter()
+                .find(|t| t.name == name)
+                .or_else(|| RENDITION_LADDER.iter().find(|t| t.name == name))
+                .cloned()
+                .ok_or_else(|| DownloadServiceError::InvalidTier(name.to_owned())),
+            None => Ok(tiers
+                .iter()
+                .find(|t| t.name == "720p")
+                .cloned()
+                .or_else(|| tiers.first().cloned())
+                .unwrap_or_else(fixed_720p)),
+        }
+    }
+
     async fn transcode_to_file(
         &self,
         input: &Path,
         output: &Path,
+        tier: &RenditionTier,
+        burn_in: Option<&Path>,
     ) -> Result<i64, DownloadServiceError> {
         // Arc::clone is required by acquire_owned which takes Arc<Self>.
         let _permit =
@@ -403,7 +519,7 @@ impl DownloadService {
                 DownloadServiceError::Internal("download semaphore closed".to_owned())
             })?;
 
-        mariner_media::transcode::transcode_download_rendition(input, output)
+        mariner_media::transcode::transcode_download_rendition(input, output, tier, burn_in)
             .await
             .map_err(|e| match e {
                 mariner_media::transcode::TranscodeError::TranscoderNotFound(_) => {
@@ -585,7 +701,14 @@ mod tests {
 
         // Request the download.
         let download = service
-            .request_download(user_id.clone(), true, item_id.clone(), device_id)
+            .request_download(
+                user_id.clone(),
+                true,
+                item_id.clone(),
+                device_id,
+                None,
+                None,
+            )
             .await
             .expect("request_download should succeed");
 

@@ -582,6 +582,8 @@ erDiagram
         TEXT device_id "client-supplied opaque string (MAR-046)"
         TEXT file_path "cached transcoded file"
         INTEGER file_size
+        TEXT tier_name "HLS ladder tier (nullable)"
+        TEXT subtitle_track_id "burned-in track (nullable)"
         INTEGER created_at
         INTEGER expires_at "cache TTL"
     }
@@ -1201,17 +1203,19 @@ Three layers, each overriding the previous:
 
 Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the list delimiter for `MARINER_LIBRARIES` (colon `:` would break Windows drive letters). An explicit path to a missing config file is an error; an absent default file is silently skipped.
 
-**`[subtitles]` / `[subtitles.download]` section** (subset runtime-editable in the admin Settings UI — `pre_extract`, `download.enabled`, `download.languages`, and the `download.api_key` secret; `cache_dir` is read-only, `download.provider`/`base_url` are file/env-only. Provider keys are write-only `Secret` settings never echoed back):
+**`[subtitles]` / `[subtitles.download]` section** (subset runtime-editable in the admin Settings UI — `pre_extract`, `download.languages`, and each provider's `enabled`/secret `api_key`; `cache_dir` and per-provider `base_url` are file/env-only. Provider keys are write-only `Secret` settings never echoed back):
 
 | Field | Type | Default | Env var |
 |-------|------|---------|---------|
 | `cache_dir` | `PathBuf` | `./data/subtitles` | `MARINER_SUBTITLES__CACHE_DIR` |
 | `pre_extract` | `bool` | `true` | `MARINER_SUBTITLES__PRE_EXTRACT` |
-| `download.enabled` | `bool` | `false` | `MARINER_SUBTITLES__DOWNLOAD__ENABLED` |
-| `download.provider` | `String` | `"opensubtitles"` | `MARINER_SUBTITLES__DOWNLOAD__PROVIDER` |
-| `download.api_key` | `String` (secret) | `""` | `MARINER_SUBTITLES__DOWNLOAD__API_KEY` |
-| `download.base_url` | `Option<String>` | provider default | `MARINER_SUBTITLES__DOWNLOAD__BASE_URL` |
 | `download.languages` | `Vec<String>` (ISO 639-1) | `[]` | `MARINER_SUBTITLES__DOWNLOAD__LANGUAGES` |
+| `download.opensubtitles.enabled` | `bool` | `false` | `MARINER_SUBTITLES__DOWNLOAD__ENABLED` |
+| `download.opensubtitles.api_key` | `String` (secret) | `""` | `MARINER_SUBTITLES__DOWNLOAD__API_KEY` |
+| `download.opensubtitles.base_url` | `Option<String>` | provider default | `MARINER_SUBTITLES__DOWNLOAD__BASE_URL` |
+| `download.subdl.enabled` | `bool` | `false` | `MARINER_SUBTITLES__DOWNLOAD__SUBDL__ENABLED` |
+| `download.subdl.api_key` | `String` (secret) | `""` | `MARINER_SUBTITLES__DOWNLOAD__SUBDL__API_KEY` |
+| `download.podnapisi.enabled` | `bool` | `false` | `MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__ENABLED` |
 
 **`[oidc]` section** (optional -- OIDC is disabled when absent):
 

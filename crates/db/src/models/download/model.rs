@@ -11,6 +11,10 @@ pub struct Download {
     pub device_id: String,
     pub file_path: String,
     pub file_size: i64,
+    /// Quality tier name from the shared HLS ladder (e.g. `"720p"`), if chosen.
+    pub tier_name: Option<String>,
+    /// Subtitle track burned into the video, if one was selected.
+    pub subtitle_track_id: Option<String>,
     pub created_at: i64,
     pub expires_at: i64,
 }
@@ -25,6 +29,8 @@ pub struct DownloadWithUser {
     pub device_id: String,
     pub file_path: String,
     pub file_size: i64,
+    pub tier_name: Option<String>,
+    pub subtitle_track_id: Option<String>,
     pub created_at: i64,
     pub expires_at: i64,
     pub username: String,
@@ -38,6 +44,10 @@ pub struct NewDownload {
     pub device_id: String,
     pub file_path: String,
     pub file_size: i64,
+    /// Quality tier name from the shared HLS ladder, if chosen.
+    pub tier_name: Option<String>,
+    /// Subtitle track burned into the video, if one was selected.
+    pub subtitle_track_id: Option<String>,
     pub created_at: i64,
     pub expires_at: i64,
 }

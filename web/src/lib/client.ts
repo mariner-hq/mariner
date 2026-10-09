@@ -181,6 +181,10 @@ export const client = {
       download: {
         post: (id: string, body: components["schemas"]["DownloadRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.POST("/api/v1/items/{id}/download", { params: { path: { id } }, body, ...init }),
+        options: {
+          get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/items/{id}/download/options", { params: { path: { id } }, ...init }),
+        },
       },
     },
     list: {

@@ -43,6 +43,23 @@ pub fn anchored_input(input: &Path) -> String {
     }
 }
 
+/// Escape a filesystem path for use as an ffmpeg filtergraph option value
+/// (the `subtitles=` burn-in filter). The filtergraph parser splits on `,`,
+/// `:`, `[`, `]`, `;` and uses `\` as an escape — so a literal path must
+/// backslash-escape those characters. Spaces need no escaping (the argument is
+/// passed as a single argv element, never shell-split).
+fn escape_filter_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if matches!(c, '\\' | '\'' | ':' | ',' | '[' | ']' | ';') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Transcode runner abstraction
 // ---------------------------------------------------------------------------
@@ -382,24 +399,24 @@ pub fn build_extra_flags<'a>(
 }
 
 // ---------------------------------------------------------------------------
-// Offline download rendition (fixed 720p H.264/AAC fMP4)
+// Offline download rendition (H.264/AAC fMP4)
 // ---------------------------------------------------------------------------
 
-/// Fixed download rendition width.
-const DOWNLOAD_WIDTH: u32 = 1280;
-/// Fixed download rendition height.
-const DOWNLOAD_HEIGHT: u32 = 720;
-/// Download render rendition video bitrate.
-const DOWNLOAD_VIDEO_BITRATE: &str = "2800k";
 /// Download rendition audio bitrate.
 const DOWNLOAD_AUDIO_BITRATE: &str = "128k";
 
-/// Transcode `input` into a fixed 720p H.264/AAC fragmented MP4 at `output`,
-/// returning the output file size in bytes. Concurrency/permit handling is the
-/// caller's concern; this is the process half only.
+/// Transcode `input` into an H.264/AAC fragmented MP4 at `output`, returning
+/// the output file size in bytes. The target resolution and video bitrate come
+/// from the shared HLS [`RenditionTier`](crate::hls::RenditionTier) ladder so
+/// downloads and streaming never drift. When `burn_in` is set, the subtitle
+/// file is rendered onto the video with libass (`subtitles=` after the scale).
+/// Concurrency/permit handling is the caller's concern; this is the process
+/// half only.
 pub async fn transcode_download_rendition(
     input: &Path,
     output: &Path,
+    tier: &crate::hls::RenditionTier,
+    burn_in: Option<&Path>,
 ) -> Result<i64, TranscodeError> {
     let video_enc = video_encoder_for("h264")
         .ok_or_else(|| TranscodeError::SpawnError("no encoder for h264".to_owned()))?;
@@ -407,6 +424,14 @@ pub async fn transcode_download_rendition(
         .ok_or_else(|| TranscodeError::SpawnError("no encoder for aac".to_owned()))?;
     let (container_fmt, base_flags) = container_args("mp4")
         .ok_or_else(|| TranscodeError::SpawnError("no container for mp4".to_owned()))?;
+
+    let mut filter = format!(
+        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2",
+        tier.width, tier.height, tier.width, tier.height
+    );
+    if let Some(subtitle) = burn_in {
+        filter.push_str(&format!(",subtitles={}", escape_filter_path(subtitle)));
+    }
 
     let mut cmd = tokio::process::Command::new(TRANSCODER);
     cmd.arg("-hide_banner")
@@ -417,16 +442,13 @@ pub async fn transcode_download_rendition(
         .arg("-c:v")
         .arg(video_enc)
         .arg("-b:v")
-        .arg(DOWNLOAD_VIDEO_BITRATE)
+        .arg(format!("{}k", tier.video_bitrate_kbps))
         .arg("-c:a")
         .arg(audio_enc)
         .arg("-b:a")
         .arg(DOWNLOAD_AUDIO_BITRATE)
         .arg("-vf")
-        .arg(format!(
-            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2",
-            DOWNLOAD_WIDTH, DOWNLOAD_HEIGHT, DOWNLOAD_WIDTH, DOWNLOAD_HEIGHT
-        ))
+        .arg(filter)
         .arg("-f")
         .arg(container_fmt)
         .args(base_flags)

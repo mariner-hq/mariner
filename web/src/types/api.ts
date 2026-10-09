@@ -1149,6 +1149,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/download/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The quality tiers available for an item's download, given its source
+         *     resolution. Subtitle tracks for the burn-in selector come from the item's
+         *     subtitle listing.
+         */
+        get: operations["download_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/enrich": {
         parameters: {
             query?: never;
@@ -2964,6 +2985,10 @@ export interface components {
             item_id: string;
             /** Format: int64 */
             size: number;
+            /** @description Subtitle track burned into the video, if one was selected. */
+            subtitle_track_id?: string | null;
+            /** @description Quality tier name from the shared HLS ladder, if chosen. */
+            tier_name?: string | null;
             title: string;
             user_id: string;
             username: string;
@@ -3328,8 +3353,25 @@ export interface components {
             /** Format: int64 */
             used_bytes: number;
         };
+        /**
+         * @description The download options for an item — the quality tiers available given the
+         *     source resolution. Subtitle tracks come from the item's subtitle listing.
+         */
+        DownloadOptionsResponse: {
+            tiers: components["schemas"]["DownloadTierResponse"][];
+        };
         DownloadRequest: {
             device_id: string;
+            /**
+             * @description A subtitle track to burn into the video, from the item's existing
+             *     tracks. Omitted = no burned subtitles.
+             */
+            subtitle_track_id?: string | null;
+            /**
+             * @description Quality tier name (from `GET /items/{id}/download/options`). Omitted =
+             *     720p (or the best rung for below-ladder sources).
+             */
+            tier?: string | null;
         };
         /** @description A download record as exposed over the API. */
         DownloadResponse: {
@@ -3342,7 +3384,24 @@ export interface components {
             file_size: number;
             id: string;
             media_item_id: string;
+            /** @description Subtitle track burned into the video, if one was selected. */
+            subtitle_track_id?: string | null;
+            /** @description Quality tier name from the shared HLS ladder (e.g. `"720p"`), if chosen. */
+            tier_name?: string | null;
+            /** @description The media item's effective display title. */
+            title: string;
             user_id: string;
+        };
+        /** @description One selectable download quality tier. */
+        DownloadTierResponse: {
+            /** Format: int64 */
+            height: number;
+            /** @description Tier label, e.g. `"720p"` (or `"source"` for below-ladder content). */
+            name: string;
+            /** Format: int64 */
+            video_bitrate_kbps: number;
+            /** Format: int64 */
+            width: number;
         };
         /** @description A group of probable duplicate files (same size + duration). */
         DuplicateGroupResponse: {
@@ -8248,6 +8307,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DownloadResponse"];
+                };
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available download quality tiers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadOptionsResponse"];
                 };
             };
             /** @description Item not found */

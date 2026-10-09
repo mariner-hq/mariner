@@ -1,34 +1,39 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { mockDownloadOptions, type MockDownload } from "@/lib/mock";
+import { BROWSER_DEVICE_ID } from "@/lib/constants";
 import { downloadKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
 
-type DownloadResponse = components["schemas"]["DownloadResponse"];
+export type DownloadResponse = components["schemas"]["DownloadResponse"];
+export type DownloadTier = components["schemas"]["DownloadTierResponse"];
 
-export type { MockDownload } from "@/lib/mock";
+/** A download row shaped for the manager page (map at the hook boundary). */
+export interface DownloadRow {
+  id: string;
+  title: string;
+  deviceId: string;
+  quality: string;
+  sizeBytes: number;
+  expiresAt: number;
+  subtitleTrackId: string | null;
+}
 
-/** Map a server download row to the page's display row. The user-facing
- *  downloads DTO carries `id`/`file_size`/`expires_at`; the item
- *  title lives only on `AdminDownloadResponse`/`ItemResponse` — NOT FOUND on
- *  `DownloadResponse`; needs backend support. A listed download is a
- *  completed, cached rendition (the request endpoint transcodes synchronously
- *  and rows are written only once the cache file exists), so quality is the
- *  fixed 720p profile and status/progress are "done"/100. */
-function toDownloadRow(download: DownloadResponse): MockDownload {
+function toDownloadRow(download: DownloadResponse): DownloadRow {
   return {
     id: download.id,
-    title: "",
-    quality: "720p",
+    title: download.title,
+    deviceId: download.device_id,
+    // A download always has a tier; fall back to the historical default.
+    quality: download.tier_name ?? "720p",
     sizeBytes: download.file_size,
-    progress: 100,
-    status: "done",
     expiresAt: download.expires_at,
+    subtitleTrackId: download.subtitle_track_id ?? null,
   };
 }
 
-/** The authenticated user's active downloads — real `GET /api/v1/downloads`. */
+/** The authenticated user's active downloads — `GET /api/v1/downloads`. */
 export function useDownloads() {
   return useQuery({
     queryKey: downloadKeys.all,
@@ -39,12 +44,45 @@ export function useDownloads() {
   });
 }
 
-/** Quality + device options for the download dialog. No devices/qualities
- *  endpoint exists yet — the typed fixture stays until one lands. */
-export function useDownloadOptions() {
+/** The quality tiers available for an item's download (source-aware ladder). */
+export function useDownloadTiers(itemId: string) {
   return useQuery({
-    queryKey: downloadKeys.options,
-    queryFn: async () => mockDownloadOptions,
-    initialData: mockDownloadOptions,
+    queryKey: downloadKeys.tiers(itemId),
+    queryFn: async () => assertOk(await client.downloads.items.download.options.get(itemId)),
+    enabled: itemId.length > 0,
+  });
+}
+
+export interface RequestDownloadInput {
+  tier: string | null;
+  subtitleTrackId: string | null;
+}
+
+/** Request a download (transcode + cache), then refresh the manager list. */
+export function useRequestDownload(itemId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ tier, subtitleTrackId }: RequestDownloadInput) =>
+      assertOk(
+        await client.downloads.items.download.post(itemId, {
+          device_id: BROWSER_DEVICE_ID,
+          tier,
+          subtitle_track_id: subtitleTrackId,
+        }),
+      ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+    },
+  });
+}
+
+/** Delete one download (row + cached file). */
+export function useDeleteDownload() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => assertOk(await client.downloads.deleteById.delete(id)),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+    },
   });
 }

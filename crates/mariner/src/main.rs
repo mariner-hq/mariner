@@ -609,14 +609,6 @@ async fn main() {
         }
     }
 
-    // Wire the download service with configured cache dir + TTL.
-    state = state.with_downloads(wire_download_service(
-        pool.clone(),
-        &config,
-        config_store.clone(),
-        write_actor_handle.clone(),
-    ));
-
     // Wire the subtitle service with the configured cache dir — the AppState
     // default hardcodes `./data/subtitles` and would silently ignore
     // `config.subtitles.cache_dir` (and thus MARINER_SUBTITLES__CACHE_DIR).
@@ -650,6 +642,20 @@ async fn main() {
         // registered below when `[subtitles] pre_extract` is on.
         state = state.with_subtitles(subtitle_service);
     }
+
+    // Wire the download service with configured cache dir + TTL, and hand it
+    // the subtitle service so a requested track can be burned into the
+    // offline rendition.
+    let subtitle_service = state.subtitle_service.clone();
+    state = state.with_downloads(
+        wire_download_service(
+            pool.clone(),
+            &config,
+            config_store.clone(),
+            write_actor_handle.clone(),
+        )
+        .with_subtitle_service(subtitle_service),
+    );
 
     // Wire the HLS service with the configured cache dir + TTL and the
     // resolved `[hardware]` encoder (the AppState default is./data/hls,

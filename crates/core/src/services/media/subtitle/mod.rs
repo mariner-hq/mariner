@@ -28,7 +28,7 @@ use mariner_db::models::subtitle::{self, NewSubtitle, Subtitle, SubtitleSource};
 use mariner_db::write_actor::WriteActorHandle;
 use mariner_media::subtitles::{
     format_from_codec, format_from_extension, format_from_string, format_label, match_sidecar_stem,
-    SubtitleError, SubtitleFormat, SubtitleRunner,
+    native_extension, SubtitleError, SubtitleFormat, SubtitleRunner,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

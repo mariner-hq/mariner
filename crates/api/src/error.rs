@@ -345,6 +345,9 @@ impl From<DownloadServiceError> for ApiError {
             DownloadServiceError::DownloadExpired(id) => {
                 ApiError::Model(ModelError::DownloadNotFound(id))
             }
+            DownloadServiceError::InvalidTier(name) => ApiError::UnprocessableEntity(format!(
+                "download quality is not available for this item: {name}"
+            )),
             DownloadServiceError::TranscodeFailed(_)
             | DownloadServiceError::TranscoderNotFound
             | DownloadServiceError::IoError(_)

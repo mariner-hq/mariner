@@ -93,6 +93,7 @@ pub use mariner_media::hardware::{
     AUTO_DETECT_CANDIDATES,
 };
 pub use mariner_media::hls::touch_session_dir;
+pub use mariner_media::hls::RenditionTier;
 pub use mariner_media::probe::{
     ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo,
 };
