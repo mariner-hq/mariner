@@ -29,8 +29,6 @@
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
 - MAR-142 — Remux webm output target for av1/vp9
 - MAR-144 — HLS seek can lose audio until pause/resume (client-side repro needed, hls.js)
-- MAR-128 — Verify HLS codec selection (HEVC/AV1) on Edge/Safari + VCN-2 fallback
-- MAR-145 — Streaming NAS re-verify pass: ac3 PCE fix on 5.1 sources (Dreamcatcher/1408), AV1 dav1d fallback chain, keyframe-less AV1 trickplay, Firefox remux engagement, remux seek-disable contract, MI Rogue Nation "Playback failed" recur check
 
 ## Lane 2 — Trust & Transparency
 - MAR-050 — Transcode-reason transparency
@@ -78,7 +76,6 @@
 - MAR-062 — Idle/energy shutdown scheduling
 - MAR-120 — AirPlay receiver
 - MAR-051 — Live TV / DVR
-- MAR-143 — HLS per-request path canonicalize (security-sensitive)
 
 ## Release Prep
 - MAR-131 — Consolidate SQL migrations before 0.1.0
@@ -108,3 +105,32 @@
     card with its own `count_entries` call (N+1 over the user's collections) —
     either add a grouped engine count (`GROUP BY collection_id`) or show the
     benchmark that says it does not matter.
+- MAR-157 — Pre-release streaming environment gate (absorbs MAR-128 / MAR-145 /
+  MAR-143): run the full playback/codec matrix on real hardware + browsers,
+  record the findings, fix whatever the gate surfaces, close the automated-test
+  gaps, and sync the streaming docs. No net-new feature work unless a check
+  fails.
+  - Browser matrix (Chrome · Edge · Firefox · Safari, desktop): direct vs remux
+    vs HLS per source kind — h264/hevc/av1/vp9, 8- vs 10/12-bit, ac3/eac3 5.1 —
+    resolving the remaining ⚠ cells (`docs/streaming-capabilities.md` §3–§5,
+    incl. Safari×AV1 and Chrome/Edge×HEVC MSE); Firefox remux engagement (mkv
+    h264+aac must pick Direct Stream, not HLS).
+  - Hardware matrix on the NAS: VAAPI (VCN-2, no AV1 decoder block) / NVENC /
+    QSV; `hls.output_video_codec` h264/hevc/av1 selection + per-codec startup
+    probe + H.264 fail-closed; AV1 dav1d decode + HW-encoder fallback chain.
+  - Content re-verify: ac3 5.1 PCE fix (Dreamcatcher / 1408), keyframe-less AV1
+    trickplay (the av1an chunk-concat remux), and the MI Rogue Nation
+    "Playback failed" recurrence — capture the exact file/title + browser so the
+    check is reproducible.
+  - Remux lifecycle: growing-phase seek-disable ("~1 min" hint), `.done`
+    finalize flip, far-seek re-anchor, close-mid-growth cache-hit.
+  - Automated-test gaps: symlink-containment test for `normalize_hls_path`
+    (landed, `crates/api/src/routes/media/hls.rs`); add coverage for any path
+    the gate finds untested.
+  - Docs: update `docs/streaming-capabilities.md` cells +
+    `docs/features/streaming-validation.md` "Open next steps" with the tested
+    device/browser versions and results; recreate/sync `.agents/context.md`.
+  - Candidate fixes if a check fails: null-summary player stall (grace → HLS
+    fallback → one refetch, `PlayerProvider.tsx`; documented in
+    `streaming-validation.md` §items-without-probe); optionally extend the
+    remux whitelist to ac3/eac3 (~90 items → zero-CPU).
