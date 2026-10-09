@@ -3610,6 +3610,11 @@ export interface components {
              * @description Absolute start time in seconds.
              */
             start_seconds: number;
+            /**
+             * @description Embedded chapter title, when the file carries one; null otherwise
+             *     (derived intro/credits rows and chapter rows without a title tag).
+             */
+            title?: string | null;
         };
         /**
          * @description Marker analysis worker pool status — the

@@ -378,6 +378,9 @@ pub struct MarkerDto {
     /// Absolute end time in seconds — always present for intro/credits
     /// (the skip target); nullable for point-like chapters.
     pub end_seconds: Option<f64>,
+    /// Embedded chapter title, when the file carries one; null otherwise
+    /// (derived intro/credits rows and chapter rows without a title tag).
+    pub title: Option<String>,
     /// `embedded` | `detection` | `manual` — the precedence order the player
     /// should use per kind (manual > detection > embedded).
     pub source: String,
@@ -399,6 +402,7 @@ impl MarkerDto {
             .to_owned(),
             start_seconds: m.start_seconds,
             end_seconds: m.end_seconds,
+            title: m.title.clone(),
             source: match m.source {
                 MarkerSource::Embedded => "embedded",
                 MarkerSource::Detection => "detection",

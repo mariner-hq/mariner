@@ -66,7 +66,7 @@ export function DetailHero({
             <p className="mt-1 max-w-prose text-body-lg italic text-on-surface-variant">{tagline}</p>
           )}
           {meta && <p className="mt-2 text-numeral-data text-on-surface-variant">{meta}</p>}
-          {chips && <div className="mt-3 flex flex-wrap gap-2">{chips}</div>}
+          {chips && <div className="mt-3 flex flex-wrap items-center gap-2">{chips}</div>}
           {overview && (
             <p className="mt-3 max-w-prose text-body-lg leading-relaxed text-on-surface-variant">{overview}</p>
           )}

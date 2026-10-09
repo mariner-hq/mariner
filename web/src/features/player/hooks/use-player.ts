@@ -1,7 +1,8 @@
 import { createContext, useContext } from "react";
 import type { RefObject } from "react";
 import type { components } from "@/types/api";
-import type { PlaybackMode } from "@/features/player/lib/direct-play";
+import type { PlaybackExplanation } from "@/features/player/lib/direct-play";
+import type { Chapter } from "@/features/player/lib/chapters";
 import type { PartyMember, PartySeat } from "@/features/party/lib/party-types";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
@@ -11,7 +12,7 @@ type TrickplayManifestResponse = components["schemas"]["TrickplayManifestRespons
 type MarkersResponse = components["schemas"]["MarkersResponse"];
 
 /** The settings drawer's tabs — the subtitles affordance opens on its own tab. */
-export type SettingsTab = "quality" | "audio" | "subtitles";
+export type SettingsTab = "quality" | "audio" | "subtitles" | "chapters";
 
 /** A selectable quality tier — "Auto" (-1) plus one entry per HLS rendition. */
 export interface QualityOption {
@@ -58,6 +59,9 @@ export interface PlayerContextValue {
   /** Skip intro/credits markers, precedence-ordered per kind (manual > detection >
    *  embedded). `null` while loading or when markers are unavailable/disabled. */
   markers: MarkersResponse | null;
+  /** Embedded chapters for the current item, in start order (empty when the
+   *  file has none). */
+  chapters: Chapter[];
   nextUp: ItemResponse | null;
   nextUpSeason: components["schemas"]["SeasonDetailResponse"] | null;
   /** Runtime in minutes of the next-up item (probed) — `undefined` when
@@ -110,9 +114,10 @@ export interface PlayerContextValue {
     /** Mini-player mode: the whole player is a floating card the user can
      *  browse over; the player page is left behind. */
     isMini: boolean;
-    /** How this item is being played — decided under the hood from the
-     *  browser's codec support; users never choose it. `null` = undecided. */
-    mode: PlaybackMode;
+    /** How this item is being played and why — decided under the hood from
+     *  the browser's codec support; users never choose it. `null` =
+     *  undecided. */
+    playback: PlaybackExplanation | null;
   };
 
   /* ---- Derived ---- */

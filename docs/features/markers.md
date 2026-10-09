@@ -139,3 +139,15 @@ The pill only shows while the stream is ready — never while the player is
 loading, preparing or buffering, where a click has no servable bytes to act
 on (v1 retest). A click hides the pill for the current window (suppression),
 so a landing inside the window never invites repeat clicks.
+
+## Chapter browsing (MAR-070)
+
+The same embedded chapter rows also power a **Chapters** tab in the player
+settings drawer. Unlike skip markers (which need an `end_seconds` to offer a
+skip), the tab lists every `chapter` row in start order with its title (or a
+numbered fallback) and its start time, highlights the chapter containing the
+playhead, and jumps on click through the same deterministic `seekExact` the
+skip pill uses. Chapter titles are persisted from the ffprobe `tags.title`
+(`media_markers.title`, nullable). The list is a read-only convenience over
+the markers response — it filters to `kind === "chapter"` and never feeds the
+skip resolver, so Skip Intro/Credits is unaffected.
