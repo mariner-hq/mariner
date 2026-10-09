@@ -103,6 +103,14 @@ export function ItemDetailPage() {
       </button>
     ) : null;
 
+  // Pre-play playback hint — video items only, and only once the item is
+  // probed; null otherwise so an empty chips row is never rendered.
+  const playbackBadge =
+    item.album_id == null && technical?.summary ? (
+      <PlaybackModeBadge summary={technical.summary} />
+    ) : null;
+  const hasChips = Boolean(playbackBadge) || item.genres.length > 0;
+
   return (
     <div className="pb-8">
       <DetailHero
@@ -118,14 +126,12 @@ export function ItemDetailPage() {
           .join(" · ")}
         badge={item.has_overrides ? <Badge variant="outline">{strings.detail.customized}</Badge> : undefined}
         chips={
-          <>
-            {/* How this item will play on the current device — a pre-play
-                hint, video items only. */}
-            {item.album_id == null && technical?.summary && (
-              <PlaybackModeBadge summary={technical.summary} />
-            )}
-            <GenreChips genres={item.genres} />
-          </>
+          hasChips ? (
+            <>
+              {playbackBadge}
+              <GenreChips genres={item.genres} />
+            </>
+          ) : undefined
         }
         actions={
           <>
