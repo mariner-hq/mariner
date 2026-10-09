@@ -203,8 +203,11 @@ impl SubtitleService {
         }
         let items = subtitle::find_items_with_unconverted_embedded(&self.pool, limit).await?;
         let count = items.len();
+        // One batched query for every item's tracks — not one per item.
+        let ids: Vec<ItemId> = items.iter().map(|(item_id, _)| item_id.clone()).collect();
+        let mut rows_by_item = subtitle::find_by_media_item_ids(&self.pool, &ids).await?;
         for (item_id, path) in items {
-            let rows = subtitle::find_by_media_item_id(&self.pool, item_id.clone()).await?;
+            let rows = rows_by_item.remove(&item_id).unwrap_or_default();
             self.spawn_warm(item_id, path, rows);
         }
         Ok(count)
