@@ -33,6 +33,10 @@ pub struct MediaMarker {
 }
 
 /// A marker to insert — the row fields the WriteActor persists.
+///
+/// Deliberately has no `title`: only embedded `chapter` rows carry one, and
+/// they are written by the dedicated embedded-marker path, not through this
+/// type (detection/manual rows are always title-less).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewMarker {
     pub kind: MarkerKind,
