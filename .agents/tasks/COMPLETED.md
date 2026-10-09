@@ -4,6 +4,8 @@
 > Same MAR-IDs as the original Done list — no renumbering, just resorted.
 
 ## Lane 1 — Table Stakes
+- MAR-067 — Generic background-job scheduler (ADR-078): `scheduled_tasks`/`task_runs`, `SchedulerService` + executor registry, one 60s tick replacing the ad-hoc loops, scan scheduling migrated off `scan_schedules`, admin CRUD + Scheduled tasks page
+- MAR-089 — Grandparent mode (ADR-077): declarative shell variants — tile nav, large targets, forced easy reading via `data-persona`
 - MAR-069 — Watch-time stats (per-user + admin): lifetime totals, completion rate, in-progress, per-library breakdown, top titles + monthly chart on `/users/{id}/stats`; self-service `/me/stats`/`ActivityCard`
 - MAR-001 — Project scaffolding and repo structure
 - MAR-002 — Core configuration system

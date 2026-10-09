@@ -12,7 +12,8 @@ management, feature backends, wire-up, new pages, cleanup) — plan at
 | Overview | `GET /system/info`, `GET /system/storage`, `GET /activity-feed` | live uptime, stat tiles (libraries / media items / TV shows / movies · users / active sessions / missing metadata / needs review), storage by media type, recent activity (human-readable event labels) |
 | Users + user detail | `GET /users`, `GET /users/{id}/stats`, `GET /sessions` | create/edit/delete users, library access (admin accounts always see all libraries), watch stats |
 | Libraries | `GET /libraries`, `GET /libraries/detect-folders?path=` | add/edit/delete (modal form), detect-folders follows the typed path, per-library schedule |
-| Scan | `GET /libraries/{id}/trickplay-status`, scan-schedules | scan start/cancel, schedule editor, manual trickplay generate ("generate thumbnails now") |
+| Scan | `GET /libraries/{id}/trickplay-status`, scan-schedules | scan start/cancel, per-library schedule, manual trickplay generate ("generate thumbnails now") |
+| Scheduled tasks | `GET/POST/PATCH/DELETE /admin/scheduled-tasks`, `GET /admin/job-kinds` | every background task (scans, cache cleanup, maintenance) with a typed schedule editor, enable/disable, run-now, and run history |
 | Storage | `GET /system/storage`, `GET /admin/downloads` | per-library bytes, caches (capitalised + tooltips), data-dir gauge, per-row download delete |
 | Backups | `/backups` CRUD | create, download, delete, restore (applied on next restart); readable file names (`SERVER_DATE_TIME_mariner_backup.db`) + creator username |
 | Duplicates | `GET /admin/duplicates` | remove an item (file stays on disk), keep (local dismissal) |
@@ -97,11 +98,15 @@ that card's restart-required options — fields themselves never show it.
 - **Media health.** Missing files + `needs_review` items (each capped at
   50) plus per-library pipeline status; `summary` is `ok` when both buckets
   are empty.
-- **Scan schedules (`models/scan_schedule.rs` + `services/schedule.rs`).**
-  One row per library (`UNIQUE(library_id)`, cascade with the library);
-  interval ≥ 15 minutes (422 otherwise); a boot `tokio` tick fires due
-  schedules, skipping busy libraries silently (409 → no `next_run_at`
-  move). `GET /scan-schedules` + `GET/PUT/DELETE /libraries/{id}/schedule`.
+- **Scheduled tasks (`models/scheduled_task/` + `services/ops/scheduler.rs`,
+  ADR-078).** One generic store runs every periodic task — scans
+  (`kind="scan"`, subject = library id, interval ≥ 15 min), image
+  maintenance, activity prune, download/HLS/remux cleanup, and subtitle
+  pre-extraction. The engine ticks every 60 s, single-flights, and backs off
+  failing tasks. `GET/POST/PATCH/DELETE /admin/scheduled-tasks`,
+  `POST …/{id}/run`, `GET /admin/job-kinds`. The per-library schedule API
+  (`GET /scan-schedules`, `GET/PUT/DELETE /libraries/{id}/schedule`) is a thin
+  view over `kind="scan"` tasks.
 - **Watch stats.** `GET /users/{id}/stats` returns lifetime totals (watched
   time, completed titles) plus in-progress count, a per-library breakdown, the
   six most-watched titles, and zero-padded monthly buckets (last 6 months), all

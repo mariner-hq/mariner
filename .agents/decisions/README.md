@@ -93,3 +93,4 @@ Read the founding premise first, then ADR-011 (*Human-in-the-loop*), ADR-012 (*D
 | [ADR-075](075-code-organisation-boundaries-decomposition-grouping.md) | Code organisation -- boundaries, decomposition, grouping | process | central; umbrella over ADR-073 |
 | [ADR-076](076-client-devices-are-browser-installations.md) | Client devices are browser installations, not physical machines | backend |  |
 | [ADR-077](077-personas-are-declarative-shell-variants.md) | Personas are declarative shell variants, not forked components | frontend |  |
+| [ADR-078](078-one-generic-background-job-scheduler.md) | One generic background-job scheduler | backend |  |
