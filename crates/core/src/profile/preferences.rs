@@ -118,6 +118,12 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
         section: PreferenceSection::Playback,
     },
     PreferenceDef {
+        key: "playback.on_finish",
+        kind: PreferenceKind::OneOf(&["stay", "home", "details"]),
+        default_json: "\"stay\"",
+        section: PreferenceSection::Playback,
+    },
+    PreferenceDef {
         key: "subtitles.default_mode",
         kind: PreferenceKind::OneOf(&["off", "always", "foreign_audio"]),
         default_json: "\"always\"",
@@ -278,5 +284,10 @@ mod tests {
         let one_of = find_preference_def("playback.resume_behaviour").unwrap();
         assert!(validate_preference(one_of, &json!("ask")).is_ok());
         assert!(validate_preference(one_of, &json!("nope")).is_err());
+
+        let on_finish = find_preference_def("playback.on_finish").unwrap();
+        assert!(validate_preference(on_finish, &json!("home")).is_ok());
+        assert!(validate_preference(on_finish, &json!("details")).is_ok());
+        assert!(validate_preference(on_finish, &json!("nope")).is_err());
     }
 }
