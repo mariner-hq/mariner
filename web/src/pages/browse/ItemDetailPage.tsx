@@ -117,7 +117,16 @@ export function ItemDetailPage() {
           .filter(Boolean)
           .join(" · ")}
         badge={item.has_overrides ? <Badge variant="outline">{strings.detail.customized}</Badge> : undefined}
-        chips={<GenreChips genres={item.genres} />}
+        chips={
+          <>
+            {/* How this item will play on the current device — a pre-play
+                hint, video items only. */}
+            {item.album_id == null && technical?.summary && (
+              <PlaybackModeBadge summary={technical.summary} />
+            )}
+            <GenreChips genres={item.genres} />
+          </>
+        }
         actions={
           <>
             <Button
@@ -134,11 +143,6 @@ export function ItemDetailPage() {
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
               {typeof progress === "number" && progress > 0 ? strings.detail.resume : strings.detail.play}
             </Button>
-            {/* How this item will play on the current device — a
-                pre-play hint, video items only. */}
-            {item.album_id == null && technical?.summary && (
-              <PlaybackModeBadge summary={technical.summary} />
-            )}
             {/* Watch together — video items only (music tracks can't
                 be watched in a shared session server-side). */}
             {item.album_id == null && <WatchTogetherButton itemId={item.id} />}
