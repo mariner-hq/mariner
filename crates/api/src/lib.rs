@@ -40,13 +40,13 @@ use mariner_core::events::EventBus;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
-    DeviceService, DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService,
-    HomeService, ImageService, ItemService, LibraryService, MarkerService, MusicService,
-    OidcService, OverrideService, PartyRegistry, PartyService, PersonService, PlaybackService,
-    ProbeService, ProbeWorkerPool, ProfileService, RemuxService, ScheduleService, SearchService,
-    SettingsService, ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService,
-    SubtitleService, SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool,
-    UserService, WebhookService,
+    DeviceService, DownloadService, EnrichmentService, ExecutorRegistry, FavoriteService,
+    GenreService, HlsService, HomeService, ImageService, ItemService, LibraryService,
+    MarkerService, MusicService, OidcService, OverrideService, PartyRegistry, PartyService,
+    PersonService, PlaybackService, ProbeService, ProbeWorkerPool, ProfileService, RemuxService,
+    ScheduleService, SchedulerService, SearchService, SettingsService, ShareService, ShowService,
+    SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
+    TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
 };
 use mariner_core::Mechanism;
 use sqlx::SqlitePool;
@@ -574,6 +574,8 @@ pub struct AppState {
     pub backup_service: BackupService,
     /// Per-library scan scheduling.
     pub schedule_service: ScheduleService,
+    /// Generic scheduled-task engine (MAR-067).
+    pub scheduler_service: SchedulerService,
     /// Auth attempt rate limiter — bounds login/register/PIN-override per
     /// (client IP, account) key to blunt online brute force.
     pub auth_rate_limiter: std::sync::Arc<crate::middleware::RateLimiter>,
@@ -616,17 +618,10 @@ impl AppState {
             favorite_service.clone(),
         );
 
-        // Default schedule service — the binary replaces it with the
-        // fully-wired orchestrator clone.
-        let schedule_service = ScheduleService::new(
-            pool.clone(),
-            ScanOrchestratorService::new(
-                pool.clone(),
-                mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), events.clone()),
-                events.clone(),
-                None,
-            ),
-        );
+        // Scan-schedule CRUD over the generic store.
+        let schedule_service = ScheduleService::new(pool.clone());
+        // Empty scheduler — the binary registers the executors and replaces it.
+        let scheduler_service = SchedulerService::new(pool.clone(), ExecutorRegistry::new());
 
         // Party rooms: one registry shared between the party service
         // and the HLS serving gate (no core-service cycle), and the party
@@ -750,6 +745,7 @@ impl AppState {
                 "Mariner".to_owned(),
             ),
             schedule_service,
+            scheduler_service,
         }
     }
 
@@ -760,10 +756,16 @@ impl AppState {
         self
     }
 
-    /// Attach the schedule service — called from `main.rs` with the fully-wired
-    /// scan orchestrator.
+    /// Attach the scan-schedule service.
     pub fn with_schedule_service(mut self, service: ScheduleService) -> Self {
         self.schedule_service = service;
+        self
+    }
+
+    /// Attach the fully-wired scheduler engine — called from `main.rs` once the
+    /// executors are registered.
+    pub fn with_scheduler_service(mut self, service: SchedulerService) -> Self {
+        self.scheduler_service = service;
         self
     }
 
@@ -1232,6 +1234,12 @@ impl axum::extract::FromRef<AppState> for BackupService {
 impl axum::extract::FromRef<AppState> for ScheduleService {
     fn from_ref(state: &AppState) -> Self {
         state.schedule_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for SchedulerService {
+    fn from_ref(state: &AppState) -> Self {
+        state.scheduler_service.clone()
     }
 }
 
