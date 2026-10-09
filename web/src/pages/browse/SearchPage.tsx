@@ -179,6 +179,11 @@ export function SearchPage() {
               </button>
             </p>
           )}
+          {page && (
+            <span role="status" aria-live="polite" className="sr-only">
+              {strings.search.resultCount(page.total)}
+            </span>
+          )}
           {trimmed === "" ? (
             <EmptyState title={strings.search.promptTitle} body={strings.search.promptBody} />
           ) : isError ? (

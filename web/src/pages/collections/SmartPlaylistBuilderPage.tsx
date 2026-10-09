@@ -104,6 +104,7 @@ export function SmartPlaylistBuilderPage({
         <h1 className="text-headline-lg font-headline-lg text-on-surface">
           {isEdit ? strings.collections.editPlaylistTitle : strings.collections.newPlaylistTitle}
         </h1>
+        <p className="mt-1 text-body-md text-on-surface-variant">{strings.collections.builderHint}</p>
       </div>
 
       <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">

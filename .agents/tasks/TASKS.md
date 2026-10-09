@@ -17,7 +17,6 @@
 - MAR-068 — Bulk metadata edit
 - MAR-079 — "Request something" inbox for non-admin users
 - MAR-060 — Duplicate-file detection with merge prompts
-- MAR-054 — Smart unconfigured home screen ordering (deterministic cold-start ranker shipped; per-profile opt-out remains)
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
 - MAR-089 — Grandparent mode (MAR-155 only declares the profile `kind`; accessible shell/rendering deferred here)
 - MAR-063 — "Add via URL/barcode" media request
@@ -56,7 +55,6 @@
 - Suggested: start as an opt-in experimental track in parallel with Lane 1, not gated behind it
 
 ## Lane 5 — Platform Maturity
-- MAR-148 — Advanced smart playlists (full engine vocabulary + edit flow shipped; UI uplift continues)
 - MAR-149 — Theming and layouts
 - MAR-150 — Turtle mode
 - MAR-108 — HDR tone mapping (zscale/tonemap chain)
@@ -69,7 +67,6 @@
 - MAR-112 — Real-time library watching (inotify)
 - MAR-113 — Embedded metadata + local media assets
 - MAR-133 — Scan-time artwork discovery + client upload
-- MAR-114 — Full-text search (FTS5) + advanced filters (ranked FTS5 search shipped; scarce-result fuzzy fallback deferred)
 - MAR-115 — Music depth (lyrics, bios, gapless)
 - MAR-116 — Push/email notifications
 - MAR-132 — Settings profiles (energy saver/balanced/performance)
