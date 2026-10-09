@@ -22,15 +22,16 @@ impl WriteActor {
             let classification = classify_chapter(chapter);
             sqlx::query(
                 "INSERT INTO media_markers \
-                     (id, media_item_id, kind, start_seconds, end_seconds, source, \
+                     (id, media_item_id, kind, start_seconds, end_seconds, title, source, \
                       confidence, derived_from_chapter_id, created_at, updated_at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )
             .bind(&chapter_id)
             .bind(item_id)
             .bind(MarkerKind::Chapter)
             .bind(chapter.start_seconds)
             .bind(chapter.end_seconds)
+            .bind(chapter.title.as_deref())
             .bind(MarkerSource::Embedded)
             .bind(Option::<f64>::None)
             .bind(Option::<MediaMarkerId>::None)
