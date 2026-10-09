@@ -2,6 +2,7 @@ import { memo, useCallback } from "react";
 import { Maximize, Pause, Play, X } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { usePlayer } from "@/features/player/hooks/use-player";
+import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
 
 /**
@@ -14,7 +15,7 @@ import { strings } from "@/lib/strings";
  */
 export const MiniPlayer = memo(function MiniPlayer() {
   const navigate = useNavigate();
-  const { item, state, actions } = usePlayer();
+  const { item, season, party, state, actions } = usePlayer();
   const { togglePlay, closeMini, exitMini } = actions;
 
   const restore = useCallback(() => {
@@ -23,18 +24,32 @@ export const MiniPlayer = memo(function MiniPlayer() {
     void navigate({ to: "/player/$id", params: { id: item.id } });
   }, [item, exitMini, navigate]);
 
+  // Episodes lead with their show anchor, matching the full player — never a
+  // bare episode title. Party mode's server-composed label wins when present.
+  const itemName = item ? (itemDisplayTitle(item) ?? "") : "";
+  const episodeLabel =
+    item?.season_id != null && item.episode_number != null && season
+      ? strings.detail.episodeNumber(season.season.season_number, item.episode_number)
+      : "";
+  const title =
+    party?.itemTitle ??
+    (episodeLabel && season
+      ? strings.player.episodeTitle(season.show.title, episodeLabel, itemName || undefined)
+      : itemName);
+
   return (
     <div className="absolute inset-0">
-      {/* Click anywhere on the video to restore the full player — a
-          convenience gesture; the bar's restore button is the accessible
-          path, so this overlay stays out of the accessibility tree. */}
+      {/* Click anywhere on the video to restore the full player —
+          a convenience gesture; the bar's restore button is the
+          accessible path, so this overlay stays out of the accessibility
+          tree. */}
       <div
         aria-hidden="true"
         className="absolute inset-0 cursor-pointer"
         onClick={restore}
       />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 bg-linear-to-t from-black/80 via-black/40 to-transparent p-2">
-        <p className="min-w-0 flex-1 truncate text-label-md text-on-surface">{item?.title ?? ""}</p>
+        <p className="min-w-0 flex-1 truncate text-label-md text-on-surface">{title}</p>
         <button
           type="button"
           aria-label={state.playing ? strings.player.pause : strings.player.play}
