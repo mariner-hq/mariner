@@ -53,7 +53,7 @@
 - MAR-034 — Parental controls
 - MAR-035 — Remote access (TLS, forwarded headers, trusted proxies)
 - MAR-036 — Guest sharing (time-limited tokens)
-- MAR-082 — Zero-setup guest share landing page: real `client.share` wiring (scope resolution library/item/server with expired/revoked/invalid states), guest adaptive **HLS** playback bound to the share token (no playback state, per-token cap, revocation cuts playback on the next request), plus a direct/remux path driven by cached guest technical-info. Guest subtitles deferred.
+- MAR-082 — Zero-setup guest share landing page: real `client.share` wiring (scope resolution library/item/server with expired/revoked/invalid states), guest adaptive **HLS** playback bound to the share token (no playback state, per-token cap, revocation cuts playback on the next request), plus a direct/remux path driven by cached guest technical-info. Full **TV browse** (show → season → episodes) and token-scoped **artwork** routes so guest posters resolve. Guest subtitles deferred.
 - MAR-093 — One-button "share my server" invite flow: `ShareScope::Server` (one token, every library), server library picker for guests, and an admin one-button invite (7-day token) with a real scannable QR (`qrcode.react`, lazy-loaded).
 - MAR-049 — Server-authoritative party mode (in-memory rooms, server-owned timeline, shared HLS session, web lobby + player mode + nav discovery; guests deferred)
 

@@ -25,6 +25,12 @@ A guest is authenticated by a share token, not an account. The token's scope
     cached-only (no ffprobe), and HLS mint/direct-stream are per-token rate
     limited. The token's scope is the whole authorization check (no library
     grant, no parental restriction).
+-   Every session-gated media surface gets a token-scoped sibling rather than
+    reusing the authenticated one: show/season browse
+    (`/share/{token}/shows/…`, `/share/{token}/seasons/…/items`) and the local
+    artwork cache (`/share/{token}/{items,shows,seasons}/…/images/{kind}`).
+    Each checks the entity's owning library against the token scope; a dangling
+    surface that skips this is a guest-journey bug.
 
 ## Consequences
 

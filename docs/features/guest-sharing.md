@@ -109,13 +109,22 @@ token instead of a session cookie:
 - `GET /api/v1/share/{token}/items/{id}/technical-info` returns **cached** probe
   data only (guests never spawn ffprobe); an unprobed item falls back to HLS.
 
+## Guest TV browse + artwork
+
+A shared TV library is fully navigable: `GET /share/{token}/shows/{id}`
+(show + seasons), `GET /share/{token}/seasons/{id}/items` (episodes), and
+`GET /share/{token}/{items,shows,seasons}/{id}/images/{kind}` (the local
+artwork cache, which is session-gated on the authenticated routes). Each
+checks the entity's owning library against the token's scope
+(`ShareService::validate_scope_for_library`); an item token cannot browse its
+containing show/season. Episodes are ordinary media items, so the guest
+item/stream/HLS path plays them unchanged.
+
 ## Known v1 limits
 
 - Guest **subtitles** are not wired yet: the guest player uses a native
   `<video>` with no WebVTT overlay, and there are no guest subtitle endpoints.
   (The authenticated JS overlay is the seam to extend later.)
-- Guest playback covers movies/music; the guest grid omits TV entries because
-  guest show/season navigation does not exist yet.
 - Share tokens travel in the URL path by design (share links); request logs
   redact the token segment (`redact_sensitive_path`), same token-in-URL model.
 - An admin can still only share via the web panel; the CLI/API surface is the
