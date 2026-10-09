@@ -4,6 +4,7 @@
 > Same MAR-IDs as the original Done list — no renumbering, just resorted.
 
 ## Lane 1 — Table Stakes
+- MAR-069 — Watch-time stats (per-user + admin): lifetime totals, completion rate, in-progress, per-library breakdown, top titles + monthly chart on `/users/{id}/stats`; self-service `/me/stats`/`ActivityCard`
 - MAR-001 — Project scaffolding and repo structure
 - MAR-002 — Core configuration system
 - MAR-003 / MAR-003-1 — SQLite schema design + repository-pattern convention (ADR-014)
