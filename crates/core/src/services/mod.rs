@@ -20,7 +20,7 @@ pub use catalog::{
     browse, collection, enrichment, favorite, genre, home, image, item, library, music, overrides,
     person, search, show, smart_playlist,
 };
-pub use identity::{access, auth, oidc, parental, profile, user, viewer};
+pub use identity::{access, auth, device, oidc, parental, profile, user, viewer};
 pub use media::{
     download, hls, markers, playback, probe, remux, stream, subtitle, transcode, trickplay,
 };
@@ -34,7 +34,7 @@ pub use access::{
     granted_library_ids,
 };
 pub use activity_feed::{ActivityFeedError, ActivityFeedService};
-pub use auth::AuthService;
+pub use auth::{AuthService, ValidatedSession};
 pub use backup::{apply_pending_restore, BackupError, BackupService, RestoreAccepted};
 pub use browse::{
     BrowseService, EnrichedItem, EpisodeArtSource, LibraryItem, PaginatedItemsResult,
@@ -42,6 +42,7 @@ pub use browse::{
 };
 pub use cache_cleaner::CacheCleaner;
 pub use collection::{CollectionService, CollectionWithCount};
+pub use device::{parse_user_agent, DeviceLabel, DeviceService};
 pub use download::{DownloadService, DownloadServiceError, ServedDownload};
 pub use enrichment::{
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,

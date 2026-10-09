@@ -21,7 +21,7 @@ vi.mock("@/hooks/use-auth", () => ({ useCurrentUser: vi.fn() }));
 const mocks = createClientMocksFromRef(clientRef);
 const prefsGet = mocks("me.preferences.get");
 const statsGet = mocks("me.stats.get");
-const sessionsGet = mocks("me.sessions.get");
+const devicesGet = mocks("me.devices.get");
 
 const PREFS = {
   preferences: [
@@ -39,7 +39,7 @@ const PREFS = {
 beforeEach(() => {
   prefsGet.mockReset();
   statsGet.mockReset();
-  sessionsGet.mockReset();
+  devicesGet.mockReset();
   vi.mocked(useCurrentUser).mockReturnValue(
     authSession({ username: "alice", display_name: "Alice", kind: "kid" }) as never,
   );
@@ -47,7 +47,7 @@ beforeEach(() => {
   statsGet.mockResolvedValue(
     apiOk({ total_watched_seconds: 0, total_completed_items: 0, monthly: [] }),
   );
-  sessionsGet.mockResolvedValue(apiOk([]));
+  devicesGet.mockResolvedValue(apiOk([]));
 });
 
 describe("ProfilePage", () => {
@@ -99,6 +99,6 @@ describe("ProfilePage", () => {
     renderWithProvider(<ProfilePage />);
 
     expect(await screen.findByText(strings.profile.password.title)).toBeInTheDocument();
-    expect(await screen.findByText(strings.profile.sessions.empty)).toBeInTheDocument();
+    expect(await screen.findByText(strings.profile.devices.empty)).toBeInTheDocument();
   });
 });

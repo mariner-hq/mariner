@@ -714,6 +714,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every device with its owner. Admin only. */
+        get: operations["list_all_devices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke every session on a device. Admin only. */
+        post: operations["revoke_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/downloads": {
         parameters: {
             query?: never;
@@ -1639,6 +1673,74 @@ export interface paths {
         get: operations["get_trickplay_status"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's own devices, newest-seen first. */
+        get: operations["list_own_devices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/devices/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename one of the caller's devices. */
+        patch: operations["rename_own_device"];
+        trace?: never;
+    };
+    "/api/v1/me/devices/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge one of the caller's devices into another (same account). */
+        post: operations["merge_own_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/devices/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke every session on one of the caller's devices. */
+        post: operations["revoke_own_device"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3094,6 +3196,30 @@ export interface components {
             /** @description Guessed library type (`movie`/`tv`/`music`/`other`). */
             type: string;
         };
+        /**
+         * @description One client device as exposed to the device list. The owner identity fields
+         *     are present on the admin list and absent (`null`) on the self list.
+         */
+        DeviceResponse: {
+            /** Format: int64 */
+            active_session_count: number;
+            browser?: string | null;
+            display_name?: string | null;
+            /** Format: int64 */
+            first_seen_at: number;
+            id: string;
+            kind: string;
+            label?: string | null;
+            /** Format: int64 */
+            last_seen_at: number;
+            model?: string | null;
+            name?: string | null;
+            platform?: string | null;
+            /** Format: int64 */
+            session_count: number;
+            user_id: string;
+            username?: string | null;
+        };
         /** @description Disk usage of a mounted filesystem. */
         DiskUsageResponse: {
             /** Format: int64 */
@@ -3683,6 +3809,10 @@ export interface components {
              */
             markers: components["schemas"]["MarkerDto"][];
         };
+        MergeDeviceRequest: {
+            /** @description The device to merge this one into (both must belong to the caller). */
+            target_id: string;
+        };
         /**
          * @description One candidate returned by a provider search (the manual-resolve modal's
          *     pick list).
@@ -4152,6 +4282,10 @@ export interface components {
             password: string;
             username: string;
         };
+        RenameDeviceRequest: {
+            /** @description New user-facing name; `null` clears it. */
+            name?: string | null;
+        };
         /** @description Restore-accepted response — the UI shows the restart banner. */
         RestoreAcceptedResponse: {
             message: string;
@@ -4258,8 +4392,15 @@ export interface components {
          *     server-side table.
          */
         SessionResponse: {
+            browser?: string | null;
             /** Format: int64 */
             created_at: number;
+            /** @description The device this session belongs to, when known. */
+            device_id?: string | null;
+            /** @description Auto-derived device label ("Chrome on macOS"); null when unrecognised. */
+            device_label?: string | null;
+            /** @description User-set device name, when the owner renamed it. */
+            device_name?: string | null;
             display_name?: string | null;
             /** Format: int64 */
             expires_at: number;
@@ -4267,6 +4408,12 @@ export interface components {
             id: string;
             /** @description True when this is the requesting admin's own session. */
             is_current: boolean;
+            /**
+             * Format: int64
+             * @description Unix seconds of the session's last recorded activity.
+             */
+            last_seen_at: number;
+            platform?: string | null;
             user_id: string;
             username: string;
         };
@@ -6883,6 +7030,83 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_all_devices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All devices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revoke_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Device sessions revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Device not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9620,6 +9844,149 @@ export interface operations {
             };
             /** @description Trickplay not configured */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_own_devices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's devices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rename_own_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameDeviceRequest"];
+            };
+        };
+        responses: {
+            /** @description Device renamed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Device not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    merge_own_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeDeviceRequest"];
+            };
+        };
+        responses: {
+            /** @description Device merged */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Device not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_own_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Device sessions revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Device not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -148,6 +148,16 @@ export const client = {
         api.PUT("/api/v1/collections/{id}", { params: { path: { id } }, body, ...init }),
     },
   },
+  devices: {
+    list: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/devices", { ...init }),
+    },
+    revoke: {
+      post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.POST("/api/v1/devices/{id}/revoke", { params: { path: { id } }, ...init }),
+    },
+  },
   downloads: {
     admin: {
       deleteById: {
@@ -333,6 +343,22 @@ export const client = {
     },
   },
   me: {
+    devices: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/me/devices", { ...init }),
+      merge: {
+        post: (id: string, body: components["schemas"]["MergeDeviceRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/me/devices/{id}/merge", { params: { path: { id } }, body, ...init }),
+      },
+      patch: {
+        patch: (id: string, body: components["schemas"]["RenameDeviceRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.PATCH("/api/v1/me/devices/{id}", { params: { path: { id } }, body, ...init }),
+      },
+      revoke: {
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/me/devices/{id}/revoke", { params: { path: { id } }, ...init }),
+      },
+    },
     password: {
       put: (body: components["schemas"]["ChangePasswordRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/me/password", { body, ...init }),

@@ -156,9 +156,15 @@ export const systemKeys = {
   storage: ["system", "storage"] as const,
 };
 
-/** Session/device list + revocation (admin Devices page). */
+/** Session list + revocation (admin Devices page). */
 export const sessionKeys = {
   all: ["sessions"] as const,
+};
+
+/** Client devices (self + admin); mutations invalidate the relevant root. */
+export const deviceKeys = {
+  own: ["me", "devices"] as const,
+  all: ["devices"] as const,
 };
 
 /** Runtime settings snapshot (admin Settings page). */

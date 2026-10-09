@@ -10,7 +10,7 @@ OpenAPI spec and the ADR is ADR-072.
 |---|---|
 | Account (`users`) | username, password/PIN hash, admin flag, sessions |
 | Profile (`profiles`) | display name, persona `kind`, avatar, content ceiling, preferences |
-| Device (session) | an active login; revocable per device |
+| Device | a client installation (browser/app), identified by a server-issued opaque token; groups its sessions and is revocable/renameable/mergeable |
 
 The relationship is **strict 1:1, with no switching**. Every account is born
 with its profile in one atomic write, so an account without a profile cannot

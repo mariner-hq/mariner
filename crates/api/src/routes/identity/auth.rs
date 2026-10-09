@@ -18,6 +18,7 @@ use crate::middleware::AuthUser;
 use crate::routes::dto;
 use axum::extract::State;
 use axum::http::header;
+use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use mariner_core::ModelError;
@@ -26,6 +27,13 @@ use utoipa::ToSchema;
 
 /// Session cookie name — client must send this on authenticated requests.
 pub const SESSION_COOKIE: &str = "mariner_session";
+
+/// Device cookie name — a long-lived, opaque, non-credential token that groups
+/// logins from one browser installation into a single device.
+pub const DEVICE_COOKIE: &str = "mariner_device";
+
+/// ~400 days, the browser's accepted cookie lifetime cap.
+const DEVICE_COOKIE_MAX_AGE_SECONDS: i64 = 400 * 24 * 3600;
 
 /// Routes for `/api/v1/auth/*`.
 pub fn router() -> Router<crate::AppState> {
@@ -93,15 +101,9 @@ impl AuthResponse {
 async fn login(
     State(state): State<crate::AppState>,
     client_ip: crate::middleware::ClientIpExtractor,
+    headers: axum::http::HeaderMap,
     Json(req): Json<LoginRequest>,
-) -> Result<
-    (
-        axum::http::StatusCode,
-        [(header::HeaderName, header::HeaderValue); 1],
-        Json<AuthResponse>,
-    ),
-    ApiError,
-> {
+) -> Result<axum::response::Response, ApiError> {
     check_auth_rate_limit(&state, &client_ip, &req.username)?;
 
     let user = state
@@ -109,23 +111,72 @@ async fn login(
         .verify_credentials(&req.username, &req.password)
         .await?;
 
-    let token = state.auth_service.create_session(user.id.clone()).await?;
+    let (token, cookies) = start_device_session(&state, user.id.clone(), &headers).await?;
 
     tracing::info!(user_id = %user.id, username = %user.username, "user logged in");
 
     let profile = state.profile_service.find_for_user(user.id.clone()).await?;
-    let response = AuthResponse::new(&user, &profile, &token);
+    let body = AuthResponse::new(&user, &profile, &token);
 
-    // HttpOnly prevents JS access; SameSite=Lax allows the cookie on
-    // same-site GET navigations while blocking cross-site POST.
-    Ok((
-        axum::http::StatusCode::OK,
-        [set_cookie_header(
-            &token,
-            state.auth_service.session_expiry_seconds(),
-        )?],
-        Json(response),
-    ))
+    // Append both cookies (session + device) — a fixed-size header array would
+    // drop the duplicate `Set-Cookie` name.
+    let mut response = (axum::http::StatusCode::OK, Json(body)).into_response();
+    for (name, value) in cookies {
+        response.headers_mut().append(name, value);
+    }
+    Ok(response)
+}
+
+/// Resolve the caller's device, create a device-linked session, and return the
+/// session token plus the two response cookies (session + device). The device
+/// cookie groups future logins from the same browser into one device.
+async fn start_device_session(
+    state: &crate::AppState,
+    user_id: mariner_core::UserId,
+    headers: &axum::http::HeaderMap,
+) -> Result<(String, [(header::HeaderName, header::HeaderValue); 2]), ApiError> {
+    let presented = extract_device_token(headers);
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok());
+    let device = state
+        .device_service
+        .resolve(user_id.clone(), presented.as_deref(), user_agent)
+        .await?;
+    let token = state
+        .auth_service
+        .create_session_for_device(user_id, device.id.clone())
+        .await?;
+    let session_cookie = set_cookie_header(&token, state.auth_service.session_expiry_seconds())?;
+    let device_cookie = device_cookie_header(&device.token)?;
+    Ok((token, [session_cookie, device_cookie]))
+}
+
+/// The device token a client presented — the native header first (future
+/// apps), then the long-lived cookie.
+fn extract_device_token(headers: &axum::http::HeaderMap) -> Option<String> {
+    if let Some(value) = headers
+        .get("x-mariner-device")
+        .and_then(|value| value.to_str().ok())
+    {
+        let value = value.trim();
+        if !value.is_empty() {
+            return Some(value.to_owned());
+        }
+    }
+    extract_cookie_value(headers, DEVICE_COOKIE)
+}
+
+fn device_cookie_header(
+    token: &str,
+) -> Result<(header::HeaderName, header::HeaderValue), ApiError> {
+    let cookie = format!(
+        "{DEVICE_COOKIE}={token}; HttpOnly; Secure; SameSite=Lax; Path=/; \
+         Max-Age={DEVICE_COOKIE_MAX_AGE_SECONDS}",
+    );
+    header::HeaderValue::from_str(&cookie)
+        .map(|value| (header::SET_COOKIE, value))
+        .map_err(|e| ApiError::Internal(format!("failed to build device cookie: {e}")))
 }
 
 /// Set-Cookie header builder — used by login and register to set the session
@@ -212,15 +263,9 @@ async fn logout(
 async fn register(
     State(state): State<crate::AppState>,
     client_ip: crate::middleware::ClientIpExtractor,
+    headers: axum::http::HeaderMap,
     Json(req): Json<RegisterRequest>,
-) -> Result<
-    (
-        axum::http::StatusCode,
-        [(header::HeaderName, header::HeaderValue); 1],
-        Json<AuthResponse>,
-    ),
-    ApiError,
-> {
+) -> Result<axum::response::Response, ApiError> {
     check_auth_rate_limit(&state, &client_ip, &req.username)?;
 
     let user = state
@@ -228,21 +273,18 @@ async fn register(
         .register_first_admin(&req.username, &req.password, req.display_name.as_deref())
         .await?;
 
-    let token = state.auth_service.create_session(user.id.clone()).await?;
+    let (token, cookies) = start_device_session(&state, user.id.clone(), &headers).await?;
 
     tracing::info!(user_id = %user.id, username = %user.username, "first admin registered");
 
     let profile = state.profile_service.find_for_user(user.id.clone()).await?;
-    let response = AuthResponse::new(&user, &profile, &token);
+    let body = AuthResponse::new(&user, &profile, &token);
 
-    Ok((
-        axum::http::StatusCode::CREATED,
-        [set_cookie_header(
-            &token,
-            state.auth_service.session_expiry_seconds(),
-        )?],
-        Json(response),
-    ))
+    let mut response = (axum::http::StatusCode::CREATED, Json(body)).into_response();
+    for (name, value) in cookies {
+        response.headers_mut().append(name, value);
+    }
+    Ok(response)
 }
 
 /// Return the currently authenticated user. Requires a valid session.
@@ -440,7 +482,17 @@ async fn oidc_callback(
         ApiError::Model(mariner_core::ModelError::InvalidCredentials)
     })?;
 
-    let token = auth.create_session(result.user.id.clone()).await?;
+    let presented = extract_device_token(&headers);
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok());
+    let device = state
+        .device_service
+        .resolve(result.user.id.clone(), presented.as_deref(), user_agent)
+        .await?;
+    let token = auth
+        .create_session_for_device(result.user.id.clone(), device.id.clone())
+        .await?;
 
     tracing::info!(
         user_id = %result.user.id,
@@ -450,11 +502,13 @@ async fn oidc_callback(
     );
 
     let cookie = set_cookie_header(&token, auth.session_expiry_seconds())?;
+    let device_cookie = device_cookie_header(&device.token)?;
 
     axum::response::Response::builder()
         .status(axum::http::StatusCode::FOUND)
         .header(axum::http::header::LOCATION, "/")
         .header(axum::http::header::SET_COOKIE, cookie.1)
+        .header(axum::http::header::SET_COOKIE, device_cookie.1)
         .header(
             axum::http::header::SET_COOKIE,
             clear_oidc_cookie(OIDC_CSRF_COOKIE),

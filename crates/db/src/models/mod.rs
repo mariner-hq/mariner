@@ -12,6 +12,7 @@ pub mod backup;
 pub mod browse_query;
 pub mod collection;
 pub mod company;
+pub mod device;
 pub mod download;
 pub mod error;
 pub mod favorite;
@@ -53,6 +54,7 @@ pub use browse_query::{
 };
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
 pub use company::{Company, MediaItemCompany, NewCompany, NewMediaItemCompany};
+pub use device::{Device, DeviceWithCounts, DeviceWithUser, NewDevice};
 pub use download::{Download, DownloadWithUser, NewDownload};
 pub use error::ModelError;
 pub use favorite::UserFavorite;

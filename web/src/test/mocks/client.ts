@@ -165,6 +165,10 @@ export function createClientMockShape() {
       list: { get: vi.fn(), delete: vi.fn() },
       deleteById: { delete: vi.fn() },
     },
+    devices: {
+      list: { get: vi.fn() },
+      revoke: { post: vi.fn() },
+    },
     settings: {
       list: { get: vi.fn() },
       update: { put: vi.fn() },
@@ -224,6 +228,12 @@ export function createClientMockShape() {
       sessions: {
         get: vi.fn(),
         deleteById: { delete: vi.fn() },
+      },
+      devices: {
+        get: vi.fn(),
+        patch: { patch: vi.fn() },
+        revoke: { post: vi.fn() },
+        merge: { post: vi.fn() },
       },
       stats: { get: vi.fn() },
     },

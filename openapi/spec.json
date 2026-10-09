@@ -2191,6 +2191,76 @@
         }
       }
     },
+    "/api/v1/devices": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Every device with its owner. Admin only.",
+        "operationId": "list_all_devices",
+        "responses": {
+          "200": {
+            "description": "All devices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{id}/revoke": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Revoke every session on a device. Admin only.",
+        "operationId": "revoke_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Device sessions revoked"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "404": {
+            "description": "Device not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/downloads": {
       "get": {
         "tags": [
@@ -5503,6 +5573,164 @@
           },
           "503": {
             "description": "Trickplay not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/devices": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "summary": "The caller's own devices, newest-seen first.",
+        "operationId": "list_own_devices",
+        "responses": {
+          "200": {
+            "description": "The caller's devices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/api/v1/me/devices/{id}": {
+      "patch": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Rename one of the caller's devices.",
+        "operationId": "rename_own_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Device renamed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Device not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/devices/{id}/merge": {
+      "post": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Merge one of the caller's devices into another (same account).",
+        "operationId": "merge_own_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Device merged"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Device not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/devices/{id}/revoke": {
+      "post": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Revoke every session on one of the caller's devices.",
+        "operationId": "revoke_own_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Device sessions revoked"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Device not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -10036,6 +10264,88 @@
           }
         }
       },
+      "DeviceResponse": {
+        "type": "object",
+        "description": "One client device as exposed to the device list. The owner identity fields\nare present on the admin list and absent (`null`) on the self list.",
+        "required": [
+          "id",
+          "user_id",
+          "kind",
+          "first_seen_at",
+          "last_seen_at",
+          "session_count",
+          "active_session_count"
+        ],
+        "properties": {
+          "active_session_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "browser": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "first_seen_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_seen_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "DiskUsageResponse": {
         "type": "object",
         "description": "Disk usage of a mounted filesystem.",
@@ -11372,6 +11682,18 @@
           }
         }
       },
+      "MergeDeviceRequest": {
+        "type": "object",
+        "required": [
+          "target_id"
+        ],
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "description": "The device to merge this one into (both must belong to the caller)."
+          }
+        }
+      },
       "MetadataCandidateResponse": {
         "type": "object",
         "description": "One candidate returned by a provider search (the manual-resolve modal's\npick list).",
@@ -12505,6 +12827,18 @@
           }
         }
       },
+      "RenameDeviceRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New user-facing name; `null` clears it."
+          }
+        }
+      },
       "RestoreAcceptedResponse": {
         "type": "object",
         "description": "Restore-accepted response — the UI shows the restart banner.",
@@ -12774,14 +13108,42 @@
           "id",
           "user_id",
           "username",
+          "last_seen_at",
           "created_at",
           "expires_at",
           "is_current"
         ],
         "properties": {
+          "browser": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
+          },
+          "device_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device this session belongs to, when known."
+          },
+          "device_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Auto-derived device label (\"Chrome on macOS\"); null when unrecognised."
+          },
+          "device_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "User-set device name, when the owner renamed it."
           },
           "display_name": {
             "type": [
@@ -12800,6 +13162,17 @@
           "is_current": {
             "type": "boolean",
             "description": "True when this is the requesting admin's own session."
+          },
+          "last_seen_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds of the session's last recorded activity."
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "user_id": {
             "type": "string"

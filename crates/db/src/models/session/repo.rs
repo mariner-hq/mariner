@@ -2,8 +2,8 @@
 
 use super::model::{NewSession, Session, SessionWithUser};
 use crate::models::error::ModelError;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
-use crate::{ProfileId, SessionId, UserId};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
+use crate::{DeviceId, ProfileId, SessionId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
@@ -18,11 +18,19 @@ pub async fn insert(
     write_actor
         .send_high(WriteCommand::GenericInsert {
             table: TableName::Sessions,
-            columns: vec!["id", "token", "user_id", "created_at", "expires_at"],
+            columns: vec![
+                "id",
+                "token",
+                "user_id",
+                "last_seen_at",
+                "created_at",
+                "expires_at",
+            ],
             values: vec![
                 SqlValue::text(new.id.to_string()),
                 SqlValue::text(&new.token),
                 SqlValue::text(new.user_id.to_string()),
+                SqlValue::integer(new.created_at),
                 SqlValue::integer(new.created_at),
                 SqlValue::integer(new.expires_at),
             ],
@@ -37,6 +45,8 @@ pub async fn insert(
         id: new.id.clone(),
         token: new.token.clone(),
         user_id: new.user_id.clone(),
+        device_id: None,
+        last_seen_at: new.created_at,
         created_at: new.created_at,
         expires_at: new.expires_at,
         pin_override_expires_at: None,
@@ -47,7 +57,8 @@ pub async fn insert(
 /// exist or has expired — callers should treat both cases the same way.
 pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Session>, ModelError> {
     sqlx::query_as::<_, SessionRow>(
-        "SELECT id, token, user_id, created_at, expires_at, pin_override_expires_at \
+        "SELECT id, token, user_id, device_id, last_seen_at, created_at, expires_at, \
+                pin_override_expires_at \
          FROM sessions WHERE token = ?1 AND expires_at > unixepoch()",
     )
     .bind(token)
@@ -65,8 +76,11 @@ pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Sess
 pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelError> {
     sqlx::query_as::<_, SessionWithUser>(
         "SELECT s.id, s.token, s.user_id, u.username, u.display_name, \
-                s.created_at, s.expires_at \
+                s.device_id, d.label AS device_label, d.name AS device_name, \
+                d.platform AS device_platform, d.browser AS device_browser, \
+                s.last_seen_at, s.created_at, s.expires_at \
          FROM sessions s JOIN users u ON u.id = s.user_id \
+         LEFT JOIN devices d ON d.id = s.device_id \
          ORDER BY s.created_at DESC",
     )
     .fetch_all(pool)
@@ -82,8 +96,11 @@ pub async fn list_for_user(
 ) -> Result<Vec<SessionWithUser>, ModelError> {
     sqlx::query_as::<_, SessionWithUser>(
         "SELECT s.id, s.token, s.user_id, u.username, u.display_name, \
-                s.created_at, s.expires_at \
+                s.device_id, d.label AS device_label, d.name AS device_name, \
+                d.platform AS device_platform, d.browser AS device_browser, \
+                s.last_seen_at, s.created_at, s.expires_at \
          FROM sessions s JOIN users u ON u.id = s.user_id \
+         LEFT JOIN devices d ON d.id = s.device_id \
          WHERE s.user_id = ?1 \
          ORDER BY s.created_at DESC",
     )
@@ -96,7 +113,8 @@ pub async fn list_for_user(
 /// Find a session by its opaque id (the admin revoke path).
 pub async fn find_by_id(pool: &SqlitePool, id: SessionId) -> Result<Option<Session>, ModelError> {
     sqlx::query_as::<_, SessionRow>(
-        "SELECT id, token, user_id, created_at, expires_at, pin_override_expires_at \
+        "SELECT id, token, user_id, device_id, last_seen_at, created_at, expires_at, \
+                pin_override_expires_at \
          FROM sessions WHERE id = ?1",
     )
     .bind(id)
@@ -113,6 +131,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: SessionId) -> Result<Option<Sessi
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ValidatedSessionRow {
     pub id: UserId,
+    pub session_id: SessionId,
     pub username: String,
     pub display_name: Option<String>,
     pub is_admin: bool,
@@ -126,6 +145,8 @@ pub struct ValidatedSessionRow {
     pub profile_created_at: i64,
     pub profile_updated_at: i64,
     pub pin_override_active: bool,
+    pub device_id: Option<DeviceId>,
+    pub last_seen_at: i64,
 }
 
 /// Find the session's user and profile by bearer token (single JOIN),
@@ -136,7 +157,7 @@ pub async fn find_valid_with_user(
     token: &str,
 ) -> Result<Option<ValidatedSessionRow>, ModelError> {
     sqlx::query_as::<_, ValidatedSessionRow>(
-        "SELECT u.id, u.username, u.display_name, u.is_admin, \
+        "SELECT u.id, s.id AS session_id, u.username, u.display_name, u.is_admin, \
                 u.created_at, u.updated_at, \
                 p.id AS profile_id, p.display_name AS profile_display_name, \
                 p.kind AS profile_kind, p.avatar_key AS profile_avatar_key, \
@@ -144,7 +165,8 @@ pub async fn find_valid_with_user(
                 p.created_at AS profile_created_at, p.updated_at AS profile_updated_at, \
                 CASE WHEN s.pin_override_expires_at IS NOT NULL \
                       AND s.pin_override_expires_at > unixepoch() \
-                     THEN 1 ELSE 0 END AS pin_override_active \
+                     THEN 1 ELSE 0 END AS pin_override_active, \
+                s.device_id, s.last_seen_at \
          FROM sessions s JOIN users u ON s.user_id = u.id \
          JOIN profiles p ON p.user_id = u.id \
          WHERE s.token = ?1 AND s.expires_at > unixepoch()",
@@ -307,11 +329,75 @@ pub async fn delete_by_user(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Link a session to its device — set once immediately after insert.
+pub async fn set_device(
+    write_actor: &WriteActorHandle,
+    id: &SessionId,
+    device_id: &DeviceId,
+) -> Result<(), ModelError> {
+    write_actor
+        .update(
+            WritePriority::High,
+            TableName::Sessions,
+            vec!["device_id"],
+            vec![SqlValue::text(device_id.to_string())],
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
+
+/// Bump a session's `last_seen_at`. The middleware calls this only when the
+/// stored value is stale, so the write lane stays quiet.
+pub async fn touch(
+    write_actor: &WriteActorHandle,
+    id: &SessionId,
+    now: i64,
+) -> Result<(), ModelError> {
+    write_actor
+        .update(
+            WritePriority::Low,
+            TableName::Sessions,
+            vec!["last_seen_at"],
+            vec![SqlValue::integer(now)],
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
+
+/// Every session on one device, newest first — the device detail list.
+pub async fn list_for_device(
+    pool: &SqlitePool,
+    device_id: &DeviceId,
+) -> Result<Vec<SessionWithUser>, ModelError> {
+    sqlx::query_as::<_, SessionWithUser>(
+        "SELECT s.id, s.token, s.user_id, u.username, u.display_name, \
+                s.device_id, d.label AS device_label, d.name AS device_name, \
+                d.platform AS device_platform, d.browser AS device_browser, \
+                s.last_seen_at, s.created_at, s.expires_at \
+         FROM sessions s JOIN users u ON u.id = s.user_id \
+         LEFT JOIN devices d ON d.id = s.device_id \
+         WHERE s.device_id = ?1 \
+         ORDER BY s.created_at DESC",
+    )
+    .bind(device_id.to_string())
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 #[derive(Debug, sqlx::FromRow)]
 struct SessionRow {
     id: SessionId,
     token: String,
     user_id: UserId,
+    device_id: Option<DeviceId>,
+    last_seen_at: i64,
     created_at: i64,
     expires_at: i64,
     pin_override_expires_at: Option<i64>,
@@ -323,6 +409,8 @@ impl From<SessionRow> for Session {
             id: r.id,
             token: r.token,
             user_id: r.user_id,
+            device_id: r.device_id,
+            last_seen_at: r.last_seen_at,
             created_at: r.created_at,
             expires_at: r.expires_at,
             pin_override_expires_at: r.pin_override_expires_at,

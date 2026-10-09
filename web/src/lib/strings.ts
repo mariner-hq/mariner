@@ -214,15 +214,19 @@ export const strings = {
       error: "Couldn't change your password.",
       open: "Change password",
     },
-    sessions: {
+    devices: {
       title: "Your devices",
-      empty: "No active sessions.",
+      empty: "No devices yet.",
       current: "This device",
+      lastActive: "Last active",
+      sessions: (count: number) => (count === 1 ? "1 session" : `${count} sessions`),
       revoke: "Sign out",
       revoking: "Signing out…",
-      created: "Signed in",
-      expires: "Expires",
-      error: "Couldn't sign that device out.",
+      rename: "Rename",
+      save: "Save",
+      merge: "Merge into another device",
+      mergeInto: "Merge into",
+      error: "Couldn't update that device.",
     },
   },
   home: {
@@ -1046,6 +1050,8 @@ export const strings = {
       empty: "No active sessions",
       signedIn: "Signed in",
       expires: "Expires",
+      lastActive: "Last active",
+      sessions: (count: number) => (count === 1 ? "1 session" : `${count} sessions`),
     },
     healthReal: {
       title: "Media health",

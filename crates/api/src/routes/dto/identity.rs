@@ -274,6 +274,16 @@ pub struct SessionResponse {
     pub user_id: String,
     pub username: String,
     pub display_name: Option<String>,
+    /// The device this session belongs to, when known.
+    pub device_id: Option<String>,
+    /// Auto-derived device label ("Chrome on macOS"); null when unrecognised.
+    pub device_label: Option<String>,
+    /// User-set device name, when the owner renamed it.
+    pub device_name: Option<String>,
+    pub platform: Option<String>,
+    pub browser: Option<String>,
+    /// Unix seconds of the session's last recorded activity.
+    pub last_seen_at: i64,
     pub created_at: i64,
     pub expires_at: i64,
     /// True when this is the requesting admin's own session.
@@ -289,9 +299,77 @@ impl SessionResponse {
             user_id: s.user_id.to_string(),
             username: s.username.clone(),
             display_name: s.display_name.clone(),
+            device_id: s.device_id.as_ref().map(ToString::to_string),
+            device_label: s.device_label.clone(),
+            device_name: s.device_name.clone(),
+            platform: s.device_platform.clone(),
+            browser: s.device_browser.clone(),
+            last_seen_at: s.last_seen_at,
             created_at: s.created_at,
             expires_at: s.expires_at,
             is_current: s.token == current_token,
+        }
+    }
+}
+
+/// One client device as exposed to the device list. The owner identity fields
+/// are present on the admin list and absent (`null`) on the self list.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeviceResponse {
+    pub id: String,
+    pub user_id: String,
+    pub username: Option<String>,
+    pub display_name: Option<String>,
+    pub kind: String,
+    pub label: Option<String>,
+    pub name: Option<String>,
+    pub platform: Option<String>,
+    pub browser: Option<String>,
+    pub model: Option<String>,
+    pub first_seen_at: i64,
+    pub last_seen_at: i64,
+    pub session_count: i64,
+    pub active_session_count: i64,
+}
+
+impl DeviceResponse {
+    /// The self list has no owner identity to show.
+    pub fn from_counts(d: &mariner_core::DeviceWithCounts) -> Self {
+        DeviceResponse {
+            id: d.id.to_string(),
+            user_id: d.user_id.to_string(),
+            username: None,
+            display_name: None,
+            kind: d.kind.clone(),
+            label: d.label.clone(),
+            name: d.name.clone(),
+            platform: d.platform.clone(),
+            browser: d.browser.clone(),
+            model: d.model.clone(),
+            first_seen_at: d.first_seen_at,
+            last_seen_at: d.last_seen_at,
+            session_count: d.session_count,
+            active_session_count: d.active_session_count,
+        }
+    }
+
+    /// The admin list carries the owning user.
+    pub fn from_admin(d: &mariner_core::DeviceWithUser) -> Self {
+        DeviceResponse {
+            id: d.id.to_string(),
+            user_id: d.user_id.to_string(),
+            username: Some(d.username.clone()),
+            display_name: d.display_name.clone(),
+            kind: d.kind.clone(),
+            label: d.label.clone(),
+            name: d.name.clone(),
+            platform: d.platform.clone(),
+            browser: d.browser.clone(),
+            model: d.model.clone(),
+            first_seen_at: d.first_seen_at,
+            last_seen_at: d.last_seen_at,
+            session_count: d.session_count,
+            active_session_count: d.active_session_count,
         }
     }
 }

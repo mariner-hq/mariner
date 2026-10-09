@@ -40,13 +40,13 @@ use mariner_core::events::EventBus;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
-    DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, HomeService,
-    ImageService, ItemService, LibraryService, MarkerService, MusicService, OidcService,
-    OverrideService, PartyRegistry, PartyService, PersonService, PlaybackService, ProbeService,
-    ProbeWorkerPool, ProfileService, RemuxService, ScheduleService, SearchService, SettingsService,
-    ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService,
-    SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool, UserService,
-    WebhookService,
+    DeviceService, DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService,
+    HomeService, ImageService, ItemService, LibraryService, MarkerService, MusicService,
+    OidcService, OverrideService, PartyRegistry, PartyService, PersonService, PlaybackService,
+    ProbeService, ProbeWorkerPool, ProfileService, RemuxService, ScheduleService, SearchService,
+    SettingsService, ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService,
+    SubtitleService, SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool,
+    UserService, WebhookService,
 };
 use mariner_core::Mechanism;
 use sqlx::SqlitePool;
@@ -209,6 +209,12 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::me::get_stats,
         routes::me::list_own_sessions,
         routes::me::revoke_own_session,
+        routes::devices::list_own_devices,
+        routes::devices::rename_own_device,
+        routes::devices::revoke_own_device,
+        routes::devices::merge_own_device,
+        routes::devices::list_all_devices,
+        routes::devices::revoke_device,
         routes::users::list_users,
         routes::users::create_user,
         routes::users::get_user,
@@ -355,6 +361,9 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::CacheUsageResponse,
             routes::dto::DiskUsageResponse,
             routes::dto::SessionResponse,
+            routes::dto::DeviceResponse,
+            routes::devices::RenameDeviceRequest,
+            routes::devices::MergeDeviceRequest,
             routes::dto::AdminDownloadResponse,
             routes::dto::SettingValueResponse,
             routes::dto::ReadOnlySettingResponse,
@@ -469,6 +478,8 @@ pub struct AppState {
     pub user_service: UserService,
     /// Viewer profiles: persona, avatar, and per-profile preferences.
     pub profile_service: ProfileService,
+    /// Client devices: grouping sessions per browser/app installation.
+    pub device_service: DeviceService,
     /// Guest sharing: admin-issued, time-limited share tokens scoped to one
     /// library or one item, plus guest scope resolution.
     pub share_service: ShareService,
@@ -652,6 +663,7 @@ impl AppState {
             auth_service: AuthService::with_expiry(pool.clone(), expiry),
             user_service: UserService::new(pool.clone()),
             profile_service: ProfileService::new(pool.clone()),
+            device_service: DeviceService::new(pool.clone()),
             share_service: ShareService::new(pool.clone()),
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
@@ -820,6 +832,7 @@ impl AppState {
         self.webhook_service = self.webhook_service.with_write_actor(h.clone());
         self.user_service = self.user_service.with_write_actor(h.clone());
         self.profile_service = self.profile_service.with_write_actor(h.clone());
+        self.device_service = self.device_service.with_write_actor(h.clone());
         self.playback_service = self.playback_service.with_write_actor(h.clone());
         self.collection_service = self.collection_service.with_write_actor(h.clone());
         self.favorite_service = self.favorite_service.with_write_actor(h.clone());
@@ -1051,6 +1064,12 @@ impl axum::extract::FromRef<AppState> for AuthService {
 impl axum::extract::FromRef<AppState> for UserService {
     fn from_ref(state: &AppState) -> Self {
         state.user_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for DeviceService {
+    fn from_ref(state: &AppState) -> Self {
+        state.device_service.clone()
     }
 }
 

@@ -99,15 +99,38 @@ impl FromRequestParts<crate::AppState> for AuthUser {
         };
 
         match state.auth_service.validate_session(&token).await {
-            Ok(session) => Ok(AuthUser {
-                user: session.user,
-                profile: session.profile,
-                session_token: token,
-                pin_override_active: session.pin_override_active,
-            }),
+            Ok(session) => {
+                record_activity(state, &session);
+                Ok(AuthUser {
+                    user: session.user,
+                    profile: session.profile,
+                    session_token: token,
+                    pin_override_active: session.pin_override_active,
+                })
+            }
             Err(_) => Err(AuthRejection),
         }
     }
+}
+
+/// Best-effort session/device last-seen stamp, off the request path. The
+/// service throttles to one write per session per 5 minutes, so this spawns
+/// a task only on genuinely stale requests.
+fn record_activity(state: &crate::AppState, session: &mariner_core::services::ValidatedSession) {
+    let Ok(now) = mariner_core::util::now_secs() else {
+        return;
+    };
+    let auth = state.auth_service.clone();
+    let devices = state.device_service.clone();
+    let session_id = session.session_id.clone();
+    let device_id = session.device_id.clone();
+    let last_seen_at = session.last_seen_at;
+    tokio::spawn(async move {
+        let _ = auth.touch_session(&session_id, last_seen_at, now).await;
+        if let Some(device_id) = device_id {
+            let _ = devices.touch(&device_id, now).await;
+        }
+    });
 }
 
 /// Extract the value of the `mariner_session` cookie from a `Cookie` header.

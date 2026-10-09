@@ -24,7 +24,7 @@ import { ProfileSection } from "@/features/profile/components/ProfileSection";
 import { PreferenceRow } from "@/features/profile/components/PreferenceRow";
 import { ActivityCard } from "@/features/profile/components/ActivityCard";
 import { ChangePasswordDialog } from "@/features/profile/components/ChangePasswordDialog";
-import { SessionList } from "@/features/profile/components/SessionList";
+import { DeviceList } from "@/features/profile/components/DeviceList";
 
 function groupBySection(preferences: Preference[]): Array<[string, Preference[]]> {
   const groups = new Map<string, Preference[]>();
@@ -206,9 +206,9 @@ export function ProfilePage() {
         </div>
         <div>
           <p className="mb-2 text-sm font-medium text-on-surface">
-            {strings.profile.sessions.title}
+            {strings.profile.devices.title}
           </p>
-          <SessionList />
+          <DeviceList />
         </div>
       </ProfileSection>
 

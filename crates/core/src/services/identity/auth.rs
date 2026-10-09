@@ -7,7 +7,7 @@ use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
 use crate::services::ServiceError;
 use crate::util;
-use crate::{SessionId, UserId};
+use crate::{DeviceId, SessionId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::profile::Profile;
 use mariner_db::models::session::{self, NewSession, SessionWithUser, ValidatedSessionRow};
@@ -20,6 +20,10 @@ use std::sync::Arc;
 /// does not provide an explicit expiry.
 pub const DEFAULT_SESSION_EXPIRY_SECONDS: i64 = 72 * 3600;
 
+/// How stale a session's last-seen stamp may get before the request path
+/// records fresh activity (5 minutes) — keeps the background write lane quiet.
+pub const SESSION_TOUCH_INTERVAL_SECONDS: i64 = 300;
+
 /// Result of validating a session token: the authenticated user, the profile
 /// it acts as, and the session-level state relevant to request handling.
 #[derive(Debug, Clone)]
@@ -31,6 +35,13 @@ pub struct ValidatedSession {
     /// True while the session-scoped PIN override is active — the user's
     /// content restriction is lifted for this session.
     pub pin_override_active: bool,
+    /// The session's opaque id (for the request-path last-seen touch).
+    pub session_id: SessionId,
+    /// The device this session belongs to, when known.
+    pub device_id: Option<DeviceId>,
+    /// The last recorded activity stamp — the middleware touches only when
+    /// this is stale.
+    pub last_seen_at: i64,
 }
 
 /// Manages authentication sessions — login, logout, middleware validation,
@@ -132,6 +143,33 @@ impl AuthService {
         Ok(token)
     }
 
+    /// Create a new session already linked to a device (the login path). The
+    /// device link is a second write, high priority — login is not hot.
+    pub async fn create_session_for_device(
+        &self,
+        user_id: UserId,
+        device_id: DeviceId,
+    ) -> Result<String, ServiceError> {
+        let now = util::now_secs()?;
+        let token = uuid::Uuid::new_v4().to_string();
+        let id = SessionId::new();
+
+        session::insert(
+            self.wa()?,
+            &NewSession {
+                id: id.clone(),
+                token: token.clone(),
+                user_id,
+                created_at: now,
+                expires_at: now + self.current_expiry_seconds(),
+            },
+        )
+        .await?;
+        session::set_device(self.wa()?, &id, &device_id).await?;
+
+        Ok(token)
+    }
+
     /// Revoke every session except the one bearing `keep_token` (the caller's
     /// own device survives). Returns the number of sessions revoked.
     pub async fn revoke_all_sessions_except(&self, keep_token: &str) -> Result<u64, ServiceError> {
@@ -223,6 +261,21 @@ impl AuthService {
         Ok(session::delete(self.wa()?, token).await?)
     }
 
+    /// Record a request as activity on a session, but only when the stored
+    /// stamp is at least [`SESSION_TOUCH_INTERVAL_SECONDS`] old — bounds the
+    /// write rate to one per session per 5 minutes.
+    pub async fn touch_session(
+        &self,
+        id: &SessionId,
+        last_seen_at: i64,
+        now: i64,
+    ) -> Result<(), ServiceError> {
+        if now.saturating_sub(last_seen_at) < SESSION_TOUCH_INTERVAL_SECONDS {
+            return Ok(());
+        }
+        Ok(session::touch(self.wa()?, id, now).await?)
+    }
+
     /// Destroy all sessions for a user (e.g. on password change or account
     /// deletion).
     pub async fn destroy_user_sessions(&self, user_id: UserId) -> Result<u64, ServiceError> {
@@ -272,6 +325,9 @@ impl From<ValidatedSessionRow> for ValidatedSession {
                 updated_at: r.profile_updated_at,
             },
             pin_override_active: r.pin_override_active,
+            session_id: r.session_id,
+            device_id: r.device_id,
+            last_seen_at: r.last_seen_at,
         }
     }
 }

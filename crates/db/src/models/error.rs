@@ -118,6 +118,11 @@ pub enum ModelError {
     #[error("session not found: {0}")]
     SessionNotFound(String),
 
+    /// A client device with the given identifier was not found (or is not
+    /// visible to the caller — same 404, no existence leak).
+    #[error("device not found: {0}")]
+    DeviceNotFound(String),
+
     /// The provided string is not a valid UUID identifier.
     ///
     /// The stored value is truncated to 100 characters to bound error
