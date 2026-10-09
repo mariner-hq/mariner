@@ -37,6 +37,8 @@ use crate::ItemId;
 use mariner_db::models::browse_query::{SortDirection, SortField, SortKey};
 use mariner_db::models::PlaybackState;
 
+use super::home_ordering::{rank, RankInput};
+
 /// Entries fetched per library before the artwork filter — the rows want ≤
 /// [`ROW_LIMIT`] with art and the featured union needs backdrops on top, so
 /// the scan deliberately over-fetches a little (the poster rule usually
@@ -197,11 +199,16 @@ impl HomeService {
             );
         }
 
-        // Featured: the newest entries across every library that carry
-        // metadata + poster + backdrop.
-        featured_pool.sort_by_key(entry_updated_at);
-        featured_pool.reverse();
-        featured_pool.truncate(FEATURED_LIMIT);
+        // Featured: the best cold-start entries across every library that
+        // carry metadata + poster + backdrop, ordered by the deterministic
+        // home policy (quality + popularity + recency + library diversity).
+        let now = crate::util::now_secs()?;
+        let inputs: Vec<RankInput> = featured_pool.iter().map(entry_rank_input).collect();
+        let featured: Vec<LibraryItem> = rank(&inputs, now)
+            .into_iter()
+            .take(FEATURED_LIMIT)
+            .map(|index| featured_pool[index].clone())
+            .collect();
 
         // Continue-watching — same join semantics as /continue-watching
         // (states to items by id, never by position; ids that no longer
@@ -271,7 +278,7 @@ impl HomeService {
         Ok(HomeFeed {
             libraries,
             rows,
-            featured: featured_pool,
+            featured,
             continue_watching,
             continue_states,
             favorites,
@@ -306,11 +313,23 @@ fn entry_presentable(entry: &LibraryItem, require_backdrop: bool) -> bool {
     }
 }
 
-/// Newest-first recency of a domain entry — the sort key for the featured
-/// union across libraries.
-fn entry_updated_at(entry: &LibraryItem) -> i64 {
+/// The cold-start ranking inputs for one domain entry — its normalized scores,
+/// recency, and library (the diversity key).
+fn entry_rank_input(entry: &LibraryItem) -> RankInput {
     match entry {
-        LibraryItem::Movie(item) | LibraryItem::Music(item) => item.item.updated_at,
-        LibraryItem::Tv(entry) => entry.show.updated_at,
+        LibraryItem::Movie(item) | LibraryItem::Music(item) => RankInput {
+            id: item.item.id.to_string(),
+            library_id: item.item.library_id.to_string(),
+            quality: item.metadata.as_ref().and_then(|m| m.mariner_score),
+            popularity: item.metadata.as_ref().and_then(|m| m.mariner_popularity),
+            updated_at: item.item.updated_at,
+        },
+        LibraryItem::Tv(entry) => RankInput {
+            id: entry.show.id.to_string(),
+            library_id: entry.show.library_id.to_string(),
+            quality: entry.show.mariner_score,
+            popularity: entry.show.mariner_popularity,
+            updated_at: entry.show.updated_at,
+        },
     }
 }
