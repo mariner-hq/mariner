@@ -89,7 +89,7 @@ export function useDeleteUser() {
 }
 
 /** Most recent recorded activity per user — the admin list's "Last active"
- *  column. Reads the real `last_seen_at` (ADR-076 §5), not the session start.
+ *  column. Reads the real `last_seen_at`, not the session start.
  *  A user with no sessions shows a fallback in the page. */
 export function useLastActiveByUser(): Map<string, number> {
   const { data: sessions } = useSessions();

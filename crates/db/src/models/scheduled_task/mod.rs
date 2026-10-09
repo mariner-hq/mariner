@@ -1,4 +1,4 @@
-//! Generic scheduled-task model and repository (MAR-067).
+//! Generic scheduled-task model and repository.
 
 mod model;
 mod repo;

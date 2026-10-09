@@ -377,8 +377,7 @@ pub enum WriteCommand {
     DeleteExpiredSessions {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
-    /// Keep only the newest `keep` runs of one scheduled task (ADR-074
-    /// retention for `task_runs`).
+    /// Keep only the newest `keep` runs of one scheduled task.
     PruneTaskRuns {
         task_id: String,
         keep: i64,

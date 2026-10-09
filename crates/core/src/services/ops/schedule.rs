@@ -1,5 +1,5 @@
 //! Scan-schedule CRUD — per-library scans stored as generic `scheduled_tasks`
-//! (kind `"scan"`, subject = library id). The scheduler engine (MAR-067) ticks
+//! (kind `"scan"`, subject = library id). The scheduler engine ticks
 //! and dispatches them; this module is the scan-shaped view the per-library
 //! API reads and writes.
 

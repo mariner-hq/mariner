@@ -302,7 +302,7 @@ pub async fn insert_run(
     Ok(())
 }
 
-/// Keep only the newest `keep` runs of a task (ADR-074 retention).
+/// Keep only the newest `keep` runs of a task.
 pub async fn prune_runs(
     write_actor: &WriteActorHandle,
     task_id: &ScheduledTaskId,

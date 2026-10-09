@@ -1,4 +1,4 @@
-//! Device identity service (MAR-096).
+//! Device identity service.
 //!
 //! One business capability: resolve and manage client devices. A device groups
 //! every login from one browser installation (a server-issued opaque token)

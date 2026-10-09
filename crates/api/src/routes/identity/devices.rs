@@ -1,4 +1,4 @@
-//! Device management endpoints (MAR-096).
+//! Device management endpoints.
 //!
 //! Self-service: the caller's own devices under `/api/v1/me/devices/*`.
 //! Admin: every device under `/api/v1/devices/*`. Device tokens link sessions

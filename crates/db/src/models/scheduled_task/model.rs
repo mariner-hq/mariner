@@ -1,8 +1,8 @@
-//! Scheduled-task model (MAR-067).
+//! Scheduled-task model.
 
 use crate::{ScheduledTaskId, TaskRunId};
 
-/// A typed recurrence (ADR-024). Stored as JSON in `scheduled_tasks.schedule`.
+/// A typed recurrence. Stored as JSON in `scheduled_tasks.schedule`.
 /// Daily/Weekly are evaluated in UTC; a per-installation timezone policy is a
 /// separate later decision.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

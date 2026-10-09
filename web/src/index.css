@@ -401,7 +401,7 @@ html[data-reading="on"] body {
   --muted-foreground: #d8dee9;
 }
 
-/* Persona shell (MAR-089/081): the grandparent persona forces the readable
+/* Persona shell: the grandparent persona forces the readable
    type scale + contrast (independent of the Easy Reading toggle), and the
    tile nav replaces the rail. */
 html[data-persona="grandparent"] {

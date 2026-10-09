@@ -1,4 +1,4 @@
-//! Client device model and repository (MAR-096).
+//! Client device model and repository.
 
 mod model;
 mod repo;

@@ -16,7 +16,7 @@ import type { components } from "@/types/api";
 
 type DeviceResponse = components["schemas"]["DeviceResponse"];
 
-/** Signed-in devices grouped by user, with a device-level revoke (MAR-096).
+/** Signed-in devices grouped by user, with a device-level revoke.
  *  Unlike the old per-session list, one browser installation shows once even
  *  after many logins. */
 export function AdminDevicesPage() {

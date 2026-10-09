@@ -589,7 +589,7 @@ pub struct AppState {
     pub backup_service: BackupService,
     /// Per-library scan scheduling.
     pub schedule_service: ScheduleService,
-    /// Generic scheduled-task engine (MAR-067).
+    /// Generic scheduled-task engine.
     pub scheduler_service: SchedulerService,
     /// Auth attempt rate limiter — bounds login/register/PIN-override per
     /// (client IP, account) key to blunt online brute force.

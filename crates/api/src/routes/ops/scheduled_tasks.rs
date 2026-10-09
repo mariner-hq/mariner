@@ -1,4 +1,4 @@
-//! Admin scheduled-task management (MAR-067).
+//! Admin scheduled-task management.
 //!
 //! The generic scheduler engine's CRUD surface: list tasks, edit their
 //! schedule/enabled flag, run one now, delete one, and discover the registered

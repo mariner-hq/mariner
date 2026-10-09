@@ -1,7 +1,7 @@
-//! Generic scheduled-task engine (MAR-067).
+//! Generic scheduled-task engine.
 //!
 //! One persisted, admin-visible scheduler drives every periodic server task.
-//! The engine only schedules/dispatches (ADR-027): an [`ExecutorRegistry`] maps
+//! The engine only schedules/dispatches: an [`ExecutorRegistry`] maps
 //! a task `kind` to a [`JobExecutor`] that owns the actual work. Tasks are
 //! `scheduled_tasks` rows; `task_runs` is run history.
 
@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 /// task stops retrying every tick.
 const MAX_CONSECUTIVE_FAILURES: i64 = 3;
 
-/// Run-history retention per task (ADR-074).
+/// Run-history retention per task.
 const MAX_RUNS_PER_TASK: i64 = 50;
 
 /// The next run instant (UTC) strictly after `now` for a schedule spec.
@@ -172,7 +172,7 @@ impl ExecutorRegistry {
     }
 }
 
-/// Schedules and dispatches tasks; never owns domain logic (ADR-027).
+/// Schedules and dispatches tasks; never owns domain logic.
 #[derive(Clone)]
 pub struct SchedulerService {
     pool: SqlitePool,
@@ -518,7 +518,7 @@ impl SchedulerService {
                 },
             )
             .await;
-            // Bounded history (ADR-074): drop runs beyond the newest N.
+            // Bounded history: drop runs beyond the newest N.
             let _ = scheduled_task::prune_runs(wa, &task.id, MAX_RUNS_PER_TASK).await;
         }
     }

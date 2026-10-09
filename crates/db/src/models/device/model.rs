@@ -1,4 +1,4 @@
-//! Client device model (MAR-096).
+//! Client device model.
 
 use crate::{DeviceId, UserId};
 

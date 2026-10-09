@@ -1,9 +1,9 @@
-//! Concrete [`JobExecutor`] implementations (MAR-067).
+//! Concrete [`JobExecutor`] implementations.
 //!
 //! Each owning service supplies a thin adapter; the engine
 //! ([`super::SchedulerService`]) only schedules and dispatches. Keeping the
 //! executors out of the engine module keeps the two responsibilities separate
-//! (ADR-075).
+//!.
 
 use super::{JobContext, JobError, JobExecutor, JobOutcome};
 use crate::scanner::ScanOrchestratorService;

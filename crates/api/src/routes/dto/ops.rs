@@ -953,7 +953,7 @@ impl ScanScheduleResponse {
 
 // ── HLS ─────────────────────────────────────────────────────────────────────
 
-// ── Scheduled tasks (MAR-067) ───────────────────────────────────────────────
+// ── Scheduled tasks ───────────────────────────────────────────────
 
 /// A typed recurrence, mirrored for the API so the generated client is typed.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

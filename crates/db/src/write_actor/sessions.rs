@@ -95,7 +95,7 @@ impl WriteActor {
             "DELETE FROM tv_shows WHERE library_id = ?1",
             // scheduled_tasks.subject has no FK, so the library's scan task is
             // removed here — otherwise it would outlive the library and fail
-            // every tick (ADR-074 service cascade).
+            // every tick.
             "DELETE FROM scheduled_tasks WHERE kind = 'scan' AND subject = ?1",
             "DELETE FROM libraries WHERE id = ?1",
         ];
