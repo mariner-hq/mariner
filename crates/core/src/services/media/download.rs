@@ -458,7 +458,8 @@ impl DownloadService {
 
     /// List the caller's active downloads, dropping rows whose item is no
     /// longer viewable (revoked library grant or a lowered content ceiling) —
-    /// the same access policy `get_download` enforces at serve time.
+    /// the same access policy `get_download` enforces at serve time. The item
+    /// and grant lookups are batched (one query each, not per row).
     pub async fn list_active_authorized(
         &self,
         user_id: UserId,
@@ -467,14 +468,47 @@ impl DownloadService {
         is_admin: bool,
     ) -> Result<Vec<Download>, DownloadServiceError> {
         let downloads = self.list_active(user_id.clone(), device_id).await?;
+        if downloads.is_empty() {
+            return Ok(downloads);
+        }
+
+        let item_ids: Vec<ItemId> = downloads.iter().map(|d| d.media_item_id.clone()).collect();
+        let library_by_item: std::collections::HashMap<ItemId, crate::LibraryId> =
+            media_item::find_by_ids(&self.pool, &item_ids)
+                .await
+                .map_err(DownloadServiceError::from)?
+                .into_iter()
+                .map(|item| (item.id.clone(), item.library_id))
+                .collect();
+        let granted = if is_admin {
+            None
+        } else {
+            Some(
+                access::granted_library_ids(&self.pool, &user_id)
+                    .await
+                    .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?,
+            )
+        };
+
         let mut visible = Vec::with_capacity(downloads.len());
         for download in downloads {
-            if self
-                .item_access_allowed(&download.media_item_id, &user_id, is_admin, restriction)
-                .await?
+            // A row whose item vanished is not viewable.
+            let Some(library_id) = library_by_item.get(&download.media_item_id) else {
+                continue;
+            };
+            // Content ceiling (no query when unrestricted).
+            if assert_item_viewable(&self.pool, restriction, download.media_item_id.clone())
+                .await
+                .is_err()
             {
-                visible.push(download);
+                continue;
             }
+            if let Some(granted) = &granted {
+                if !granted.contains(library_id) {
+                    continue;
+                }
+            }
+            visible.push(download);
         }
         Ok(visible)
     }

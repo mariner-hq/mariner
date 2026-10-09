@@ -59,8 +59,10 @@ impl SubtitleGateway {
     /// Search every provider, returning the union of candidates (deduped by
     /// provider + file id, preserving first-seen order). Providers are queried
     /// **concurrently** — each is independently paced — so the search latency
-    /// is the slowest provider, not the sum. Falls through on `NotFound`;
-    /// aborts (after all queries settle) on a hard provider failure.
+    /// is the slowest provider, not the sum. Falls through on `NotFound`. A
+    /// hard failure in one provider is logged and skipped when another provider
+    /// returns results (fail-open to the union); only when every provider fails
+    /// without results is the error surfaced.
     pub async fn search(
         &self,
         query: &SubtitleQuery,
@@ -75,11 +77,18 @@ impl SubtitleGateway {
         .await;
 
         let mut candidates: Vec<SubtitleCandidate> = Vec::new();
+        let mut hard_error: Option<SubtitleProviderError> = None;
         for result in results {
             match result {
                 Ok(mut found) => candidates.append(&mut found),
                 Err(SubtitleProviderError::NotFound(_)) => continue,
-                Err(e) => return Err(SubtitleGatewayError::from(e)),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        "subtitle provider failed — continuing with any other results"
+                    );
+                    hard_error = Some(e);
+                }
             }
         }
         // Order-preserving dedupe by (provider, file id). A plain `dedup_by`
@@ -89,7 +98,10 @@ impl SubtitleGateway {
             std::collections::HashSet::new();
         candidates.retain(|c| seen.insert((c.provider.clone(), c.provider_file_id.clone())));
         if candidates.is_empty() {
-            return Err(SubtitleGatewayError::Exhausted);
+            return match hard_error {
+                Some(e) => Err(SubtitleGatewayError::from(e)),
+                None => Err(SubtitleGatewayError::Exhausted),
+            };
         }
         Ok(candidates)
     }

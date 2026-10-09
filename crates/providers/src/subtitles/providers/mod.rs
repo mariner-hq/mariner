@@ -1,6 +1,7 @@
 //! Subtitle provider implementations.
 
 mod archive;
+mod body;
 #[cfg(any(test, feature = "test-utils"))]
 mod not_found;
 mod opensubtitles;

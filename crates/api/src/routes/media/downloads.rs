@@ -106,6 +106,11 @@ async fn request_download(
             "device_id must be 1–128 characters".into(),
         ));
     }
+    if body.tier.as_ref().is_some_and(|tier| tier.len() > 32) {
+        return Err(ApiError::UnprocessableEntity(
+            "tier name must be at most 32 characters".into(),
+        ));
+    }
     let subtitle_track_id = body
         .subtitle_track_id
         .as_deref()

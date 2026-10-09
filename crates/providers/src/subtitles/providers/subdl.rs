@@ -26,9 +26,6 @@ const DEFAULT_BASE_URL: &str = "https://api.subdl.com/api/v1";
 /// SubDL download host (raw files and ZIPs).
 const DOWNLOAD_BASE_URL: &str = "https://dl.subdl.com";
 
-/// Max bytes accepted for one downloaded subtitle file (10 MiB).
-const MAX_DOWNLOAD_BYTES: usize = 10 * 1024 * 1024;
-
 /// SubDL provider.
 #[derive(Clone)]
 pub struct SubdlProvider {
@@ -186,7 +183,7 @@ impl SubtitleProvider for SubdlProvider {
                 info.status()
             )));
         }
-        let bytes = read_capped(info).await?;
+        let bytes = super::body::read_capped(info, super::body::MAX_SUBTITLE_BYTES).await?;
         if path.to_ascii_lowercase().ends_with(".zip") {
             // Inflate on the blocking pool — the ZIP body is CPU-bound.
             tokio::task::spawn_blocking(move || first_file_from_zip(&bytes))
@@ -204,24 +201,6 @@ fn map_reqwest(e: reqwest::Error) -> SubtitleProviderError {
     // key rides as the `api_key` query param, so an un-redacted transport error
     // would put the shared secret into the error string (and onward to logs).
     SubtitleProviderError::ProviderFailure(e.without_url().to_string())
-}
-
-/// Read a response body, enforcing [`MAX_DOWNLOAD_BYTES`] before and after.
-async fn read_capped(resp: reqwest::Response) -> Result<Vec<u8>, SubtitleProviderError> {
-    if let Some(len) = resp.content_length() {
-        if len as usize > MAX_DOWNLOAD_BYTES {
-            return Err(SubtitleProviderError::ProviderFailure(
-                "subtitle file exceeds size cap".into(),
-            ));
-        }
-    }
-    let bytes = resp.bytes().await.map_err(map_reqwest)?;
-    if bytes.len() > MAX_DOWNLOAD_BYTES {
-        return Err(SubtitleProviderError::ProviderFailure(
-            "subtitle file exceeds size cap".into(),
-        ));
-    }
-    Ok(bytes.to_vec())
 }
 
 fn candidates_from_response(

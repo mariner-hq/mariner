@@ -24,10 +24,6 @@ use crate::traits::RateLimit;
 /// Default OpenSubtitles REST base URL.
 const DEFAULT_BASE_URL: &str = "https://api.opensubtitles.com/api/v1";
 
-/// Max bytes we will accept for one downloaded subtitle file (10 MiB) — a
-/// subtitle file is text; anything larger is a hostile or broken payload.
-const MAX_DOWNLOAD_BYTES: usize = 10 * 1024 * 1024;
-
 /// OpenSubtitles provider.
 #[derive(Clone)]
 pub struct OpenSubtitlesProvider {
@@ -223,20 +219,7 @@ impl SubtitleProvider for OpenSubtitlesProvider {
                 file.status()
             )));
         }
-        if let Some(len) = file.content_length() {
-            if len as usize > MAX_DOWNLOAD_BYTES {
-                return Err(SubtitleProviderError::ProviderFailure(
-                    "subtitle file exceeds size cap".into(),
-                ));
-            }
-        }
-        let bytes = file.bytes().await.map_err(map_reqwest)?;
-        if bytes.len() > MAX_DOWNLOAD_BYTES {
-            return Err(SubtitleProviderError::ProviderFailure(
-                "subtitle file exceeds size cap".into(),
-            ));
-        }
-        Ok(bytes.to_vec())
+        super::body::read_capped(file, super::body::MAX_SUBTITLE_BYTES).await
     }
 }
 

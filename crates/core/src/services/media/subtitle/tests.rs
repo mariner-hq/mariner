@@ -942,3 +942,18 @@ async fn materialize_for_burn_sidecar_embedded_and_bitmap() {
         .expect_err("bitmap must be rejected");
     assert!(matches!(err, SubtitleServiceError::UnsupportedFormat(_)));
 }
+
+/// A standard user with no grant on the item's library cannot list its tracks
+/// (same 404 surface as a missing item).
+#[tokio::test]
+async fn list_rejects_ungranted_standard_user() {
+    let ctx = setup().await;
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
+    let item_id = insert_movie(&ctx, "ungranted_list").await;
+    let user = test_support::seed_user(&ctx.handle, "std-subs", false).await;
+    let err = service
+        .list(item_id, None, Some((&user.id, false)))
+        .await
+        .expect_err("ungranted standard user must be rejected");
+    assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
+}

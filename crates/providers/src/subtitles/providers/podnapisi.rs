@@ -24,9 +24,6 @@ use crate::traits::RateLimit;
 /// Default Podnapisi base URL.
 const DEFAULT_BASE_URL: &str = "https://www.podnapisi.net";
 
-/// Max bytes accepted for one downloaded subtitle file (10 MiB).
-const MAX_DOWNLOAD_BYTES: usize = 10 * 1024 * 1024;
-
 /// Podnapisi provider.
 #[derive(Clone)]
 pub struct PodnapisiProvider {
@@ -157,21 +154,8 @@ impl SubtitleProvider for PodnapisiProvider {
                 resp.status()
             )));
         }
-        if let Some(len) = resp.content_length() {
-            if len as usize > MAX_DOWNLOAD_BYTES {
-                return Err(SubtitleProviderError::ProviderFailure(
-                    "subtitle file exceeds size cap".into(),
-                ));
-            }
-        }
-        let bytes = resp.bytes().await.map_err(map_reqwest)?;
-        if bytes.len() > MAX_DOWNLOAD_BYTES {
-            return Err(SubtitleProviderError::ProviderFailure(
-                "subtitle file exceeds size cap".into(),
-            ));
-        }
-        // Inflate on the blocking pool — the ZIP body is CPU-bound. `Bytes` is
-        // `Send + 'static` and derefs to `[u8]`, so no copy is needed.
+        let bytes = super::body::read_capped(resp, super::body::MAX_SUBTITLE_BYTES).await?;
+        // Inflate on the blocking pool — the ZIP body is CPU-bound.
         tokio::task::spawn_blocking(move || first_file_from_zip(&bytes))
             .await
             .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?
