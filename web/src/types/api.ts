@@ -96,6 +96,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/job-kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The registered task kinds (for the create/edit dropdown). */
+        get: operations["list_job_kinds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/markers/analyze": {
         parameters: {
             query?: never;
@@ -193,6 +210,76 @@ export interface paths {
          *     into one section, split by library type, real pagination). Admin only.
          */
         get: operations["get_needs_review"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/scheduled-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every scheduled task. */
+        get: operations["list_tasks"];
+        put?: never;
+        /** Create a scheduled task. */
+        post: operations["create_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/scheduled-tasks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a scheduled task. */
+        delete: operations["delete_task"];
+        options?: never;
+        head?: never;
+        /** Edit a scheduled task's schedule and enabled flag. */
+        patch: operations["update_task"];
+        trace?: never;
+    };
+    "/api/v1/admin/scheduled-tasks/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a scheduled task immediately. */
+        post: operations["run_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/scheduled-tasks/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The most recent runs of a task. */
+        get: operations["list_runs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3138,6 +3225,12 @@ export interface components {
         CreatePartyRequest: {
             item_id: string;
         };
+        CreateScheduledTaskRequest: {
+            enabled?: boolean;
+            kind: string;
+            schedule: components["schemas"]["ScheduleSpecDto"];
+            subject?: string | null;
+        };
         /** @description Body for `POST /api/v1/share-tokens`. */
         CreateShareTokenRequest: {
             /**
@@ -3608,6 +3701,13 @@ export interface components {
             vote_count?: number | null;
             /** Format: int64 */
             year?: number | null;
+        };
+        /** @description A registered task kind (the admin UI's dropdown). */
+        JobKindResponse: {
+            default_spec?: null | components["schemas"]["ScheduleSpecDto"];
+            kind: string;
+            label: string;
+            requires_subject: boolean;
         };
         /**
          * @description A structured, type-tagged library entry — the only shape browse/listing
@@ -4321,6 +4421,63 @@ export interface components {
              */
             interval_minutes: number;
         };
+        /** @description A typed recurrence, mirrored for the API so the generated client is typed. */
+        ScheduleSpecDto: {
+            /** @enum {string} */
+            kind: "interval";
+            /** Format: int64 */
+            seconds: number;
+        } | {
+            /** Format: int32 */
+            hour: number;
+            /** @enum {string} */
+            kind: "daily";
+            /** Format: int32 */
+            minute: number;
+        } | {
+            /** Format: int32 */
+            hour: number;
+            /** @enum {string} */
+            kind: "weekly";
+            /** Format: int32 */
+            minute: number;
+            /** Format: int32 */
+            weekday: number;
+        };
+        /** @description One scheduled task. */
+        ScheduledTaskResponse: {
+            /** Format: int64 */
+            consecutive_failures: number;
+            /** Format: int64 */
+            created_at: number;
+            enabled: boolean;
+            id: string;
+            kind: string;
+            /** Format: int64 */
+            last_duration_ms?: number | null;
+            last_error?: string | null;
+            /** Format: int64 */
+            last_run_at?: number | null;
+            last_status?: string | null;
+            /** Format: int64 */
+            next_run_at?: number | null;
+            schedule: components["schemas"]["ScheduleSpecDto"];
+            subject?: string | null;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        /** @description One execution of a scheduled task. */
+        ScheduledTaskRunResponse: {
+            error?: string | null;
+            /** Format: int64 */
+            finished_at?: number | null;
+            id: string;
+            /** Format: int64 */
+            started_at: number;
+            status: string;
+            summary?: string | null;
+            task_id: string;
+        };
         /** @description Search response: structured library entries plus a capped people list. */
         SearchResponse: {
             /**
@@ -4982,6 +5139,10 @@ export interface components {
             avatar_key?: string | null;
             display_name: string;
         };
+        UpdateScheduledTaskRequest: {
+            enabled: boolean;
+            schedule: components["schemas"]["ScheduleSpecDto"];
+        };
         /** @description The body for `PUT /api/v1/settings/{key}`. */
         UpdateSettingRequest: {
             value: unknown;
@@ -5231,6 +5392,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthReportResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_job_kinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registered task kinds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobKindResponse"][];
                 };
             };
             /** @description Authentication required */
@@ -5514,6 +5709,265 @@ export interface operations {
                 content?: never;
             };
             /** @description Invalid type / page / limit */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_tasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All scheduled tasks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledTaskResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateScheduledTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description Task created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledTaskResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown kind, missing subject, or duplicate */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Task deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateScheduledTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description Task updated */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    run_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Task triggered */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_runs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Recent runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledTaskRunResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
             422: {
                 headers: {
                     [name: string]: unknown;

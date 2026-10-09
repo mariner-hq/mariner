@@ -1,0 +1,409 @@
+import { useState } from "react";
+import { History, Play, Trash2 } from "lucide-react";
+import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { Input } from "@/components/ui/Input";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { Select } from "@/components/ui/Select";
+import { Switch } from "@/components/ui/Switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
+import { isApiError } from "@/lib/api";
+import { formatRelativeTime } from "@/lib/format";
+import { strings } from "@/lib/strings";
+import {
+  useCreateScheduledTask,
+  useDeleteScheduledTask,
+  useJobKinds,
+  useRunScheduledTask,
+  useScheduledTasks,
+  useTaskRuns,
+  useUpdateScheduledTask,
+} from "@/hooks/use-scheduled-tasks";
+import type { components } from "@/types/api";
+
+type ScheduledTask = components["schemas"]["ScheduledTaskResponse"];
+type ScheduleSpec = components["schemas"]["ScheduleSpecDto"];
+
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Short human description of a typed schedule. */
+function describeSchedule(spec: ScheduleSpec): string {
+  switch (spec.kind) {
+    case "interval":
+      return strings.admin.tasks.intervalEvery(spec.seconds);
+    case "daily":
+      return strings.admin.tasks.dailyAt(`${pad(spec.hour)}:${pad(spec.minute)}`);
+    case "weekly":
+      return strings.admin.tasks.weeklyAt(
+        WEEKDAYS[spec.weekday] ?? "—",
+        `${pad(spec.hour)}:${pad(spec.minute)}`,
+      );
+  }
+}
+
+/** Typed schedule editor shared by the create and edit dialogs. */
+function ScheduleEditor({
+  value,
+  onChange,
+}: {
+  value: ScheduleSpec;
+  onChange: (spec: ScheduleSpec) => void;
+}) {
+  const kindOptions = [
+    { value: "interval", label: strings.admin.tasks.scheduleKindInterval },
+    { value: "daily", label: strings.admin.tasks.scheduleKindDaily },
+    { value: "weekly", label: strings.admin.tasks.scheduleKindWeekly },
+  ];
+  return (
+    <div className="space-y-2">
+      <Select
+        id="schedule-kind"
+        value={value.kind}
+        onChange={(event) => {
+          const kind = event.target.value;
+          if (kind === "interval") onChange({ kind: "interval", seconds: 3600 });
+          else if (kind === "daily") onChange({ kind: "daily", hour: 4, minute: 0 });
+          else onChange({ kind: "weekly", weekday: 0, hour: 4, minute: 0 });
+        }}
+        options={kindOptions}
+        className="w-full"
+      />
+      {value.kind === "interval" && (
+        <label className="block text-xs text-on-surface-variant">
+          {strings.admin.tasks.seconds}
+          <Input
+            type="number"
+            min={60}
+            value={value.seconds}
+            onChange={(event) =>
+              onChange({ kind: "interval", seconds: Number(event.target.value) || 60 })
+            }
+          />
+        </label>
+      )}
+      {value.kind !== "interval" && (
+        <div className="flex gap-2">
+          {value.kind === "weekly" && (
+            <Select
+              value={String(value.weekday)}
+              onChange={(event) =>
+                onChange({ kind: "weekly", weekday: Number(event.target.value), hour: value.hour, minute: value.minute })
+              }
+              options={WEEKDAYS.map((label, index) => ({ value: String(index), label }))}
+              className="flex-1"
+            />
+          )}
+          <Input
+            type="number"
+            min={0}
+            max={23}
+            aria-label={strings.admin.tasks.hour}
+            value={value.hour}
+            onChange={(event) =>
+              onChange({
+                ...value,
+                hour: Number(event.target.value) || 0,
+              })
+            }
+          />
+          <Input
+            type="number"
+            min={0}
+            max={59}
+            aria-label={strings.admin.tasks.minute}
+            value={value.minute}
+            onChange={(event) =>
+              onChange({
+                ...value,
+                minute: Number(event.target.value) || 0,
+              })
+            }
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AdminScheduledTasksPage() {
+  const { data: tasks = [], isPending, isError, refetch } = useScheduledTasks();
+  const { data: kinds = [] } = useJobKinds();
+  const create = useCreateScheduledTask();
+  const update = useUpdateScheduledTask();
+  const run = useRunScheduledTask();
+  const remove = useDeleteScheduledTask();
+
+  const [creating, setCreating] = useState(false);
+  const [createKind, setCreateKind] = useState("");
+  const [createSubject, setCreateSubject] = useState("");
+  const [createSchedule, setCreateSchedule] = useState<ScheduleSpec>({ kind: "interval", seconds: 3600 });
+  const [editing, setEditing] = useState<ScheduledTask | null>(null);
+  const [editSchedule, setEditSchedule] = useState<ScheduleSpec>({ kind: "interval", seconds: 3600 });
+  const [historyTask, setHistoryTask] = useState<ScheduledTask | null>(null);
+
+  const selectedKind = kinds.find((kind) => kind.kind === createKind);
+  const error = create.error ?? update.error ?? run.error ?? remove.error;
+
+  function openCreate() {
+    const first = kinds.at(0);
+    setCreateKind(first?.kind ?? "");
+    setCreateSubject("");
+    setCreateSchedule(first?.default_spec ?? { kind: "interval", seconds: 3600 });
+    setCreating(true);
+  }
+
+  function submitCreate() {
+    create.mutate(
+      {
+        kind: createKind,
+        subject: selectedKind?.requires_subject ? createSubject.trim() : null,
+        schedule: createSchedule,
+        enabled: true,
+      },
+      { onSuccess: () => setCreating(false) },
+    );
+  }
+
+  return (
+    <AdminPageLayout title={strings.admin.tasks.title} body={strings.admin.tasks.body}>
+      {isPending ? (
+        <PageSkeleton shape="table" />
+      ) : isError ? (
+        <ErrorState
+          title={strings.error.generic}
+          action={
+            <Button variant="outline" onClick={() => void refetch()}>
+              {strings.error.retry}
+            </Button>
+          }
+        />
+      ) : (
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <Button variant="accent" onClick={openCreate}>
+              {strings.admin.tasks.create}
+            </Button>
+          </div>
+          {error && (
+            <p role="alert" className="text-sm text-error">
+              {isApiError(error) ? error.message : strings.admin.tasks.error}
+            </p>
+          )}
+          {tasks.length === 0 ? (
+            <EmptyState title={strings.admin.tasks.empty} />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{strings.admin.tasks.kind}</TableHead>
+                  <TableHead>{strings.admin.tasks.scope}</TableHead>
+                  <TableHead>{strings.admin.tasks.schedule}</TableHead>
+                  <TableHead>{strings.admin.tasks.lastRun}</TableHead>
+                  <TableHead>{strings.admin.tasks.nextRun}</TableHead>
+                  <TableHead>{strings.admin.tasks.enabled}</TableHead>
+                  <TableHead className="text-right">{strings.admin.tasks.run}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {tasks.map((task) => (
+                  <TableRow key={task.id}>
+                    <TableCell className="font-medium">
+                      {kinds.find((kind) => kind.kind === task.kind)?.label ?? task.kind}
+                    </TableCell>
+                    <TableCell className="text-on-surface-variant">
+                      {task.subject ?? strings.admin.tasks.global}
+                    </TableCell>
+                    <TableCell className="text-on-surface-variant">
+                      <button
+                        type="button"
+                        className="text-left hover:text-on-surface"
+                        onClick={() => {
+                          setEditing(task);
+                          setEditSchedule(task.schedule);
+                        }}
+                      >
+                        {describeSchedule(task.schedule)}
+                      </button>
+                    </TableCell>
+                    <TableCell>
+                      {task.last_status ? (
+                        <Badge variant={task.last_status === "failed" ? "muted" : "accent"}>
+                          {task.last_status}
+                        </Badge>
+                      ) : (
+                        <span className="text-on-surface-variant">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-on-surface-variant">
+                      {task.next_run_at ? formatRelativeTime(task.next_run_at) : "—"}
+                    </TableCell>
+                    <TableCell>
+                      <Switch
+                        checked={task.enabled}
+                        label={strings.admin.tasks.enabled}
+                        onCheckedChange={(checked) =>
+                          update.mutate({ id: task.id, schedule: task.schedule, enabled: checked })
+                        }
+                      />
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setHistoryTask(task)}
+                          aria-label={strings.admin.tasks.history}
+                        >
+                          <History className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={run.isPending}
+                          onClick={() => run.mutate(task.id)}
+                          aria-label={strings.admin.tasks.run}
+                        >
+                          <Play className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-error"
+                          onClick={() => remove.mutate(task.id)}
+                          aria-label={strings.admin.tasks.remove}
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </div>
+      )}
+
+      <Dialog
+        open={creating}
+        onOpenChange={setCreating}
+        title={strings.admin.tasks.createTitle}
+      >
+        <div className="space-y-3">
+          <label className="block text-xs text-on-surface-variant">
+            {strings.admin.tasks.kind}
+            <Select
+              value={createKind}
+              onChange={(event) => {
+                const kind = kinds.find((k) => k.kind === event.target.value);
+                setCreateKind(event.target.value);
+                setCreateSchedule(kind?.default_spec ?? { kind: "interval", seconds: 3600 });
+              }}
+              options={kinds.map((kind) => ({ value: kind.kind, label: kind.label }))}
+              className="w-full"
+            />
+          </label>
+          {selectedKind?.requires_subject && (
+            <label className="block text-xs text-on-surface-variant">
+              {strings.admin.tasks.scope}
+              <Input
+                value={createSubject}
+                onChange={(event) => setCreateSubject(event.target.value)}
+                placeholder="library id"
+              />
+            </label>
+          )}
+          <div>
+            <p className="mb-1 text-xs text-on-surface-variant">{strings.admin.tasks.schedule}</p>
+            <ScheduleEditor value={createSchedule} onChange={setCreateSchedule} />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setCreating(false)}>
+              {strings.admin.tasks.cancel}
+            </Button>
+            <Button
+              variant="accent"
+              disabled={create.isPending || !createKind}
+              onClick={submitCreate}
+            >
+              {create.isPending ? strings.admin.tasks.saving : strings.admin.tasks.save}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={editing !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditing(null);
+        }}
+        title={strings.admin.tasks.editTitle}
+      >
+        <div className="space-y-3">
+          <ScheduleEditor value={editSchedule} onChange={setEditSchedule} />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setEditing(null)}>
+              {strings.admin.tasks.cancel}
+            </Button>
+            <Button
+              variant="accent"
+              disabled={update.isPending}
+              onClick={() => {
+                if (!editing) return;
+                update.mutate(
+                  { id: editing.id, schedule: editSchedule, enabled: editing.enabled },
+                  { onSuccess: () => setEditing(null) },
+                );
+              }}
+            >
+              {update.isPending ? strings.admin.tasks.saving : strings.admin.tasks.save}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={historyTask !== null}
+        onOpenChange={(open) => {
+          if (!open) setHistoryTask(null);
+        }}
+        title={strings.admin.tasks.historyTitle}
+      >
+        <RunHistory taskId={historyTask?.id ?? null} />
+      </Dialog>
+    </AdminPageLayout>
+  );
+}
+
+function RunHistory({ taskId }: { taskId: string | null }) {
+  const { data: runs = [], isPending } = useTaskRuns(taskId);
+  if (isPending) {
+    return <p className="text-sm text-on-surface-variant">{strings.profile.loading}</p>;
+  }
+  if (runs.length === 0) {
+    return <p className="text-sm text-on-surface-variant">{strings.admin.tasks.historyEmpty}</p>;
+  }
+  return (
+    <ul className="max-h-dialog space-y-2 overflow-y-auto pr-1">
+      {runs.map((entry) => (
+        <li key={entry.id} className="rounded-lg border border-outline-variant/40 px-3 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <Badge variant={entry.status === "failed" ? "muted" : "accent"}>{entry.status}</Badge>
+            <span className="text-xs text-on-surface-variant">
+              {formatRelativeTime(entry.started_at)}
+            </span>
+          </div>
+          {(entry.summary || entry.error) && (
+            <p className="mt-1 text-xs text-on-surface-variant">{entry.error ?? entry.summary}</p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}

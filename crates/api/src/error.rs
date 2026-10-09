@@ -471,6 +471,7 @@ impl IntoResponse for ApiError {
                 | ModelError::WebhookConfigNotFound(_)
                 | ModelError::SessionNotFound(_)
                 | ModelError::DeviceNotFound(_)
+                | ModelError::ScheduledTaskNotFound(_)
                 | ModelError::BackupNotFound(_)
                 | ModelError::ScanScheduleNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)

@@ -81,6 +81,15 @@ pub struct JobOutcome {
     pub summary: Option<String>,
 }
 
+/// Discovery metadata for one registered task kind (the admin UI's dropdown).
+#[derive(Debug, Clone)]
+pub struct JobKindInfo {
+    pub kind: &'static str,
+    pub label: &'static str,
+    pub requires_subject: bool,
+    pub default_spec: Option<ScheduleSpec>,
+}
+
 /// An executor failure. The message is surfaced in the admin run history.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -241,6 +250,98 @@ impl SchedulerService {
             self.dispatch(&task, now).await;
         }
         Ok(())
+    }
+
+    /// The registered task kinds and their metadata (admin UI discovery).
+    pub fn job_kinds(&self) -> Vec<JobKindInfo> {
+        let mut kinds: Vec<JobKindInfo> = self
+            .registry
+            .iter()
+            .map(|executor| JobKindInfo {
+                kind: executor.kind(),
+                label: executor.label(),
+                requires_subject: executor.requires_subject(),
+                default_spec: executor.default_spec(),
+            })
+            .collect();
+        kinds.sort_by_key(|info| info.kind);
+        kinds
+    }
+
+    /// The most recent runs of a task (newest first).
+    pub async fn recent_runs(
+        &self,
+        id: &ScheduledTaskId,
+        limit: i64,
+    ) -> Result<Vec<mariner_db::models::TaskRun>, ServiceError> {
+        Ok(scheduled_task::recent_runs(&self.pool, Some(id), limit).await?)
+    }
+
+    /// Create a task. Rejects unknown kinds, a missing required subject, and a
+    /// duplicate (kind, subject).
+    pub async fn create(
+        &self,
+        kind: &str,
+        subject: Option<String>,
+        spec: &ScheduleSpec,
+        enabled: bool,
+    ) -> Result<ScheduledTask, ServiceError> {
+        let executor = self
+            .registry
+            .get(kind)
+            .ok_or_else(|| ServiceError::InvalidInput(format!("unknown task kind: {kind}")))?;
+        if executor.requires_subject() && subject.is_none() {
+            return Err(ServiceError::InvalidInput(format!(
+                "task kind '{kind}' requires a subject"
+            )));
+        }
+        if scheduled_task::find_by_kind_subject(&self.pool, kind, subject.as_deref())
+            .await?
+            .is_some()
+        {
+            return Err(ServiceError::InvalidInput(
+                "a task for this kind and scope already exists".to_owned(),
+            ));
+        }
+        let now = util::now_secs()?;
+        let schedule =
+            serde_json::to_string(spec).map_err(|e| ServiceError::InvalidInput(e.to_string()))?;
+        Ok(scheduled_task::insert(
+            self.wa()?,
+            &NewScheduledTask {
+                id: ScheduledTaskId::new(),
+                kind: kind.to_owned(),
+                subject,
+                config: "{}".to_owned(),
+                schedule,
+                enabled,
+                next_run_at: Some(next_run_after(spec, now)),
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await?)
+    }
+
+    /// Replace a task's schedule + enabled flag.
+    pub async fn update(
+        &self,
+        id: &ScheduledTaskId,
+        spec: &ScheduleSpec,
+        enabled: bool,
+    ) -> Result<(), ServiceError> {
+        scheduled_task::find_by_id(&self.pool, id)
+            .await?
+            .ok_or_else(|| {
+                ServiceError::Repository(mariner_db::models::ModelError::ScheduledTaskNotFound(
+                    id.to_string(),
+                ))
+            })?;
+        let now = util::now_secs()?;
+        let schedule =
+            serde_json::to_string(spec).map_err(|e| ServiceError::InvalidInput(e.to_string()))?;
+        let next = next_run_after(spec, now);
+        Ok(scheduled_task::update_schedule(self.wa()?, id, &schedule, enabled, next, now).await?)
     }
 
     /// One tick: fire every due enabled task. A failure never aborts the rest.

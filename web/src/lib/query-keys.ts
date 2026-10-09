@@ -167,6 +167,13 @@ export const deviceKeys = {
   all: ["devices"] as const,
 };
 
+/** Scheduled tasks (admin) — list, per-task runs, and the kind registry. */
+export const scheduledTaskKeys = {
+  all: ["admin", "scheduled-tasks"] as const,
+  runs: (id: string) => ["admin", "scheduled-tasks", id, "runs"] as const,
+  kinds: ["admin", "job-kinds"] as const,
+};
+
 /** Runtime settings snapshot (admin Settings page). */
 export const settingKeys = {
   all: ["settings"] as const,

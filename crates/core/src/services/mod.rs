@@ -85,8 +85,8 @@ pub use remux::{GrowingRemux, RemuxError, RemuxRunError, RemuxRunner, RemuxServi
 pub use schedule::{ScanSchedule, ScheduleError, ScheduleService, SCAN_KIND};
 pub use scheduler::{
     next_run_after, ActivityPruneExecutor, DownloadCleanupExecutor, ExecutorRegistry,
-    HlsCleanupExecutor, ImageMaintenanceExecutor, JobContext, JobError, JobExecutor, JobOutcome,
-    RemuxCleanupExecutor, ScanLibraryExecutor, SchedulerService, SubtitleWarmExecutor,
+    HlsCleanupExecutor, ImageMaintenanceExecutor, JobContext, JobError, JobExecutor, JobKindInfo,
+    JobOutcome, RemuxCleanupExecutor, ScanLibraryExecutor, SchedulerService, SubtitleWarmExecutor,
 };
 pub use search::{SearchResult, SearchService};
 pub use settings::{

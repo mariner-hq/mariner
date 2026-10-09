@@ -59,6 +59,9 @@ pub use mariner_db::models::{
     UpdateMediaMetadata, UpdateProfile, UpsertPlaybackState, User, UserFavorite, UserLibrary,
     UserWatchStats, WebhookConfig, OVERRIDE_FIELDS,
 };
+pub use mariner_db::models::{
+    NewScheduledTask, NewTaskRun, RunOutcome, ScheduleSpec, ScheduledTask, TaskRun,
+};
 pub use mariner_db::write_actor::{
     SqlValue, TableName, WriteActorHandle, WriteCommand, WriteError, WritePriority,
 };

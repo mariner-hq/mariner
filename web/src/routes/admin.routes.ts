@@ -15,6 +15,7 @@ import { SettingsPage } from "@/pages/admin/SettingsPage";
 import { SettingsSimplePage } from "@/pages/admin/SettingsSimplePage";
 import { AdminWebhooksPage } from "@/pages/admin/AdminWebhooksPage";
 import { AdminDevicesPage } from "@/pages/admin/AdminDevicesPage";
+import { AdminScheduledTasksPage } from "@/pages/admin/AdminScheduledTasksPage";
 import { AdminHealthPage } from "@/pages/admin/AdminHealthPage";
 import { AdminSyncPage } from "@/pages/admin/AdminSyncPage";
 import { AdminSharesPage } from "@/pages/admin/AdminSharesPage";
@@ -125,6 +126,12 @@ export const adminDevicesRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/admin/devices",
   component: AdminDevicesPage,
+});
+
+export const adminTasksRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/admin/tasks",
+  component: AdminScheduledTasksPage,
 });
 
 export const adminHealthRoute = createRoute({

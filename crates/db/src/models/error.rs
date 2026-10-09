@@ -123,6 +123,10 @@ pub enum ModelError {
     #[error("device not found: {0}")]
     DeviceNotFound(String),
 
+    /// A scheduled task with the given identifier was not found.
+    #[error("scheduled task not found: {0}")]
+    ScheduledTaskNotFound(String),
+
     /// The provided string is not a valid UUID identifier.
     ///
     /// The stored value is truncated to 100 characters to bound error

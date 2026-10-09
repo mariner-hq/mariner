@@ -510,6 +510,36 @@ export const client = {
       },
     },
   },
+  scheduled_tasks: {
+    admin: {
+      deleteById: {
+        delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.DELETE("/api/v1/admin/scheduled-tasks/{id}", { params: { path: { id } }, ...init }),
+      },
+      job_kinds: {
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/job-kinds", { ...init }),
+      },
+      list: {
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/scheduled-tasks", { ...init }),
+        post: (body: components["schemas"]["CreateScheduledTaskRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/scheduled-tasks", { body, ...init }),
+      },
+      patch: {
+        patch: (id: string, body: components["schemas"]["UpdateScheduledTaskRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.PATCH("/api/v1/admin/scheduled-tasks/{id}", { params: { path: { id } }, body, ...init }),
+      },
+      run: {
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/scheduled-tasks/{id}/run", { params: { path: { id } }, ...init }),
+      },
+      runs: {
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/scheduled-tasks/{id}/runs", { params: { path: { id } }, ...init }),
+      },
+    },
+  },
   search: {
     list: {
       get: (query: paths["/api/v1/search"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
