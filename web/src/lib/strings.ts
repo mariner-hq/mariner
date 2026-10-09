@@ -461,6 +461,7 @@ export const strings = {
     results: (q: string) => `Results for “${q}”`,
     noResults: "No results found",
     noResultsBody: "Try a different title — search matches metadata titles, not filenames.",
+    didYouMean: "Did you mean",
     noResultsTab: (label: string) => `No ${label} found`,
     noResultsTabBody: "This tab has no matches — try another tab or a different search.",
     noResultsTabYet: (label: string) => `No ${label} found yet`,

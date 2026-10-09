@@ -12580,6 +12580,13 @@
             },
             "description": "People whose name matches the query — capped, not paginated."
           },
+          "suggestion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A \"did you mean\" correction when the raw query matched nothing (single\ntoken typos only); the `items`/`people` above are already the corrected\nresults, so the client can render the suggestion as a one-tap retry."
+          },
           "total": {
             "type": "integer",
             "format": "int64",

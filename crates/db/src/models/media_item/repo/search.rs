@@ -33,6 +33,94 @@ pub fn fts_query(input: &str) -> Option<String> {
     Some(parts.join(" "))
 }
 
+/// The distinct character bigrams of a token (lowercased alphanumerics).
+fn bigrams(token: &str) -> Vec<String> {
+    let chars: Vec<char> = token.chars().flat_map(char::to_lowercase).collect();
+    chars.windows(2).map(|pair| pair.iter().collect()).collect()
+}
+
+/// Damerau-Levenshtein (optimal string alignment) edit distance, in characters —
+/// a transposition counts as one edit, so `aavtra`/`avatar` is distance 2.
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().flat_map(char::to_lowercase).collect();
+    let b: Vec<char> = b.chars().flat_map(char::to_lowercase).collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            d[i][j] = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + cost);
+            }
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+/// A "did you mean" correction for a query that matched nothing.
+///
+/// Only single-token queries are corrected (the typo case); candidates are
+/// pulled from the FTS vocabulary, bounded by length and a shared bigram, then
+/// reranked by edit distance. `None` when nothing is close enough.
+pub async fn fuzzy_suggest(pool: &SqlitePool, query: &str) -> Result<Option<String>, ModelError> {
+    let tokens: Vec<&str> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .collect();
+    let [token] = tokens.as_slice() else {
+        return Ok(None);
+    };
+    let token = token.to_lowercase();
+    let length = token.chars().count();
+    if length < 3 {
+        return Ok(None);
+    }
+    let grams = bigrams(&token);
+    if grams.is_empty() {
+        return Ok(None);
+    }
+
+    // Candidates: same-ish length and sharing at least one bigram. This keeps
+    // the vocabulary scan small and rejects most terms before the Rust rerank.
+    let mut builder =
+        QueryBuilder::<Sqlite>::new("SELECT term FROM search_vocab WHERE length(term) BETWEEN ");
+    builder.push_bind((length as i64 - 2).max(1));
+    builder.push(" AND ");
+    builder.push_bind(length as i64 + 2);
+    builder.push(" AND (");
+    for (index, gram) in grams.iter().enumerate() {
+        if index > 0 {
+            builder.push(" OR ");
+        }
+        builder.push("instr(term, ");
+        builder.push_bind(gram.clone());
+        builder.push(") > 0");
+    }
+    builder.push(")");
+
+    let terms: Vec<(String,)> = builder
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let max_distance = (length / 3).max(1);
+    let best = terms
+        .into_iter()
+        .map(|(term,)| (edit_distance(&token, &term), term))
+        .filter(|(distance, term)| *distance > 0 && *distance <= max_distance && *term != token)
+        .min_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Ok(best.map(|(_, term)| term))
+}
+
 /// Matches the effective metadata title (not the raw filename) **or** any
 /// cast/crew member whose name contains the query. Episodes are excluded —
 /// TV search results surface as shows (see [`search_matches`]). Uses simple
@@ -283,7 +371,7 @@ impl TryFrom<UnionRow> for SearchMatch {
 
 #[cfg(test)]
 mod tests {
-    use super::fts_query;
+    use super::{edit_distance, fts_query};
 
     #[test]
     fn prefixes_the_last_token_and_quotes_every_token() {
@@ -304,5 +392,54 @@ mod tests {
         );
         assert_eq!(fts_query("***"), None);
         assert_eq!(fts_query("   "), None);
+    }
+
+    #[test]
+    fn edit_distance_counts_a_transposition_as_one() {
+        assert_eq!(edit_distance("aavtra", "avatar"), 2);
+        assert_eq!(edit_distance("avatar", "avatar"), 0);
+        assert_eq!(edit_distance("incept", "inception"), 3);
+        assert_eq!(edit_distance("av", "avatar"), 4);
+    }
+
+    #[tokio::test]
+    async fn fuzzy_suggest_corrects_a_typo_in_the_vocabulary() {
+        use crate::models::library::LibraryType;
+        use crate::models::media_metadata::NewMediaMetadata;
+        use crate::test_support;
+
+        let db = test_support::test_db().await;
+        let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = test_support::seed_media_item(&db.handle, &lib.id, "/movies/avatar.mkv").await;
+        let t = test_support::now_secs();
+        test_support::insert_media_metadata(
+            &db.handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(item.id)
+                .title("Avatar".to_owned())
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("metadata"),
+        )
+        .await
+        .expect("insert metadata");
+
+        assert_eq!(
+            super::fuzzy_suggest(&db.pool, "aavtra")
+                .await
+                .expect("suggest")
+                .as_deref(),
+            Some("avatar")
+        );
+        // Multi-token queries and tiny tokens are not corrected.
+        assert!(super::fuzzy_suggest(&db.pool, "two words")
+            .await
+            .expect("suggest")
+            .is_none());
+        assert!(super::fuzzy_suggest(&db.pool, "av")
+            .await
+            .expect("suggest")
+            .is_none());
     }
 }

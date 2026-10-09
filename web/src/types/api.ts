@@ -4190,6 +4190,12 @@ export interface components {
             /** @description People whose name matches the query — capped, not paginated. */
             people: components["schemas"]["PersonResponse"][];
             /**
+             * @description A "did you mean" correction when the raw query matched nothing (single
+             *     token typos only); the `items`/`people` above are already the corrected
+             *     results, so the client can render the suggestion as a one-tap retry.
+             */
+            suggestion?: string | null;
+            /**
              * Format: int64
              * @description Total number of matching entries (for pagination).
              */

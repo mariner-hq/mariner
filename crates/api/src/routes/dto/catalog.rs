@@ -1012,6 +1012,10 @@ pub struct SearchResponse {
     pub total: i64,
     pub offset: i64,
     pub limit: i64,
+    /// A "did you mean" correction when the raw query matched nothing (single
+    /// token typos only); the `items`/`people` above are already the corrected
+    /// results, so the client can render the suggestion as a one-tap retry.
+    pub suggestion: Option<String>,
 }
 
 impl SearchResponse {
@@ -1033,6 +1037,7 @@ impl SearchResponse {
             total: result.entries.total,
             offset: result.entries.offset,
             limit: result.entries.limit,
+            suggestion: result.suggestion,
         }
     }
 }

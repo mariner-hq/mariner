@@ -10,11 +10,13 @@ use sqlx::SqlitePool;
 const PEOPLE_SEARCH_CAP: i64 = 20;
 
 /// Search results: structured library entries (movies/music/tv-with-seasons)
-/// plus a capped list of people whose names matched the query.
+/// plus a capped list of people whose names matched the query. `suggestion`
+/// carries a "did you mean" correction when the raw query matched nothing.
 #[derive(Debug, Clone)]
 pub struct SearchResult {
     pub entries: PaginatedLibraryResult,
     pub people: Vec<PersonWithCount>,
+    pub suggestion: Option<String>,
 }
 
 /// Search capability: title/person-name substring matching, with the same
@@ -30,21 +32,50 @@ impl SearchService {
         Self { pool }
     }
 
-    /// Search media items and TV shows by title or cast/crew name substring,
-    /// optionally filtered by media type, paginated and enriched — plus a
-    /// capped list of people whose names match the query.
+    /// Search media items and TV shows by title or cast/crew name, optionally
+    /// filtered by media type, paginated and enriched — plus a capped list of
+    /// people whose names match the query.
     ///
-    /// Episodes are never returned: a TV hit surfaces as its show. An empty or
+    /// When the query matches nothing, a single-token typo is corrected from
+    /// the full-text vocabulary and the corrected results are returned with a
+    /// `suggestion` the client can surface as "did you mean". An empty or
     /// whitespace-only query returns an empty result (not an error).
     /// `restriction` excludes restricted items at the query layer.
     /// `allowed` restricts to the viewer's granted libraries —
     /// `None` (admins) is unrestricted.
-    //
-    // 8 params — acknowledges the ergonomics wart; bundling viewer
-    // + is_admin + allowed into a context object is the documented follow-up
-    // if the signature grows again.
-    #[allow(clippy::too_many_arguments)]
     pub async fn search(
+        &self,
+        query: &str,
+        media_type: Option<&str>,
+        offset: i64,
+        limit: i64,
+        viewer: &Viewer,
+    ) -> Result<SearchResult, ServiceError> {
+        let result = self
+            .run_query(query, media_type, offset, limit, viewer)
+            .await?;
+        if result.entries.total > 0 || !result.people.is_empty() || query.trim().is_empty() {
+            return Ok(result);
+        }
+
+        let Some(suggestion) = media_item::fuzzy_suggest(&self.pool, query).await? else {
+            return Ok(result);
+        };
+        if suggestion.eq_ignore_ascii_case(query.trim()) {
+            return Ok(result);
+        }
+
+        let mut corrected = self
+            .run_query(&suggestion, media_type, offset, limit, viewer)
+            .await?;
+        corrected.suggestion = Some(suggestion);
+        Ok(corrected)
+    }
+
+    /// The raw query execution, shared by the initial search and the corrected
+    /// retry so both paths cannot drift.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_query(
         &self,
         query: &str,
         media_type: Option<&str>,
@@ -54,7 +85,7 @@ impl SearchService {
     ) -> Result<SearchResult, ServiceError> {
         let restriction = viewer.restriction();
         let allowed = viewer.allowed_libraries();
-        let viewer = viewer.user_id.clone();
+        let viewer_id = viewer.user_id.clone();
         if query.trim().is_empty() {
             return Ok(SearchResult {
                 entries: PaginatedLibraryResult {
@@ -64,6 +95,7 @@ impl SearchService {
                     limit,
                 },
                 people: Vec::new(),
+                suggestion: None,
             });
         }
 
@@ -105,7 +137,7 @@ impl SearchService {
             },
         )?;
 
-        // The union orders items + shows by title and applies the page window.
+        // The union orders items + shows by relevance and applies the window.
         let matches = media_item::search_matches(
             &self.pool,
             query,
@@ -116,7 +148,7 @@ impl SearchService {
             limit,
         )
         .await?;
-        let entries = hydrate_union_entries(&self.pool, matches, viewer).await?;
+        let entries = hydrate_union_entries(&self.pool, matches, viewer_id).await?;
 
         Ok(SearchResult {
             entries: PaginatedLibraryResult {
@@ -126,6 +158,7 @@ impl SearchService {
                 limit,
             },
             people,
+            suggestion: None,
         })
     }
 }

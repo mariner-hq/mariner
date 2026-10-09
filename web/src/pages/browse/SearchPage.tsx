@@ -75,7 +75,7 @@ export function SearchPage() {
     return () => clearTimeout(timer);
   }, [trimmed]);
 
-  const { items, people, isLoading, isFetching, isError, hasMore, loadMore, data: page } =
+  const { items, people, suggestion, isLoading, isFetching, isError, hasMore, loadMore, data: page } =
     useSearchResults(debouncedQuery);
 
   // Tabs filter the single response client-side — switching never refetches.
@@ -167,6 +167,18 @@ export function SearchPage() {
         </div>
 
         <div className="overflow-y-auto p-4">
+          {suggestion && page && (
+            <p className="mb-3 text-body-md text-on-surface-variant">
+              {strings.search.didYouMean}{" "}
+              <button
+                type="button"
+                onClick={() => onQueryChange(suggestion)}
+                className="font-medium text-accent-sea-glass underline underline-offset-2"
+              >
+                {suggestion}
+              </button>
+            </p>
+          )}
           {trimmed === "" ? (
             <EmptyState title={strings.search.promptTitle} body={strings.search.promptBody} />
           ) : isError ? (

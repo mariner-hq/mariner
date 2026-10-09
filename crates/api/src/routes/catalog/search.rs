@@ -1516,4 +1516,40 @@ mod tests {
         assert_eq!(people[0]["name"], "Keanu Reeves");
         assert_eq!(people[0]["credit_count"], 1);
     }
+
+    #[tokio::test]
+    async fn search_suggests_a_correction_for_a_typo() {
+        use crate::test_helpers::authenticated_test_state;
+
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_movie_library(&db.handle).await;
+        seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            lib.id,
+            "Avatar",
+            Some(2009),
+            "/movies/avatar.mkv",
+        )
+        .await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=aavtra")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        // The typo matched nothing, so the service corrected it and returned
+        // Avatar with a one-tap suggestion.
+        assert_eq!(body["suggestion"], "avatar");
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["items"][0]["item"]["title"], "Avatar");
+    }
 }
