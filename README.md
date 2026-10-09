@@ -107,7 +107,9 @@ password); once an admin exists, sign in with those credentials. The
 first-run setup wizard then walks you through the library on-ramp
 (MAR-101): it detects your media folders, creates a library per folder,
 scans them with live progress, and lands you on the home screen — no
-manual API calls needed.
+manual API calls needed. On first landing the guided tour points out the
+hero, continue-watching, search, navigation, and profile; it can be
+replayed any time from your profile page.
 (Building from source? `cd web && pnpm install && pnpm run build` once so
 the binary has assets to serve; the dev workflow is `pnpm run dev` for
 hot reload.)

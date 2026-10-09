@@ -22,8 +22,7 @@
 - MAR-063 — "Add via URL/barcode" media request
 - MAR-099 — Custom home screen row builder
 - MAR-070 — Chapter marker browsing/jump-to-chapter
-- MAR-097 — First-run guided tour
-- MAR-098 — Roadmap/changelog screen
+- MAR-098 — Roadmap/changelog screen (UI shape + async states done; real release/changelog source still mock-backed, blocked on v0.1.0 content)
 - MAR-140 — Post-play screen: resume / back to browse / next episode
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
 - MAR-142 — Remux webm output target for av1/vp9
