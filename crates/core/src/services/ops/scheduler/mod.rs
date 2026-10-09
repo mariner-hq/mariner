@@ -74,20 +74,42 @@ fn next_daily(now: i64, hour: u8, minute: u8, weekday: Option<u8>) -> i64 {
     }
 }
 
-/// Reject schedules that would spin the engine: any task below 60 s, and a
-/// scan below the 15-minute floor the per-library path also enforces.
+/// Reject schedules that would spin the engine or are out of range: any task
+/// below 60 s, a scan below the 15-minute floor the per-library path also
+/// enforces, and an out-of-range clock value (so the API 422s instead of
+/// silently clamping).
 fn validate_schedule(kind: &str, spec: &ScheduleSpec) -> Result<(), ServiceError> {
-    if let ScheduleSpec::Interval { seconds } = spec {
-        let seconds = i64::try_from(*seconds).unwrap_or(i64::MAX);
-        if seconds < 60 {
-            return Err(ServiceError::InvalidInput(
-                "interval must be at least 60 seconds".to_owned(),
-            ));
+    match spec {
+        ScheduleSpec::Interval { seconds } => {
+            let seconds = i64::try_from(*seconds).unwrap_or(i64::MAX);
+            if seconds < 60 {
+                return Err(ServiceError::InvalidInput(
+                    "interval must be at least 60 seconds".to_owned(),
+                ));
+            }
+            if kind == "scan" && seconds < crate::services::schedule::MIN_INTERVAL_MINUTES * 60 {
+                return Err(ServiceError::InvalidInput(
+                    "scan interval must be at least 15 minutes".to_owned(),
+                ));
+            }
         }
-        if kind == "scan" && seconds < crate::services::schedule::MIN_INTERVAL_MINUTES * 60 {
-            return Err(ServiceError::InvalidInput(
-                "scan interval must be at least 15 minutes".to_owned(),
-            ));
+        ScheduleSpec::Daily { hour, minute } => {
+            if *hour > 23 || *minute > 59 {
+                return Err(ServiceError::InvalidInput(
+                    "hour must be 0–23 and minute 0–59".to_owned(),
+                ));
+            }
+        }
+        ScheduleSpec::Weekly {
+            weekday,
+            hour,
+            minute,
+        } => {
+            if *weekday > 6 || *hour > 23 || *minute > 59 {
+                return Err(ServiceError::InvalidInput(
+                    "weekday must be 0–6, hour 0–23, minute 0–59".to_owned(),
+                ));
+            }
         }
     }
     Ok(())

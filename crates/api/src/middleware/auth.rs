@@ -130,8 +130,15 @@ fn record_activity(state: &crate::AppState, session: &mariner_core::services::Va
     let devices = state.device_service.clone();
     let session_id = session.session_id.clone();
     let device_id = session.device_id.clone();
+    let last_seen_at = session.last_seen_at;
     tokio::spawn(async move {
-        if auth.touch_session(&session_id, 0, now).await.is_ok() {
+        // `touch_session` owns the throttle; the pre-check above is a cheap
+        // short-circuit only.
+        if auth
+            .touch_session(&session_id, last_seen_at, now)
+            .await
+            .is_ok()
+        {
             if let Some(device_id) = device_id {
                 let _ = devices.touch(&device_id, now).await;
             }
