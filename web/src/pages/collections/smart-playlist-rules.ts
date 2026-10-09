@@ -7,7 +7,7 @@
 
 import { LIBRARY_TYPE_LABELS } from "@/lib/constants";
 import { strings } from "@/lib/strings";
-import { clauseId } from "@/lib/browse-model";
+import { clauseId, FILTER_FIELDS } from "@/lib/browse-model";
 import type { SmartPlaylistRules } from "@/hooks/use-smart-playlists";
 import type {
   FilterClause,
@@ -277,4 +277,90 @@ export function summarizeFilterNode(node: unknown, lookups: FilterLookups = {}):
     return parts.join(` ${strings.collections.ruleConjunction(conjunction)} `);
   }
   return "";
+}
+
+/**
+ * Rebuild an editable draft from a stored rule tree — the inverse of
+ * `draftToFilterNode`. Stored rules are untyped JSON, so every node is parsed
+ * defensively; an unreadable node is dropped rather than corrupting the draft.
+ * Used when editing an existing playlist (the builder hydrates from it).
+ */
+export function filterNodeToDraft(node: SmartPlaylistRules): RuleDraft {
+  const root = asRecord(node);
+  if (!root || root.kind !== "group") return emptyDraft();
+  const children = Array.isArray(root.children) ? root.children : [];
+
+  const groups: RuleGroup[] = [];
+  for (const child of children) {
+    const record = asRecord(child);
+    if (!record) continue;
+    if (record.kind === "group") {
+      const clauses = toClauses(record.children);
+      if (clauses.length > 0) {
+        groups.push({
+          id: groupId(),
+          conjunction: record.conjunction === "or" ? "or" : "and",
+          clauses,
+        });
+      }
+    } else if (record.kind === "clause") {
+      const clause = toClause(record);
+      if (clause) groups.push({ id: groupId(), conjunction: "and", clauses: [clause] });
+    }
+  }
+
+  if (groups.length === 0) return emptyDraft();
+  return { conjunction: root.conjunction === "or" ? "or" : "and", groups };
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+function toClauses(value: unknown): FilterClause[] {
+  const children = Array.isArray(value) ? value : [];
+  return children
+    .map((child) => asRecord(child))
+    .filter((record): record is Record<string, unknown> => record !== null)
+    .filter((record) => record.kind === "clause")
+    .map((record) => toClause(record))
+    .filter((clause): clause is FilterClause => clause !== null);
+}
+
+function toClause(record: Record<string, unknown>): FilterClause | null {
+  const field = typeof record.field === "string" ? record.field : "";
+  if (!(FILTER_FIELDS as readonly string[]).includes(field)) return null;
+  const operator = typeof record.operator === "string" ? record.operator : "";
+  const value = toValue(record.value);
+  if (!value) return null;
+  return {
+    id: clauseId(),
+    field: field as FilterField,
+    operator: operator as FilterOperator,
+    value,
+  };
+}
+
+function toValue(raw: unknown): FilterValue | null {
+  const tagged = asRecord(raw);
+  if (!tagged) return null;
+  switch (tagged.type) {
+    case "text":
+      return typeof tagged.value === "string" ? { type: "text", value: tagged.value } : null;
+    case "number":
+      return typeof tagged.value === "number" ? { type: "number", value: tagged.value } : null;
+    case "float":
+      return typeof tagged.value === "number" ? { type: "float", value: tagged.value } : null;
+    case "bool":
+      return typeof tagged.value === "boolean" ? { type: "bool", value: tagged.value } : null;
+    case "text_list":
+      return Array.isArray(tagged.value)
+        ? {
+            type: "text_list",
+            value: tagged.value.filter((entry): entry is string => typeof entry === "string"),
+          }
+        : null;
+    default:
+      return null;
+  }
 }

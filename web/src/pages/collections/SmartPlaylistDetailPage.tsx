@@ -1,7 +1,7 @@
 import { COLLECTIONS_DEFAULT_SEARCH } from "@/pages/collections/collection-sort";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { ChevronRight, Sparkles, Trash2 } from "lucide-react";
+import { ChevronRight, Pencil, Sparkles, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
@@ -111,6 +111,14 @@ export function SmartPlaylistDetailPage() {
         </div>
         <div className="flex shrink-0 items-center gap-3">
           <ViewToggle label={strings.library.viewMode} value={view} options={VIEW_OPTIONS} onChange={navigateView} />
+          <Button
+            variant="outline"
+            className="gap-2"
+            onClick={() => void navigate({ to: "/smart-playlists/$id/edit", params: { id } })}
+          >
+            <Pencil className="h-4 w-4" aria-hidden="true" />
+            {strings.collections.editPlaylist}
+          </Button>
           <Button variant="outline" className="gap-2" onClick={() => setDeleteOpen(true)}>
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             {strings.collections.deletePlaylist}
