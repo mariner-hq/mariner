@@ -55,3 +55,18 @@ This ADR removes the deferral.
 three copies of it guarantee the count and the list drift. One FTS5 predicate
 with bm25 and an optional fuzzy tail gives relevance and typo tolerance while
 staying entirely inside the database the project already ships.
+
+**Amendment (2026-10-09):** the sweep hardened the shipped shape to match these
+words. (1) Sync triggers address each FTS row by its integer `rowid` through a
+`search_index_rows` map instead of deleting by the UNINDEXED `entity_type`/
+`entity_id` payload columns, which scanned the whole FTS index on every source
+write (enrichment is on the hot path). (2) The index stores the **effective**
+(override-aware) title/overview, with triggers on `metadata_overrides`, so a
+manually edited title is searchable. (3) Person rows are **not** indexed: no
+production predicate queried `entity_type='person'`, and people search remains
+the credit-gated `LIKE` path, so the write-only rows were removed. (4) Episode
+metadata is not indexed (episodes never surface; shows match episode titles via
+the existing `LIKE`). (5) The fuzzy fallback's suggestion is only surfaced when
+the corrected term matches content the requesting viewer may see, so a near-miss
+typo cannot reveal a restricted title. (6) The query is bounded at the request
+boundary and the fuzzy candidate set is capped.

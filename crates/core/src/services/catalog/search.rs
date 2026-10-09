@@ -68,6 +68,12 @@ impl SearchService {
         let mut corrected = self
             .run_query(&suggestion, media_type, offset, limit, viewer)
             .await?;
+        // The suggestion is only surfaced when the corrected term matches
+        // content this viewer may actually see — otherwise a near-miss typo
+        // could reveal the title of restricted or ungranted content.
+        if corrected.entries.total == 0 && corrected.people.is_empty() {
+            return Ok(result);
+        }
         corrected.suggestion = Some(suggestion);
         Ok(corrected)
     }

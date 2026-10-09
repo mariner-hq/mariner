@@ -22,6 +22,11 @@ pub fn router() -> Router<crate::AppState> {
     Router::new().route("/api/v1/search", get(global_search))
 }
 
+/// Maximum search-query length. The query is free-form user text that feeds
+/// a `MATCH` and (on a miss) a per-bigram fuzzy lookup; without a bound a very
+/// long token would build an outsized SQL statement and rerank.
+const MAX_SEARCH_QUERY_LEN: usize = 256;
+
 /// Query parameters for the search endpoint.
 #[derive(Debug, Deserialize)]
 pub struct SearchParams {
@@ -69,6 +74,11 @@ pub async fn global_search(
         offset: params.offset,
         limit: params.limit,
     });
+    if params.q.chars().count() > MAX_SEARCH_QUERY_LEN {
+        return Err(ApiError::UnprocessableEntity(
+            "search query is too long".to_owned(),
+        ));
+    }
     let media_type = params.r#type.as_deref();
     let viewer = auth.viewer(&state.library_service).await?;
 
@@ -1551,5 +1561,56 @@ mod tests {
         assert_eq!(body["suggestion"], "avatar");
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["item"]["title"], "Avatar");
+    }
+
+    #[tokio::test]
+    async fn search_does_not_suggest_a_restricted_title() {
+        let db = test_db().await;
+        let lib = seed_movie_library(&db.handle).await;
+        // A movie one edit away from the typo, but rated R.
+        let item = seed_media_item_with(
+            &db.handle,
+            &lib.id,
+            "/movies/avatar.mkv",
+            SeedMediaItemOptions::default(),
+        )
+        .await;
+        let t = now_secs();
+        mariner_core::test_support::insert_media_metadata(
+            &db.handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(item.id)
+                .title("Avatar".to_owned())
+                .content_rating(Some("R".to_owned()))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid metadata"),
+        )
+        .await
+        .expect("insert metadata");
+
+        // A PG-13 viewer must not see the R movie, nor learn its title from the
+        // fuzzy suggestion.
+        let (state, token) = standard_user_state(&db, &[lib.id], Some("PG-13")).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=aavtra")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert!(
+            body["suggestion"].is_null(),
+            "a restricted title must never leak as a suggestion"
+        );
+        assert_eq!(body["total"], 0);
     }
 }

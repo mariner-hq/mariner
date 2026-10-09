@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// Caps that bound the SQL/CPU a single search request can drive. Input is
+/// free-form user text; without these a very long token would build a
+/// many-thousand-term `MATCH`/`instr` statement and an unbounded rerank.
+const MAX_FTS_TOKENS: usize = 16;
+const MAX_FUZZY_BIGRAMS: usize = 12;
+const MAX_FUZZY_CANDIDATES: i64 = 2_000;
+
 /// Build a safe FTS5 `MATCH` string from free user input.
 ///
 /// Input is split on non-alphanumeric boundaries so no FTS operator or quote
@@ -12,6 +19,7 @@ pub fn fts_query(input: &str) -> Option<String> {
     let mut tokens: Vec<String> = input
         .split(|c: char| !c.is_alphanumeric())
         .filter(|token| !token.is_empty())
+        .take(MAX_FTS_TOKENS)
         .map(str::to_lowercase)
         .collect();
     if tokens.is_empty() {
@@ -83,7 +91,10 @@ pub async fn fuzzy_suggest(pool: &SqlitePool, query: &str) -> Result<Option<Stri
     if length < 3 {
         return Ok(None);
     }
-    let grams = bigrams(&token);
+    let grams: Vec<String> = bigrams(&token)
+        .into_iter()
+        .take(MAX_FUZZY_BIGRAMS)
+        .collect();
     if grams.is_empty() {
         return Ok(None);
     }
@@ -104,7 +115,8 @@ pub async fn fuzzy_suggest(pool: &SqlitePool, query: &str) -> Result<Option<Stri
         builder.push_bind(gram.clone());
         builder.push(") > 0");
     }
-    builder.push(")");
+    builder.push(") LIMIT ");
+    builder.push_bind(MAX_FUZZY_CANDIDATES);
 
     let terms: Vec<(String,)> = builder
         .build_query_as()
@@ -123,8 +135,9 @@ pub async fn fuzzy_suggest(pool: &SqlitePool, query: &str) -> Result<Option<Stri
 
 /// Matches the effective metadata title (not the raw filename) **or** any
 /// cast/crew member whose name contains the query. Episodes are excluded —
-/// TV search results surface as shows (see [`search_matches`]). Uses simple
-/// `LIKE '%query%'` matching — not FTS5 (deferred to a future task).
+/// TV search results surface as shows (see [`search_matches`]). The
+/// items-only branch spec mirror; production search uses the FTS5 engine
+/// ([`search_matches`]).
 /// `restriction` optionally filters by content rating. `allowed` restricts to
 /// the viewer's granted libraries — `None` (admins) is unrestricted.
 ///
@@ -441,5 +454,46 @@ mod tests {
             .await
             .expect("suggest")
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn search_indexes_effective_overridden_titles() {
+        use crate::models::library::LibraryType;
+        use crate::models::media_metadata::NewMediaMetadata;
+        use crate::test_support;
+
+        let db = test_support::test_db().await;
+        let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = test_support::seed_media_item(&db.handle, &lib.id, "/movies/title.mkv").await;
+        let t = test_support::now_secs();
+        test_support::insert_media_metadata(
+            &db.handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(item.id.clone())
+                .title("Provider Title".to_owned())
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("metadata"),
+        )
+        .await
+        .expect("insert metadata");
+
+        let matches = |query: &'static str| {
+            let pool = db.pool.clone();
+            async move {
+                crate::models::media_item::search_matches(&pool, query, None, None, None, 0, 10)
+                    .await
+                    .expect("search")
+                    .len()
+            }
+        };
+
+        assert_eq!(matches("custom").await, 0, "override term not indexed yet");
+
+        test_support::seed_metadata_override(&db.handle, &item.id, "title", "Custom Override")
+            .await;
+
+        assert_eq!(matches("custom").await, 1, "overridden title is searchable");
     }
 }
