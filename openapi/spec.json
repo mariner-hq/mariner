@@ -12149,9 +12149,14 @@
           "source",
           "kind",
           "section",
-          "options"
+          "options",
+          "hidden"
         ],
         "properties": {
+          "hidden": {
+            "type": "boolean",
+            "description": "Hidden preferences carry product state the client reads but must never\nrender as a settings control."
+          },
           "key": {
             "type": "string"
           },
@@ -12184,7 +12189,7 @@
           },
           "section": {
             "type": "string",
-            "description": "\"playback\" | \"subtitles\" | \"accessibility\"."
+            "description": "\"playback\" | \"subtitles\" | \"accessibility\" | \"onboarding\"."
           },
           "source": {
             "type": "string",
