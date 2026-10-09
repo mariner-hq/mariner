@@ -1529,6 +1529,16 @@ export const strings = {
     body: "What's new in Mariner.",
     releases: "Releases",
     version: (version: string) => `Mariner ${version}`,
+    latest: "Latest",
+    released: (date: string) => `Released ${date}`,
+    kindLabels: {
+      added: "Added",
+      improved: "Improved",
+      fixed: "Fixed",
+    },
+    empty: "No releases yet — check back after the first update.",
+    loadError: "Couldn't load the roadmap.",
+    retry: "Retry",
   },
   tour: {
     title: "Welcome to Mariner",

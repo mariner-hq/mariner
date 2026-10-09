@@ -348,21 +348,45 @@ export const mockDetectedFolders: DetectedFolder[] = [
   { path: "/mnt/media/tv", type: "tv", size_bytes: 1_800_000_000_000, item_count: 86 },
 ];
 
+/** Roadmap entry taxonomy — drives the icon/label per change line. */
+export type RoadmapChangeKind = "added" | "improved" | "fixed";
+
+export interface RoadmapChange {
+  text: string;
+  kind: RoadmapChangeKind;
+}
+
+/** A release/changelog entry. `releasedAt` is Unix seconds, formatted with
+ *  `formatDate` at the presentation layer. Mock-backed until the real release
+ *  source lands (MAR-098 follow-up). */
 export interface RoadmapRelease {
   version: string;
   title: string;
-  items: string[];
+  releasedAt: number;
+  changes: RoadmapChange[];
 }
 
 export const mockRoadmapReleases: RoadmapRelease[] = [
   {
     version: "0.9",
     title: "What's new",
-    items: ["Watch together — party mode", "Guest sharing with share links", "Per-library scan scheduling"],
+    releasedAt: 1788220800,
+    changes: [
+      { text: "Watch together — party mode", kind: "added" },
+      { text: "Guest sharing with share links", kind: "added" },
+      { text: "Per-library scan scheduling", kind: "added" },
+      { text: "Faster library browsing and search", kind: "improved" },
+    ],
   },
   {
     version: "0.8",
     title: "Foundations",
-    items: ["Offline downloads", "Parental controls & PIN", "Metadata enrichment with TMDb"],
+    releasedAt: 1784073600,
+    changes: [
+      { text: "Offline downloads", kind: "added" },
+      { text: "Parental controls & PIN", kind: "added" },
+      { text: "Metadata enrichment with TMDb", kind: "added" },
+      { text: "Fixed HLS audio dropping on some scenes", kind: "fixed" },
+    ],
   },
 ];
