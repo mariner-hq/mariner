@@ -515,7 +515,11 @@ change under you.
   files); the result is cached, so later requests are instant. Bitmap
   formats (PGS/VobSub) are listed but rejected at serve time (422) —
   they cannot be converted to WebVTT.
-- **Search**: `GET /api/v1/search?q=inception&type=movie` -- case-
-  insensitive substring matching across the scanned library.
+- **Search**: `GET /api/v1/search?q=inception&type=movie` -- ranked
+  full-text search over effective titles and overviews, plus cast/crew
+  names. Token and prefix matching (the last word is treated as a prefix),
+  diacritic-insensitive (`amelie` finds `Amélie`), results ordered by
+  relevance; library grants and the content-rating ceiling gate both the
+  list and its total.
 - **Favorites, collections, smart playlists**: all available under the
   tags listed in the OpenAPI spec.
