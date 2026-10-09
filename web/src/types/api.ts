@@ -3489,7 +3489,7 @@ export interface components {
             mtime: number;
             /**
              * @description True when the provider match was auto-selected from ambiguous results
-             *     and still needs human review (ADR-076) — drives the best-effort badge.
+             *     and still needs human review (the visibility policy) — drives the best-effort badge.
              */
             needs_review: boolean;
             /** @description Country of origin. */
@@ -4310,7 +4310,7 @@ export interface components {
             created_at: number;
             id: string;
             name?: string | null;
-            /** @description True when any present episode still needs human review (ADR-076). */
+            /** @description True when any present episode still needs human review (the visibility policy). */
             needs_review: boolean;
             overview?: string | null;
             poster_url?: string | null;
@@ -4475,7 +4475,7 @@ export interface components {
              */
             last_aired?: number | null;
             library_id: string;
-            /** @description True when any present episode still needs human review (ADR-076). */
+            /** @description True when any present episode still needs human review (the visibility policy). */
             needs_review: boolean;
             /**
              * Format: int64

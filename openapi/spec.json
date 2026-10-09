@@ -10880,7 +10880,7 @@
           },
           "needs_review": {
             "type": "boolean",
-            "description": "True when the provider match was auto-selected from ambiguous results\nand still needs human review (ADR-076) — drives the best-effort badge."
+            "description": "True when the provider match was auto-selected from ambiguous results\nand still needs human review (the visibility policy) — drives the best-effort badge."
           },
           "original_country": {
             "type": [
@@ -12842,7 +12842,7 @@
           },
           "needs_review": {
             "type": "boolean",
-            "description": "True when any present episode still needs human review (ADR-076)."
+            "description": "True when any present episode still needs human review (the visibility policy)."
           },
           "overview": {
             "type": [
@@ -13231,7 +13231,7 @@
           },
           "needs_review": {
             "type": "boolean",
-            "description": "True when any present episode still needs human review (ADR-076)."
+            "description": "True when any present episode still needs human review (the visibility policy)."
           },
           "next_aired": {
             "type": [
