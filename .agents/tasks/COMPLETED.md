@@ -3,6 +3,12 @@
 > Shipped work, regrouped into ROADMAP.md's five lanes for continuity.
 > Same MAR-IDs as the original Done list — no renumbering, just resorted.
 
+## Browse, Search & Home Discovery wrap-up (2026-10-09)
+- Cross-provider score normalization + the Mariner score (ADR-076): `provider_scores` registry + normalized `mariner_score`/`mariner_popularity`, persisted on the enrich path (items + shows) and exposed on the API; browse engine gained the `mariner_score` sort and `mariner_score`/per-provider `provider_score` filters.
+- MAR-148 (partial) — Advanced smart playlists: the builder now exposes the full engine vocabulary (person, company, network, original_language, country, library, mariner_score, provider_score) with a shared person picker; editing an existing playlist reuses the builder (PUT); the live filter sheet reached parity. General UI uplift continues.
+- MAR-054 (partial) — Smart unconfigured home ordering: a pure, deterministic cold-start ranker (normalized quality + popularity + recency + library diversity) now orders the featured union (ADR-078). Per-profile opt-out remains.
+- MAR-114 (partial) — Full-text search: ranked SQLite FTS5 (`search_index` over item/show titles+overviews and person names, trigger-synced, `unicode61` + diacritic folding) with bm25 ordering and prefix tokens (ADR-077). The advanced-filters half shipped earlier via ADR-070. The scarce-result fuzzy "did you mean" fallback is deferred.
+
 ## Lane 1 — Table Stakes
 - MAR-001 — Project scaffolding and repo structure
 - MAR-002 — Core configuration system
