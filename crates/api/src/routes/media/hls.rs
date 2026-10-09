@@ -418,6 +418,34 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    /// A symlink inside the session dir that resolves OUTSIDE it must be
+    /// rejected by the canonicalize + containment guard. The `..`-component
+    /// check does not catch this (`escape.m3u8` has no `ParentDir` component),
+    /// so only the `canonicalize` + `starts_with(session_dir)` check stops it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn normalize_rejects_symlink_escaping_the_session_dir() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let outside = tmp.path().join("outside");
+        tokio::fs::create_dir_all(&outside).await.unwrap();
+        let secret = outside.join("secret.m3u8");
+        tokio::fs::write(&secret, b"#EXTM3U").await.unwrap();
+
+        let session = tmp.path().join("session");
+        tokio::fs::create_dir_all(&session).await.unwrap();
+        // Mirror production: HlsService canonicalizes the cache dir at
+        // construction, so the base handed to the guard is already canonical.
+        let session = session.canonicalize().expect("canonical session");
+
+        std::os::unix::fs::symlink(&secret, session.join("escape.m3u8")).expect("create symlink");
+
+        let result = normalize_hls_path(&session, "escape.m3u8").await;
+        assert!(
+            matches!(result, Err(ApiError::BadRequest(_))),
+            "a symlink escaping the session dir must be rejected, got {result:?}"
+        );
+    }
+
     #[tokio::test]
     async fn non_uuid_session_id_returns_404_without_touching_the_fs() {
         // Regression: a `..` (or any non-UUID) session_id segment must be
