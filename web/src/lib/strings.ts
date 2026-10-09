@@ -632,6 +632,8 @@ export const strings = {
     emptyBody: "Curated collections and smart playlists will appear here.",
     newPlaylistTitle: "New Smart Playlist",
     editPlaylistTitle: "Edit Smart Playlist",
+    notEditableTitle: "This playlist can't be edited here",
+    notEditableBody: "It uses nested rule groups the builder can't display. Recreate it to edit in the builder.",
     builderHint: "Saved as rules, not a snapshot — the playlist re-evaluates itself as your library changes.",
     nameLabel: "Name",
     namePlaceholder: "e.g. Weekend Sci-Fi",

@@ -4,6 +4,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { useSmartPlaylist } from "@/hooks/use-smart-playlists";
 import { strings } from "@/lib/strings";
 import { SmartPlaylistBuilderPage } from "./SmartPlaylistBuilderPage";
+import { isEditableFilterNode } from "./smart-playlist-rules";
 
 /** Edit an existing smart playlist by reusing the builder in edit mode. The
  *  playlist loads first so the builder can hydrate its name, rules, and sort. */
@@ -22,6 +23,15 @@ export function SmartPlaylistEditPage() {
 
   if (!playlist) {
     return <EmptyState title={strings.detail.notFound} body={strings.detail.notFoundBody} />;
+  }
+
+  if (!isEditableFilterNode(playlist.rules)) {
+    return (
+      <EmptyState
+        title={strings.collections.notEditableTitle}
+        body={strings.collections.notEditableBody}
+      />
+    );
   }
 
   return <SmartPlaylistBuilderPage playlist={playlist} />;

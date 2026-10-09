@@ -17,17 +17,9 @@ describe("ProviderScoreControl", () => {
     fireEvent.change(screen.getByLabelText(strings.browse.filterProviderScore), {
       target: { value: "tvdb" },
     });
+    // Selecting a provider adopts that provider's real metric (TVDb popularity).
     expect(onChange).toHaveBeenLastCalledWith({
       provider: "tvdb",
-      metric: "user_rating",
-      threshold: "",
-    });
-
-    fireEvent.change(screen.getByLabelText(strings.browse.scoreMetricLabel), {
-      target: { value: "popularity" },
-    });
-    expect(onChange).toHaveBeenLastCalledWith({
-      provider: "tmdb",
       metric: "popularity",
       threshold: "",
     });

@@ -410,12 +410,29 @@ function toClauses(value: unknown): FilterClause[] {
       const clause = toClause(record);
       if (clause) clauses.push(clause);
     } else if (record.kind === "group") {
-      // Flatten deeper nesting: the two-level builder cannot render a sub-group
-      // boundary, but flattening preserves every rule — nothing is discarded.
+      // The builder is two-level (root → groups → clauses); `isEditableFilterNode`
+      // blocks editing a deeper tree, so this only runs on representable input.
       clauses.push(...toClauses(record.children));
     }
   }
   return clauses;
+}
+
+/**
+ * Whether a stored tree fits the two-level builder (root → groups → clauses).
+ * A deeper tree has boolean structure the builder cannot render; editing it
+ * would flatten a nested operator, so the edit page refuses instead.
+ */
+export function isEditableFilterNode(node: SmartPlaylistRules): boolean {
+  const root = asRecord(node);
+  if (!root || root.kind !== "group") return true;
+  const children = Array.isArray(root.children) ? root.children : [];
+  return children.every((child) => {
+    const record = asRecord(child);
+    if (!record || record.kind !== "group") return true;
+    const grandchildren = Array.isArray(record.children) ? record.children : [];
+    return grandchildren.every((grandchild) => asRecord(grandchild)?.kind !== "group");
+  });
 }
 
 function toClause(record: Record<string, unknown>): FilterClause | null {

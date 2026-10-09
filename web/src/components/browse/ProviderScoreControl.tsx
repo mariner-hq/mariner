@@ -3,20 +3,19 @@ import { FIELD_INPUT_CLASSES } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-/** Score sources offered by the per-provider filter. Only providers Mariner
- *  actually persists today (the match providers) are listed, so selecting one
- *  never yields an empty result set. The normalized Mariner score is the
- *  provider-agnostic control; this is the per-source escape hatch. */
+/** Score sources Mariner persists today, each with the one metric that source
+ *  actually reports (TMDb a user rating from `vote_average`; TVDb a popularity
+ *  from its relevance `score`). Pairing a source with a metric it never
+ *  populates would always yield an empty result set. */
 export const SCORE_PROVIDERS = [
   { value: "tmdb", label: strings.browse.scoreProviderTmdb },
   { value: "tvdb", label: strings.browse.scoreProviderTvdb },
 ] as const;
 
-/** The metric kinds a provider reports today. */
-export const SCORE_METRICS = [
-  { value: "user_rating", label: strings.browse.scoreMetricUser },
-  { value: "popularity", label: strings.browse.scoreMetricPopularity },
-] as const;
+const METRICS_BY_PROVIDER: Partial<Record<string, readonly { value: string; label: string }[]>> = {
+  tmdb: [{ value: "user_rating", label: strings.browse.scoreMetricUser }],
+  tvdb: [{ value: "popularity", label: strings.browse.scoreMetricPopularity }],
+};
 
 export interface ProviderScoreValue {
   provider: string;
@@ -26,8 +25,9 @@ export interface ProviderScoreValue {
 
 /**
  * Provider + metric + threshold editor for the per-provider score filter. The
- * threshold is on the normalized 0–100 axis (the value stored per provider is
- * normalized so any source can be compared). The caller owns the operator.
+ * threshold is on the normalized 0–100 axis. The metric list is the provider's
+ * real metric (plus the current value when a stored rule names a legacy metric,
+ * so it is never silently dropped). The caller owns the operator.
  */
 export function ProviderScoreControl({
   value,
@@ -37,7 +37,12 @@ export function ProviderScoreControl({
   onChange: (next: ProviderScoreValue) => void;
 }) {
   const provider = value.provider || SCORE_PROVIDERS[0].value;
-  const metric = value.metric || SCORE_METRICS[0].value;
+  const baseMetrics = METRICS_BY_PROVIDER[provider] ?? [];
+  const metrics = baseMetrics.some((metric) => metric.value === value.metric)
+    ? baseMetrics
+    : value.metric
+      ? [...baseMetrics, { value: value.metric, label: value.metric }]
+      : baseMetrics;
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -45,12 +50,16 @@ export function ProviderScoreControl({
         aria-label={strings.browse.filterProviderScore}
         value={provider}
         options={[...SCORE_PROVIDERS]}
-        onChange={(event) => onChange({ ...value, provider: event.target.value })}
+        onChange={(event) => {
+          const nextProvider = event.target.value;
+          const nextMetric = METRICS_BY_PROVIDER[nextProvider]?.[0]?.value ?? value.metric;
+          onChange({ ...value, provider: nextProvider, metric: nextMetric });
+        }}
       />
       <Select
         aria-label={strings.browse.scoreMetricLabel}
-        value={metric}
-        options={[...SCORE_METRICS]}
+        value={value.metric || (metrics.length > 0 ? metrics[0].value : "")}
+        options={[...metrics]}
         onChange={(event) => onChange({ ...value, metric: event.target.value })}
       />
       <input
