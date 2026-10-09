@@ -106,6 +106,12 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
         section: PreferenceSection::Playback,
     },
     PreferenceDef {
+        key: "playback.on_finish",
+        kind: PreferenceKind::OneOf(&["stay", "home", "details"]),
+        default_json: "\"stay\"",
+        section: PreferenceSection::Playback,
+    },
+    PreferenceDef {
         key: "playback.resume_behaviour",
         kind: PreferenceKind::OneOf(&["ask", "resume", "restart"]),
         default_json: "\"ask\"",
@@ -115,12 +121,6 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
         key: "playback.default_volume",
         kind: PreferenceKind::Percent,
         default_json: "70",
-        section: PreferenceSection::Playback,
-    },
-    PreferenceDef {
-        key: "playback.on_finish",
-        kind: PreferenceKind::OneOf(&["stay", "home", "details"]),
-        default_json: "\"stay\"",
         section: PreferenceSection::Playback,
     },
     PreferenceDef {

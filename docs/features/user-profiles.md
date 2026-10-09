@@ -54,9 +54,9 @@ Wave 1 (eight keys, sections Playback / Subtitles):
 |---|---|---|
 | `playback.autoplay_next` | bool | `true` |
 | `playback.next_up_wait` | int 0–30 (seconds) | `10` |
+| `playback.on_finish` | oneof `stay`/`home`/`details` | `"stay"` |
 | `playback.resume_behaviour` | oneof `ask`/`resume`/`restart` | `"ask"` |
 | `playback.default_volume` | percent 0–100 | `70` |
-| `playback.on_finish` | oneof `stay`/`home`/`details` | `"stay"` |
 | `subtitles.default_mode` | oneof `off`/`always`/`foreign_audio` | `"always"` |
 | `subtitles.preferred_language` | ISO 639-1 or `""` | `""` |
 | `subtitles.prefer_forced` | bool | `false` |
