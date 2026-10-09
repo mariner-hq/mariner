@@ -333,7 +333,13 @@ pub fn audio_encoder_for(codec: &str) -> Option<&'static str> {
 /// Map a profile container name to ffmpeg's `-f` value + extra flags.
 pub fn container_args(container: &str) -> Option<(&'static str, &'static [&'static str])> {
     match container.to_lowercase().as_str() {
-        "mp4" => Some(("mp4", &["-movflags", "frag_keyframe+empty_moov"])),
+        // Matches the remux path's proven MP4 mux flags (`+` set-semantics +
+        // default_base_moof) so downloads and Direct Stream write the same
+        // fragmented-MP4 shape the bundled ffmpeg accepts.
+        "mp4" => Some((
+            "mp4",
+            &["-movflags", "+frag_keyframe+empty_moov+default_base_moof"],
+        )),
         "webm" => Some(("webm", &[])),
         "mkv" => Some(("matroska", &[])),
         "ogg" => Some(("ogg", &[])),
@@ -472,13 +478,13 @@ pub async fn transcode_download_rendition(
     if !output_result.status.success() {
         let stderr = String::from_utf8_lossy(&output_result.stderr);
         let _ = tokio::fs::remove_file(output).await;
+        // Surface the *whole* tail of ffmpeg's stderr, not just the last line —
+        // a lone "Error opening output files" hides the underlying cause.
+        let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+        let start = lines.len().saturating_sub(15);
         return Err(TranscodeError::TranscodeFailed {
             status: output_result.status.to_string(),
-            stderr: stderr
-                .lines()
-                .last()
-                .unwrap_or("no stderr output")
-                .to_owned(),
+            stderr: lines[start..].join(" | "),
         });
     }
 
@@ -576,7 +582,7 @@ mod tests {
         let (fmt, flags) = container_args("mp4").unwrap();
         assert_eq!(fmt, "mp4");
         assert!(flags.contains(&"-movflags"));
-        assert!(flags.contains(&"frag_keyframe+empty_moov"));
+        assert!(flags.contains(&"+frag_keyframe+empty_moov+default_base_moof"));
     }
 
     #[test]
