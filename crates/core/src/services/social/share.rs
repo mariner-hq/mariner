@@ -256,6 +256,29 @@ impl ShareService {
         Ok(token)
     }
 
+    /// Validate a token and check that a whole library is inside its scope:
+    /// a library token must be exactly that library, a server token covers
+    /// any library, and an item token covers none (it grants exactly one
+    /// item). Used by the guest show/season browse routes, which resolve the
+    /// owning library before listing.
+    pub async fn validate_scope_for_library(
+        &self,
+        token: &str,
+        library_id: &LibraryId,
+    ) -> Result<ShareToken, ServiceError> {
+        let token = self.validate(token).await?;
+        match token.scope {
+            ShareScope::Server => {}
+            ShareScope::Library => {
+                if token.library_id.as_ref() != Some(library_id) {
+                    return Err(ModelError::ShareTokenScopeMismatch.into());
+                }
+            }
+            ShareScope::Item => return Err(ModelError::ShareTokenScopeMismatch.into()),
+        }
+        Ok(token)
+    }
+
     /// Validate a token and resolve the item it grants access to.
     ///
     /// Same scope rules as [`ShareService::validate_scope_for_item`], plus it

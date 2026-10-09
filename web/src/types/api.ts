@@ -2434,6 +2434,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/share/{token}/items/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Serve an item's cached artwork through a share token. The item must be in
+         *     scope. No session required.
+         */
+        get: operations["get_guest_item_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/share/{token}/items/{id}/stream": {
         parameters: {
             query?: never;
@@ -2473,6 +2493,80 @@ export interface paths {
          *     the empty shape and the guest player falls back to HLS. No session required.
          */
         get: operations["get_guest_technical_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/seasons/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve a season's cached artwork through a share token. No session required. */
+        get: operations["get_guest_season_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/seasons/{id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a season's episodes through a share token. The season's show must
+         *     belong to a library the token grants. No session required.
+         */
+        get: operations["get_guest_season_items"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/shows/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a show with its seasons through a share token. The show must belong to
+         *     a library the token grants. No session required.
+         */
+        get: operations["get_guest_show"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/shows/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve a show's cached artwork through a share token. No session required. */
+        get: operations["get_guest_show_image"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11656,6 +11750,59 @@ export interface operations {
             };
         };
     };
+    get_guest_item_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Media item id */
+                id: string;
+                /** @description Artwork kind (poster | backdrop | still) */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Artwork bytes (or 302 to the origin) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No artwork */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     guest_stream: {
         parameters: {
             query?: {
@@ -11754,6 +11901,223 @@ export interface operations {
                 content?: never;
             };
             /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_season_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Season id */
+                id: string;
+                /** @description Artwork kind (poster | backdrop | still) */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Artwork bytes (or 302 to the origin) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Season outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No artwork */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_season_items: {
+        parameters: {
+            query?: {
+                /** @description Number of items to skip (default: 0) */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100) */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Season id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated episodes with effective metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                };
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Season outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Season not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_show: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Show id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Show details with seasons */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShowDetailResponse"];
+                };
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Show outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Show not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_show_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Show id */
+                id: string;
+                /** @description Artwork kind (poster | backdrop | still) */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Artwork bytes (or 302 to the origin) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Show outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No artwork */
             404: {
                 headers: {
                     [name: string]: unknown;

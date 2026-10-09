@@ -542,6 +542,12 @@ export const client = {
         get: (token: string, id: string, query: paths["/api/v1/share/{token}/items/{id}/hls"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/share/{token}/items/{id}/hls", { params: { path: { token, id }, query }, ...init }),
       },
+      images: {
+        getById: {
+          get: (token: string, id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/share/{token}/items/{id}/images/{kind}", { params: { path: { token, id, kind } }, ...init }),
+        },
+      },
       stream: {
         get: (token: string, id: string, query: paths["/api/v1/share/{token}/items/{id}/stream"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/share/{token}/items/{id}/stream", { params: { path: { token, id }, query }, ...init }),
@@ -549,6 +555,30 @@ export const client = {
       technical_info: {
         get: (token: string, id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/share/{token}/items/{id}/technical-info", { params: { path: { token, id } }, ...init }),
+      },
+    },
+    seasons: {
+      images: {
+        getById: {
+          get: (token: string, id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/share/{token}/seasons/{id}/images/{kind}", { params: { path: { token, id, kind } }, ...init }),
+        },
+      },
+      items: {
+        get: (token: string, id: string, query: paths["/api/v1/share/{token}/seasons/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/share/{token}/seasons/{id}/items", { params: { path: { token, id }, query }, ...init }),
+      },
+    },
+    shows: {
+      getById: {
+        get: (token: string, id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/share/{token}/shows/{id}", { params: { path: { token, id } }, ...init }),
+      },
+      images: {
+        getById: {
+          get: (token: string, id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/share/{token}/shows/{id}/images/{kind}", { params: { path: { token, id, kind } }, ...init }),
+        },
       },
     },
   },

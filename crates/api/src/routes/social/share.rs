@@ -17,10 +17,11 @@
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
-    GuestShareResponse, HlsSessionResponse, ItemResponse, LibraryResponse,
-    PaginatedLibraryItemsResponse, ShareTokenResponse, TechnicalInfoResponse,
+    GuestShareResponse, HlsSessionResponse, ItemResponse, LibraryResponse, PaginatedItemsResponse,
+    PaginatedLibraryItemsResponse, ShareTokenResponse, ShowDetailResponse, TechnicalInfoResponse,
 };
 use crate::routes::hls::{hls_file_not_found, serve_hls_session_file, HlsStartQuery};
+use crate::routes::images::{api_error, checked_kind, respond};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use crate::routes::stream::{serve_media, TranscodeQuery};
 use axum::extract::{Path, Query, State};
@@ -34,7 +35,7 @@ use mariner_core::services::{
 };
 use mariner_core::ModelError;
 use mariner_core::ShareScope;
-use mariner_core::{ItemId, LibraryId};
+use mariner_core::{ItemId, LibraryId, SeasonId, ShowId};
 use mariner_core::{SortDirection, SortField, SortKey};
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -58,6 +59,26 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/share/:token", get(get_share_scope))
         .route("/api/v1/share/:token/items", get(get_share_library_items))
         .route("/api/v1/share/:token/items/:id", get(get_share_item))
+        // Guest TV browse (shows → seasons → episodes).
+        .route("/api/v1/share/:token/shows/:id", get(get_guest_show))
+        .route(
+            "/api/v1/share/:token/seasons/:id/items",
+            get(get_guest_season_items),
+        )
+        // Guest artwork (the local image cache is session-gated; guests need
+        // their own token-scoped proxy).
+        .route(
+            "/api/v1/share/:token/items/:id/images/:kind",
+            get(get_guest_item_image),
+        )
+        .route(
+            "/api/v1/share/:token/shows/:id/images/:kind",
+            get(get_guest_show_image),
+        )
+        .route(
+            "/api/v1/share/:token/seasons/:id/images/:kind",
+            get(get_guest_season_image),
+        )
         .route(
             "/api/v1/share/:token/items/:id/technical-info",
             get(get_guest_technical_info),
@@ -766,6 +787,203 @@ async fn guest_serve_hls_file(
         return Err(hls_file_not_found());
     }
     serve_hls_session_file(&state.hls_service, &session_id, &file_path).await
+}
+
+/// Get a show with its seasons through a share token. The show must belong to
+/// a library the token grants. No session required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/shows/{id}",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("id" = String, Path, description = "Show id"),
+    ),
+    responses(
+        (status = 200, description = "Show details with seasons", body = ShowDetailResponse),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Show outside the token's scope"),
+        (status = 404, description = "Show not found"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn get_guest_show(
+    State(state): State<crate::AppState>,
+    Path((token, id)): Path<(String, String)>,
+) -> Result<Json<ShowDetailResponse>, ApiError> {
+    let show_id = ShowId::parse_str(&id)?;
+    let detail = state.show_service.get_show(show_id, None).await?;
+    state
+        .share_service
+        .validate_scope_for_library(&token, &detail.show.library_id)
+        .await?;
+    Ok(Json(ShowDetailResponse::from_detail(&detail)))
+}
+
+/// List a season's episodes through a share token. The season's show must
+/// belong to a library the token grants. No session required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/seasons/{id}/items",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("id" = String, Path, description = "Season id"),
+        ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
+        ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
+    ),
+    responses(
+        (status = 200, description = "Paginated episodes with effective metadata", body = PaginatedItemsResponse),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Season outside the token's scope"),
+        (status = 404, description = "Season not found"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn get_guest_season_items(
+    State(state): State<crate::AppState>,
+    Path((token, id)): Path<(String, String)>,
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+    let season_id = SeasonId::parse_str(&id)?;
+    let library_id = state
+        .show_service
+        .library_id_for_season(season_id.clone())
+        .await?;
+    state
+        .share_service
+        .validate_scope_for_library(&token, &library_id)
+        .await?;
+
+    let (offset, limit) = clamp_pagination(params);
+    let result = state
+        .show_service
+        .list_season_items(season_id, offset, limit, None, None, false)
+        .await?;
+    Ok(Json(PaginatedItemsResponse::from_result(result)))
+}
+
+/// Serve an item's cached artwork through a share token. The item must be in
+/// scope. No session required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/items/{id}/images/{kind}",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("id" = String, Path, description = "Media item id"),
+        ("kind" = String, Path, description = "Artwork kind (poster | backdrop | still)"),
+    ),
+    responses(
+        (status = 200, description = "Artwork bytes (or 302 to the origin)"),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Item outside the token's scope"),
+        (status = 404, description = "No artwork"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn get_guest_item_image(
+    State(state): State<crate::AppState>,
+    Path((token, id, kind)): Path<(String, String, String)>,
+) -> Result<Response, ApiError> {
+    let service = state
+        .image_service
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
+    checked_kind(&kind)?;
+    let item_id = ItemId::parse_str(&id)?;
+    state
+        .share_service
+        .validate_scope_for_item(&token, item_id.clone())
+        .await?;
+    match service.resolve_item(&item_id, &kind).await {
+        Ok(resolution) => respond(resolution, &id, &kind).await,
+        Err(e) => Err(api_error(e, &id, &kind)),
+    }
+}
+
+/// Serve a show's cached artwork through a share token. No session required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/shows/{id}/images/{kind}",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("id" = String, Path, description = "Show id"),
+        ("kind" = String, Path, description = "Artwork kind (poster | backdrop | still)"),
+    ),
+    responses(
+        (status = 200, description = "Artwork bytes (or 302 to the origin)"),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Show outside the token's scope"),
+        (status = 404, description = "No artwork"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn get_guest_show_image(
+    State(state): State<crate::AppState>,
+    Path((token, id, kind)): Path<(String, String, String)>,
+) -> Result<Response, ApiError> {
+    let service = state
+        .image_service
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
+    checked_kind(&kind)?;
+    let show_id = ShowId::parse_str(&id)?;
+    let library_id = state
+        .show_service
+        .library_id_for_show(show_id.clone())
+        .await?;
+    state
+        .share_service
+        .validate_scope_for_library(&token, &library_id)
+        .await?;
+    match service.resolve_show(&show_id, &kind).await {
+        Ok(resolution) => respond(resolution, &id, &kind).await,
+        Err(e) => Err(api_error(e, &id, &kind)),
+    }
+}
+
+/// Serve a season's cached artwork through a share token. No session required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/seasons/{id}/images/{kind}",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("id" = String, Path, description = "Season id"),
+        ("kind" = String, Path, description = "Artwork kind (poster | backdrop | still)"),
+    ),
+    responses(
+        (status = 200, description = "Artwork bytes (or 302 to the origin)"),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Season outside the token's scope"),
+        (status = 404, description = "No artwork"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn get_guest_season_image(
+    State(state): State<crate::AppState>,
+    Path((token, id, kind)): Path<(String, String, String)>,
+) -> Result<Response, ApiError> {
+    let service = state
+        .image_service
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
+    checked_kind(&kind)?;
+    let season_id = SeasonId::parse_str(&id)?;
+    let library_id = state
+        .show_service
+        .library_id_for_season(season_id.clone())
+        .await?;
+    state
+        .share_service
+        .validate_scope_for_library(&token, &library_id)
+        .await?;
+    match service.resolve_season(&season_id, &kind).await {
+        Ok(resolution) => respond(resolution, &id, &kind).await,
+        Err(e) => Err(api_error(e, &id, &kind)),
+    }
 }
 
 #[cfg(test)]
@@ -1594,5 +1812,126 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn guest_library_token_browses_show_and_season() {
+        use mariner_core::{NewTvSeason, NewTvShow};
+
+        let db = mariner_core::test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let admin_token = state
+            .auth_service
+            .create_session(admin.id)
+            .await
+            .expect("admin session");
+
+        let t = mariner_core::test_support::now_secs();
+        let lib =
+            mariner_core::test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+        let show = mariner_core::test_support::insert_tv_show(
+            &db.handle,
+            &NewTvShow {
+                library_id: lib.id.clone(),
+                title: "The Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed show");
+        let season = mariner_core::test_support::insert_tv_season(
+            &db.handle,
+            &NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed season");
+        let episode = mariner_core::models::media_item::insert(
+            &db.handle,
+            &mariner_core::NewMediaItem::builder()
+                .library_id(lib.id.clone())
+                .path("/tv/the-show/s01e01.mkv".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(Some(season.id.clone()))
+                .episode_number(Some(1))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("seed episode");
+
+        let token = create_library_token_via_api(&state, &admin_token, lib.id.clone()).await;
+        let app = test_app(state.clone());
+
+        // Show detail resolves with its seasons.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/shows/{}", show.id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["show"]["title"], "The Show");
+        assert_eq!(body["seasons"].as_array().unwrap().len(), 1);
+
+        // Season episodes list the episode (which is a playable media item).
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/seasons/{}/items", season.id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["items"][0]["id"], episode.id.to_string());
+
+        // An item token covers exactly one item — it cannot browse the show.
+        let item_token = state
+            .share_service
+            .create_item_token(admin_id(&state).await, episode.id.clone(), None)
+            .await
+            .expect("item token")
+            .token;
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{item_token}/shows/{}", show.id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
 }

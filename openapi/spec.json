@@ -7753,6 +7753,61 @@
         }
       }
     },
+    "/api/v1/share/{token}/items/{id}/images/{kind}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Serve an item's cached artwork through a share token. The item must be in\nscope. No session required.",
+        "operationId": "get_guest_item_image",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "Artwork kind (poster | backdrop | still)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artwork bytes (or 302 to the origin)"
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Item outside the token's scope"
+          },
+          "404": {
+            "description": "No artwork"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
     "/api/v1/share/{token}/items/{id}/stream": {
       "get": {
         "tags": [
@@ -7883,6 +7938,242 @@
           },
           "404": {
             "description": "Item not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/seasons/{id}/images/{kind}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Serve a season's cached artwork through a share token. No session required.",
+        "operationId": "get_guest_season_image",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Season id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "Artwork kind (poster | backdrop | still)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artwork bytes (or 302 to the origin)"
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Season outside the token's scope"
+          },
+          "404": {
+            "description": "No artwork"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/seasons/{id}/items": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "List a season's episodes through a share token. The season's show must\nbelong to a library the token grants. No session required.",
+        "operationId": "get_guest_season_items",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Season id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return (default: 20, max: 100)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated episodes with effective metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedItemsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Season outside the token's scope"
+          },
+          "404": {
+            "description": "Season not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/shows/{id}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Get a show with its seasons through a share token. The show must belong to\na library the token grants. No session required.",
+        "operationId": "get_guest_show",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Show id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Show details with seasons",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShowDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Show outside the token's scope"
+          },
+          "404": {
+            "description": "Show not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/shows/{id}/images/{kind}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Serve a show's cached artwork through a share token. No session required.",
+        "operationId": "get_guest_show_image",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Show id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "Artwork kind (poster | backdrop | still)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artwork bytes (or 302 to the origin)"
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Show outside the token's scope"
+          },
+          "404": {
+            "description": "No artwork"
           },
           "500": {
             "description": "Internal server error"
