@@ -47,7 +47,7 @@ beforeEach(() => {
 });
 
 describe("GuestLibraryGrid", () => {
-  it("renders playable movie entries and omits TV entries", async () => {
+  it("renders movie and TV entries (TV links to the show page)", async () => {
     itemsGetMock.mockResolvedValue(
       apiOk({
         items: [
@@ -63,6 +63,6 @@ describe("GuestLibraryGrid", () => {
     renderGrid();
 
     expect((await screen.findAllByText("A Movie")).length).toBeGreaterThan(0);
-    expect(screen.queryByText("A Show")).not.toBeInTheDocument();
+    expect((await screen.findAllByText("A Show")).length).toBeGreaterThan(0);
   });
 });

@@ -7,9 +7,8 @@ import { Button } from "@/components/ui/Button";
 import { useGuestLibraryItems } from "@/features/guest/hooks/use-guest";
 import { strings } from "@/lib/strings";
 
-/** The shared-library grid. Only playable movie/music entries render: a guest
- *  has no show/season navigation, so TV entries are omitted (documented v1
- *  limit). Clicking a card opens the token-scoped player. */
+/** The shared-library grid. Movies/music open the token player directly; TV
+ *  entries open the show page (seasons → episodes → player). */
 export function GuestLibraryGrid({
   token,
   libraryId,
@@ -36,26 +35,42 @@ export function GuestLibraryGrid({
     );
   }
 
-  const items = data.items.flatMap((entry) => (entry.kind === "tv" ? [] : [entry.item]));
-
-  if (items.length === 0) {
+  if (data.items.length === 0) {
     return <EmptyState title={strings.guest.browseTitle} body={strings.guest.landingBody} />;
   }
 
   return (
     <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-      {items.map((item) => (
-        <PosterCard
-          key={item.id}
-          item={item}
-          onClick={() =>
-            void navigate({
-              to: "/share/$token/watch/$id",
-              params: { token, id: item.id },
-            })
-          }
-        />
-      ))}
+      {data.items.map((entry) => {
+        if (entry.kind === "tv") {
+          const show = entry.show;
+          return (
+            <PosterCard
+              key={show.id}
+              item={show}
+              onClick={() =>
+                void navigate({
+                  to: "/share/$token/show/$showId",
+                  params: { token, showId: show.id },
+                })
+              }
+            />
+          );
+        }
+        const item = entry.item;
+        return (
+          <PosterCard
+            key={item.id}
+            item={item}
+            onClick={() =>
+              void navigate({
+                to: "/share/$token/watch/$id",
+                params: { token, id: item.id },
+              })
+            }
+          />
+        );
+      })}
     </div>
   );
 }

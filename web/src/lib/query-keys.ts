@@ -241,6 +241,11 @@ export const guestKeys = {
     ["guest", "items", token, libraryId, offset, limit] as const,
   /** One item's detail through a token. */
   item: (token: string, id: string) => ["guest", "item", token, id] as const,
+  /** One show's detail (with seasons) through a token. */
+  show: (token: string, id: string) => ["guest", "show", token, id] as const,
+  /** A page of a season's episodes through a token. */
+  seasonItems: (token: string, id: string, offset: number, limit: number) =>
+    ["guest", "season-items", token, id, offset, limit] as const,
   /** Cached probe data for a guest item. */
   technicalInfo: (token: string, id: string) =>
     ["guest", "technical-info", token, id] as const,

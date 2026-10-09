@@ -6,6 +6,8 @@ import { rootRoute } from "./layout.routes";
 // Rarely visited — lazy-loaded.
 const GuestSharePage = lazyPage(() => import("@/pages/guest/GuestSharePage").then((m) => ({ default: m.GuestSharePage })));
 const GuestLibraryPage = lazyPage(() => import("@/pages/guest/GuestLibraryPage").then((m) => ({ default: m.GuestLibraryPage })));
+const GuestShowPage = lazyPage(() => import("@/pages/guest/GuestShowPage").then((m) => ({ default: m.GuestShowPage })));
+const GuestSeasonPage = lazyPage(() => import("@/pages/guest/GuestSeasonPage").then((m) => ({ default: m.GuestSeasonPage })));
 const GuestPlayer = lazyPage(() => import("@/features/guest/GuestPlayer").then((m) => ({ default: m.GuestPlayer })));
 
 export const guestShareRoute = createRoute({
@@ -19,6 +21,19 @@ export const guestLibraryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/share/$token/library/$libraryId",
   component: GuestLibraryPage,
+});
+
+/** Show → season → episode browse for a shared TV library. */
+export const guestShowRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/share/$token/show/$showId",
+  component: GuestShowPage,
+});
+
+export const guestSeasonRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/share/$token/season/$seasonId",
+  component: GuestSeasonPage,
 });
 
 /** Token-scoped playback — full-bleed, no shell, no session. */

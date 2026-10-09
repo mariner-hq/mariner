@@ -2,11 +2,14 @@ import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { guestKeys } from "@/lib/query-keys";
+import { withGuestArt } from "@/features/guest/lib/guest-art";
 import type { components } from "@/types/api";
 
 type GuestShareResponse = components["schemas"]["GuestShareResponse"];
 type PaginatedLibraryItemsResponse = components["schemas"]["PaginatedLibraryItemsResponse"];
+type PaginatedItemsResponse = components["schemas"]["PaginatedItemsResponse"];
 type ItemResponse = components["schemas"]["ItemResponse"];
+type ShowDetailResponse = components["schemas"]["ShowDetailResponse"];
 type TechnicalInfoResponse = components["schemas"]["TechnicalInfoResponse"];
 type HlsSessionResponse = components["schemas"]["HlsSessionResponse"];
 
@@ -32,7 +35,11 @@ function clientSessionId(): string {
 export function useGuestScope(token: string): UseQueryResult<GuestShareResponse, unknown> {
   return useQuery({
     queryKey: guestKeys.scope(token),
-    queryFn: async () => assertOk(await client.share.getById.get(token)),
+    queryFn: async () => {
+      const scope = assertOk(await client.share.getById.get(token));
+      // Item art is session-gated too — rewrite it onto the guest route.
+      return scope.item ? { ...scope, item: withGuestArt(token, scope.item) } : scope;
+    },
     enabled: token.length > 0,
     retry: false,
   });
@@ -48,14 +55,23 @@ export function useGuestLibraryItems(
 ): UseQueryResult<PaginatedLibraryItemsResponse, unknown> {
   return useQuery({
     queryKey: guestKeys.libraryItems(token, libraryId ?? "", offset, limit),
-    queryFn: async () =>
-      assertOk(
+    queryFn: async () => {
+      const page = assertOk(
         await client.share.items.get(token, {
           offset,
           limit,
           ...(libraryId ? { library_id: libraryId } : {}),
         }),
-      ),
+      );
+      return {
+        ...page,
+        items: page.items.map((entry) =>
+          entry.kind === "tv"
+            ? { ...entry, show: withGuestArt(token, entry.show) }
+            : { ...entry, item: withGuestArt(token, entry.item) },
+        ),
+      };
+    },
     enabled: token.length > 0,
     placeholderData: keepPreviousData,
   });
@@ -68,8 +84,47 @@ export function useGuestItem(
 ): UseQueryResult<ItemResponse, unknown> {
   return useQuery({
     queryKey: guestKeys.item(token, id),
-    queryFn: async () => assertOk(await client.share.items.getById.get(token, id)),
+    queryFn: async () => withGuestArt(token, assertOk(await client.share.items.getById.get(token, id))),
     enabled: token.length > 0 && id.length > 0,
+  });
+}
+
+/** One show with its seasons through a token. */
+export function useGuestShow(
+  token: string,
+  id: string,
+): UseQueryResult<ShowDetailResponse, unknown> {
+  return useQuery({
+    queryKey: guestKeys.show(token, id),
+    queryFn: async () => {
+      const detail = assertOk(await client.share.shows.getById.get(token, id));
+      return {
+        ...detail,
+        show: withGuestArt(token, detail.show),
+        seasons: detail.seasons.map((season) => withGuestArt(token, season)),
+      };
+    },
+    enabled: token.length > 0 && id.length > 0,
+  });
+}
+
+/** A page of a season's episodes through a token. */
+export function useGuestSeasonItems(
+  token: string,
+  seasonId: string,
+  offset: number,
+  limit: number,
+): UseQueryResult<PaginatedItemsResponse, unknown> {
+  return useQuery({
+    queryKey: guestKeys.seasonItems(token, seasonId, offset, limit),
+    queryFn: async () => {
+      const page = assertOk(
+        await client.share.seasons.items.get(token, seasonId, { offset, limit }),
+      );
+      return { ...page, items: page.items.map((item) => withGuestArt(token, item)) };
+    },
+    enabled: token.length > 0 && seasonId.length > 0,
+    placeholderData: keepPreviousData,
   });
 }
 
