@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { usePlayerPosition } from "@/features/player/hooks/use-player";
 import { activeChapterIndex, type Chapter } from "@/features/player/lib/chapters";
 import { formatTime } from "@/lib/format";
@@ -40,6 +41,7 @@ export function SettingsChaptersSection({ chapters, onSelect }: SettingsChapters
                 <span className="shrink-0 text-xs text-on-surface-variant">
                   {formatTime(chapter.startSeconds)}
                 </span>
+                {selected && <Check className="h-4 w-4 shrink-0 text-accent-sea-glass" aria-hidden="true" />}
               </button>
             </li>
           );

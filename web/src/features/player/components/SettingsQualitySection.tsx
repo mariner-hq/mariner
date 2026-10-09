@@ -4,15 +4,13 @@ import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { playbackReasonText } from "@/features/player/lib/playback-reason";
 import type { QualityOption } from "@/features/player/hooks/use-player";
-import type { PlaybackMode, PlaybackReason } from "@/features/player/lib/direct-play";
+import type { PlaybackExplanation } from "@/features/player/lib/direct-play";
 
 export interface SettingsQualitySectionProps {
-  /** How this item is playing — decided under the hood; the tab reads it to
-   *  describe the experience honestly without exposing the direct/remux/HLS
-   *  mechanics. */
-  mode: PlaybackMode;
-  /** Why this item plays the way it does; null while undecided. */
-  reason: PlaybackReason | null;
+  /** How this item is playing and why — decided under the hood; the tab reads
+   *  it to describe the experience honestly without exposing the
+   *  direct/remux/HLS mechanics. `null` = undecided. */
+  explanation: PlaybackExplanation | null;
   /** Quality tiers from the parsed HLS renditions, Auto first. */
   qualities: QualityOption[];
   activeQuality: string;
@@ -26,8 +24,7 @@ export interface SettingsQualitySectionProps {
 /** The quality tab: a plain-language note about how this item is playing and
  *  the rendition ladder (HLS only — direct play has none). */
 export function SettingsQualitySection({
-  mode,
-  reason,
+  explanation,
   qualities,
   activeQuality,
   onQualityChange,
@@ -35,7 +32,8 @@ export function SettingsQualitySection({
 }: SettingsQualitySectionProps) {
   const [whyOpen, setWhyOpen] = useState(false);
   const whyId = useId();
-  const description = reason ? playbackReasonText(reason) : null;
+  const mode = explanation?.mode ?? null;
+  const description = explanation ? playbackReasonText(explanation.reason) : null;
 
   return (
     <section aria-label={strings.player.quality}>
@@ -57,7 +55,7 @@ export function SettingsQualitySection({
           <button
             type="button"
             aria-expanded={whyOpen}
-            aria-controls={whyId}
+            aria-controls={whyOpen ? whyId : undefined}
             onClick={() => setWhyOpen((open) => !open)}
             className="inline-flex items-center gap-1 text-sm font-medium text-accent-sea-glass transition-colors hover:text-on-surface"
           >

@@ -41,8 +41,7 @@ function renderPanel() {
       activeQuality="0"
       onQualityChange={vi.fn()}
       qualityControllable
-      mode="hls"
-      reason={null}
+      explanation={{ mode: "hls", reason: "codec_unsupported" }}
       audioTracks={[]}
       activeAudio={null}
       onAudioChange={vi.fn()}
@@ -97,8 +96,7 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="0"
         onQualityChange={vi.fn()}
-        mode="hls"
-        reason={null}
+        explanation={{ mode: "hls", reason: "codec_unsupported" }}
       qualityControllable
         audioTracks={[{ id: "aac", label: "AAC 2.0", channels: "2.0" }]}
         activeAudio="aac"
@@ -128,8 +126,7 @@ describe("SettingsPanel", () => {
         activeQuality="0"
         onQualityChange={vi.fn()}
         qualityControllable
-        mode="direct"
-        reason={null}
+        explanation={{ mode: "direct", reason: "direct_supported" }}
         audioTracks={[]}
         activeAudio={null}
         onAudioChange={vi.fn()}
@@ -159,8 +156,7 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls"
-        reason={null}
+        explanation={{ mode: "hls", reason: "codec_unsupported" }}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}
@@ -211,8 +207,7 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls"
-        reason={null}
+        explanation={{ mode: "hls", reason: "codec_unsupported" }}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}
@@ -244,8 +239,7 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls"
-        reason={null}
+        explanation={{ mode: "hls", reason: "codec_unsupported" }}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}
@@ -271,8 +265,7 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls"
-        reason={null}
+        explanation={{ mode: "hls", reason: "codec_unsupported" }}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}
@@ -296,8 +289,7 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls"
-        reason={null}
+        explanation={{ mode: "hls", reason: "codec_unsupported" }}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}
@@ -329,8 +321,7 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls"
-        reason={null}
+        explanation={{ mode: "hls", reason: "codec_unsupported" }}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}

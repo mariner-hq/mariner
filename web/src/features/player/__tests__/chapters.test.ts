@@ -49,6 +49,8 @@ describe("activeChapterIndex", () => {
   ];
 
   it("returns -1 before the first chapter starts", () => {
+    const late = [{ id: "x", startSeconds: 10, endSeconds: null, title: null }];
+    expect(activeChapterIndex(late, 5)).toBe(-1);
     expect(activeChapterIndex([], 0)).toBe(-1);
   });
 

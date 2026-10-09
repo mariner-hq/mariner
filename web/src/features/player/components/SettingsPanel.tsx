@@ -8,7 +8,7 @@ import { strings } from "@/lib/strings";
 import { SettingsQualitySection } from "@/features/player/components/SettingsQualitySection";
 import { SettingsSubtitlesSection } from "@/features/player/components/SettingsSubtitlesSection";
 import { SettingsChaptersSection } from "@/features/player/components/SettingsChaptersSection";
-import type { PlaybackMode, PlaybackReason } from "@/features/player/lib/direct-play";
+import type { PlaybackExplanation } from "@/features/player/lib/direct-play";
 import type { Chapter } from "@/features/player/lib/chapters";
 import type { AudioTrackOption, SubtitleTrackOption } from "@/features/player/lib/settings-options";
 
@@ -25,12 +25,10 @@ export interface SettingsPanelProps {
   onQualityChange: (id: string) => void;
   /** False on direct and Safari-native HLS — the ladder renders disabled. */
   qualityControllable: boolean;
-  /** How this item is playing — decided under the hood; the quality tab
-   *  reads it to describe the experience honestly without exposing the
-   *  direct/remux/HLS mechanics. */
-  mode: PlaybackMode;
-  /** Why this item plays the way it does; null while undecided. */
-  reason: PlaybackReason | null;
+  /** How this item is playing and why — decided under the hood; the quality
+   *  tab reads it to describe the experience honestly without exposing the
+   *  direct/remux/HLS mechanics. `null` = undecided. */
+  explanation: PlaybackExplanation | null;
   audioTracks: AudioTrackOption[];
   activeAudio: string | null;
   onAudioChange: (id: string) => void;
@@ -57,8 +55,7 @@ export const SettingsPanel = memo(function SettingsPanel({
   activeQuality,
   onQualityChange,
   qualityControllable,
-  mode,
-  reason,
+  explanation,
   audioTracks,
   activeAudio,
   onAudioChange,
@@ -97,8 +94,7 @@ export const SettingsPanel = memo(function SettingsPanel({
       <div className="flex-1 space-y-6 overflow-y-auto p-4">
         {tab === "quality" && (
           <SettingsQualitySection
-            mode={mode}
-            reason={reason}
+            explanation={explanation}
             qualities={qualities}
             activeQuality={activeQuality}
             onQualityChange={onQualityChange}

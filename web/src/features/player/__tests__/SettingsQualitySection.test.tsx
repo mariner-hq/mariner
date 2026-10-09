@@ -15,8 +15,7 @@ describe("SettingsQualitySection", () => {
     const onQualityChange = vi.fn();
     render(
       <SettingsQualitySection
-        mode="hls"
-        reason={null}
+        explanation={{ mode: "hls", reason: "codec_unsupported" }}
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={onQualityChange}
@@ -27,7 +26,10 @@ describe("SettingsQualitySection", () => {
     // The ladder is transparent but not interactive — dead controls would be
     // a UX lie (the browser picks the rendition on native HLS).
     expect(screen.getByText(strings.player.qualityAutoManaged)).toBeInTheDocument();
-    const buttons = screen.getAllByRole("button");
+    // The disclosure is a separate control; only the ladder buttons are inert.
+    const buttons = screen
+      .getAllByRole("button")
+      .filter((button) => button.getAttribute("aria-expanded") === null);
     expect(buttons.length).toBeGreaterThan(0);
     for (const button of buttons) {
       // Natively disabled — the native state conveys it to AT (aria-disabled
@@ -42,8 +44,7 @@ describe("SettingsQualitySection", () => {
     const onQualityChange = vi.fn();
     render(
       <SettingsQualitySection
-        mode="hls"
-        reason={null}
+        explanation={{ mode: "hls", reason: "codec_unsupported" }}
         qualities={qualities}
         activeQuality="0"
         onQualityChange={onQualityChange}
@@ -59,8 +60,7 @@ describe("SettingsQualitySection", () => {
   it("hides the ladder entirely for direct play", () => {
     render(
       <SettingsQualitySection
-        mode="direct"
-        reason={null}
+        explanation={{ mode: "direct", reason: "direct_supported" }}
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
@@ -74,8 +74,7 @@ describe("SettingsQualitySection", () => {
   it("reveals the item-specific reason through the Why? disclosure", () => {
     render(
       <SettingsQualitySection
-        mode="hls"
-        reason="high_bit_depth"
+        explanation={{ mode: "hls", reason: "high_bit_depth" }}
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
@@ -84,9 +83,13 @@ describe("SettingsQualitySection", () => {
 
     const why = screen.getByRole("button", { name: strings.player.why });
     expect(why).toHaveAttribute("aria-expanded", "false");
+    // Collapsed, the disclosure must not reference a missing element.
+    expect(why).not.toHaveAttribute("aria-controls");
     expect(screen.queryByText(strings.player.reasonHighBitDepth)).not.toBeInTheDocument();
 
     fireEvent.click(why);
+    expect(why).toHaveAttribute("aria-expanded", "true");
+    expect(why).toHaveAttribute("aria-controls");
     expect(screen.getByText(strings.player.reasonHighBitDepth)).toBeInTheDocument();
   });
 });

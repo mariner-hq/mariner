@@ -14,6 +14,8 @@ function asString(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
 }
 
+export type OnFinishBehaviour = "stay" | "home" | "details";
+
 export interface PlayerPreferences {
   defaultVolume: number;
   autoplayNext: boolean;
@@ -22,7 +24,7 @@ export interface PlayerPreferences {
   resumeBehaviour: "ask" | "resume" | "restart";
   /** What to do when a movie or the last episode ends: stay on the last
    *  frame, go home, or open the item's detail page. */
-  onFinish: "stay" | "home" | "details";
+  onFinish: OnFinishBehaviour;
   subtitleMode: SubtitlePreferenceMode;
   preferredLanguage: string;
   preferForced: boolean;

@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import type { RefObject } from "react";
 import type { components } from "@/types/api";
-import type { PlaybackMode, PlaybackReason } from "@/features/player/lib/direct-play";
+import type { PlaybackExplanation } from "@/features/player/lib/direct-play";
 import type { Chapter } from "@/features/player/lib/chapters";
 import type { PartyMember, PartySeat } from "@/features/party/lib/party-types";
 
@@ -114,11 +114,10 @@ export interface PlayerContextValue {
     /** Mini-player mode: the whole player is a floating card the user can
      *  browse over; the player page is left behind. */
     isMini: boolean;
-    /** How this item is being played — decided under the hood from the
-     *  browser's codec support; users never choose it. `null` = undecided. */
-    mode: PlaybackMode;
-    /** Why it plays that way; `null` while undecided. */
-    modeReason: PlaybackReason | null;
+    /** How this item is being played and why — decided under the hood from
+     *  the browser's codec support; users never choose it. `null` =
+     *  undecided. */
+    playback: PlaybackExplanation | null;
   };
 
   /* ---- Derived ---- */

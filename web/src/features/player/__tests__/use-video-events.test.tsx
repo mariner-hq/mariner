@@ -9,13 +9,15 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 
 function Harness({
   nextUp,
+  nextUpFetched = true,
   onFinished,
 }: {
   nextUp: ItemResponse | null;
+  nextUpFetched?: boolean;
   onFinished: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const liveRef = useRef<LiveState>({ ...BASE_LIVE, nextUp });
+  const liveRef = useRef<LiveState>({ ...BASE_LIVE, nextUp, nextUpFetched });
   const refs = useRef({
     persistPosition: vi.fn(),
     dispatch: vi.fn(),
@@ -69,6 +71,19 @@ describe("useVideoEvents ended handling", () => {
     const onFinished = vi.fn();
     const { getByTestId } = render(
       <Harness nextUp={{ id: "ep-2" } as ItemResponse} onFinished={onFinished} />,
+    );
+
+    act(() => {
+      getByTestId("video").dispatchEvent(new Event("ended"));
+    });
+
+    expect(onFinished).not.toHaveBeenCalled();
+  });
+
+  it("does not route to a finish action while the up-next lookup is still in flight", () => {
+    const onFinished = vi.fn();
+    const { getByTestId } = render(
+      <Harness nextUp={null} nextUpFetched={false} onFinished={onFinished} />,
     );
 
     act(() => {

@@ -229,7 +229,7 @@ export function usePlayerData(
   const { data: trickplay } = useTrickplayManifest(activeItemId);
   const { data: markers } = useMarkers(activeItemId);
   const chapters = useMemo(() => selectChapters(markers ?? null), [markers]);
-  const { data: nextUp } = useNextUp(activeItemId, !partyMode);
+  const { data: nextUp, isFetched: nextUpFetched } = useNextUp(activeItemId, !partyMode);
   // The up-next card's runtime comes from the probe, not the metadata value
   // (the app-wide rule) — fetched here (: chrome receives data via
   // the context, it doesn't fetch it itself).
@@ -287,6 +287,7 @@ export function usePlayerData(
     markers,
     chapters,
     nextUp,
+    nextUpFetched,
     nextUpDurationMinutes,
     playbackState,
     playbackStateLoading,

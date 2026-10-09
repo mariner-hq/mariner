@@ -60,11 +60,10 @@ export function useVideoEvents({
   seekHoldRef,
   seekHoldUntilRef,
 }: VideoEventsParams) {
-  // Latest-value ref so a preference change never re-wires the media listeners.
+  // Latest-value ref (assigned during render, like the provider) so a
+  // preference change never re-wires the media listeners.
   const onFinishedRef = useRef(onFinished);
-  useEffect(() => {
-    onFinishedRef.current = onFinished;
-  }, [onFinished]);
+  onFinishedRef.current = onFinished;
 
   useEffect(() => {
     const video = videoRef.current;
@@ -152,7 +151,10 @@ export function useVideoEvents({
         });
       }
       setNextUpVisible(Boolean(liveRef.current.nextUp));
-      if (!liveRef.current.nextUp) onFinishedRef.current();
+      // Only route to a finish action once the up-next lookup has settled —
+      // `nextUp === null` while the query is still in flight is not "no next
+      // episode".
+      if (liveRef.current.nextUpFetched && !liveRef.current.nextUp) onFinishedRef.current();
     };
     const onError = () => dispatch({ type: "error", message: strings.player.streamError });
 

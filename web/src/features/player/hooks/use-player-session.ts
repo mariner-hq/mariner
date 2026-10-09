@@ -19,7 +19,8 @@ interface SessionParams {
   pendingSeekRef: RefObject<number | null>;
   /** The decided playback mode — read by `dismissError` to pick the retry path. */
   mode: PlaybackMode;
-  setMode: (mode: PlaybackMode) => void;
+  /** Retry fallback for a failed direct/remux attempt: switch to HLS. */
+  fallbackToHls: () => void;
   refetchHls: () => Promise<unknown>;
 }
 
@@ -42,7 +43,7 @@ export function usePlayerSession({
   autoPlayRef,
   pendingSeekRef,
   mode,
-  setMode,
+  fallbackToHls,
   refetchHls,
 }: SessionParams) {
   const navigate = useNavigate();
@@ -81,11 +82,11 @@ export function usePlayerSession({
   const dismissError = useCallback(() => {
     dispatch({ type: "dismissError" });
     if (mode === "direct" || mode === "remux") {
-      setMode("hls");
+      fallbackToHls();
       return;
     }
     void refetchHls();
-  }, [dispatch, mode, setMode, refetchHls]);
+  }, [dispatch, mode, fallbackToHls, refetchHls]);
 
   const open = useCallback(
     (itemId: string) => {
