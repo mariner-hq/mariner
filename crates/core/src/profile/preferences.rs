@@ -270,7 +270,10 @@ mod tests {
     #[test]
     fn hidden_tour_preference_is_flagged_and_defaults_off() {
         let def = find_preference_def("onboarding.tour_completed").unwrap();
-        assert!(def.hidden, "the tour preference must not render as a setting");
+        assert!(
+            def.hidden,
+            "the tour preference must not render as a setting"
+        );
         assert_eq!(default_value(def), json!(false));
         assert!(PROFILE_PREFERENCES
             .iter()
