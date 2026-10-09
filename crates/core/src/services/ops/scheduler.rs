@@ -20,14 +20,20 @@ use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-/// Two consecutive failed runs on a window, then it advances anyway so a
-/// permanently-broken task stops retrying every tick.
+/// Failed runs on a window before it advances anyway, so a permanently-broken
+/// task stops retrying every tick.
 const MAX_CONSECUTIVE_FAILURES: i64 = 3;
+
+/// Run-history retention per task (ADR-074).
+const MAX_RUNS_PER_TASK: i64 = 50;
 
 /// The next run instant (UTC) strictly after `now` for a schedule spec.
 pub fn next_run_after(spec: &ScheduleSpec, now: i64) -> i64 {
     match spec {
-        ScheduleSpec::Interval { seconds } => now + (*seconds as i64).max(1),
+        ScheduleSpec::Interval { seconds } => {
+            let seconds = i64::try_from(*seconds).unwrap_or(i64::MAX / 2).max(1);
+            now.saturating_add(seconds)
+        }
         ScheduleSpec::Daily { hour, minute } => next_daily(now, *hour, *minute, None),
         ScheduleSpec::Weekly {
             weekday,
@@ -63,6 +69,25 @@ fn next_daily(now: i64, hour: u8, minute: u8, weekday: Option<u8>) -> i64 {
             candidate
         }
     }
+}
+
+/// Reject schedules that would spin the engine: any task below 60 s, and a
+/// scan below the 15-minute floor the per-library path also enforces.
+fn validate_schedule(kind: &str, spec: &ScheduleSpec) -> Result<(), ServiceError> {
+    if let ScheduleSpec::Interval { seconds } = spec {
+        let seconds = i64::try_from(*seconds).unwrap_or(i64::MAX);
+        if seconds < 60 {
+            return Err(ServiceError::InvalidInput(
+                "interval must be at least 60 seconds".to_owned(),
+            ));
+        }
+        if kind == "scan" && seconds < crate::services::schedule::MIN_INTERVAL_MINUTES * 60 {
+            return Err(ServiceError::InvalidInput(
+                "scan interval must be at least 15 minutes".to_owned(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Context handed to an executor for one run.
@@ -150,6 +175,7 @@ pub struct SchedulerService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
     registry: ExecutorRegistry,
+    events: Option<crate::events::EventBus>,
     running: Arc<Mutex<HashSet<ScheduledTaskId>>>,
 }
 
@@ -159,6 +185,7 @@ impl SchedulerService {
             pool,
             write_actor: None,
             registry,
+            events: None,
             running: Arc::new(Mutex::new(HashSet::new())),
         }
     }
@@ -166,6 +193,32 @@ impl SchedulerService {
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
+    }
+
+    /// Attach the event bus so task edits reach SSE/webhook consumers.
+    pub fn with_events(mut self, events: crate::events::EventBus) -> Self {
+        self.events = Some(events);
+        self
+    }
+
+    /// `scheduled_task.updated` on every edit, plus `scan_schedule.updated` for
+    /// scan tasks (the per-library view's event).
+    async fn publish_updated(&self, task: &ScheduledTask) {
+        let Some(bus) = &self.events else {
+            return;
+        };
+        bus.publish(&crate::events::ScheduledTaskUpdated {
+            task_id: task.id.to_string(),
+        })
+        .await;
+        if task.kind == crate::services::schedule::SCAN_KIND {
+            if let Some(library_id) = &task.subject {
+                bus.publish(&crate::events::ScanScheduleUpdated {
+                    library_id: library_id.clone(),
+                })
+                .await;
+            }
+        }
     }
 
     fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
@@ -217,38 +270,36 @@ impl SchedulerService {
         Ok(())
     }
 
-    /// The scan task for a library, if any.
-    pub async fn library_scan(
-        &self,
-        library_id: &LibraryId,
-    ) -> Result<Option<ScheduledTask>, ServiceError> {
-        Ok(
-            scheduled_task::find_by_kind_subject(&self.pool, "scan", Some(library_id.as_str()))
-                .await?,
-        )
-    }
-
-    /// Enable or disable a task.
-    pub async fn set_enabled(
-        &self,
-        id: &ScheduledTaskId,
-        enabled: bool,
-    ) -> Result<(), ServiceError> {
-        let now = util::now_secs()?;
-        Ok(scheduled_task::set_enabled(self.wa()?, id, enabled, now).await?)
-    }
-
-    /// Delete a task.
+    /// Delete a task. A missing id is a 404.
     pub async fn delete(&self, id: &ScheduledTaskId) -> Result<(), ServiceError> {
-        Ok(scheduled_task::delete(self.wa()?, id).await?)
+        let task = scheduled_task::find_by_id(&self.pool, id)
+            .await?
+            .ok_or_else(|| {
+                ServiceError::Repository(mariner_db::models::ModelError::ScheduledTaskNotFound(
+                    id.to_string(),
+                ))
+            })?;
+        scheduled_task::delete(self.wa()?, id).await?;
+        self.publish_updated(&task).await;
+        Ok(())
     }
 
-    /// Run one task immediately (ignoring its window).
+    /// Trigger one task immediately (ignoring its window). Fire-and-forget —
+    /// the executor may run for minutes, so the HTTP request must not await it.
+    /// A missing id is a 404.
     pub async fn run_now(&self, id: &ScheduledTaskId) -> Result<(), ServiceError> {
         let now = util::now_secs()?;
-        if let Some(task) = scheduled_task::find_by_id(&self.pool, id).await? {
-            self.dispatch(&task, now).await;
-        }
+        let task = scheduled_task::find_by_id(&self.pool, id)
+            .await?
+            .ok_or_else(|| {
+                ServiceError::Repository(mariner_db::models::ModelError::ScheduledTaskNotFound(
+                    id.to_string(),
+                ))
+            })?;
+        let this = self.clone();
+        tokio::spawn(async move {
+            this.dispatch(&task, now).await;
+        });
         Ok(())
     }
 
@@ -274,7 +325,7 @@ impl SchedulerService {
         id: &ScheduledTaskId,
         limit: i64,
     ) -> Result<Vec<mariner_db::models::TaskRun>, ServiceError> {
-        Ok(scheduled_task::recent_runs(&self.pool, Some(id), limit).await?)
+        Ok(scheduled_task::recent_runs(&self.pool, id, limit).await?)
     }
 
     /// Create a task. Rejects unknown kinds, a missing required subject, and a
@@ -295,6 +346,14 @@ impl SchedulerService {
                 "task kind '{kind}' requires a subject"
             )));
         }
+        if executor.requires_subject() {
+            if let Some(subject) = subject.as_deref() {
+                LibraryId::parse_str(subject).map_err(|e| {
+                    ServiceError::InvalidInput(format!("invalid task subject: {e}"))
+                })?;
+            }
+        }
+        validate_schedule(kind, spec)?;
         if scheduled_task::find_by_kind_subject(&self.pool, kind, subject.as_deref())
             .await?
             .is_some()
@@ -306,7 +365,7 @@ impl SchedulerService {
         let now = util::now_secs()?;
         let schedule =
             serde_json::to_string(spec).map_err(|e| ServiceError::InvalidInput(e.to_string()))?;
-        Ok(scheduled_task::insert(
+        let task = scheduled_task::insert(
             self.wa()?,
             &NewScheduledTask {
                 id: ScheduledTaskId::new(),
@@ -320,7 +379,9 @@ impl SchedulerService {
                 updated_at: now,
             },
         )
-        .await?)
+        .await?;
+        self.publish_updated(&task).await;
+        Ok(task)
     }
 
     /// Replace a task's schedule + enabled flag.
@@ -330,26 +391,33 @@ impl SchedulerService {
         spec: &ScheduleSpec,
         enabled: bool,
     ) -> Result<(), ServiceError> {
-        scheduled_task::find_by_id(&self.pool, id)
+        let task = scheduled_task::find_by_id(&self.pool, id)
             .await?
             .ok_or_else(|| {
                 ServiceError::Repository(mariner_db::models::ModelError::ScheduledTaskNotFound(
                     id.to_string(),
                 ))
             })?;
+        validate_schedule(&task.kind, spec)?;
         let now = util::now_secs()?;
         let schedule =
             serde_json::to_string(spec).map_err(|e| ServiceError::InvalidInput(e.to_string()))?;
         let next = next_run_after(spec, now);
-        Ok(scheduled_task::update_schedule(self.wa()?, id, &schedule, enabled, next, now).await?)
+        scheduled_task::update_schedule(self.wa()?, id, &schedule, enabled, next, now).await?;
+        self.publish_updated(&task).await;
+        Ok(())
     }
 
-    /// One tick: fire every due enabled task. A failure never aborts the rest.
+    /// One tick: fire every due enabled task. Each runs in its own task so a
+    /// panicking executor cannot stop the engine (or the rest of the tick).
     pub async fn tick(&self, now: i64) -> Result<usize, ServiceError> {
         let due = scheduled_task::list_due(&self.pool, now).await?;
         let count = due.len();
         for task in due {
-            self.dispatch(&task, now).await;
+            let this = self.clone();
+            tokio::spawn(async move {
+                this.dispatch(&task, now).await;
+            });
         }
         Ok(count)
     }
@@ -368,6 +436,12 @@ impl SchedulerService {
                 return;
             }
         }
+        // Removes the id on both the normal path and a panic unwind, so a
+        // crashing task can run again next window instead of being stuck.
+        let _guard = RunningGuard {
+            running: self.running.clone(),
+            id: task.id.clone(),
+        };
 
         let spec = serde_json::from_str::<ScheduleSpec>(&task.schedule).ok();
         let config: serde_json::Value =
@@ -423,12 +497,25 @@ impl SchedulerService {
                 },
             )
             .await;
+            // Bounded history (ADR-074): drop runs beyond the newest N.
+            let _ = scheduled_task::prune_runs(wa, &task.id, MAX_RUNS_PER_TASK).await;
         }
+    }
+}
 
+/// Clears the single-flight guard when dropped — including on a panic unwind,
+/// so a crashed run does not wedge its task permanently.
+struct RunningGuard {
+    running: Arc<Mutex<HashSet<ScheduledTaskId>>>,
+    id: ScheduledTaskId,
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
         self.running
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&task.id);
+            .remove(&self.id);
     }
 }
 
@@ -781,7 +868,16 @@ mod tests {
         .unwrap();
         assert_eq!(service.tick(now).await.unwrap(), 1);
 
-        let after = service.list().await.unwrap().pop().unwrap();
+        // `tick` dispatches asynchronously (a panicking job must not stop the
+        // engine), so poll until the spawned run records its outcome.
+        let mut after = task.clone();
+        for _ in 0..100 {
+            after = service.list().await.unwrap().pop().unwrap();
+            if after.last_status.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         assert_eq!(after.last_status.as_deref(), Some("succeeded"));
         assert!(after.next_run_at.unwrap() > now);
     }

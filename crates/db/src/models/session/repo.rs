@@ -370,27 +370,6 @@ pub async fn touch(
     Ok(())
 }
 
-/// Every session on one device, newest first — the device detail list.
-pub async fn list_for_device(
-    pool: &SqlitePool,
-    device_id: &DeviceId,
-) -> Result<Vec<SessionWithUser>, ModelError> {
-    sqlx::query_as::<_, SessionWithUser>(
-        "SELECT s.id, s.token, s.user_id, u.username, u.display_name, \
-                s.device_id, d.label AS device_label, d.name AS device_name, \
-                d.platform AS device_platform, d.browser AS device_browser, \
-                s.last_seen_at, s.created_at, s.expires_at \
-         FROM sessions s JOIN users u ON u.id = s.user_id \
-         LEFT JOIN devices d ON d.id = s.device_id \
-         WHERE s.device_id = ?1 \
-         ORDER BY s.created_at DESC",
-    )
-    .bind(device_id.to_string())
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
-
 #[derive(Debug, sqlx::FromRow)]
 struct SessionRow {
     id: SessionId,

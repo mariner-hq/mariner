@@ -416,8 +416,9 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
     tags(
         (name = "system", description = "System endpoints — health, metrics, version"),
         (name = "auth", description = "Authentication — login, logout, session management, OIDC"),
-        (name = "me", description = "Self-service — the caller's own profile, preferences, password, stats, and sessions"),
+        (name = "me", description = "Self-service — the caller's own profile, preferences, password, stats, sessions, and devices"),
         (name = "sessions", description = "Session management — admin device list and revocation"),
+        (name = "devices", description = "Client devices — admin device list and revocation"),
         (name = "settings", description = "Runtime settings — read, apply, and reset editable config"),
         (name = "users", description = "User management — admin-invite flow, profile, library grants, parental controls"),
         (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
@@ -445,6 +446,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "webhooks", description = "Admin-managed webhook destinations for domain events"),
         (name = "admin", description = "Admin diagnostics — duplicates and media health"),
         (name = "backups", description = "Database backups — create, list, download, delete, restore"),
+        (name = "scheduled-tasks", description = "Background scheduled tasks — list, edit, run, and inspect run history"),
     )
 )]
 pub struct ApiDoc;

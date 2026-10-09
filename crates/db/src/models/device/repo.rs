@@ -112,11 +112,13 @@ pub async fn list_for_user(
     sqlx::query_as::<_, DeviceWithCounts>(
         "SELECT d.id, d.user_id, d.kind, d.label, d.name, d.platform, d.browser, d.model, \
                 d.first_seen_at, d.last_seen_at, \
-                (SELECT COUNT(*) FROM sessions s WHERE s.device_id = d.id) AS session_count, \
-                (SELECT COUNT(*) FROM sessions s WHERE s.device_id = d.id \
-                   AND s.expires_at > unixepoch()) AS active_session_count \
+                COUNT(s.id) AS session_count, \
+                COALESCE(SUM(CASE WHEN s.expires_at > unixepoch() THEN 1 ELSE 0 END), 0) \
+                    AS active_session_count \
          FROM devices d \
+         LEFT JOIN sessions s ON s.device_id = d.id \
          WHERE d.user_id = ?1 AND d.merged_into_id IS NULL \
+         GROUP BY d.id \
          ORDER BY d.last_seen_at DESC",
     )
     .bind(user_id.to_string())
@@ -130,11 +132,13 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DeviceWithUser>, ModelErr
     sqlx::query_as::<_, DeviceWithUser>(
         "SELECT d.id, d.user_id, u.username, u.display_name, d.kind, d.label, d.name, \
                 d.platform, d.browser, d.model, d.first_seen_at, d.last_seen_at, \
-                (SELECT COUNT(*) FROM sessions s WHERE s.device_id = d.id) AS session_count, \
-                (SELECT COUNT(*) FROM sessions s WHERE s.device_id = d.id \
-                   AND s.expires_at > unixepoch()) AS active_session_count \
+                COUNT(s.id) AS session_count, \
+                COALESCE(SUM(CASE WHEN s.expires_at > unixepoch() THEN 1 ELSE 0 END), 0) \
+                    AS active_session_count \
          FROM devices d JOIN users u ON u.id = d.user_id \
+         LEFT JOIN sessions s ON s.device_id = d.id \
          WHERE d.merged_into_id IS NULL \
+         GROUP BY d.id \
          ORDER BY d.last_seen_at DESC",
     )
     .fetch_all(pool)

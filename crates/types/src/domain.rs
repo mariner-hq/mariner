@@ -222,7 +222,6 @@ id_type!(TrickplayId, "A trickplay data row's unique identifier.");
 id_type!(MediaMarkerId, "A media marker row's unique identifier.");
 id_type!(DownloadId, "A download record's unique identifier.");
 id_type!(BackupId, "A database backup row's unique identifier.");
-id_type!(ScanScheduleId, "A scan schedule row's unique identifier.");
 id_type!(
     ActivityFeedId,
     "An activity-feed entry row's unique identifier."

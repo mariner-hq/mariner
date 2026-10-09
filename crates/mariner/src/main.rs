@@ -873,7 +873,8 @@ async fn main() {
         }
 
         let scheduler = SchedulerService::new(pool.clone(), registry)
-            .with_write_actor(write_actor_handle.clone());
+            .with_write_actor(write_actor_handle.clone())
+            .with_events(state.events.clone());
         if let Err(e) = scheduler.ensure_seeded().await {
             tracing::warn!(error = %e, "scheduled-task seeding failed");
         }

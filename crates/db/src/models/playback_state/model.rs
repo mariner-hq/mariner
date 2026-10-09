@@ -75,8 +75,8 @@ pub struct LibraryWatchStat {
 pub struct TopWatchedTitle {
     pub media_item_id: ItemId,
     pub title: String,
-    /// Provider-origin poster URL; the web rewrites it to the local image
-    /// route, matching every other poster surface.
+    /// Provider-origin poster URL. Its presence signals the item has artwork;
+    /// the API DTO rewrites it to the local image route.
     pub poster_url: Option<String>,
     pub watched_seconds: i64,
 }

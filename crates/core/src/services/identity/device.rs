@@ -181,7 +181,8 @@ impl DeviceService {
         Ok(device)
     }
 
-    /// Rename a device the caller owns (or any, as admin).
+    /// Rename a device the caller owns (or any, as admin). The name is capped
+    /// at 100 characters and trimmed; blank clears it.
     pub async fn rename(
         &self,
         id: &DeviceId,
@@ -190,6 +191,14 @@ impl DeviceService {
         name: Option<&str>,
     ) -> Result<(), ServiceError> {
         self.get_owned(id, owner, is_admin).await?;
+        let name = name.map(str::trim).filter(|name| !name.is_empty());
+        if let Some(name) = name {
+            if name.chars().count() > 100 {
+                return Err(ServiceError::InvalidInput(
+                    "device name must be at most 100 characters".to_owned(),
+                ));
+            }
+        }
         let now = util::now_secs()?;
         Ok(device::rename(self.wa()?, id, name, now).await?)
     }
@@ -205,18 +214,6 @@ impl DeviceService {
         Ok(device::revoke_sessions(self.wa()?, id).await?)
     }
 
-    /// Delete a device, enforcing ownership. Its sessions keep their history
-    /// (their `device_id` becomes NULL).
-    pub async fn delete(
-        &self,
-        id: &DeviceId,
-        owner: &UserId,
-        is_admin: bool,
-    ) -> Result<(), ServiceError> {
-        self.get_owned(id, owner, is_admin).await?;
-        Ok(device::delete(self.wa()?, id).await?)
-    }
-
     /// Merge `from` into `into` — both must belong to the caller. Sessions on
     /// the source move to the target and the source is hidden from the list.
     pub async fn merge(
@@ -226,6 +223,11 @@ impl DeviceService {
         owner: &UserId,
         is_admin: bool,
     ) -> Result<(), ServiceError> {
+        if from == into {
+            return Err(ServiceError::InvalidInput(
+                "a device cannot be merged into itself".to_owned(),
+            ));
+        }
         let source = self.get_owned(from, owner, is_admin).await?;
         let target = self.get_owned(into, owner, is_admin).await?;
         if source.user_id != target.user_id {

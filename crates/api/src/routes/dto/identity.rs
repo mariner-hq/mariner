@@ -432,7 +432,12 @@ impl TopTitleResponse {
         TopTitleResponse {
             media_item_id: t.media_item_id.to_string(),
             title: t.title.clone(),
-            poster_url: t.poster_url.clone(),
+            // Use the local image proxy (like every other poster surface) when
+            // the item has artwork; `None` keeps the web's text fallback.
+            poster_url: t
+                .poster_url
+                .as_ref()
+                .map(|_| format!("/api/v1/items/{}/images/poster", t.media_item_id)),
             watched_seconds: t.watched_seconds,
         }
     }

@@ -35,7 +35,7 @@ pub use access::{
     granted_library_ids,
 };
 pub use activity_feed::{ActivityFeedError, ActivityFeedService};
-pub use auth::{AuthService, ValidatedSession};
+pub use auth::{AuthService, ValidatedSession, SESSION_TOUCH_INTERVAL_SECONDS};
 pub use backup::{apply_pending_restore, BackupError, BackupService, RestoreAccepted};
 pub use browse::{
     BrowseService, EnrichedItem, EpisodeArtSource, LibraryItem, PaginatedItemsResult,

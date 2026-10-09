@@ -15272,11 +15272,15 @@
     },
     {
       "name": "me",
-      "description": "Self-service — the caller's own profile, preferences, password, stats, and sessions"
+      "description": "Self-service — the caller's own profile, preferences, password, stats, sessions, and devices"
     },
     {
       "name": "sessions",
       "description": "Session management — admin device list and revocation"
+    },
+    {
+      "name": "devices",
+      "description": "Client devices — admin device list and revocation"
     },
     {
       "name": "settings",
@@ -15385,6 +15389,10 @@
     {
       "name": "backups",
       "description": "Database backups — create, list, download, delete, restore"
+    },
+    {
+      "name": "scheduled-tasks",
+      "description": "Background scheduled tasks — list, edit, run, and inspect run history"
     }
   ]
 }

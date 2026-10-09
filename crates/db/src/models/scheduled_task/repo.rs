@@ -96,23 +96,35 @@ pub async fn find_by_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find a task by kind + subject (`subject IS NULL` matches globals).
+/// Find a task by kind + subject (`None` matches globals). The two query
+/// shapes are distinct so each hits its partial unique index (`subject = ?` vs
+/// `subject IS NULL`) — a bound `IS ?` cannot use them.
 pub async fn find_by_kind_subject(
     pool: &SqlitePool,
     kind: &str,
     subject: Option<&str>,
 ) -> Result<Option<ScheduledTask>, ModelError> {
-    sqlx::query_as::<_, ScheduledTask>(
-        "SELECT id, kind, subject, config, schedule, enabled, next_run_at, last_run_at, \
-                last_status, last_error, last_duration_ms, consecutive_failures, \
-                created_at, updated_at \
-         FROM scheduled_tasks WHERE kind = ?1 AND subject IS ?2",
-    )
-    .bind(kind)
-    .bind(subject)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let query = match subject {
+        Some(_) => {
+            "SELECT id, kind, subject, config, schedule, enabled, next_run_at, last_run_at, \
+                    last_status, last_error, last_duration_ms, consecutive_failures, \
+                    created_at, updated_at \
+             FROM scheduled_tasks WHERE kind = ?1 AND subject = ?2"
+        }
+        None => {
+            "SELECT id, kind, subject, config, schedule, enabled, next_run_at, last_run_at, \
+                    last_status, last_error, last_duration_ms, consecutive_failures, \
+                    created_at, updated_at \
+             FROM scheduled_tasks WHERE kind = ?1 AND subject IS NULL"
+        }
+    };
+    let mut q = sqlx::query_as::<_, ScheduledTask>(query).bind(kind);
+    if let Some(subject) = subject {
+        q = q.bind(subject);
+    }
+    q.fetch_optional(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Every task, kind-ordered.
@@ -175,30 +187,6 @@ pub async fn update_schedule(
                 text(schedule),
                 SqlValue::integer(if enabled { 1 } else { 0 }),
                 SqlValue::integer(next_run_at),
-                SqlValue::integer(now),
-            ],
-            vec!["id"],
-            vec![text(id)],
-        )
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(())
-}
-
-/// Enable or disable a task.
-pub async fn set_enabled(
-    write_actor: &WriteActorHandle,
-    id: &ScheduledTaskId,
-    enabled: bool,
-    now: i64,
-) -> Result<(), ModelError> {
-    write_actor
-        .update(
-            WritePriority::High,
-            TableName::ScheduledTasks,
-            vec!["enabled", "updated_at"],
-            vec![
-                SqlValue::integer(if enabled { 1 } else { 0 }),
                 SqlValue::integer(now),
             ],
             vec!["id"],
@@ -314,32 +302,31 @@ pub async fn insert_run(
     Ok(())
 }
 
+/// Keep only the newest `keep` runs of a task (ADR-074 retention).
+pub async fn prune_runs(
+    write_actor: &WriteActorHandle,
+    task_id: &ScheduledTaskId,
+    keep: i64,
+) -> Result<u64, ModelError> {
+    write_actor
+        .prune_task_runs(task_id.to_string(), keep)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// The most recent runs (newest first), optionally scoped to a task.
 pub async fn recent_runs(
     pool: &SqlitePool,
-    task_id: Option<&ScheduledTaskId>,
+    task_id: &ScheduledTaskId,
     limit: i64,
 ) -> Result<Vec<TaskRun>, ModelError> {
-    match task_id {
-        Some(id) => {
-            sqlx::query_as::<_, TaskRun>(
-                "SELECT id, task_id, started_at, finished_at, status, summary, error \
-             FROM task_runs WHERE task_id = ?1 ORDER BY started_at DESC LIMIT ?2",
-            )
-            .bind(id.to_string())
-            .bind(limit)
-            .fetch_all(pool)
-            .await
-        }
-        None => {
-            sqlx::query_as::<_, TaskRun>(
-                "SELECT id, task_id, started_at, finished_at, status, summary, error \
-             FROM task_runs ORDER BY started_at DESC LIMIT ?1",
-            )
-            .bind(limit)
-            .fetch_all(pool)
-            .await
-        }
-    }
+    sqlx::query_as::<_, TaskRun>(
+        "SELECT id, task_id, started_at, finished_at, status, summary, error \
+         FROM task_runs WHERE task_id = ?1 ORDER BY started_at DESC LIMIT ?2",
+    )
+    .bind(task_id.to_string())
+    .bind(limit)
+    .fetch_all(pool)
+    .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

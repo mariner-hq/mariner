@@ -239,6 +239,18 @@ impl WriteActorHandle {
         Ok(())
     }
 
+    /// Keep only the newest `keep` runs of one scheduled task. Background
+    /// housekeeping, so it uses the low-priority lane.
+    pub async fn prune_task_runs(&self, task_id: String, keep: i64) -> Result<u64, WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_low(WriteCommand::PruneTaskRuns {
+            task_id,
+            keep,
+            reply: tx,
+        })?;
+        rx.await.map_err(|_| WriteError::NotRunning)?
+    }
+
     /// Send a `ScaffoldTvHierarchy` command and await the `(title, season) →
     /// SeasonId` map. Background write (scan pipeline), so it uses `send_low`.
     pub async fn scaffold_tv_hierarchy(
@@ -363,6 +375,13 @@ pub enum WriteCommand {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     DeleteExpiredSessions {
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Keep only the newest `keep` runs of one scheduled task (ADR-074
+    /// retention for `task_runs`).
+    PruneTaskRuns {
+        task_id: String,
+        keep: i64,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     /// Revoke every session except the one bearing `keep_token` — the
@@ -989,6 +1008,10 @@ impl WriteActor {
                 .execute_delete_expired_sessions()
                 .await
                 .map(CommandOutcome::Rows),
+            WriteCommand::PruneTaskRuns { task_id, keep, .. } => self
+                .execute_prune_task_runs(task_id, *keep)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::DeleteAllSessionsExcept { keep_token, .. } => self
                 .execute_delete_all_sessions_except(keep_token)
                 .await
@@ -1191,6 +1214,7 @@ impl WriteActor {
             | WriteCommand::MarkMissingBatch { reply, .. }
             | WriteCommand::ActivatePinOverride { reply, .. }
             | WriteCommand::DeleteExpiredSessions { reply, .. }
+            | WriteCommand::PruneTaskRuns { reply, .. }
             | WriteCommand::DeleteAllSessionsExcept { reply, .. }
             | WriteCommand::DeleteUserSessionsExcept { reply, .. }
             | WriteCommand::DeleteLibrary { reply, .. }
