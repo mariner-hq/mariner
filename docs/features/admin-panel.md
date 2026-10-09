@@ -15,7 +15,7 @@ management, feature backends, wire-up, new pages, cleanup) — plan at
 | Scan | `GET /libraries/{id}/trickplay-status`, scan-schedules | scan start/cancel, schedule editor, manual trickplay generate ("generate thumbnails now") |
 | Storage | `GET /system/storage`, `GET /admin/downloads` | per-library bytes, caches (capitalised + tooltips), data-dir gauge, per-row download delete |
 | Backups | `/backups` CRUD | create, download, delete, restore (applied on next restart); readable file names (`SERVER_DATE_TIME_mariner_backup.db`) + creator username |
-| Duplicates | `GET /admin/duplicates` | remove an item (file stays on disk), keep (local dismissal) |
+| Duplicates | `GET /admin/duplicates`, `POST /admin/duplicates/resolve`, `GET /admin/duplicates/resolved`, `POST /admin/duplicates/undo` | identity-first groups; one Resolve action — acknowledge (keep all) or remove selected members (file stays on disk) — persisted so the group never returns; subtle undo list |
 | Devices | `GET /sessions` | per-session revoke; revoking your own session signs you out |
 | Health | `GET /admin/health`, `GET /admin/metadata/providers`, `POST /admin/metadata/{id}/search`, `POST /admin/metadata/{id}/apply` | needs-review + missing-files buckets, missing-metadata buckets (media items / seasons / shows), manual metadata resolve modal (pick provider → search or provider id → apply) |
 | Share links | `GET/POST /share-tokens`, `DELETE /share-tokens/{token}` (revoke), `DELETE /share-tokens/{token}/purge` (delete) | create share links (guest UI page `/share/{token}`), revoke (keeps row) or delete (removes row) |
@@ -90,10 +90,14 @@ that card's restart-required options — fields themselves never show it.
   Restore writes a `restore.pending` marker; `apply_pending_restore` swaps
   the DB on the next boot — failure keeps the existing DB and logs loudly.
   Backup download is a ranged file serve (`routes/serve.rs`).
-- **Duplicates (`routes/admin.rs`).** Groups on `(size, duration_seconds)`
-  from probed items; unprobed items (no duration) are excluded; capped at
-  100 groups / 20 items. `DELETE /items/{id}` (admin-only) removes DB rows
-  and caches — the media file stays on disk and a rescan re-imports it.
+- **Duplicates (`services/ops/duplicates.rs`, ADR-077).** Identity-first:
+  items sharing a real `(provider, provider_id)` group first (same title, any
+  encode), then unenriched items by `(size, duration_seconds)`; capped at
+  100 groups / 20 items. The single Resolve action is persisted in
+  `duplicate_resolutions` (keyed by the group's canonical `group_key`) so a
+  reviewed group never returns — `acknowledge` keeps everything, `remove`
+  deletes the selected members' DB rows and caches (the media file stays on
+  disk and a rescan re-imports it). A subtle Resolved list supports undo.
 - **Media health.** Missing files + `needs_review` items (each capped at
   50) plus per-library pipeline status; `summary` is `ok` when both buckets
   are empty.

@@ -14,7 +14,6 @@
 - MAR-061 — Import wizard from Plex/Jellyfin/Emby
 - MAR-068 — Bulk metadata edit
 - MAR-079 — "Request something" inbox for non-admin users
-- MAR-060 — Duplicate-file detection with merge prompts
 - MAR-054 — Smart unconfigured home screen ordering
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
 - MAR-089 — Grandparent mode (MAR-155 only declares the profile `kind`; accessible shell/rendering deferred here)
@@ -27,7 +26,6 @@
 - MAR-144 — HLS seek can lose audio until pause/resume (client-side repro needed, hls.js)
 
 ## Lane 2 — Trust & Transparency
-- MAR-076 — Metadata match-confidence UI
 - MAR-118 — Live transcode dashboard
 - MAR-117 — 2FA/TOTP
 
@@ -57,7 +55,6 @@
 - MAR-108 — HDR tone mapping (zscale/tonemap chain)
 - MAR-130 — Plugin SDK / developer tooling
 - MAR-109 — Managed profiles + access schedules
-- MAR-110 — Metadata editor depth
 - MAR-156 — Per-library metadata language (split out of MAR-155: metadata language is a library attribute, not a profile preference; provider client bound per library at scan time)
 - MAR-134 — Alternate-title / script search
 - MAR-111 — Subtitle ecosystem: provider download (OpenSubtitles, user-action only) shipped; remaining — verify the OpenSubtitles request/response shape against live docs with a real key (the provider ships unverified, off by default), additional providers (SubDL/Podnapisi/…), bitmap OCR / HW ASS burn-in (deferred; bitmap direction undecided)
