@@ -3347,7 +3347,7 @@
         "tags": [
           "downloads"
         ],
-        "summary": "The quality tiers available for an item's download, given its source\nresolution. Subtitle tracks for the burn-in selector come from the item's\nsubtitle listing.",
+        "summary": "The quality tiers available for an item's download, given its source\nresolution.",
         "operationId": "download_options",
         "parameters": [
           {
@@ -3371,8 +3371,25 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Item not found"
+            "description": "Item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "422": {
             "description": "Invalid id",
@@ -4365,6 +4382,16 @@
           },
           "422": {
             "description": "Subtitle download not enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-item downloaded-subtitle quota exceeded",
             "content": {
               "application/json": {
                 "schema": {

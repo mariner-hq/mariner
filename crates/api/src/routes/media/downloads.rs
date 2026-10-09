@@ -142,8 +142,7 @@ async fn request_download(
 }
 
 /// The quality tiers available for an item's download, given its source
-/// resolution. Subtitle tracks for the burn-in selector come from the item's
-/// subtitle listing.
+/// resolution.
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/download/options",
@@ -151,7 +150,8 @@ async fn request_download(
     params(("id" = String, Path, description = "Media item ID")),
     responses(
         (status = 200, description = "Available download quality tiers", body = DownloadOptionsResponse),
-        (status = 404, description = "Item not found"),
+        (status = 401, description = "Not authenticated", body = ErrorBody),
+        (status = 404, description = "Item not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
     )
 )]
@@ -199,8 +199,17 @@ async fn serve_download(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let served = service
-        .get_download(auth.user.id, DownloadId::parse_str(&id)?)
+        .get_download(
+            auth.user.id,
+            DownloadId::parse_str(&id)?,
+            restriction.as_ref(),
+        )
         .await?;
     serve_file(
         &served.file_path,
@@ -544,6 +553,39 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn request_download_rejects_oversized_device_id() {
+        let db = test_db().await;
+        let (item_id, _dir) = seed_item(&db.handle, "bad_device").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let long_id = "x".repeat(129);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/items/{item_id}/download"))
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::from(format!(r#"{{"device_id":"{long_id}"}}"#)))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

@@ -1160,8 +1160,7 @@ export interface paths {
         };
         /**
          * The quality tiers available for an item's download, given its source
-         *     resolution. Subtitle tracks for the burn-in selector come from the item's
-         *     subtitle listing.
+         *     resolution.
          */
         get: operations["download_options"];
         put?: never;
@@ -8350,12 +8349,23 @@ export interface operations {
                     "application/json": components["schemas"]["DownloadOptionsResponse"];
                 };
             };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Item not found */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Invalid id */
             422: {
@@ -9168,6 +9178,15 @@ export interface operations {
             };
             /** @description Subtitle download not enabled */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Per-item downloaded-subtitle quota exceeded */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

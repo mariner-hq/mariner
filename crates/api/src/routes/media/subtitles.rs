@@ -192,6 +192,7 @@ pub async fn search_subtitles(
         (status = 200, description = "Stored subtitle track", body = SubtitleResponse),
         (status = 404, description = "Item not found", body = ErrorBody),
         (status = 422, description = "Subtitle download not enabled", body = ErrorBody),
+        (status = 429, description = "Per-item downloaded-subtitle quota exceeded", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "subtitles"

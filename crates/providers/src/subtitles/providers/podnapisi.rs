@@ -170,8 +170,8 @@ impl SubtitleProvider for PodnapisiProvider {
                 "subtitle file exceeds size cap".into(),
             ));
         }
-        let bytes = bytes.to_vec();
-        // Inflate on the blocking pool — the ZIP body is CPU-bound.
+        // Inflate on the blocking pool — the ZIP body is CPU-bound. `Bytes` is
+        // `Send + 'static` and derefs to `[u8]`, so no copy is needed.
         tokio::task::spawn_blocking(move || first_file_from_zip(&bytes))
             .await
             .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?

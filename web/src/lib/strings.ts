@@ -1506,6 +1506,7 @@ export const strings = {
     metaLine: (quality: string, size: string) => `${quality} · ${size}`,
     complete: "Download complete",
     optionsFailed: "Couldn't load download options.",
+    tracksFailed: "Couldn't load this item's subtitles.",
     downloadsFailed: "Couldn't load your downloads.",
     deleteFailed: "Couldn't remove the download.",
     retry: "Try again",

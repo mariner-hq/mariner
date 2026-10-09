@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Download } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -15,9 +15,6 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 export interface DownloadDialogProps {
   /** The target item — required, so the dialog can never render title-less. */
   item: ItemResponse;
-  /** The item's display label (show-anchored for episodes). Defaults to the
-   *  item's own title. */
-  itemLabel?: string;
   onClose: () => void;
   onStarted?: () => void;
 }
@@ -28,53 +25,41 @@ export interface DownloadDialogProps {
  * subtitle is chosen from tracks already available for the item — never
  * fetched from a provider here. The request transcodes and caches server-side.
  */
-export function DownloadDialog({ item, itemLabel, onClose, onStarted }: DownloadDialogProps) {
+export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps) {
   const tiers = useDownloadTiers(item.id);
   const tracks = useSubtitleTracks(item.id, true);
   const request = useRequestDownload(item.id);
   const [tier, setTier] = useState<string | null>(null);
   const [subtitleTrackId, setSubtitleTrackId] = useState<string | null>(null);
 
-  const tierOptions = useMemo(
-    () =>
-      (tiers.data?.tiers ?? []).map((available) => ({
-        value: available.name,
-        label: strings.downloads.tierOption(
-          available.name,
-          available.width,
-          available.height,
-          available.video_bitrate_kbps,
-        ),
+  const tierOptions = (tiers.data?.tiers ?? []).map((available) => ({
+    value: available.name,
+    label: strings.downloads.tierOption(
+      available.name,
+      available.width,
+      available.height,
+      available.video_bitrate_kbps,
+    ),
+  }));
+
+  // The effective tier is derived: the user's pick when still valid, else 720p,
+  // else the first available rung — never synchronized via an effect.
+  const effectiveTier =
+    tier != null && tierOptions.some((option) => option.value === tier)
+      ? tier
+      : (tierOptions.find((option) => option.value === "720p")?.value ?? tierOptions.at(0)?.value ?? "");
+
+  const subtitleOptions = [
+    { value: "", label: strings.downloads.subtitlesNone },
+    ...(tracks.data ?? [])
+      .filter((track) => track.servable)
+      .map((track) => ({
+        value: track.id,
+        label: track.language
+          ? (displayLanguage(track.language) ?? track.language)
+          : (track.title ?? track.format),
       })),
-    [tiers.data],
-  );
-
-  // The effective tier is derived: the user's pick when still valid,
-  // else 720p, else the first available rung — never synchronized via an
-  // effect.
-  const effectiveTier = useMemo(() => {
-    if (tier != null && tierOptions.some((option) => option.value === tier)) {
-      return tier;
-    }
-    return (
-      tierOptions.find((option) => option.value === "720p")?.value ?? tierOptions.at(0)?.value ?? ""
-    );
-  }, [tier, tierOptions]);
-
-  const subtitleOptions = useMemo(
-    () => [
-      { value: "", label: strings.downloads.subtitlesNone },
-      ...(tracks.data ?? [])
-        .filter((track) => track.servable)
-        .map((track) => ({
-          value: track.id,
-          label: track.language
-            ? (displayLanguage(track.language) ?? track.language)
-            : (track.title ?? track.format),
-        })),
-    ],
-    [tracks.data],
-  );
+  ];
 
   // On success, hold the check briefly then close. Latest-callback refs keep
   // the timer from restarting on every parent render.
@@ -100,7 +85,7 @@ export function DownloadDialog({ item, itemLabel, onClose, onStarted }: Download
       }}
       title={strings.downloads.dialogTitle}
     >
-      <p className="text-sm font-medium text-on-surface">{itemLabel ?? itemDisplayTitle(item)}</p>
+      <p className="text-sm font-medium text-on-surface">{itemDisplayTitle(item)}</p>
       <p className="mt-1 text-xs text-on-surface-variant">{strings.downloads.dialogBody}</p>
 
       <div className="mt-5 space-y-4">
@@ -163,6 +148,11 @@ export function DownloadDialog({ item, itemLabel, onClose, onStarted }: Download
         {tiers.isError && (
           <p role="alert" className="text-label-md text-error">
             {strings.downloads.optionsFailed}
+          </p>
+        )}
+        {tracks.isError && (
+          <p role="alert" className="text-label-md text-error">
+            {strings.downloads.tracksFailed}
           </p>
         )}
         {request.isError && (

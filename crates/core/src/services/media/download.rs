@@ -281,13 +281,15 @@ impl DownloadService {
 
     /// Return metadata for serving a cached download by its ID.
     ///
-    /// Verifies that `user_id` owns this download record — returns
-    /// `DownloadNotFound` on mismatch (same 404 surface as a genuinely
-    /// missing row, so caller cannot enumerate downloads by ID).
+    /// Verifies that `user_id` owns this download record and that the item is
+    /// still viewable under `restriction` — returns `DownloadNotFound` on
+    /// mismatch (same 404 surface as a genuinely missing row, so caller cannot
+    /// enumerate downloads by ID, and a revoked grant/ceiling stops serving).
     pub async fn get_download(
         &self,
         user_id: UserId,
         download_id: DownloadId,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<ServedDownload, DownloadServiceError> {
         let download = download::find_by_id(&self.pool, download_id.clone())
             .await
@@ -298,6 +300,11 @@ impl DownloadService {
                 download_id.to_string(),
             ));
         }
+        // Re-apply the session restriction at serve time: a revoked grant or a
+        // lowered ceiling must stop serving the cached copy.
+        assert_item_viewable(&self.pool, restriction, download.media_item_id.clone())
+            .await
+            .map_err(|_| DownloadServiceError::DownloadNotFound(download_id.to_string()))?;
 
         let now = now_secs();
         if download.expires_at <= now {
@@ -819,7 +826,7 @@ mod tests {
 
         // Verify get_download returns correct metadata.
         let served = service
-            .get_download(user_id.clone(), download_id.clone())
+            .get_download(user_id.clone(), download_id.clone(), None)
             .await
             .expect("get_download should succeed");
         assert_eq!(served.file_path, file_path);
@@ -837,7 +844,7 @@ mod tests {
         // Verify ownership enforcement: wrong user gets DownloadNotFound.
         let wrong_user = crate::UserId::new();
         let err = service
-            .get_download(wrong_user, download_id.clone())
+            .get_download(wrong_user, download_id.clone(), None)
             .await
             .expect_err("wrong user should be rejected");
         assert!(
@@ -859,13 +866,83 @@ mod tests {
 
         // Verify subsequent get_download returns DownloadNotFound.
         let err = service
-            .get_download(user_id, download_id.clone())
+            .get_download(user_id, download_id.clone(), None)
             .await
             .expect_err("get after delete should fail");
         assert!(
             matches!(&err, DownloadServiceError::DownloadNotFound(id) if id == &download_id.to_string()),
             "get after delete should return DownloadNotFound, got {:?}",
             err
+        );
+    }
+
+    /// The session's parental ceiling must reject a download request the same
+    /// way it rejects playback — a granted user cannot download an over-rating
+    /// item.
+    #[tokio::test]
+    async fn request_download_enforces_content_restriction() {
+        use mariner_db::models::media_metadata::NewMediaMetadata;
+
+        let db = test_support::test_db().await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let input = tmp.path().join("rated.mp4");
+        std::fs::write(&input, b"fake media").expect("write");
+        let t = now();
+
+        let lib =
+            test_support::seed_library(&db.handle, "restrict-dl-lib", LibraryType::Movie, "").await;
+        let item = mariner_db::models::media_item::insert(
+            &db.handle,
+            &NewMediaItem::builder()
+                .library_id(lib.id.clone())
+                .path(input.to_string_lossy().to_string())
+                .size(10)
+                .mtime(t)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid item"),
+        )
+        .await
+        .expect("insert item");
+        test_support::insert_media_metadata(
+            &db.handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(item.id.clone())
+                .title("Rated R Movie")
+                .content_rating(Some("R".to_owned()))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid metadata"),
+        )
+        .await
+        .expect("insert metadata");
+
+        let user_id = seed_user(&db).await;
+        mariner_db::models::user_library::grant(&db.handle, user_id.clone(), lib.id.clone())
+            .await
+            .expect("grant library");
+
+        let service = DownloadService::new(db.pool.clone(), tmp.path().join("cache"), 3600)
+            .with_write_actor(db.handle.clone());
+        let restriction = ContentRestriction::from_max_rating("PG-13");
+        let err = service
+            .request_download(
+                user_id,
+                false,
+                item.id.clone(),
+                Some(&restriction),
+                DownloadRequest {
+                    device_id: "d".to_owned(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect_err("over-rating item must be rejected");
+        assert!(
+            matches!(err, DownloadServiceError::ItemNotFound(_)),
+            "restricted item should be a 404, got {err:?}"
         );
     }
 }
