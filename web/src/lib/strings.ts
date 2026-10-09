@@ -306,6 +306,8 @@ export const strings = {
     filterNetwork: "Network",
     filterLanguage: "Language",
     filterCountry: "Country",
+    filterLibrary: "Library",
+    filterPerson: "Person",
     filterCompanyValue: "Studio name",
     filterNetworkValue: "Network name",
     filterLanguageValue: "e.g. en",

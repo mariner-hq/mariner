@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
@@ -86,5 +86,30 @@ describe("FilterSheet", () => {
     });
 
     expect(onParams).toHaveBeenLastCalledWith({ company_contains: "A24" });
+  });
+
+  it("filters by library and by person", async () => {
+    mocks("libraries.list.get").mockResolvedValue(
+      apiOk([{ id: "lib-1", name: "Family Films", item_count: 0, created_at: 1, updated_at: 1 }]),
+    );
+    mocks("search.list.get").mockResolvedValue(
+      apiOk({
+        items: [],
+        total: 0,
+        offset: 0,
+        limit: 8,
+        people: [{ id: "p-1", name: "Keanu Reeves", credit_count: 1, created_at: 1, updated_at: 1 }],
+      }),
+    );
+    const { onParams, sheet } = await openSheet();
+
+    fireEvent.click(await within(sheet).findByRole("button", { name: /Family Films/ }));
+    expect(onParams).toHaveBeenLastCalledWith({ library_in: "lib-1" });
+
+    fireEvent.change(within(sheet).getByLabelText(strings.browse.filterPerson), {
+      target: { value: "keanu" },
+    });
+    fireEvent.click(await within(sheet).findByRole("button", { name: "Keanu Reeves" }));
+    await waitFor(() => expect(onParams).toHaveBeenLastCalledWith({ library_in: "lib-1", person_in: "p-1" }));
   });
 });

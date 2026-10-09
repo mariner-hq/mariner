@@ -405,6 +405,10 @@ function fieldLabel(field: FilterField): string {
       return strings.browse.filterLanguage;
     case "country":
       return strings.browse.filterCountry;
+    case "library":
+      return strings.browse.filterLibrary;
+    case "person":
+      return strings.browse.filterPerson;
     default:
       return field;
   }
