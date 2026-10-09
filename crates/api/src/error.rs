@@ -240,6 +240,9 @@ impl From<SubtitleServiceError> for ApiError {
             SubtitleServiceError::DownloadQuotaExceeded => {
                 ApiError::TooManyRequests("too many downloaded subtitles for this item".into())
             }
+            SubtitleServiceError::NotDeletable(kind) => ApiError::UnprocessableEntity(format!(
+                "only downloaded subtitle tracks can be deleted (this track is {kind})"
+            )),
             SubtitleServiceError::DownloadFailed(_)
             | SubtitleServiceError::Provider(_)
             | SubtitleServiceError::Gateway(_) => ApiError::Internal(e.to_string()),

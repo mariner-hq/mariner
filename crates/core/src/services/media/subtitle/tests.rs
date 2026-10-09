@@ -988,3 +988,93 @@ async fn search_rejects_ungranted_standard_user() {
         .expect_err("ungranted standard user must be rejected");
     assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
 }
+
+/// Deleting a provider-downloaded track removes both the row and its file.
+#[tokio::test]
+async fn delete_removes_a_downloaded_track_and_its_file() {
+    let ctx = setup().await;
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
+    let media_dir = tempfile::tempdir().expect("tempdir");
+    let item_id = insert_movie_with_dir(&ctx, media_dir.path(), "Del.mkv").await;
+    let file = ctx.cache.path().join("downloaded.srt");
+    std::fs::write(&file, b"1\n00:00:01,000 --> 00:00:02,000\nhi\n\n").expect("write");
+    subtitle::insert_or_ignore(
+        &ctx.handle,
+        &NewSubtitle {
+            media_item_id: item_id.clone(),
+            language: Some("en".to_owned()),
+            title: Some("Some.Release".to_owned()),
+            format: "srt".to_owned(),
+            source: SubtitleSource::Downloaded,
+            forced: false,
+            is_default: false,
+            hearing_impaired: false,
+            track_index: None,
+            file_path: Some(file.to_string_lossy().into_owned()),
+            converted_path: None,
+            provider: Some("subdl".to_owned()),
+            provider_file_id: Some("1".to_owned()),
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert downloaded row");
+    let track_id = subtitle::find_by_media_item_id(&ctx.pool, item_id.clone())
+        .await
+        .expect("rows")[0]
+        .id
+        .clone();
+
+    service
+        .delete(item_id.clone(), track_id, None, None)
+        .await
+        .expect("delete");
+    assert!(subtitle::find_by_media_item_id(&ctx.pool, item_id)
+        .await
+        .expect("rows")
+        .is_empty());
+    assert!(!file.exists(), "cached downloaded file removed");
+}
+
+/// Embedded/sidecar tracks are owned by the probe/scanner and are not
+/// deletable through the subtitle API.
+#[tokio::test]
+async fn delete_rejects_non_downloaded_track() {
+    let ctx = setup().await;
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
+    let item_id = insert_movie(&ctx, "del_external").await;
+    subtitle::insert_or_ignore(
+        &ctx.handle,
+        &NewSubtitle {
+            media_item_id: item_id.clone(),
+            language: Some("en".to_owned()),
+            title: None,
+            format: "srt".to_owned(),
+            source: SubtitleSource::External,
+            forced: false,
+            is_default: false,
+            hearing_impaired: false,
+            track_index: None,
+            file_path: Some("/movies/side.srt".to_owned()),
+            converted_path: None,
+            provider: None,
+            provider_file_id: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert external row");
+    let track_id = subtitle::find_by_media_item_id(&ctx.pool, item_id.clone())
+        .await
+        .expect("rows")[0]
+        .id
+        .clone();
+
+    let err = service
+        .delete(item_id, track_id, None, None)
+        .await
+        .expect_err("external track must not be deletable");
+    assert!(matches!(err, SubtitleServiceError::NotDeletable(_)));
+}

@@ -264,6 +264,7 @@ export const PlayerShell = memo(function PlayerShell() {
           label: languageName || track.language || strings.player.default,
           languageName,
           language: track.language ?? "",
+          detail: track.title ?? null,
           forced: track.forced,
           servable: track.servable,
           hearingImpaired: track.hearing_impaired,

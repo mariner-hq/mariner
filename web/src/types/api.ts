@@ -1485,7 +1485,12 @@ export interface paths {
         get: operations["serve_subtitle"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a provider-downloaded subtitle track (row + cached file).
+         * @description Embedded streams and sidecar files cannot be deleted here — they are owned
+         *     by the probe/scanner and would just be re-discovered.
+         */
+        delete: operations["delete_subtitle"];
         options?: never;
         head?: never;
         patch?: never;
@@ -9352,6 +9357,47 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_subtitle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+                /** @description Subtitle track id */
+                track_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subtitle track deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item or track not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Track is not a downloaded subtitle */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

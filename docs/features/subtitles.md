@@ -49,6 +49,9 @@ any enabled provider:
   release, SDH/forced).
 - `POST /api/v1/items/{id}/subtitles/download` — fetch a candidate, store it
   as a `downloaded` track, then serve it like any other.
+- `DELETE /api/v1/items/{id}/subtitles/{track_id}` — delete a provider-downloaded
+  track (row + cached file). Embedded streams and sidecar files cannot be
+  deleted here (they are owned by the probe/scanner).
 
 **Search anchors episodes on their show.** A movie searches by its own
 IMDb/TMDb id (title/year fallback). An episode searches by its **show** —
@@ -60,9 +63,11 @@ Providers:
 
 | Provider | Auth | Notes |
 |---|---|---|
-| OpenSubtitles | API key | Search + download validated against the live service (happy path). |
-| SubDL | API key | Shape from the official SubDL API docs; free tier 2,000 req/day. |
-| Podnapisi | keyless | Shape from a reference client; ⚠️ unverified against the live service (and its TLS setup is non-standard) — confirm before enabling. |
+| OpenSubtitles | API key | Richest metadata: download counts, uploader, fps, SDH/forced. Search + download validated against the live service. |
+| SubDL | API key | Requests `unpack=1&hi=1&releases=1`; exposes fps/SDH but **no download count, uploader, or forced flag** (API limitation), so its rows show fewer tags. |
+| Podnapisi | — | **Disabled** (unverified against the live service; non-standard TLS). The implementation is kept but not built or offered until verified. |
+
+**Multiple providers.** When more than one provider is enabled, a search queries them **concurrently** and returns the **union** (deduped by provider + file id), then ranks by download count. Downloads dispatch to the candidate's own provider. There is no "default + fallback" — the user sees releases from every provider and picks. (SubDL rows have no download count, so they naturally rank after OpenSubtitles' most-downloaded results.)
 
 Security and safety:
 

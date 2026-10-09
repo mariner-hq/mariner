@@ -167,6 +167,10 @@ pub enum SubtitleServiceError {
     #[error("too many downloaded subtitles for this item")]
     DownloadQuotaExceeded,
 
+    /// The track cannot be deleted (only provider-downloaded tracks can).
+    #[error("this subtitle track cannot be deleted: {0}")]
+    NotDeletable(String),
+
     /// A subtitle provider failed.
     #[error(transparent)]
     Provider(#[from] mariner_providers::subtitles::SubtitleProviderError),

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Captions, Image, Play } from "lucide-react";
+import { ArrowLeft, Captions, Download, Image, Play } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
+import { DownloadDialog } from "@/components/downloads/DownloadDialog";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useEpisodeArt } from "@/hooks/use-episode-poster";
@@ -56,6 +57,7 @@ export function ItemDetailPage() {
   const [crewExpanded, setCrewExpanded] = useState(false);
   const [artOpen, setArtOpen] = useState(false);
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
+  const [downloadOpen, setDownloadOpen] = useState(false);
   const pinPoster = usePosterPin();
   // The continue-watching row (if any) — powers the Resume button's launch
   // hint. Called unconditionally (hooks must not follow early returns).
@@ -184,6 +186,14 @@ export function ItemDetailPage() {
                   <Captions className="h-4 w-4" aria-hidden="true" />
                   {strings.subtitles.heading}
                 </Button>
+                <Button
+                  variant="outline"
+                  className="gap-2"
+                  onClick={() => setDownloadOpen(true)}
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  {strings.downloads.title}
+                </Button>
                 <SubtitlePickerDialog
                   itemId={item.id}
                   itemTitle={heroTitle}
@@ -191,6 +201,9 @@ export function ItemDetailPage() {
                   open={subtitlesOpen}
                   onClose={() => setSubtitlesOpen(false)}
                 />
+                {downloadOpen && (
+                  <DownloadDialog item={item} onClose={() => setDownloadOpen(false)} />
+                )}
               </>
             )}
             <FavoriteButton item={item} />

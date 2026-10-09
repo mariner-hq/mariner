@@ -190,12 +190,12 @@ api_key = ""
 # Environment variable: MARINER_SUBTITLES__DOWNLOAD__SUBDL__BASE_URL
 # base_url = "https://api.subdl.com/api/v1"
 
-# Podnapisi (keyless). Unverified against the live service — confirm before
-# enabling.
-[subtitles.download.podnapisi]
-# Default: false
-# Environment variable: MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__ENABLED
-enabled = false
+# Podnapisi (keyless) — EXPERIMENTAL, currently DISABLED. The implementation is
+# kept but the provider is not built or offered in the UI until it is verified
+# against the live service (its TLS setup is non-standard). The keys below are
+# accepted for forward-compatibility but have no effect today.
+# [subtitles.download.podnapisi]
+# enabled = false
 # Environment variable: MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__BASE_URL
 # base_url = "https://www.podnapisi.net"
 

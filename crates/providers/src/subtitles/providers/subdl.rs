@@ -94,6 +94,11 @@ impl SubtitleProvider for SubdlProvider {
             .header("Accept", "application/json")
             .query(&[("api_key", self.api_key.as_str())])
             .query(&[("unpack", "1")])
+            // `hi=1` includes the hearing-impaired flag and `releases=1` the
+            // release list — without them SubDL omits the SDH tag (the API
+            // docs gate both behind these flags).
+            .query(&[("hi", "1")])
+            .query(&[("releases", "1")])
             .query(&[("type", if is_episode { "tv" } else { "movie" })]);
         if !query.languages.is_empty() {
             let languages = query
@@ -281,10 +286,29 @@ struct SubtitleEntry {
     name: Option<String>,
     #[serde(default)]
     url: Option<String>,
-    #[serde(default)]
+    // SubDL documents `fps` as either a JSON number or a string ("23.976").
+    #[serde(default, deserialize_with = "de_fps")]
     fps: Option<f64>,
     #[serde(default)]
     unpack_files: Vec<UnpackFile>,
+}
+
+/// Tolerate `fps` as a number or a numeric string (`"23.976"` or `null`).
+fn de_fps<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Fps {
+        Num(f64),
+        Str(String),
+    }
+    Ok(match Option::<Fps>::deserialize(deserializer)? {
+        Some(Fps::Num(n)) => Some(n),
+        Some(Fps::Str(s)) => s.trim().parse().ok(),
+        None => None,
+    })
 }
 
 #[derive(Deserialize)]

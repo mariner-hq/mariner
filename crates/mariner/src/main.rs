@@ -1471,17 +1471,6 @@ fn subdl_provider(
     Ok(Box::new(provider))
 }
 
-/// Build one Podnapisi provider from its config (keyless).
-fn podnapisi_provider(
-    cfg: &mariner_core::config::SubtitleProviderConfig,
-) -> Result<Box<dyn mariner_core::SubtitleProvider>, mariner_core::SubtitleProviderError> {
-    let mut provider = mariner_core::PodnapisiProvider::new()?;
-    if let Some(base) = &cfg.base_url {
-        provider = provider.with_base_url(base.clone());
-    }
-    Ok(Box::new(provider))
-}
-
 /// Build the configured subtitle providers, in priority order.
 ///
 /// Adding a provider is a new row in the spec table — the bin never
@@ -1489,6 +1478,11 @@ fn podnapisi_provider(
 /// is included only when enabled; keyed providers additionally need a non-empty
 /// key. A provider whose HTTP client fails to build is warned and skipped — one
 /// broken provider must never disable the others.
+///
+/// Podnapisi is intentionally **not** wired: it is unverified against the live
+/// service (non-standard TLS), so it stays out of the selectable set. Its
+/// implementation lives on in `mariner-providers` for a future verification
+/// pass.
 fn build_subtitle_providers(
     config: &mariner_core::config::SubtitleDownloadConfig,
 ) -> Vec<std::sync::Arc<dyn mariner_core::SubtitleProvider>> {
@@ -1521,12 +1515,6 @@ fn build_subtitle_providers(
             keyed: true,
             config: |c| &c.subdl,
             build: subdl_provider,
-        },
-        Spec {
-            name: "podnapisi",
-            keyed: false,
-            config: |c| &c.podnapisi,
-            build: podnapisi_provider,
         },
     ];
 

@@ -180,6 +180,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::subtitles::download_subtitle,
         routes::subtitles::preview_subtitle,
         routes::subtitles::serve_subtitle,
+        routes::subtitles::delete_subtitle,
         routes::trickplay::get_trickplay_manifest,
         routes::trickplay::get_trickplay_sprite,
         routes::trickplay::get_trickplay_status,

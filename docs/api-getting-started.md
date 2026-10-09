@@ -521,7 +521,9 @@ change under you.
   on first serve** (a one-time cost — can take tens of seconds for large
   files); the result is cached, so later requests are instant. Bitmap
   formats (PGS/VobSub) are listed but rejected at serve time (422) —
-  they cannot be converted to WebVTT.
+  they cannot be converted to WebVTT. Provider-downloaded tracks can be
+  removed with `DELETE /api/v1/items/{id}/subtitles/{track_id}` (embedded
+  and sidecar tracks cannot).
 - **Offline downloads**: `GET /api/v1/items/{id}/download/options` lists the
   quality tiers available for the item (the source-aware ladder);
   `POST /api/v1/items/{id}/download` with `{ device_id, tier,

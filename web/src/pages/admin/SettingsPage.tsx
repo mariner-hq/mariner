@@ -95,7 +95,6 @@ const SUBTITLES_CARD_KEYS = [
   "subtitles.opensubtitles.api_key",
   "subtitles.subdl.enabled",
   "subtitles.subdl.api_key",
-  "subtitles.podnapisi.enabled",
 ];
 
 /** Pick the card's settings from the snapshot, preserving registry order. */

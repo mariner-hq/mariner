@@ -703,6 +703,10 @@ export const client = {
       subtitles: {
         get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{id}/subtitles", { params: { path: { id } }, ...init }),
+        deleteById: {
+          delete: (id: string, track_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.DELETE("/api/v1/items/{id}/subtitles/{track_id}", { params: { path: { id, track_id } }, ...init }),
+        },
         download: {
           post: (id: string, body: components["schemas"]["SubtitleDownloadRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
             api.POST("/api/v1/items/{id}/subtitles/download", { params: { path: { id } }, body, ...init }),

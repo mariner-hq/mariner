@@ -286,4 +286,46 @@ impl SubtitleService {
             )),
         }
     }
+
+    /// Delete a provider-**downloaded** subtitle track (its row and cached
+    /// file). Embedded streams and sidecar files are owned by the probe/scanner
+    /// and are rejected — removing those rows would just make discovery
+    /// recreate them.
+    pub async fn delete(
+        &self,
+        item_id: ItemId,
+        track_id: SubtitleId,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<(&UserId, bool)>,
+    ) -> Result<(), SubtitleServiceError> {
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
+        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        if let Some((viewer, is_admin)) = viewer {
+            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id)
+                .await
+                .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
+            {
+                return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
+            }
+        }
+
+        let track = subtitle::find_by_id_and_item(&self.pool, track_id.clone(), item_id.clone())
+            .await?
+            .ok_or_else(|| SubtitleServiceError::TrackNotFound(track_id.to_string()))?;
+        if track.source != SubtitleSource::Downloaded {
+            return Err(SubtitleServiceError::NotDeletable(
+                track.source.as_str().to_owned(),
+            ));
+        }
+
+        // Remove the cached source and any converted WebVTT (best-effort).
+        for path in [track.file_path.as_deref(), track.converted_path.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        subtitle::delete(self.wa()?, track_id, item_id).await?;
+        Ok(())
+    }
 }

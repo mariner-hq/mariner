@@ -40,7 +40,10 @@ pub fn router() -> Router<crate::AppState> {
             "/api/v1/items/:id/subtitles/preview",
             post(preview_subtitle),
         )
-        .route("/api/v1/items/:id/subtitles/:track_id", get(serve_subtitle))
+        .route(
+            "/api/v1/items/:id/subtitles/:track_id",
+            get(serve_subtitle).delete(delete_subtitle),
+        )
 }
 
 /// List every discoverable subtitle track for a media item.
@@ -139,6 +142,45 @@ pub async fn serve_subtitle(
         .header(header::VARY, "Cookie")
         .body(Body::from(bytes))
         .map_err(|e| ApiError::Internal(format!("failed to build subtitle response: {e}")))
+}
+
+/// Delete a provider-downloaded subtitle track (row + cached file).
+///
+/// Embedded streams and sidecar files cannot be deleted here — they are owned
+/// by the probe/scanner and would just be re-discovered.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/items/{id}/subtitles/{track_id}",
+    params(
+        ("id" = String, Path, description = "Media item id"),
+        ("track_id" = String, Path, description = "Subtitle track id"),
+    ),
+    responses(
+        (status = 204, description = "Subtitle track deleted"),
+        (status = 404, description = "Item or track not found", body = ErrorBody),
+        (status = 422, description = "Track is not a downloaded subtitle", body = ErrorBody),
+    ),
+    tag = "subtitles"
+)]
+pub async fn delete_subtitle(
+    State(service): State<SubtitleService>,
+    auth: AuthUser,
+    Path((id, track_id)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    service
+        .delete(
+            ItemId::parse_str(&id)?,
+            SubtitleId::parse_str(&track_id)?,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Search external subtitle providers for an item.

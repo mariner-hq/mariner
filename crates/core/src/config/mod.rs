@@ -495,9 +495,6 @@ impl Config {
             }
             "subtitles.subdl.enabled" => serde_json::json!(self.subtitles.download.subdl.enabled),
             "subtitles.subdl.api_key" => serde_json::json!(self.subtitles.download.subdl.api_key),
-            "subtitles.podnapisi.enabled" => {
-                serde_json::json!(self.subtitles.download.podnapisi.enabled)
-            }
             "subtitles.download.languages" => {
                 serde_json::json!(self.subtitles.download.languages)
             }
@@ -718,9 +715,6 @@ impl Config {
             }
             "subtitles.subdl.api_key" => {
                 self.subtitles.download.subdl.api_key = value.as_str().unwrap_or("").to_owned();
-            }
-            "subtitles.podnapisi.enabled" => {
-                self.subtitles.download.podnapisi.enabled = value.as_bool().unwrap_or(false);
             }
             "subtitles.download.languages" => {
                 let mut codes: Vec<String> = Vec::new();

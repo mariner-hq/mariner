@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -9,6 +9,7 @@ import { displayLanguage, languageFlag } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 import {
+  useDeleteSubtitle,
   useDownloadSubtitle,
   usePreviewSubtitle,
   useSearchSubtitles,
@@ -51,6 +52,7 @@ export function SubtitlePickerDialog({
   const search = useSearchSubtitles(itemId);
   const download = useDownloadSubtitle(itemId);
   const preview = usePreviewSubtitle(itemId);
+  const remove = useDeleteSubtitle(itemId);
   const [previewKey, setPreviewKey] = useState<string | null>(null);
 
   const candidates = useMemo(() => search.data ?? [], [search.data]);
@@ -138,11 +140,31 @@ export function SubtitlePickerDialog({
                 {!track.servable && (
                   <Badge variant="muted">{strings.subtitles.notSupported}</Badge>
                 )}
+                {track.source === "downloaded" && (
+                  <button
+                    type="button"
+                    aria-label={strings.subtitles.removeTrack(
+                      track.title ?? track.language ?? track.format,
+                    )}
+                    title={strings.subtitles.remove}
+                    onClick={() => remove.mutate(track.id)}
+                    disabled={remove.isPending}
+                    className="ml-auto rounded-md p-1.5 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-error disabled:opacity-50"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
               </li>
             ))}
           </ul>
         ) : (
           <p className="text-body-md text-on-surface-variant">{strings.subtitles.none}</p>
+        )}
+
+        {remove.isError && (
+          <p role="alert" className="text-label-md text-error">
+            {strings.subtitles.removeFailed}
+          </p>
         )}
 
         {search.isError && (

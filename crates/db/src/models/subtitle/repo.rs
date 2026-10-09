@@ -72,6 +72,32 @@ pub async fn insert_or_ignore(
     }
 }
 
+/// Delete a subtitle track row, scoped to its owning media item. Returns true
+/// when a row was removed.
+pub async fn delete(
+    write_actor: &WriteActorHandle,
+    id: SubtitleId,
+    media_item_id: ItemId,
+) -> Result<bool, ModelError> {
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericDelete {
+            table: TableName::Subtitles,
+            filter_columns: vec!["id", "media_item_id"],
+            filter_values: vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(media_item_id.to_string()),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let rows = rx
+        .await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows > 0)
+}
+
 /// Find all subtitle tracks for a media item — embedded first (by track
 /// index), then sidecars (by path).
 pub async fn find_by_media_item_id(

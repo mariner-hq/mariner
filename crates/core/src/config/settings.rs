@@ -466,13 +466,6 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Subtitles,
     },
     SettingDef {
-        key: "subtitles.podnapisi.enabled",
-        kind: SettingKind::Bool,
-        env_var: Some("MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__ENABLED"),
-        hot: false, // provider gateway built at startup
-        section: SettingSection::Subtitles,
-    },
-    SettingDef {
         key: "subtitles.download.languages",
         kind: SettingKind::LanguageList,
         env_var: Some("MARINER_SUBTITLES__DOWNLOAD__LANGUAGES"),
