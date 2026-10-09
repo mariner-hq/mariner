@@ -141,7 +141,6 @@ export const ShellTopBar = memo(function ShellTopBar({
             event.preventDefault();
             onSearch(query);
           }}
-          data-tour="search"
           className="group relative hidden w-full max-w-xl sm:block"
           role="search"
         >
@@ -208,7 +207,7 @@ export const ShellTopBar = memo(function ShellTopBar({
           trigger={
             // Account capsule: avatar + display name + chevron. The wrapper
             // button owns the accessible name; the capsule is presentational.
-            <span className="flex h-10 items-center gap-2 rounded-full border border-white/10 bg-white/5 py-1 pl-1 pr-2.5 text-on-surface backdrop-blur-md transition-colors hover:border-white/20 hover:bg-white/10 md:pr-3.5" data-tour="profile">
+            <span className="flex h-10 items-center gap-2 rounded-full border border-white/10 bg-white/5 py-1 pl-1 pr-2.5 text-on-surface backdrop-blur-md transition-colors hover:border-white/20 hover:bg-white/10 md:pr-3.5">
               <Avatar name={displayName} src={avatarUrl} size="sm" className="h-7 w-7 rounded-full border-0 md:h-8 md:w-8" />
               <span className="hidden max-w-36 truncate text-sm font-medium md:block">{displayName}</span>
               <ChevronDown className="hidden h-4 w-4 text-on-surface-variant md:block" aria-hidden="true" />

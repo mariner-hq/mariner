@@ -1,35 +1,24 @@
-import { lazy, Suspense, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
-import { useModalFocus } from "@/hooks/use-modal-focus";
-import { TourSpotlight } from "./components/TourSpotlight";
-import { useAnchoredRect } from "./hooks/use-anchored-rect";
-import { useTourTarget } from "./hooks/use-tour-target";
+import { useEffect } from "react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { cn } from "@/lib/utils";
+import { strings } from "@/lib/strings";
+import { TourIllustration } from "./components/TourIllustration";
 import { useWelcomeTour } from "./hooks/use-welcome-tour";
 import { TOUR_STEPS } from "./lib/tour-steps";
 
-// The positioning library is only needed once the tour opens, so the callout
-// (its only @floating-ui consumer) is split out of the entry bundle. The
-// spotlight needs no positioning library — just the already-measured rect.
-const TourCallout = lazy(() =>
-  import("./components/TourCallout").then((module) => ({ default: module.TourCallout })),
-);
-
 /**
- * First-run guided tour: anchored callouts over the home surface. Mounted by
- * HomePage once it has content; completion is stored per account, so the tour
- * is first-run per user, not per device.
+ * First-run guided tour: a self-contained walkthrough of mock UI. It renders
+ * its own illustrations rather than anchoring to live elements, so it works on
+ * any home state (including an empty library) and never fights the app's
+ * layout. Completion is stored per account.
  */
 export function WelcomeTour() {
   const { active, stepIndex, stepCount, saveError, next, back, finish } = useWelcomeTour();
   const step = TOUR_STEPS[stepIndex];
-  const element = useTourTarget(step.target, active);
-  const rect = useAnchoredRect(element);
-  const panelRef = useRef<HTMLDivElement>(null);
 
-  // Focus trap, Escape-to-dismiss, and scroll lock for the overlay.
-  useModalFocus(active, panelRef, finish);
-
-  // Arrow keys drive the steps on top of the focus trap's Escape handling.
+  // Arrow keys drive the steps; Dialog owns the focus trap and Escape.
   useEffect(() => {
     if (!active) return;
     function onKey(event: KeyboardEvent) {
@@ -48,23 +37,61 @@ export function WelcomeTour() {
 
   if (!active) return null;
 
-  return createPortal(
-    <>
-      <TourSpotlight rect={rect} />
-      <Suspense fallback={null}>
-        <TourCallout
-          step={step}
-          rect={rect}
-          index={stepIndex}
-          count={stepCount}
-          panelRef={panelRef}
-          saveError={saveError}
-          onNext={next}
-          onBack={back}
-          onFinish={finish}
-        />
-      </Suspense>
-    </>,
-    document.body,
+  const isLast = stepIndex === stepCount - 1;
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) finish();
+      }}
+      title={strings.tour.title}
+      className="max-w-2xl p-6"
+    >
+      <TourIllustration variant={step.key} />
+      <h3 className="mt-4 text-headline-md font-headline-md text-on-surface">{step.title}</h3>
+      <p className="mt-1.5 text-body-md text-on-surface-variant">{step.body}</p>
+      {saveError && (
+        <p role="alert" className="mt-2 text-xs text-error">
+          {strings.tour.saveError}
+        </p>
+      )}
+
+      <div className="mt-5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5" aria-hidden="true">
+          {Array.from({ length: stepCount }, (_, dotIndex) => (
+            <span
+              key={dotIndex}
+              className={cn(
+                "h-1.5 rounded-full transition-all",
+                dotIndex === stepIndex ? "w-6 bg-accent-sea-glass" : "w-1.5 bg-surface-container-highest",
+              )}
+            />
+          ))}
+        </div>
+        <p className="sr-only" role="status" aria-live="polite">
+          {strings.tour.stepOf(stepIndex + 1, stepCount)}
+        </p>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={finish}
+            className="text-body-md text-on-surface-variant transition-colors hover:text-on-surface"
+          >
+            {strings.tour.skip}
+          </button>
+          {stepIndex > 0 && (
+            <Button variant="ghost" size="sm" className="gap-1.5" onClick={back}>
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              {strings.tour.back}
+            </Button>
+          )}
+          <Button variant="accent" size="sm" className="gap-1.5" onClick={isLast ? finish : next}>
+            {isLast ? strings.tour.done : strings.tour.next}
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+    </Dialog>
   );
 }

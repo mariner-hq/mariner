@@ -1549,19 +1549,19 @@ export const strings = {
     saveError: "Couldn't save your progress — try again.",
     stepOf: (current: number, total: number) => `${current} of ${total}`,
     steps: {
-      featured: {
-        title: "Your featured picks",
-        body: "The hero surfaces what to watch next — play it or open the details.",
+      welcome: {
+        title: "Welcome to Mariner",
+        body: "Here's the tour — a quick look at how the app is laid out.",
       },
-      continueWatching: {
-        title: "Pick up where you left off",
-        body: "Anything you've started shows here, saved at your exact position.",
+      browse: {
+        title: "Browse your library",
+        body: "Featured picks and recently added rows put your media front and centre.",
       },
       search: {
         title: "Find anything fast",
         body: "Search your whole library from the top bar, or press Ctrl/Cmd-K.",
       },
-      nav: {
+      navigate: {
         title: "Move around",
         body: "Jump between Home, Movies, Shows and more from the navigation.",
       },

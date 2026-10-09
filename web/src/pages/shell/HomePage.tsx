@@ -193,27 +193,30 @@ export function HomePage() {
     const isAdmin = user?.is_admin === true;
     const hasLibraries = libraries.length > 0;
     return (
-      <EmptyState
-        title={hasLibraries ? strings.home.emptyNoItemsTitle : strings.home.emptyTitle}
-        body={
-          hasLibraries
-            ? strings.home.emptyNoItems
-            : isAdmin
-              ? strings.home.emptyBody
-              : strings.home.emptyAskOwner
-        }
-        action={
-          isAdmin && !hasLibraries ? (
-            <Button variant="accent" onClick={() => void navigate({ to: "/setup" })}>
-              {strings.home.emptyAction}
-            </Button>
-          ) : isAdmin && hasLibraries ? (
-            <Button variant="accent" onClick={() => void navigate({ to: "/admin/libraries" })}>
-              {strings.home.emptyGoToLibraries}
-            </Button>
-          ) : undefined
-        }
-      />
+      <>
+        <WelcomeTour />
+        <EmptyState
+          title={hasLibraries ? strings.home.emptyNoItemsTitle : strings.home.emptyTitle}
+          body={
+            hasLibraries
+              ? strings.home.emptyNoItems
+              : isAdmin
+                ? strings.home.emptyBody
+                : strings.home.emptyAskOwner
+          }
+          action={
+            isAdmin && !hasLibraries ? (
+              <Button variant="accent" onClick={() => void navigate({ to: "/setup" })}>
+                {strings.home.emptyAction}
+              </Button>
+            ) : isAdmin && hasLibraries ? (
+              <Button variant="accent" onClick={() => void navigate({ to: "/admin/libraries" })}>
+                {strings.home.emptyGoToLibraries}
+              </Button>
+            ) : undefined
+          }
+        />
+      </>
     );
   }
 
@@ -222,7 +225,7 @@ export function HomePage() {
       <WelcomeTour />
 
       {featured.length > 0 && (
-        <section data-tour="featured" className="space-y-4">
+        <section className="space-y-4">
           <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{strings.home.featured}</h2>
           <CinemaHero
             slides={heroSlides}
@@ -233,16 +236,14 @@ export function HomePage() {
       )}
 
       {continueWatching.length > 0 && (
-        <div data-tour="continue-watching">
-          <MediaRow
-            variant="wide"
-            title={strings.home.continueWatching}
-            items={continueWatching}
-            progress={progress}
-            onSelect={goToItem}
-            onPlay={goToPlayer}
-          />
-        </div>
+        <MediaRow
+          variant="wide"
+          title={strings.home.continueWatching}
+          items={continueWatching}
+          progress={progress}
+          onSelect={goToItem}
+          onPlay={goToPlayer}
+        />
       )}
 
       {/* Up next — the server owns the sequence walk and omits shows the row

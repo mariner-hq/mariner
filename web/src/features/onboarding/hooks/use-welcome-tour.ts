@@ -19,10 +19,9 @@ export interface WelcomeTourState {
 /**
  * First-run tour state. The tour opens once the account has not completed it
  * and preferences have loaded; finishing or skipping persists completion to
- * the profile, so it never reappears — on this device or any other.
- *
- * The caller only mounts the tour on a content-bearing surface (HomePage's
- * empty state returns first), so there is no separate `enabled` flag.
+ * the profile, so it never reappears — on this device or any other. The tour
+ * is self-contained (mock UI), so it does not depend on the page having any
+ * content — it runs on an empty library too.
  *
  * Completion is written optimistically into the preferences cache, so the
  * overlay closes immediately; a failed write rolls the cache back, which

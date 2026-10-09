@@ -251,34 +251,6 @@
   background-position: var(--sprite-position);
 }
 
-/* Guided-tour layer (design-system.md §8): the spotlight geometry is a
-   per-frame runtime rect, so the component sets --tour-* custom properties
-   (via cssVars) and these rules map them onto the layout — never inline
-   layout styles. The scrim/callout sit above the app's z-40/z-50 chrome. */
-@utility z-tour-scrim {
-  z-index: 60;
-}
-
-@utility z-tour-callout {
-  z-index: 61;
-}
-
-@utility max-w-tour-callout {
-  max-width: calc(100vw - 2rem);
-}
-
-@utility transition-tour-spotlight {
-  transition-property: top, left, width, height;
-}
-
-.tour-spotlight {
-  top: var(--tour-top);
-  left: var(--tour-left);
-  width: var(--tour-width);
-  height: var(--tour-height);
-  box-shadow: 0 0 0 9999px var(--color-overlay-scrim);
-}
-
 /* Indeterminate progress sweep (scan file-walk — no denominator yet). The
    global prefers-reduced-motion rule collapses the animation. */
 @keyframes progress-sweep {

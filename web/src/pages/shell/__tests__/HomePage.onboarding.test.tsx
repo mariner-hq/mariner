@@ -109,7 +109,7 @@ describe("HomePage onboarding tour", () => {
 
     renderHomePage();
 
-    expect(await screen.findByText(strings.tour.steps.featured.title)).toBeInTheDocument();
+    expect(await screen.findByText(strings.tour.steps.welcome.body)).toBeInTheDocument();
   });
 
   it("does not show the tour once the account has completed it", async () => {
@@ -121,7 +121,7 @@ describe("HomePage onboarding tour", () => {
     // Wait for both queries to settle before asserting absence.
     expect(await screen.findByText("Featured")).toBeInTheDocument();
     await waitFor(() => expect(prefsGet).toHaveBeenCalled());
-    expect(screen.queryByText(strings.tour.steps.featured.title)).not.toBeInTheDocument();
+    expect(screen.queryByText(strings.tour.steps.welcome.body)).not.toBeInTheDocument();
   });
 
   it("persists completion when the tour is skipped", async () => {
@@ -129,10 +129,24 @@ describe("HomePage onboarding tour", () => {
     seedCompleted(false);
 
     renderHomePage();
-    await screen.findByText(strings.tour.steps.featured.title);
+    await screen.findByText(strings.tour.steps.welcome.body);
 
     fireEvent.click(screen.getByRole("button", { name: strings.tour.skip }));
 
     await waitFor(() => expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: true }));
+  });
+
+  it("shows the tour on an empty library (self-contained walkthrough)", async () => {
+    // No libraries at all: HomePage renders the empty state, and the mock-UI
+    // tour still runs because it no longer depends on live content.
+    homeGetMock.mockResolvedValue(
+      apiOk({ libraries: [], featured: [], continue_watching: [], favorites: [], recently_added: [] }),
+    );
+    seedCompleted(false);
+
+    renderHomePage();
+
+    expect(await screen.findByText(strings.tour.steps.welcome.body)).toBeInTheDocument();
+    expect(screen.getByText(strings.home.emptyTitle)).toBeInTheDocument();
   });
 });

@@ -26,7 +26,6 @@ export const ShellRail = memo(function ShellRail({
   return (
     <nav
       id="shell-rail"
-      data-tour="nav"
       className={cn(
         "fixed bottom-0 left-0 top-0 z-40 hidden flex-col border-r border-white/10 bg-surface-container-low/30 backdrop-blur-xl lg:flex",
         collapsed ? "w-20" : "w-64",

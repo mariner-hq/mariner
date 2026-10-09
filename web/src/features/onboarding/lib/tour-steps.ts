@@ -1,40 +1,19 @@
-import type { Placement } from "@floating-ui/react";
 import { strings } from "@/lib/strings";
-import { TOUR_TARGETS, type TourTarget } from "./tour-targets";
+import type { TourIllustrationVariant } from "../components/TourIllustration";
 
-/** One stop on the guided tour: the element to spotlight and the copy shown
- *  in its callout. Order is the presentation order. */
+/** One stop on the guided tour: a mock-UI illustration plus its copy. Order is
+ *  the presentation order. The tour is self-contained — steps reference a mock
+ *  illustration variant, not a live DOM element. */
 export interface TourStep {
-  target: TourTarget;
+  key: TourIllustrationVariant;
   title: string;
   body: string;
-  placement: Placement;
 }
 
 export const TOUR_STEPS: readonly TourStep[] = [
-  {
-    target: TOUR_TARGETS.featured,
-    ...strings.tour.steps.featured,
-    placement: "bottom",
-  },
-  {
-    target: TOUR_TARGETS.continueWatching,
-    ...strings.tour.steps.continueWatching,
-    placement: "top",
-  },
-  {
-    target: TOUR_TARGETS.search,
-    ...strings.tour.steps.search,
-    placement: "bottom",
-  },
-  {
-    target: TOUR_TARGETS.nav,
-    ...strings.tour.steps.nav,
-    placement: "right",
-  },
-  {
-    target: TOUR_TARGETS.profile,
-    ...strings.tour.steps.profile,
-    placement: "bottom-end",
-  },
+  { key: "welcome", ...strings.tour.steps.welcome },
+  { key: "browse", ...strings.tour.steps.browse },
+  { key: "search", ...strings.tour.steps.search },
+  { key: "navigate", ...strings.tour.steps.navigate },
+  { key: "profile", ...strings.tour.steps.profile },
 ];
