@@ -594,6 +594,29 @@ mod tests {
         assert!(next > thursday);
     }
 
+    #[test]
+    fn validate_rejects_out_of_range_clock_values() {
+        assert!(validate_schedule(
+            "stub",
+            &ScheduleSpec::Daily {
+                hour: 24,
+                minute: 0
+            }
+        )
+        .is_err());
+        assert!(validate_schedule(
+            "stub",
+            &ScheduleSpec::Weekly {
+                weekday: 7,
+                hour: 0,
+                minute: 0
+            }
+        )
+        .is_err());
+        assert!(validate_schedule("stub", &ScheduleSpec::Daily { hour: 4, minute: 0 }).is_ok());
+        assert!(validate_schedule("stub", &ScheduleSpec::Interval { seconds: 30 }).is_err());
+    }
+
     struct StubExecutor {
         kind: &'static str,
     }

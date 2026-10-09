@@ -242,6 +242,11 @@ impl DeviceService {
                 mariner_db::models::error::ModelError::DeviceNotFound(into.to_string()),
             ));
         }
+        if target.merged_into_id.is_some() {
+            return Err(ServiceError::InvalidInput(
+                "cannot merge into a device that was itself merged away".to_owned(),
+            ));
+        }
         let now = util::now_secs()?;
         Ok(device::merge(self.wa()?, from, into, now).await?)
     }
@@ -256,6 +261,49 @@ impl DeviceService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{seed_device, seed_user, test_db};
+
+    fn service(db: &crate::test_support::TestDb) -> DeviceService {
+        DeviceService::new(db.pool.clone()).with_write_actor(db.handle.clone())
+    }
+
+    #[tokio::test]
+    async fn resolve_walks_the_full_merge_chain() {
+        let db = test_db().await;
+        let user = seed_user(&db.handle, "viewer", false).await;
+        let svc = service(&db);
+
+        let a = seed_device(&db.handle, &user.id).await;
+        let b = seed_device(&db.handle, &user.id).await;
+        let c = seed_device(&db.handle, &user.id).await;
+        // A → B → C: a re-login presenting A's token must resolve to C.
+        svc.merge(&a.id, &b.id, &user.id, false).await.expect("a→b");
+        svc.merge(&b.id, &c.id, &user.id, false).await.expect("b→c");
+
+        let resolved = svc
+            .resolve(user.id.clone(), Some(&a.token), None)
+            .await
+            .expect("resolve");
+        assert_eq!(resolved.id, c.id);
+    }
+
+    #[tokio::test]
+    async fn merge_rejects_an_already_merged_target() {
+        let db = test_db().await;
+        let user = seed_user(&db.handle, "viewer", false).await;
+        let svc = service(&db);
+
+        let a = seed_device(&db.handle, &user.id).await;
+        let b = seed_device(&db.handle, &user.id).await;
+        let c = seed_device(&db.handle, &user.id).await;
+        svc.merge(&b.id, &c.id, &user.id, false).await.expect("b→c");
+
+        let err = svc
+            .merge(&a.id, &b.id, &user.id, false)
+            .await
+            .expect_err("b is already merged away");
+        assert!(matches!(err, ServiceError::InvalidInput(_)));
+    }
 
     #[test]
     fn user_agent_labelling_covers_common_browsers() {

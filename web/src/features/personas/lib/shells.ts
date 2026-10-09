@@ -76,7 +76,8 @@ export const SHELL_VARIANTS: Record<PersonaKind, ShellVariant> = {
   },
 };
 
-/** The shell variant for a persona (unknown kinds fall back to standard). */
+/** The shell variant for a persona. Callers narrow via `asPersonaKind`, which
+ *  maps unknown kinds to `standard`. */
 export function shellFor(kind: PersonaKind): ShellVariant {
   return SHELL_VARIANTS[kind];
 }

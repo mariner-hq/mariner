@@ -1403,7 +1403,7 @@ export const strings = {
     url: "URL",
     webhookUrlPlaceholder: "https://hooks.example.com/mariner",
     delete: "Delete",
-    devicesBody: "Sessions that have signed in to this server.",
+    devicesBody: "Devices that have signed in to this server.",
     healthBody: "Checks that every media file is present on disk and flags metadata that needs review.",
     syncTitle: "Server sync",
     syncBody: "Pair with another Mariner server to mirror libraries and watch state.",
