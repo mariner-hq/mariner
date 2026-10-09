@@ -116,7 +116,7 @@ A shared TV library is fully navigable: `GET /share/{token}/shows/{id}`
 `GET /share/{token}/{items,shows,seasons}/{id}/images/{kind}` (the local
 artwork cache, which is session-gated on the authenticated routes). Each
 checks the entity's owning library against the token's scope
-(`ShareService::validate_scope_for_library`); an item token cannot browse its
+(`ShareService::ensure_library_in_scope`); an item token cannot browse its
 containing show/season. Episodes are ordinary media items, so the guest
 item/stream/HLS path plays them unchanged.
 
