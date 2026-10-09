@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePreferences, useSetPreference } from "@/features/profile/hooks/use-preferences";
 import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { TOUR_STEPS } from "../lib/tour-steps";
@@ -35,6 +35,18 @@ export function useWelcomeTour(): WelcomeTourState {
   const completed =
     preferences?.find((preference) => preference.key === TOUR_COMPLETION_KEY)?.value === true;
   const active = !isLoading && !isError && preferences !== undefined && !completed;
+
+  // Restart from the first step whenever the tour (re)opens. The hook stays
+  // mounted on Home, so without this a replay would resume on the last step.
+  // Skipped on an error rollback (the write failed) so the user keeps their
+  // place instead of being thrown back to the start.
+  const wasActive = useRef(false);
+  useEffect(() => {
+    if (active && !wasActive.current && !setPreference.isError) {
+      setStepIndex(0);
+    }
+    wasActive.current = active;
+  }, [active, setPreference.isError]);
 
   const { mutate } = setPreference;
   const finish = useCallback(() => {

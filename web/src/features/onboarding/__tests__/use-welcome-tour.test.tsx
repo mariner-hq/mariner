@@ -1,4 +1,6 @@
-import { act, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderHookWithProvider } from "@/test/render-page";
@@ -6,6 +8,7 @@ import { apiOk } from "@/test/api";
 import { useWelcomeTour } from "@/features/onboarding/hooks/use-welcome-tour";
 import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { TOUR_STEPS } from "@/features/onboarding/lib/tour-steps";
+import { profileKeys } from "@/lib/query-keys";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -112,5 +115,35 @@ describe("useWelcomeTour", () => {
       act(() => result.current.next());
     }
     expect(result.current.stepIndex).toBe(TOUR_STEPS.length - 1);
+  });
+
+  it("restarts at the first step when the tour reopens", async () => {
+    prefsGet.mockResolvedValue(apiOk(snapshot()));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+
+    const { result } = renderHook(() => useWelcomeTour(), { wrapper });
+    await waitFor(() => expect(result.current.active).toBe(true));
+
+    act(() => {
+      result.current.next();
+      result.current.next();
+    });
+    expect(result.current.stepIndex).toBe(2);
+
+    // Completing the tour closes it…
+    act(() => {
+      queryClient.setQueryData(profileKeys.preferences, snapshot(true).preferences);
+    });
+    await waitFor(() => expect(result.current.active).toBe(false));
+
+    // …and reopening it (the replay reset) starts again from the first step.
+    act(() => {
+      queryClient.setQueryData(profileKeys.preferences, snapshot().preferences);
+    });
+    await waitFor(() => expect(result.current.active).toBe(true));
+    expect(result.current.stepIndex).toBe(0);
   });
 });

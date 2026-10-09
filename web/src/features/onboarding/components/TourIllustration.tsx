@@ -1,4 +1,5 @@
-import { Bell, Film, Heart, Home, Library, Search, Tags } from "lucide-react";
+import type { ReactNode } from "react";
+import { Accessibility, Bell, Film, Heart, Home, Library, LogOut, Search, Tags, User } from "lucide-react";
 import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
@@ -26,18 +27,13 @@ function Poster({ className }: { className?: string }) {
 const RAIL_ICONS = [Home, Film, Tags, Library, Heart] as const;
 
 /** Faux top bar matching the shell: real logo left, centred search, actions
- *  right. `focus` highlights the search pill or the account avatar. */
-function TopBar({ focus }: { focus?: "search" | "profile" }) {
+ *  right. `focus="profile"` highlights the account avatar. */
+function TopBar({ focus }: { focus?: "profile" }) {
   return (
     <div className="flex items-center gap-2 border-b border-outline-variant/30 px-3 py-2">
       <MarinerLogo size={18} aria-hidden="true" className="shrink-0" />
       <div className="flex min-w-0 flex-1 justify-center px-2">
-        <div
-          className={cn(
-            "hidden h-5 w-32 items-center gap-1.5 rounded-full border border-outline-variant/50 bg-white/5 px-2 sm:flex",
-            focus === "search" && RING,
-          )}
-        >
+        <div className="hidden h-5 w-32 items-center gap-1.5 rounded-full border border-outline-variant/50 bg-white/5 px-2 sm:flex">
           <Search className="h-2.5 w-2.5 text-on-surface-variant/60" aria-hidden="true" />
           <Bar className="w-16" />
         </div>
@@ -89,8 +85,33 @@ function Rows({ count = 4 }: { count?: number }) {
   );
 }
 
-/** Faux quick-search palette (the `/search` route): rounded search, filter
- *  tabs, and a results grid — matching the real tool. */
+/** One row of the faux account dropdown — real icon + real label. */
+function MenuItem({ icon: Icon, children }: { icon: typeof User; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-on-surface">
+      <Icon className="h-3 w-3 shrink-0 text-on-surface-variant" aria-hidden="true" />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+/** Faux account dropdown matching the shell capsule menu. */
+function ProfileMenu() {
+  return (
+    <div className={cn("w-48 rounded-lg border border-outline-variant bg-surface-container-high p-1.5 shadow-2xl", RING)}>
+      <div className="space-y-1.5 px-2 py-1.5">
+        <Bar className="w-20" />
+        <Bar className="w-12" />
+      </div>
+      <div className="my-1 h-px bg-outline-variant/30" />
+      <MenuItem icon={User}>{strings.shell.profile.openProfile}</MenuItem>
+      <MenuItem icon={LogOut}>{strings.shell.profile.signOut}</MenuItem>
+      <MenuItem icon={Accessibility}>{strings.errorPages.easyReading}</MenuItem>
+    </div>
+  );
+}
+
+/** Full-screen quick-search palette matching the `/search` overlay. */
 function SearchPalette() {
   const tabs = [
     strings.search.filterAll,
@@ -100,7 +121,7 @@ function SearchPalette() {
     strings.search.filterPeople,
   ];
   return (
-    <div className="w-full p-3">
+    <div className="mx-auto w-full max-w-md rounded-2xl border border-outline-variant bg-surface-container-high p-4 shadow-2xl">
       <div
         className={cn(
           "flex h-9 items-center gap-2 rounded-full border border-outline-variant bg-surface-container px-3",
@@ -116,9 +137,7 @@ function SearchPalette() {
             key={tab}
             className={cn(
               "rounded-full px-2.5 py-0.5 text-[10px] font-medium",
-              index === 0
-                ? "bg-accent-sea-glass/15 text-accent-sea-glass"
-                : "text-on-surface-variant/60",
+              index === 0 ? "bg-accent-sea-glass/15 text-accent-sea-glass" : "text-on-surface-variant/60",
             )}
           >
             {tab}
@@ -138,28 +157,10 @@ function SearchPalette() {
 }
 
 function Body({ variant }: { variant: TourIllustrationVariant }) {
-  if (variant === "search") return <SearchPalette />;
-
   if (variant === "profile") {
     return (
       <div className="flex flex-1 justify-end p-3">
-        <div
-          className={cn(
-            "w-44 space-y-1.5 rounded-lg border border-outline-variant/40 bg-surface-container-high p-2 shadow-lg",
-            RING,
-          )}
-        >
-          <Bar className="mb-2 w-20" />
-          <div className="h-px bg-outline-variant/30" />
-          <div className="flex items-center gap-2 px-1 py-1">
-            <Home className="h-3 w-3 text-on-surface-variant/60" aria-hidden="true" />
-            <Bar className="w-16" />
-          </div>
-          <div className="flex items-center gap-2 px-1 py-1">
-            <Heart className="h-3 w-3 text-on-surface-variant/60" aria-hidden="true" />
-            <Bar className="w-12" />
-          </div>
-        </div>
+        <ProfileMenu />
       </div>
     );
   }
@@ -198,15 +199,27 @@ function PlayGlyph() {
 /**
  * A self-contained illustration of the app for a tour step. It is a decorative
  * mock — no live data and no real DOM anchoring — so the tour works even on an
- * empty library and never fights the app's layout.
+ * empty library and never fights the app's layout. The search step is drawn as
+ * the full-screen quick-search overlay, not inside the app frame.
  */
 export function TourIllustration({ variant }: { variant: TourIllustrationVariant }) {
+  if (variant === "search") {
+    return (
+      <div
+        aria-hidden="true"
+        className="relative w-full overflow-hidden rounded-xl border border-outline-variant/40 bg-overlay-scrim p-4 pt-10"
+      >
+        <SearchPalette />
+      </div>
+    );
+  }
+
   return (
     <div
       aria-hidden="true"
       className="relative w-full overflow-hidden rounded-xl border border-outline-variant/40 bg-surface-container-low"
     >
-      <TopBar focus={variant === "search" ? "search" : variant === "profile" ? "profile" : undefined} />
+      <TopBar focus={variant === "profile" ? "profile" : undefined} />
       <div className="flex min-h-[11rem]">
         <Body variant={variant} />
       </div>
