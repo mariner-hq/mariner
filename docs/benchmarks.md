@@ -252,6 +252,11 @@ aggregate write:
 | Shape | Before | After |
 |---|---|---|
 | metadata upsert + aggregate write | ~1.1 ms/item (growing) | **0.051 ms/item (flat)** |
+| …with the `WHEN(title/overview changed)` update guard | — | **0.021 ms/item** |
+
+The aggregate write changes no indexed column, so guarding the FTS update trigger
+(`WHEN old.title IS NOT new.title OR old.overview IS NOT new.overview`) skips the
+rebuild entirely (`measured`, SQLite 3.46, 3,000 items).
 
 `EXPLAIN QUERY PLAN` for the trigger delete is now a rowid seek —
 `SCAN search_index VIRTUAL TABLE INDEX 0:=` with the map on its PK index —
