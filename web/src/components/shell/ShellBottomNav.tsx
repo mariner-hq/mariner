@@ -10,7 +10,7 @@ export const ShellBottomNav = memo(function ShellBottomNav({ isAdmin }: { isAdmi
   const { pathname } = useLocation();
   const adminActive = isActive(pathname, "/admin");
   return (
-    <nav className="fixed bottom-0 left-0 z-40 flex w-full items-center justify-around rounded-t-xl border-t border-outline-variant bg-surface-container-high px-gutter-mobile py-2 shadow-lg lg:hidden">
+    <nav data-tour="nav" className="fixed bottom-0 left-0 z-40 flex w-full items-center justify-around rounded-t-xl border-t border-outline-variant bg-surface-container-high px-gutter-mobile py-2 shadow-lg lg:hidden">
       {BOTTOM_NAV.map(({ to, label, icon: Icon }) => {
         const active = isActive(pathname, to);
         return (

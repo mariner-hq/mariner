@@ -201,6 +201,11 @@ export const strings = {
       label: "Easy Reading",
       hint: "Larger text and higher contrast.",
     },
+    tour: {
+      title: "Product tour",
+      replay: "Replay product tour",
+      hint: "Take the guided tour of Mariner again.",
+    },
     password: {
       title: "Change password",
       section: "Password",
@@ -1527,12 +1532,34 @@ export const strings = {
   },
   tour: {
     title: "Welcome to Mariner",
-    body: "Three things to get you started.",
-    step1: "Browse your library",
-    step2: "Search anything",
-    step3: "Invite the family",
-    gotIt: "Got it",
+    body: "A quick look at where everything lives.",
+    next: "Next",
+    back: "Back",
+    done: "Got it",
     skip: "Skip tour",
+    stepOf: (current: number, total: number) => `${current} of ${total}`,
+    steps: {
+      featured: {
+        title: "Your featured picks",
+        body: "The hero surfaces what to watch next — play it or open the details.",
+      },
+      continueWatching: {
+        title: "Pick up where you left off",
+        body: "Anything you've started shows here, saved at your exact position.",
+      },
+      search: {
+        title: "Find anything fast",
+        body: "Search your whole library from the top bar, or press Ctrl/Cmd-K.",
+      },
+      nav: {
+        title: "Move around",
+        body: "Jump between Home, Movies, Shows and more from the navigation.",
+      },
+      profile: {
+        title: "Make it yours",
+        body: "Your profile holds your name, avatar, and playback preferences.",
+      },
+    },
   },
   errorPages: {
     notFoundTitle: "This page drifted offshore",

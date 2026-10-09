@@ -1,9 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { CinemaHero, type CinemaHeroSlide } from "@/components/media/CinemaHero";
 import { MediaRow } from "@/components/media/MediaRow";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
-import { WelcomeTour } from "@/components/shell/WelcomeTour";
+import { WelcomeTour } from "@/features/onboarding/WelcomeTour";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Button } from "@/components/ui/Button";
@@ -16,26 +16,13 @@ import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
-/** Persisted "tour already seen" flag — the tour is first-visit only. */
-const TOUR_DONE_KEY = "mariner.tour.done";
+type ItemResponse = components["schemas"]["ItemResponse"];
 
 /** Hero carousel depth — the server already caps featured, this guards. */
 const HERO_SLIDES = 6;
 
 /** Home favorites rail cap — the top of the user's list, not the full grid. */
 const FAVORITES_ROW_LIMIT = 12;
-
-type ItemResponse = components["schemas"]["ItemResponse"];
-
-function readTourDone(): boolean {
-  // Storage can be unavailable (private mode, disabled cookies, some test
-  // environments) — treat that as "never seen" rather than crashing.
-  try {
-    return window.localStorage.getItem(TOUR_DONE_KEY) === "done";
-  } catch {
-    return false;
-  }
-}
 
 /** Hero meta line — year · rating; runtime only for playable items (TV
  *  shows carry no runtime). */
@@ -117,7 +104,6 @@ export function HomePage() {
   // swap insurance so no section crashes on undefined data.
   const feed = useHomeFeed();
   const navigate = useNavigate();
-  const [showTour, setShowTour] = useState(() => !readTourDone());
 
   // Deriving these lists behind memos keeps the section memos below stable
   // (a bare `feed.data?.featured ?? []` inline would be a fresh array every
@@ -157,15 +143,6 @@ export function HomePage() {
       setPlaybackLaunch(id, row.position_seconds, row.duration_seconds ?? 0);
     }
     void navigate({ to: "/player/$id", params: { id } });
-  }
-
-  function dismissTour() {
-    try {
-      window.localStorage.setItem(TOUR_DONE_KEY, "done");
-    } catch {
-      // Storage unavailable — the tour simply shows again next visit.
-    }
-    setShowTour(false);
   }
 
   // The empty state must only appear once the feed resolved — while loading
@@ -242,10 +219,10 @@ export function HomePage() {
 
   return (
     <div className="space-y-12 py-4">
-      {showTour && <WelcomeTour onDismiss={dismissTour} />}
+      <WelcomeTour enabled={!nothingToShow} />
 
       {featured.length > 0 && (
-        <section className="space-y-4">
+        <section data-tour="featured" className="space-y-4">
           <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{strings.home.featured}</h2>
           <CinemaHero
             slides={heroSlides}
@@ -256,14 +233,16 @@ export function HomePage() {
       )}
 
       {continueWatching.length > 0 && (
-        <MediaRow
-          variant="wide"
-          title={strings.home.continueWatching}
-          items={continueWatching}
-          progress={progress}
-          onSelect={goToItem}
-          onPlay={goToPlayer}
-        />
+        <div data-tour="continue-watching">
+          <MediaRow
+            variant="wide"
+            title={strings.home.continueWatching}
+            items={continueWatching}
+            progress={progress}
+            onSelect={goToItem}
+            onPlay={goToPlayer}
+          />
+        </div>
       )}
 
       {/* Up next — the server owns the sequence walk and omits shows the row
