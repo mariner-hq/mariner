@@ -28,6 +28,7 @@ pub mod playback_state;
 pub mod profile;
 pub mod profile_preference;
 pub mod provider_id;
+pub mod provider_score;
 pub mod scan_schedule;
 pub mod session;
 pub mod share_token;
@@ -82,6 +83,7 @@ pub use playback_state::{MonthlyWatchStat, PlaybackState, UpsertPlaybackState, U
 pub use profile::{NewProfile, Profile, UpdateAdminProfile, UpdateProfile};
 pub use profile_preference::ProfilePreference;
 pub use provider_id::{NewProviderId, ProviderId, ProviderIdEntity};
+pub use provider_score::{NewProviderScore, ProviderScore, ScoreEntity, ScoreMetric, ScoreSample};
 pub use scan_schedule::{ScanSchedule, UpsertScanSchedule};
 pub use session::{NewSession, Session, SessionWithUser};
 pub use share_token::{NewShareToken, ShareScope, ShareToken};

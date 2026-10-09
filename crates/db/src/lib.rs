@@ -23,7 +23,7 @@ pub use mariner_types::{
     DetectionMethod, DownloadId, GenreId, ImageId, ItemId, LibraryId, LibraryType, MarkerKind,
     MarkerSource, MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId, MediaItemCrewId,
     MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaTechnicalInfoId, MetadataOverrideId,
-    PartyId, PersonId, PlaybackStateId, ProfileId, ProviderIdRowId, ScanScheduleId, SeasonId,
-    SessionId, ShowId, SmartPlaylistId, SubtitleId, TrailerId, TrickplayId, UserFavoriteId, UserId,
-    WebhookConfigId,
+    PartyId, PersonId, PlaybackStateId, ProfileId, ProviderIdRowId, ProviderScoreRowId,
+    ScanScheduleId, SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId, TrailerId,
+    TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
 };

@@ -353,8 +353,10 @@ fn sort_expr(field: SortField, branch: Branch) -> &'static str {
         (SortField::ReleaseDate, Branch::Show) => "ts.first_aired",
         (SortField::Rating, Branch::Item) => "mm.vote_average",
         (SortField::Rating, Branch::Show) => "ts.score",
-        (SortField::Popularity, Branch::Item) => "mm.vote_count",
-        (SortField::Popularity, Branch::Show) => "ts.score",
+        (SortField::Popularity, Branch::Item) => "mm.mariner_popularity",
+        (SortField::Popularity, Branch::Show) => "ts.mariner_popularity",
+        (SortField::MarinerScore, Branch::Item) => "mm.mariner_score",
+        (SortField::MarinerScore, Branch::Show) => "ts.mariner_score",
         (SortField::Runtime, Branch::Item) => {
             "COALESCE(CAST(ov_runtime.override_value AS INTEGER), mm.runtime)"
         }
@@ -719,6 +721,57 @@ fn push_clause(
             };
             push_scalar(b, expr, operator, value)
         }
+        FilterField::MarinerScore => {
+            let expr = match branch {
+                Branch::Item => "mm.mariner_score",
+                Branch::Show => "ts.mariner_score",
+            };
+            push_scalar(b, expr, operator, value)
+        }
+        FilterField::ProviderScore => {
+            let FilterValue::ProviderScore {
+                provider,
+                metric,
+                threshold,
+            } = value
+            else {
+                return Err(ModelError::InvalidModel(
+                    "provider_score expects a provider-score value",
+                ));
+            };
+            let entity_type = match branch {
+                Branch::Item => "movie",
+                Branch::Show => "show",
+            };
+            let id_expr = match branch {
+                Branch::Item => "mi.id",
+                Branch::Show => "ts.id",
+            };
+            let comparison = match operator {
+                FilterOperator::Gt => " > ",
+                FilterOperator::Gte => " >= ",
+                FilterOperator::Lt => " < ",
+                FilterOperator::Lte => " <= ",
+                _ => {
+                    return Err(ModelError::InvalidModel(
+                        "provider_score accepts only comparison operators",
+                    ))
+                }
+            };
+            b.push("EXISTS (SELECT 1 FROM provider_scores ps WHERE ps.entity_type = ");
+            b.push_bind(entity_type);
+            b.push(" AND ps.entity_id = ");
+            b.push(id_expr);
+            b.push(" AND ps.provider = ");
+            b.push_bind(provider.to_ascii_lowercase());
+            b.push(" AND ps.metric = ");
+            b.push_bind(metric.as_str());
+            b.push(" AND ps.normalized");
+            b.push(comparison);
+            b.push_bind(*threshold);
+            b.push(")");
+            Ok(())
+        }
         FilterField::Genre => {
             let ids = expect_text_list(operator, value)?;
             let (prefix, suffix) = match operator {
@@ -870,6 +923,11 @@ fn push_scalar_bind(b: &mut QueryBuilder<Sqlite>, value: &FilterValue) -> Result
         FilterValue::TextList(_) => {
             return Err(ModelError::InvalidModel(
                 "a list value needs 'in' or 'not_in'",
+            ))
+        }
+        FilterValue::ProviderScore { .. } => {
+            return Err(ModelError::InvalidModel(
+                "a provider-score value needs the provider_score field",
             ))
         }
     }

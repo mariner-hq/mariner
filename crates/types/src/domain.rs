@@ -164,6 +164,10 @@ id_type!(
     ProviderIdRowId,
     "A provider-id registry row's unique identifier."
 );
+id_type!(
+    ProviderScoreRowId,
+    "A provider-score registry row's unique identifier."
+);
 id_type!(PersonId, "A person's unique identifier.");
 id_type!(ShowId, "A TV show's unique identifier.");
 id_type!(SeasonId, "A TV season's unique identifier.");

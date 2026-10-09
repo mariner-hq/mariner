@@ -13,6 +13,7 @@
 use crate::{CollectionId, GenreId, LibraryId, PersonId};
 use serde::{Deserialize, Serialize};
 
+use crate::models::provider_score::ScoreMetric;
 use crate::models::ModelError;
 
 pub fn expect_text_list(
@@ -98,6 +99,8 @@ pub enum SortField {
     Rating,
     /// Provider popularity signal.
     Popularity,
+    /// Normalized Mariner quality score (0–100).
+    MarinerScore,
     /// Runtime in minutes (shows: average episode runtime).
     Runtime,
     /// On-disk size (shows: sum of their episodes).
@@ -181,6 +184,12 @@ pub enum FilterField {
     OriginalLanguage,
     /// Country of origin.
     Country,
+    /// Normalized Mariner quality score (0–100).
+    MarinerScore,
+    /// A specific provider's score metric, filtered by its normalized 0–100
+    /// value (e.g. a Rotten Tomatoes critic score). The provider/metric pair
+    /// lives in the clause's [`FilterValue::ProviderScore`].
+    ProviderScore,
 }
 
 /// A comparison operator. Which operators a field accepts is validated at the
@@ -211,6 +220,13 @@ pub enum FilterValue {
     Float(f64),
     Bool(bool),
     TextList(Vec<String>),
+    /// A per-provider score threshold: the provider's native metric normalized
+    /// to 0–100. Only valid on [`FilterField::ProviderScore`].
+    ProviderScore {
+        provider: String,
+        metric: ScoreMetric,
+        threshold: f64,
+    },
 }
 
 impl FilterNode {
@@ -280,6 +296,7 @@ pub fn sort_token(key: SortKey) -> String {
         SortField::ReleaseDate => "release_date",
         SortField::Rating => "rating",
         SortField::Popularity => "popularity",
+        SortField::MarinerScore => "mariner_score",
         SortField::Runtime => "runtime",
         SortField::Size => "size",
         SortField::EpisodeCount => "episode_count",
@@ -306,7 +323,8 @@ pub fn parse_sort_key(token: &str) -> Option<SortKey> {
         "year" => SortField::Year,
         "release_date" | "release" => SortField::ReleaseDate,
         "rating" => SortField::Rating,
-        "popularity" => SortField::Popularity,
+        "popularity" | "mariner_popularity" => SortField::Popularity,
+        "mariner_score" | "score" | "mariner" => SortField::MarinerScore,
         "runtime" => SortField::Runtime,
         "size" => SortField::Size,
         "episode_count" | "episodes" => SortField::EpisodeCount,
@@ -440,6 +458,65 @@ pub fn validate_clause(
                 _ => {
                     return Err(ModelError::InvalidModel(
                         "this filter expects a numeric value",
+                    ))
+                }
+            }
+        }
+        FilterField::MarinerScore => {
+            if matches!(
+                operator,
+                FilterOperator::In
+                    | FilterOperator::NotIn
+                    | FilterOperator::Contains
+                    | FilterOperator::Eq
+                    | FilterOperator::NotEq
+            ) {
+                return Err(ModelError::InvalidModel(
+                    "mariner_score accepts only comparison operators",
+                ));
+            }
+            match value {
+                FilterValue::Number(_) | FilterValue::Float(_) => {}
+                _ => {
+                    return Err(ModelError::InvalidModel(
+                        "mariner_score expects a numeric value",
+                    ))
+                }
+            }
+        }
+        FilterField::ProviderScore => {
+            if matches!(
+                operator,
+                FilterOperator::In
+                    | FilterOperator::NotIn
+                    | FilterOperator::Contains
+                    | FilterOperator::Eq
+                    | FilterOperator::NotEq
+            ) {
+                return Err(ModelError::InvalidModel(
+                    "provider_score accepts only comparison operators",
+                ));
+            }
+            match value {
+                FilterValue::ProviderScore {
+                    provider,
+                    threshold,
+                    ..
+                } => {
+                    if provider.trim().is_empty() {
+                        return Err(ModelError::InvalidModel(
+                            "provider_score requires a provider",
+                        ));
+                    }
+                    if !threshold.is_finite() || !(0.0..=100.0).contains(threshold) {
+                        return Err(ModelError::InvalidModel(
+                            "provider_score threshold must be between 0 and 100",
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(ModelError::InvalidModel(
+                        "provider_score expects a provider-score value",
                     ))
                 }
             }
