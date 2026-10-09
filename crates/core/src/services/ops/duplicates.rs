@@ -159,8 +159,17 @@ impl DuplicateService {
         })
     }
 
-    /// Revert a resolution so the group returns to the queue. Idempotent.
+    /// Revert a resolution so the group returns to the queue. Idempotent for an
+    /// acknowledgement; a removal cannot be undone (its members are gone) and
+    /// is rejected server-side.
     pub async fn undo(&self, group_key: &str) -> Result<(), ServiceError> {
+        if let Some(existing) =
+            duplicate_resolution::find_by_group_key(&self.pool, group_key).await?
+        {
+            if existing.action == DuplicateAction::Remove.as_str() {
+                return Err(ModelError::InvalidModel("a removal cannot be undone").into());
+            }
+        }
         duplicate_resolution::delete_by_group_key(self.wa()?, group_key).await?;
         Ok(())
     }

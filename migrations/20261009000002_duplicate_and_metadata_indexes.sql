@@ -1,4 +1,4 @@
--- Duplicate-review and metadata-presentability indexes (ADR-076 / ADR-077).
+-- Duplicate-review indexes (ADR-077).
 --
 -- Identity-tier duplicate detection groups media_metadata by (provider,
 -- provider_id) with a provider <> 'fallback' filter; the partial index lets

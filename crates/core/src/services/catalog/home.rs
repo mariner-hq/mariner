@@ -11,14 +11,12 @@
 //!   is sufficient for rows.
 //! - **Featured** (the hero) contains only entries with metadata, a poster AND
 //!   a backdrop — a full-bleed hero needs landscape art.
-//! - **Continue-watching** and **favorites** are user-action lists and are
-//!   deliberately NOT filtered: if the user started watching something without
-//!   artwork it must still be fetchable and resumable. Their episode → season →
-//!   show poster fallback is resolved later, at the DTO layer, so the response
-//!   stays fully self-contained (`art_chain_resolved`).
-//! - **Up next** is likewise a user-action list (what to play after a
-//!   finished episode), never artwork-filtered, and omitted entirely when the
-//!   viewer has finished nothing.
+//! - **Continue-watching**, **up-next** and **favorites** are user-action lists:
+//!   they are not artwork-filtered (an in-progress item without art must stay
+//!   resumable; the episode → season → show poster fallback is resolved later at
+//!   the DTO layer). They ARE filtered by metadata presence, though — a fully
+//!   missing item is hidden everywhere.
+//! - **Up next** is omitted entirely when the viewer has finished nothing.
 //!
 //! The composition deliberately spans several capability services — library,
 //! browse, playback, favorites — because the feed is a read-model aggregate of

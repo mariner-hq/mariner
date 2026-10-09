@@ -37,6 +37,21 @@ impl DuplicateAction {
     }
 }
 
+/// A single resolution by its group key, if present.
+pub async fn find_by_group_key(
+    pool: &SqlitePool,
+    group_key: &str,
+) -> Result<Option<DuplicateResolution>, ModelError> {
+    sqlx::query_as::<_, DuplicateResolution>(
+        "SELECT id, group_key, action, resolved_by, resolved_at \
+         FROM duplicate_resolutions WHERE group_key = ?1",
+    )
+    .bind(group_key)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// The newest `limit` resolutions, newest first — a bounded undo list so the
 /// admin page never materializes an unbounded history.
 pub async fn find_all_limited(

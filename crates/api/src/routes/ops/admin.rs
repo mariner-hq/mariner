@@ -945,6 +945,41 @@ mod tests {
                 .is_err(),
             "the member's DB row is gone"
         );
+
+        // The resolution was persisted in the same savepoint, so the group is
+        // no longer detected.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/duplicates")
+                    .header("cookie", cookie.clone())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(body_json(res)
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|group| group["group_key"] != "identity:tmdb:603"));
+
+        // A removal cannot be undone server-side.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/duplicates/undo")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"group_key":"identity:tmdb:603"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

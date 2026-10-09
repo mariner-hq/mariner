@@ -617,6 +617,47 @@ async fn metadata_less_and_bare_fallback_items_are_hidden() {
 }
 
 #[tokio::test]
+async fn title_override_rescues_providerless_item() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let hidden = test_support::seed_media_item(&db.handle, &lib.id, "/movies/rescued.mkv").await;
+
+    let query = BrowseQuery::new(BrowseScope::Library(lib.id.clone()), 0, 20);
+    let params = BrowseParams {
+        query: &query,
+        restriction: None,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    };
+    assert!(
+        browse_matches(&db.pool, &params)
+            .await
+            .expect("browse")
+            .is_empty(),
+        "a provider-less item with no override is hidden"
+    );
+
+    let t = test_support::now_secs();
+    crate::models::metadata_override::insert(
+        &db.handle,
+        &crate::models::NewMetadataOverride {
+            media_item_id: hidden.id.clone(),
+            field_name: "title".to_owned(),
+            override_value: "Rescued".to_owned(),
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert title override");
+
+    let matches = browse_matches(&db.pool, &params).await.expect("browse");
+    assert_eq!(matches.len(), 1, "the title override makes it presentable");
+    assert_eq!(matches[0].id(), hidden.id.to_string());
+}
+
+#[tokio::test]
 async fn company_and_network_filters_match_their_sources() {
     let db = test_support::test_db().await;
     let movie_lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
