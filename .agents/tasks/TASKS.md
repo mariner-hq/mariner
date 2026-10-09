@@ -11,7 +11,6 @@
 - MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory (subtitle half ships in MAR-155; audio + per-show memory remain)
 - MAR-067 — Scheduled jobs (trickplay, scans, image actions, markers)
 - MAR-088 — Multi-language UI + auto locale detection
-- MAR-077 — One-click setup wizard, auto-detected folders
 - MAR-069 — Watch-time stats (per-user + admin; self-service read half ships in MAR-155 as GET /me/stats)
 - MAR-061 — Import wizard from Plex/Jellyfin/Emby
 - MAR-068 — Bulk metadata edit
@@ -134,3 +133,9 @@
     fallback → one refetch, `PlayerProvider.tsx`; documented in
     `streaming-validation.md` §items-without-probe); optionally extend the
     remux whitelist to ac3/eac3 (~90 items → zero-CPU).
+- MAR-158 — Pre-0.1.0 onboarding journey polish (MAR-077 follow-up): re-walk
+  register → detect folders → create libraries → scan → home against a fresh
+  install; revisit the hard register → `/setup` redirect and the per-step
+  "skip for now" (no re-entry point once skipped); polish wizard copy, layout,
+  and empty/error states. UI/UX only — the wizard's behavior is verified and
+  closed.
