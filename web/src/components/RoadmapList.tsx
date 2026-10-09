@@ -74,8 +74,8 @@ export function RoadmapList() {
             </span>
           </div>
           <ul className="mt-3 space-y-2">
-            {release.changes.map((change) => (
-              <li key={change.text} className="flex items-start gap-2 text-sm text-on-surface-variant">
+            {release.changes.map((change, changeIndex) => (
+              <li key={`${changeIndex}:${change.kind}`} className="flex items-start gap-2 text-sm text-on-surface-variant">
                 <Badge variant={KIND_BADGE[change.kind]} className="mt-0.5 shrink-0">
                   {strings.roadmap.kindLabels[change.kind]}
                 </Badge>

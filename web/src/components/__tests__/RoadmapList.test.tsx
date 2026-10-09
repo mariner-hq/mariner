@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import { renderWithProvider } from "@/test/render-page";
 import { strings } from "@/lib/strings";
-import type { RoadmapRelease } from "@/lib/mock";
+import type { RoadmapRelease } from "@/lib/roadmap";
 
 const { useRoadmapReleasesMock } = vi.hoisted(() => ({ useRoadmapReleasesMock: vi.fn() }));
 

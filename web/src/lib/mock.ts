@@ -6,6 +6,7 @@
  */
 import type { components } from "@/types/api";
 import { ART_BASE_URL } from "@/lib/constants";
+import type { RoadmapRelease } from "@/lib/roadmap";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 type LibraryResponse = components["schemas"]["LibraryResponse"];
@@ -348,24 +349,8 @@ export const mockDetectedFolders: DetectedFolder[] = [
   { path: "/mnt/media/tv", type: "tv", size_bytes: 1_800_000_000_000, item_count: 86 },
 ];
 
-/** Roadmap entry taxonomy — drives the icon/label per change line. */
-export type RoadmapChangeKind = "added" | "improved" | "fixed";
-
-export interface RoadmapChange {
-  text: string;
-  kind: RoadmapChangeKind;
-}
-
-/** A release/changelog entry. `releasedAt` is Unix seconds, formatted with
- *  `formatDate` at the presentation layer. Mock-backed until the real release
- *  source lands. */
-export interface RoadmapRelease {
-  version: string;
-  title: string;
-  releasedAt: number;
-  changes: RoadmapChange[];
-}
-
+/** Roadmap entries — mock-backed until the real release source lands. The
+ *  model itself lives in `lib/roadmap.ts` (production code owns its types). */
 export const mockRoadmapReleases: RoadmapRelease[] = [
   {
     version: "0.9",
