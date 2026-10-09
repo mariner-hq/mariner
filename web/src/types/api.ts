@@ -2665,7 +2665,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Aggregate watch stats for one user — the user-detail Stats tab. Admin only. */
+        /** Rich watch stats for one user — the user-detail Stats tab. Admin only. */
         get: operations["get_user_stats"];
         put?: never;
         post?: never;
@@ -2778,6 +2778,18 @@ export interface components {
             title: string;
             user_id: string;
             username: string;
+        };
+        /** @description Rich watch stats for one user — the admin user-detail Stats tab. */
+        AdminUserStatsResponse: {
+            /** Format: int64 */
+            in_progress_items: number;
+            library_breakdown: components["schemas"]["LibraryStatResponse"][];
+            monthly: components["schemas"]["MonthlyStatResponse"][];
+            top_titles: components["schemas"]["TopTitleResponse"][];
+            /** Format: int64 */
+            total_completed_items: number;
+            /** Format: int64 */
+            total_watched_seconds: number;
         };
         /** @description An album with its artist attached — the album-detail response. */
         AlbumDetailResponse: {
@@ -3563,6 +3575,15 @@ export interface components {
             type: string;
             /** Format: int64 */
             updated_at: number;
+        };
+        /** @description Per-library slice of the admin watch-stats breakdown. */
+        LibraryStatResponse: {
+            /** Format: int64 */
+            completed_items: number;
+            library_id: string;
+            library_name: string;
+            /** Format: int64 */
+            watched_seconds: number;
         };
         /** @description Per-library storage footprint. */
         LibraryStorageResponse: {
@@ -4648,6 +4669,14 @@ export interface components {
             video_frame_rate?: number | null;
             video_pix_fmt?: string | null;
             video_profile?: string | null;
+        };
+        /** @description One most-watched title in the admin watch-stats breakdown. */
+        TopTitleResponse: {
+            media_item_id: string;
+            poster_url?: string | null;
+            title: string;
+            /** Format: int64 */
+            watched_seconds: number;
         };
         /**
          * @description A trailer/video link as exposed to the UI — enough to render a "watch
@@ -12498,7 +12527,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserStatsResponse"];
+                    "application/json": components["schemas"]["AdminUserStatsResponse"];
                 };
             };
             /** @description Authentication required */

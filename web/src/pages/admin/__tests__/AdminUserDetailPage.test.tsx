@@ -155,9 +155,26 @@ describe("AdminUserDetailPage", () => {
       apiOk({
         total_watched_seconds: 36_000,
         total_completed_items: 12,
+        in_progress_items: 3,
         monthly: [
           { month: "2026-07", watched_seconds: 20_000 },
           { month: "2026-06", watched_seconds: 16_000 },
+        ],
+        library_breakdown: [
+          {
+            library_id: "lib-1",
+            library_name: "Movies",
+            watched_seconds: 20_000,
+            completed_items: 5,
+          },
+        ],
+        top_titles: [
+          {
+            media_item_id: "item-1",
+            title: "Inception",
+            poster_url: null,
+            watched_seconds: 20_000,
+          },
         ],
       }),
     );

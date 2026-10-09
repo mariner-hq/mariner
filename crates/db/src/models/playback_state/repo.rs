@@ -1,4 +1,7 @@
-use super::model::{MonthlyWatchStat, PlaybackState, UpsertPlaybackState, UserWatchStats};
+use super::model::{
+    AdminUserWatchStats, LibraryWatchStat, MonthlyWatchStat, PlaybackState, TopWatchedTitle,
+    UpsertPlaybackState, UserWatchStats,
+};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{
     push_content_rating_filter, push_content_rating_filter_on, push_content_rating_join,
@@ -318,6 +321,64 @@ pub async fn stats_for_user(
         total_watched_seconds: totals.0,
         total_completed_items: totals.1,
         monthly,
+    })
+}
+
+/// Rich per-user watch stats for the admin user-detail Stats tab: the light
+/// totals plus in-progress count, a per-library breakdown, and the top watched
+/// titles. Every aggregate counts completed rows only, matching
+/// [`stats_for_user`]; times come from the completed row's `duration_seconds`.
+pub async fn admin_stats_for_user(
+    pool: &SqlitePool,
+    user_id: UserId,
+) -> Result<AdminUserWatchStats, ModelError> {
+    let totals = stats_for_user(pool, user_id.clone()).await?;
+
+    let in_progress_items: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM playback_state WHERE user_id = ?1 AND completed = 0",
+    )
+    .bind(user_id.clone())
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let library_breakdown: Vec<LibraryWatchStat> = sqlx::query_as(
+        "SELECT mi.library_id AS library_id, l.name AS library_name, \
+                CAST(COALESCE(SUM(ps.duration_seconds), 0) AS INTEGER) AS watched_seconds, \
+                COUNT(*) AS completed_items \
+         FROM playback_state ps \
+         JOIN media_items mi ON mi.id = ps.media_item_id \
+         JOIN libraries l ON l.id = mi.library_id \
+         WHERE ps.user_id = ?1 AND ps.completed = 1 \
+         GROUP BY mi.library_id, l.name \
+         ORDER BY watched_seconds DESC",
+    )
+    .bind(user_id.clone())
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let top_titles: Vec<TopWatchedTitle> = sqlx::query_as(
+        "SELECT ps.media_item_id AS media_item_id, mm.title AS title, \
+                mm.poster_url AS poster_url, \
+                CAST(COALESCE(SUM(ps.duration_seconds), 0) AS INTEGER) AS watched_seconds \
+         FROM playback_state ps \
+         JOIN media_metadata mm ON mm.media_item_id = ps.media_item_id \
+         WHERE ps.user_id = ?1 AND ps.completed = 1 \
+         GROUP BY ps.media_item_id, mm.title, mm.poster_url \
+         ORDER BY watched_seconds DESC \
+         LIMIT 6",
+    )
+    .bind(user_id.clone())
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(AdminUserWatchStats {
+        totals,
+        in_progress_items,
+        library_breakdown,
+        top_titles,
     })
 }
 

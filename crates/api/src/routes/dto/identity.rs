@@ -320,4 +320,81 @@ impl UserStatsResponse {
     }
 }
 
+/// Per-library slice of the admin watch-stats breakdown.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LibraryStatResponse {
+    pub library_id: String,
+    pub library_name: String,
+    pub watched_seconds: i64,
+    pub completed_items: i64,
+}
+
+impl LibraryStatResponse {
+    fn from_stat(s: &mariner_core::LibraryWatchStat) -> Self {
+        LibraryStatResponse {
+            library_id: s.library_id.to_string(),
+            library_name: s.library_name.clone(),
+            watched_seconds: s.watched_seconds,
+            completed_items: s.completed_items,
+        }
+    }
+}
+
+/// One most-watched title in the admin watch-stats breakdown.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TopTitleResponse {
+    pub media_item_id: String,
+    pub title: String,
+    pub poster_url: Option<String>,
+    pub watched_seconds: i64,
+}
+
+impl TopTitleResponse {
+    fn from_title(t: &mariner_core::TopWatchedTitle) -> Self {
+        TopTitleResponse {
+            media_item_id: t.media_item_id.to_string(),
+            title: t.title.clone(),
+            poster_url: t.poster_url.clone(),
+            watched_seconds: t.watched_seconds,
+        }
+    }
+}
+
+/// Rich watch stats for one user — the admin user-detail Stats tab.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminUserStatsResponse {
+    pub total_watched_seconds: i64,
+    pub total_completed_items: i64,
+    pub in_progress_items: i64,
+    pub monthly: Vec<MonthlyStatResponse>,
+    pub library_breakdown: Vec<LibraryStatResponse>,
+    pub top_titles: Vec<TopTitleResponse>,
+}
+
+impl AdminUserStatsResponse {
+    pub fn from_admin_stats(s: &mariner_core::AdminUserWatchStats) -> Self {
+        AdminUserStatsResponse {
+            total_watched_seconds: s.totals.total_watched_seconds,
+            total_completed_items: s.totals.total_completed_items,
+            in_progress_items: s.in_progress_items,
+            monthly: s
+                .totals
+                .monthly
+                .iter()
+                .map(MonthlyStatResponse::from_month)
+                .collect(),
+            library_breakdown: s
+                .library_breakdown
+                .iter()
+                .map(LibraryStatResponse::from_stat)
+                .collect(),
+            top_titles: s
+                .top_titles
+                .iter()
+                .map(TopTitleResponse::from_title)
+                .collect(),
+        }
+    }
+}
+
 // ── Webhook test ────────────────────────────────────────────────────────────

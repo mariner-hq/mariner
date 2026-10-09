@@ -102,8 +102,11 @@ that card's restart-required options — fields themselves never show it.
   interval ≥ 15 minutes (422 otherwise); a boot `tokio` tick fires due
   schedules, skipping busy libraries silently (409 → no `next_run_at`
   move). `GET /scan-schedules` + `GET/PUT/DELETE /libraries/{id}/schedule`.
-- **Watch stats.** `GET /users/{id}/stats`: totals from `completed = 1`
-  playback rows only; monthly buckets for the last 6 months, zero-padded.
+- **Watch stats.** `GET /users/{id}/stats` returns lifetime totals (watched
+  time, completed titles) plus in-progress count, a per-library breakdown, the
+  six most-watched titles, and zero-padded monthly buckets (last 6 months), all
+  from `completed = 1` playback rows. `GET /me/stats` keeps the light totals +
+  monthly shape for the self-service `ActivityCard`.
 - **Webhook test.** `POST /webhooks/{id}/test` performs a live delivery;
   success → 200 `{delivered: true}`, failure → 502 with the reason.
   No retries, no bus publish.

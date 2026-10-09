@@ -78,7 +78,10 @@ pub use person::{
     NewMediaItemCast, NewMediaItemCrew, NewPerson, Person, PersonSort, UncreditCastParams,
     UncreditCrewParams,
 };
-pub use playback_state::{MonthlyWatchStat, PlaybackState, UpsertPlaybackState, UserWatchStats};
+pub use playback_state::{
+    AdminUserWatchStats, LibraryWatchStat, MonthlyWatchStat, PlaybackState, TopWatchedTitle,
+    UpsertPlaybackState, UserWatchStats,
+};
 pub use profile::{NewProfile, Profile, UpdateAdminProfile, UpdateProfile};
 pub use profile_preference::ProfilePreference;
 pub use provider_id::{NewProviderId, ProviderId, ProviderIdEntity};

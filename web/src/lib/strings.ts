@@ -791,7 +791,12 @@ export const strings = {
       statsTitle: "Watch stats",
       statsTotalWatched: "Total watched",
       statsTitlesWatched: "Titles completed",
+      statsInProgress: "In progress",
+      statsCompletion: "Completion rate",
       statsMonthly: "Last 6 months",
+      statsByLibrary: "By library",
+      statsTopTitles: "Most watched",
+      statsEmpty: "No watch history yet.",
     },
     libraries: {
       add: "Add library",

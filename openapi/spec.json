@@ -8779,7 +8779,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Aggregate watch stats for one user — the user-detail Stats tab. Admin only.",
+        "summary": "Rich watch stats for one user — the user-detail Stats tab. Admin only.",
         "operationId": "get_user_stats",
         "parameters": [
           {
@@ -8797,7 +8797,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserStatsResponse"
+                  "$ref": "#/components/schemas/AdminUserStatsResponse"
                 }
               }
             }
@@ -9180,6 +9180,50 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "AdminUserStatsResponse": {
+        "type": "object",
+        "description": "Rich watch stats for one user — the admin user-detail Stats tab.",
+        "required": [
+          "total_watched_seconds",
+          "total_completed_items",
+          "in_progress_items",
+          "monthly",
+          "library_breakdown",
+          "top_titles"
+        ],
+        "properties": {
+          "in_progress_items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_breakdown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryStatResponse"
+            }
+          },
+          "monthly": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonthlyStatResponse"
+            }
+          },
+          "top_titles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopTitleResponse"
+            }
+          },
+          "total_completed_items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_watched_seconds": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -11117,6 +11161,32 @@
             "type": "string"
           },
           "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "LibraryStatResponse": {
+        "type": "object",
+        "description": "Per-library slice of the admin watch-stats breakdown.",
+        "required": [
+          "library_id",
+          "library_name",
+          "watched_seconds",
+          "completed_items"
+        ],
+        "properties": {
+          "completed_items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "library_name": {
+            "type": "string"
+          },
+          "watched_seconds": {
             "type": "integer",
             "format": "int64"
           }
@@ -13729,6 +13799,33 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "TopTitleResponse": {
+        "type": "object",
+        "description": "One most-watched title in the admin watch-stats breakdown.",
+        "required": [
+          "media_item_id",
+          "title",
+          "watched_seconds"
+        ],
+        "properties": {
+          "media_item_id": {
+            "type": "string"
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "watched_seconds": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

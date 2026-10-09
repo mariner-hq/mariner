@@ -1,7 +1,7 @@
 //! Data types for playback resume state; the repository lives in the sibling
 //! [`repo`] module.
 
-use crate::{ItemId, PlaybackStateId, UserId};
+use crate::{ItemId, LibraryId, PlaybackStateId, UserId};
 
 /// One resume row per (user, media item) pair.
 ///
@@ -59,4 +59,35 @@ pub struct UserWatchStats {
 pub struct MonthlyWatchStat {
     pub month: String, // "YYYY-MM"
     pub watched_seconds: i64,
+}
+
+/// Per-library watch totals for the admin watch-stats breakdown.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct LibraryWatchStat {
+    pub library_id: LibraryId,
+    pub library_name: String,
+    pub watched_seconds: i64,
+    pub completed_items: i64,
+}
+
+/// A most-watched title for the admin watch-stats surface.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct TopWatchedTitle {
+    pub media_item_id: ItemId,
+    pub title: String,
+    /// Provider-origin poster URL; the web rewrites it to the local image
+    /// route, matching every other poster surface.
+    pub poster_url: Option<String>,
+    pub watched_seconds: i64,
+}
+
+/// Rich per-user watch stats for the admin user-detail Stats tab — the light
+/// [`UserWatchStats`] plus in-progress count, a per-library breakdown, and the
+/// top watched titles. The self-service path keeps the lighter type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminUserWatchStats {
+    pub totals: UserWatchStats,
+    pub in_progress_items: i64,
+    pub library_breakdown: Vec<LibraryWatchStat>,
+    pub top_titles: Vec<TopWatchedTitle>,
 }
