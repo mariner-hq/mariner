@@ -42,20 +42,21 @@ pub fn router() -> Router<crate::AppState> {
         )
 }
 
-/// Query parameters for starting an HLS session.
+/// Query parameters for starting an HLS session. Shared by the authenticated
+/// and guest start routes.
 #[derive(Debug, Deserialize)]
-struct HlsStartQuery {
+pub(crate) struct HlsStartQuery {
     /// Where in the source the transcode should begin, in seconds. Omitted /
     /// 0 = from the start. The player sends the resume position (or a far-seek
     /// target) so the playlist window starts there.
     #[serde(default)]
-    start_seconds: Option<f64>,
+    pub(crate) start_seconds: Option<f64>,
     /// The client's per-tab/device identity (opaque). A new session from the
     /// SAME client replaces that client's previous session — quick back/forward
     /// navigation re-opens the same tab — while sessions from other tabs or
     /// devices are left running (they hold their own transcode slots).
     #[serde(default)]
-    client_session_id: Option<String>,
+    pub(crate) client_session_id: Option<String>,
 }
 
 /// Start an HLS adaptive-bitrate transcoding session for a media item.
@@ -233,18 +234,6 @@ async fn serve_hls_file(
     auth: AuthUser,
     Path((session_id, file_path)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
-    let session_dir = match hls.session_dir(&session_id) {
-        Some(dir) => dir,
-        // Not a well-formed UUID — never join the raw segment into the cache
-        // path (a `..` session id would escape the cache dir). 404 keeps the
-        // session-id format private, same as an expired session.
-        None => {
-            return Err(ApiError::NotFound(
-                "HLS file not found (session may not be ready or has expired)".into(),
-            ))
-        }
-    };
-
     // Bind the session to its owner: a valid cookie plus a well-formed UUID
     // must not bypass the library grants and content restriction that were
     // checked at session start (the UUID alone is not a bearer credential —
@@ -255,13 +244,37 @@ async fn serve_hls_file(
         .session_owner(&stream.pool(), &session_id, &auth.id(), auth.is_admin())
         .await
     {
-        return Err(ApiError::NotFound(
-            "HLS file not found (session may not be ready or has expired)".into(),
-        ));
+        return Err(hls_file_not_found());
     }
 
+    serve_hls_session_file(&hls, &session_id, &file_path).await
+}
+
+/// The 404 body for a missing/foreign/expired HLS file — identical for every
+/// reason so the response never confirms whether a session exists.
+pub(crate) fn hls_file_not_found() -> ApiError {
+    ApiError::NotFound("HLS file not found (session may not be ready or has expired)".into())
+}
+
+/// Serve a file from an ALREADY-AUTHORIZED HLS session: resolve the session
+/// dir, guard traversal, touch the idle watchdog, advance the pause clock for
+/// segments, and stream the bytes. The caller owns the authorization verdict
+/// (owner / party member / guest token binding).
+pub(crate) async fn serve_hls_session_file(
+    hls: &HlsService,
+    session_id: &str,
+    file_path: &str,
+) -> Result<Response, ApiError> {
+    let session_dir = match hls.session_dir(session_id) {
+        Some(dir) => dir,
+        // Not a well-formed UUID — never join the raw segment into the cache
+        // path (a `..` session id would escape the cache dir). 404 keeps the
+        // session-id format private, same as an expired session.
+        None => return Err(hls_file_not_found()),
+    };
+
     // Prevent path traversal: the resolved path must stay within the session dir.
-    let resolved = normalize_hls_path(&session_dir, &file_path).await?;
+    let resolved = normalize_hls_path(&session_dir, file_path).await?;
 
     // Touch the session directory to update its mtime (keeps the session alive).
     if let Err(e) = mariner_core::touch_session_dir(&session_dir).await {
@@ -276,7 +289,7 @@ async fn serve_hls_file(
     // clock and resume a suspended transcode — playlist polls don't count (a
     // paused hls.js client polls the playlist, and must not defeat the pause).
     if file_path.ends_with(".ts") {
-        hls.note_segment_request(&session_id).await;
+        hls.note_segment_request(session_id).await;
     }
 
     match tokio::fs::File::open(&resolved).await {
@@ -286,7 +299,7 @@ async fn serve_hls_file(
                 .await
                 .map_err(|e| ApiError::Internal(format!("failed to stat HLS file: {e}")))?;
 
-            let content_type = mime_for_path(&file_path);
+            let content_type = mime_for_path(file_path);
             let file_size = metadata.len();
 
             // 64 KiB chunks — the same buffer size serve.rs uses for
@@ -311,9 +324,7 @@ async fn serve_hls_file(
                 .body(body)
                 .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))?)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(ApiError::NotFound(
-            "HLS file not found (session may not be ready or has expired)".into(),
-        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(hls_file_not_found()),
         Err(e) => Err(ApiError::Internal(format!("failed to open HLS file: {e}"))),
     }
 }

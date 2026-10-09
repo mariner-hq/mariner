@@ -17,9 +17,10 @@
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
-    GuestShareResponse, ItemResponse, LibraryResponse, PaginatedLibraryItemsResponse,
-    ShareTokenResponse,
+    GuestShareResponse, HlsSessionResponse, ItemResponse, LibraryResponse,
+    PaginatedLibraryItemsResponse, ShareTokenResponse, TechnicalInfoResponse,
 };
+use crate::routes::hls::{hls_file_not_found, serve_hls_session_file, HlsStartQuery};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use crate::routes::stream::{serve_media, TranscodeQuery};
 use axum::extract::{Path, Query, State};
@@ -27,7 +28,10 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::services::{RemuxService, ShareService, StreamService, TranscodeService, Viewer};
+use mariner_core::services::{
+    HlsService, HlsSessionOptions, RemuxService, ShareService, StreamService, TranscodeService,
+    Viewer,
+};
 use mariner_core::ModelError;
 use mariner_core::ShareScope;
 use mariner_core::{ItemId, LibraryId};
@@ -55,8 +59,25 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/share/:token/items", get(get_share_library_items))
         .route("/api/v1/share/:token/items/:id", get(get_share_item))
         .route(
+            "/api/v1/share/:token/items/:id/technical-info",
+            get(get_guest_technical_info),
+        )
+        .route(
             "/api/v1/share/:token/items/:id/stream",
             get(guest_stream).head(guest_stream),
+        )
+        // Guest HLS (token-bound, no playback state).
+        .route(
+            "/api/v1/share/:token/items/:id/hls",
+            get(guest_hls_session),
+        )
+        .route(
+            "/api/v1/share/:token/hls/:session_id",
+            axum::routing::delete(guest_end_hls_session),
+        )
+        .route(
+            "/api/v1/share/:token/hls/:session_id/*path",
+            get(guest_serve_hls_file).head(guest_serve_hls_file),
         )
 }
 
@@ -457,6 +478,215 @@ async fn guest_stream(
         false,
     )
     .await
+}
+
+/// Cached technical info for an item through a share token. The item must fall
+/// inside the token's scope. Read-only: guests never trigger a probe (that
+/// would let any share link spawn ffprobe work), so an unprobed item returns
+/// the empty shape and the guest player falls back to HLS. No session required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/items/{id}/technical-info",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("id" = String, Path, description = "Media item id"),
+    ),
+    responses(
+        (status = 200, description = "Probed technical data (empty shape when unprobed)", body = TechnicalInfoResponse),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Item outside the token's scope"),
+        (status = 404, description = "Item not found"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn get_guest_technical_info(
+    State(state): State<crate::AppState>,
+    Path((token, id)): Path<(String, String)>,
+) -> Result<Json<TechnicalInfoResponse>, ApiError> {
+    let item_id = ItemId::parse_str(&id)?;
+    state
+        .share_service
+        .validate_scope_for_item(&token, item_id.clone())
+        .await?;
+
+    let detail = state
+        .browse_service
+        .get_technical_info(item_id, None, None, false)
+        .await?;
+    match detail {
+        Some(detail) => Ok(Json(TechnicalInfoResponse::from_detail(&detail))),
+        None => Ok(Json(TechnicalInfoResponse::empty())),
+    }
+}
+
+/// Start a guest HLS transcoding session through a share token. Mirrors the
+/// authenticated start route but the token is the credential: the item must be
+/// in scope, no playback row or `StreamStarted` event is created, and the
+/// session is bound to the token. No session required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/items/{id}/hls",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("id" = String, Path, description = "Media item id"),
+        ("start_seconds" = Option<f64>, Query, description = "Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start."),
+        ("client_session_id" = Option<String>, Query, description = "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running.")
+    ),
+    responses(
+        (status = 200, description = "Guest HLS session created", body = HlsSessionResponse),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Item outside the token's scope"),
+        (status = 404, description = "Item not found or file missing"),
+        (status = 422, description = "Source too low-res for any tier"),
+        (status = 429, description = "Per-token rate limit exceeded"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn guest_hls_session(
+    State(state): State<crate::AppState>,
+    State(hls): State<HlsService>,
+    State(stream): State<StreamService>,
+    Path((token, id)): Path<(String, String)>,
+    Query(query): Query<HlsStartQuery>,
+) -> Result<Response, ApiError> {
+    let item_id = ItemId::parse_str(&id)?;
+
+    // Same per-token bound as guest direct streaming: a share link is bearer
+    // access, so cap how fast one link can drive the transcode machinery.
+    match state.guest_stream_rate_limiter.check(&token) {
+        Ok(()) => {}
+        Err(retry_after) => {
+            return Err(ApiError::TooManyRequests(format!(
+                "too many requests — retry in {retry_after}s"
+            )));
+        }
+    }
+
+    state
+        .share_service
+        .validate_scope_for_item(&token, item_id.clone())
+        .await?;
+
+    // A negative or non-finite start position is a client error — never let
+    // it reach ffmpeg's `-ss` (the service clamps the valid range further).
+    let start_seconds = match query.start_seconds {
+        Some(s) if s.is_finite() && s >= 0.0 => s,
+        Some(_) => {
+            return Err(ApiError::UnprocessableEntity(
+                "start_seconds must be a non-negative number".into(),
+            ))
+        }
+        None => 0.0,
+    };
+
+    if query
+        .client_session_id
+        .as_ref()
+        .is_some_and(|id| id.len() > 128)
+    {
+        return Err(ApiError::UnprocessableEntity(
+            "client_session_id must be at most 128 characters".into(),
+        ));
+    }
+
+    let started = hls
+        .start_guest_session(
+            &stream,
+            item_id,
+            token.clone(),
+            HlsSessionOptions {
+                start_seconds,
+                client_id: query.client_session_id,
+                party_id: None,
+                per_user_permit_key: None,
+            },
+        )
+        .await?;
+
+    let body = HlsSessionResponse::from_info(
+        &started.info,
+        started.duration_seconds,
+        started.start_seconds,
+    );
+    let json = match serde_json::to_vec(&body) {
+        Ok(json) => json,
+        Err(e) => {
+            // Same slot-hygiene as the authenticated route: a serialization
+            // failure must not hold the transcode slot for the idle timeout.
+            let _ = hls.end_guest_session(&started.info.session_id, &token).await;
+            return Err(ApiError::Internal(format!(
+                "failed to serialize response: {e}"
+            )));
+        }
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(json))
+        .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))
+}
+
+/// End a guest HLS session. The token must still be valid and must own the
+/// session. No session required.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/share/{token}/hls/{session_id}",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("session_id" = String, Path, description = "HLS session id"),
+    ),
+    responses(
+        (status = 204, description = "Session ended"),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 404, description = "Session not found or not owned by the token"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn guest_end_hls_session(
+    State(state): State<crate::AppState>,
+    Path((token, session_id)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    state.share_service.validate(&token).await?;
+    state.hls_service.end_guest_session(&session_id, &token).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Serve an HLS playlist or segment through a share token. The token must be
+/// valid and must own the session. No session required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/hls/{session_id}/{path}",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("session_id" = String, Path, description = "HLS session id"),
+        ("path" = String, Path, description = "Path to playlist or segment within the session dir"),
+    ),
+    responses(
+        (status = 200, description = "HLS file served (M3U8 or TS)"),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 404, description = "File not found (session may have expired)"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn guest_serve_hls_file(
+    State(state): State<crate::AppState>,
+    Path((token, session_id, file_path)): Path<(String, String, String)>,
+) -> Result<Response, ApiError> {
+    // Token validity (unknown/expired/revoked) is re-checked on every request,
+    // so revoking a link cuts playback off on the next segment.
+    state.share_service.validate(&token).await?;
+    if !state
+        .hls_service
+        .guest_session_owner(&session_id, &token)
+        .await
+    {
+        return Err(hls_file_not_found());
+    }
+    serve_hls_session_file(&state.hls_service, &session_id, &file_path).await
 }
 
 #[cfg(test)]
@@ -1093,5 +1323,64 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn guest_hls_end_requires_a_valid_token() {
+        let (state, _, _, _, _, _db) = seed().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/v1/share/not-a-real-token/hls/some-session")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn guest_hls_serve_requires_a_valid_token() {
+        let (state, _, _, _, _, _db) = seed().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/share/not-a-real-token/hls/some-session/master.m3u8")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn guest_hls_end_rejects_a_foreign_session() {
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
+        let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+        let app = test_app(state);
+
+        // A valid token that does not own the session → 404 (never confirms
+        // whether the session exists).
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!(
+                        "/api/v1/share/{token}/hls/00000000-0000-4000-8000-000000000000"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 }
