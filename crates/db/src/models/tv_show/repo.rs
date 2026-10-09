@@ -133,12 +133,16 @@ pub async fn count_search_shows(
     restriction: Option<&ContentRestriction>,
     allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
+    let Some(match_query) = crate::models::media_item::fts_query(query) else {
+        return Ok(0);
+    };
     let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT COUNT(*) FROM tv_shows ts WHERE (ts.title LIKE '%' || ",
+        "SELECT COUNT(*) FROM tv_shows ts WHERE ((ts.id IN \
+             (SELECT entity_id FROM search_index WHERE entity_type = 'show' AND search_index MATCH ",
     );
-    builder.push_bind(query);
+    builder.push_bind(match_query);
     builder.push(
-        " || '%' OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+        ")) OR EXISTS (SELECT 1 FROM tv_seasons tvs \
               JOIN media_items mi ON mi.season_id = tvs.id \
               JOIN media_metadata mm ON mm.media_item_id = mi.id \
               WHERE tvs.show_id = ts.id AND mm.title LIKE '%' || ",
