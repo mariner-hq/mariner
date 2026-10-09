@@ -1,6 +1,6 @@
 /**
  * Browse query model — the frontend's mirror of the compound query vocabulary
- * (`crates/core/src/models/browse_query/`). Sort keys serialize to the same
+ * (`crates/db/src/models/browse_query/`). Sort keys serialize to the same
  * `field_direction` tokens the API parses; filters compile to a single AND
  * group of clauses, which is what live browsing needs (nested OR is reserved
  * for smart playlists).
@@ -257,13 +257,22 @@ function parseParam(key: string, raw: string): Omit<FilterClause, "id"> | null {
   return null;
 }
 
+/** The default provider/metric pair a new per-provider clause starts from. */
+export const DEFAULT_PROVIDER_SCORE = { provider: "tmdb", metric: "user_rating" } as const;
+
+/** The metric tokens the API's `ScoreMetric` accepts (validated at decode). */
+const SCORE_METRICS = ["user_rating", "critic_rating", "popularity", "votes"] as const;
+
 /** Decode one param payload; `null` when it cannot be a value for the field. */
 function parseValue(field: FilterField, operator: FilterOperator, raw: string): FilterValue | null {
   if (field === "provider_score") {
     // Encoded as `provider:metric:threshold` (e.g. `rt:critic_rating:80`).
     const [provider, metric, rawThreshold] = raw.split(":");
     const threshold = Number(rawThreshold);
-    if (!provider || !metric || !Number.isFinite(threshold)) return null;
+    if (!provider || !SCORE_METRICS.includes(metric as (typeof SCORE_METRICS)[number])) {
+      return null;
+    }
+    if (!Number.isFinite(threshold)) return null;
     return { type: "provider_score", value: { provider, metric, threshold } };
   }
   if (operator === "in" || operator === "not_in") {

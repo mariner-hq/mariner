@@ -1,5 +1,6 @@
-import { SlidersHorizontal } from "lucide-react";
+import { Info, SlidersHorizontal } from "lucide-react";
 import { Popover } from "@/components/ui/Popover";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { TOOLBAR_CONTROL_CLASSES } from "@/components/browse/browse-options";
 import { PersonPicker } from "@/components/browse/PersonPicker";
 import { ProviderScoreControl } from "@/components/browse/ProviderScoreControl";
@@ -9,6 +10,7 @@ import { CONTENT_RATINGS, LIBRARY_TYPE_LABELS, LIBRARY_TYPES } from "@/lib/const
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 import {
+  DEFAULT_PROVIDER_SCORE,
   filterClauses,
   setListParam,
   setNumberParam,
@@ -64,7 +66,7 @@ function providerScoreValue(clauses: FilterClause[]): {
       threshold: Number.isFinite(threshold) ? String(threshold) : "",
     };
   }
-  return { provider: "tmdb", metric: "user_rating", threshold: "" };
+  return { ...DEFAULT_PROVIDER_SCORE, threshold: "" };
 }
 
 /** The studio/origin text filters — one clause identity each. */
@@ -241,7 +243,7 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
           />
         </FilterGroup>
 
-        <FilterGroup label={strings.browse.filterMarinerScore}>
+        <FilterGroup label={strings.browse.filterMarinerScore} hint={strings.browse.marinerScoreHint}>
           <RangeInputs
             fromValue={marinerMin}
             toValue={marinerMax}
@@ -314,11 +316,30 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
   );
 }
 
-function FilterGroup({ label, children }: { label: string; children: React.ReactNode }) {
+function FilterGroup({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
   return (
     <fieldset>
-      <legend className="mb-2 text-label-md uppercase tracking-wider text-on-surface-variant">
+      <legend className="mb-2 flex items-center gap-1 text-label-md uppercase tracking-wider text-on-surface-variant">
         {label}
+        {hint && (
+          <Tooltip content={hint}>
+            <button
+              type="button"
+              aria-label={hint}
+              className="text-on-surface-variant transition-colors hover:text-on-surface"
+            >
+              <Info className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </Tooltip>
+        )}
       </legend>
       <div className="flex flex-wrap gap-1.5">{children}</div>
     </fieldset>

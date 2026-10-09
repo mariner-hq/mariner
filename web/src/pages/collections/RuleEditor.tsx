@@ -12,7 +12,7 @@ import {
 } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
-import type { FilterClause, FilterValue } from "@/lib/browse-model";
+import { DEFAULT_PROVIDER_SCORE, type FilterClause, type FilterValue } from "@/lib/browse-model";
 import {
   changeClauseField,
   fieldSpec,
@@ -147,7 +147,7 @@ function ValueControl({
     const current =
       clause.value.type === "provider_score"
         ? clause.value.value
-        : { provider: "tmdb", metric: "user_rating", threshold: Number.NaN };
+        : { ...DEFAULT_PROVIDER_SCORE, threshold: Number.NaN };
     return (
       <ProviderScoreControl
         value={{
@@ -243,4 +243,3 @@ function ValueControl({
     />
   );
 }
-

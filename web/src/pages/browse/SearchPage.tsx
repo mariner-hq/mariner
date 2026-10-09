@@ -1,5 +1,5 @@
 import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useRef, type FormEvent } from "react";
 import { useNavigate, useRouter, useSearch, useCanGoBack } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { PosterCard } from "@/components/media/PosterCard";
@@ -7,6 +7,7 @@ import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { PersonCard } from "@/components/media/PersonCard";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { useModalFocus } from "@/hooks/use-modal-focus";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { Button } from "@/components/ui/Button";
 import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -68,12 +69,7 @@ export function SearchPage() {
   // Tabs filter the single response client-side, so switching tabs never
   // touches the debounced value — the first render already initializes it.
   const trimmed = query.trim();
-  const [debouncedQuery, setDebouncedQuery] = useState(trimmed);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(trimmed), 300);
-    return () => clearTimeout(timer);
-  }, [trimmed]);
+  const debouncedQuery = useDebouncedValue(trimmed);
 
   const { items, people, suggestion, isLoading, isFetching, isError, hasMore, loadMore, data: page } =
     useSearchResults(debouncedQuery);

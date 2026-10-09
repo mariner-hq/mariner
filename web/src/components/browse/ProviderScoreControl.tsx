@@ -3,20 +3,18 @@ import { FIELD_INPUT_CLASSES } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-/** Score sources offered by the per-provider filter. The provider slug is the
- *  normalizer's registry key; labels are display-only. */
+/** Score sources offered by the per-provider filter. Only providers Mariner
+ *  actually persists today (the match providers) are listed, so selecting one
+ *  never yields an empty result set. The normalized Mariner score is the
+ *  provider-agnostic control; this is the per-source escape hatch. */
 export const SCORE_PROVIDERS = [
-  { value: "tmdb", label: "TMDb" },
-  { value: "imdb", label: "IMDb" },
-  { value: "tvdb", label: "TVDb" },
-  { value: "rottentomatoes", label: "Rotten Tomatoes" },
-  { value: "metacritic", label: "Metacritic" },
+  { value: "tmdb", label: strings.browse.scoreProviderTmdb },
+  { value: "tvdb", label: strings.browse.scoreProviderTvdb },
 ] as const;
 
-/** The metric kinds a provider can report. */
+/** The metric kinds a provider reports today. */
 export const SCORE_METRICS = [
   { value: "user_rating", label: strings.browse.scoreMetricUser },
-  { value: "critic_rating", label: strings.browse.scoreMetricCritic },
   { value: "popularity", label: strings.browse.scoreMetricPopularity },
 ] as const;
 

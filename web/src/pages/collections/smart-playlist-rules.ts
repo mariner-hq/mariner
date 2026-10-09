@@ -7,7 +7,7 @@
 
 import { LIBRARY_TYPE_LABELS } from "@/lib/constants";
 import { strings } from "@/lib/strings";
-import { clauseId, FILTER_FIELDS } from "@/lib/browse-model";
+import { clauseId, DEFAULT_PROVIDER_SCORE, FILTER_FIELDS } from "@/lib/browse-model";
 import type { SmartPlaylistRules } from "@/hooks/use-smart-playlists";
 import type {
   FilterClause,
@@ -199,7 +199,11 @@ function emptyValue(control: FilterControl): FilterValue {
       // Empty threshold is `NaN` (an untouched rule contributes nothing).
       return {
         type: "provider_score",
-        value: { provider: "tmdb", metric: "user_rating", threshold: Number.NaN },
+        value: {
+          provider: DEFAULT_PROVIDER_SCORE.provider,
+          metric: DEFAULT_PROVIDER_SCORE.metric,
+          threshold: Number.NaN,
+        },
       };
     case "text":
       return { type: "text", value: "" };
@@ -398,12 +402,20 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function toClauses(value: unknown): FilterClause[] {
   const children = Array.isArray(value) ? value : [];
-  return children
-    .map((child) => asRecord(child))
-    .filter((record): record is Record<string, unknown> => record !== null)
-    .filter((record) => record.kind === "clause")
-    .map((record) => toClause(record))
-    .filter((clause): clause is FilterClause => clause !== null);
+  const clauses: FilterClause[] = [];
+  for (const child of children) {
+    const record = asRecord(child);
+    if (!record) continue;
+    if (record.kind === "clause") {
+      const clause = toClause(record);
+      if (clause) clauses.push(clause);
+    } else if (record.kind === "group") {
+      // Flatten deeper nesting: the two-level builder cannot render a sub-group
+      // boundary, but flattening preserves every rule — nothing is discarded.
+      clauses.push(...toClauses(record.children));
+    }
+  }
+  return clauses;
 }
 
 function toClause(record: Record<string, unknown>): FilterClause | null {

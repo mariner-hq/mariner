@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { X } from "lucide-react";
 import { usePerson, usePersonSearch } from "@/hooks/use-people";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { FIELD_INPUT_CLASSES } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
@@ -21,12 +22,7 @@ export function PersonPicker({
   label: string;
 }) {
   const [query, setQuery] = useState("");
-  const [debounced, setDebounced] = useState("");
-
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(query), 300);
-    return () => clearTimeout(timer);
-  }, [query]);
+  const debounced = useDebouncedValue(query);
 
   const { data: people = [] } = usePersonSearch(debounced);
 
