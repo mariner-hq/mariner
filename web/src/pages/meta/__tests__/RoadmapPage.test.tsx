@@ -9,4 +9,10 @@ describe("RoadmapPage", () => {
     renderWithProvider(<RoadmapPage />);
     expect(screen.getByRole("heading", { name: strings.roadmap.title })).toBeInTheDocument();
   });
+
+  it("renders the releases once the feed resolves", async () => {
+    renderWithProvider(<RoadmapPage />);
+    expect(await screen.findByText("What's new")).toBeInTheDocument();
+    expect(screen.getByText(strings.roadmap.latest)).toBeInTheDocument();
+  });
 });

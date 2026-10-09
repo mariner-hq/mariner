@@ -181,6 +181,7 @@ export const strings = {
         playback: "Playback",
         subtitles: "Subtitles",
         accessibility: "Accessibility",
+        onboarding: "Onboarding",
       },
     },
     /** Preferred-subtitle-language option labels, keyed by ISO 639-1 code. */
@@ -1550,17 +1551,48 @@ export const strings = {
   roadmap: {
     title: "Roadmap & Changelog",
     body: "What's new in Mariner.",
-    releases: "Releases",
     version: (version: string) => `Mariner ${version}`,
+    latest: "Latest",
+    released: (date: string) => `Released ${date}`,
+    kindLabels: {
+      added: "Added",
+      improved: "Improved",
+      fixed: "Fixed",
+    },
+    empty: "No releases yet — check back after the first update.",
+    loadError: "Couldn't load the roadmap.",
+    retry: "Retry",
   },
   tour: {
     title: "Welcome to Mariner",
-    body: "Three things to get you started.",
-    step1: "Browse your library",
-    step2: "Search anything",
-    step3: "Invite the family",
-    gotIt: "Got it",
+    next: "Next",
+    back: "Back",
+    done: "Got it",
     skip: "Skip tour",
+    saveError: "Couldn't save your progress — try again.",
+    stepOf: (current: number, total: number) => `${current} of ${total}`,
+    steps: {
+      welcome: {
+        title: "Welcome to Mariner",
+        body: "Here's the tour — a quick look at how the app is laid out.",
+      },
+      browse: {
+        title: "Browse your library",
+        body: "Featured picks and recently added rows put your media front and centre.",
+      },
+      search: {
+        title: "Find anything fast",
+        body: "Search your whole library from the top bar, or press Ctrl/Cmd-K.",
+      },
+      navigate: {
+        title: "Move around",
+        body: "Jump between Home, Movies, Shows and more from the navigation.",
+      },
+      profile: {
+        title: "Make it yours",
+        body: "Your profile holds your name, avatar, and playback preferences.",
+      },
+    },
   },
   errorPages: {
     notFoundTitle: "This page drifted offshore",

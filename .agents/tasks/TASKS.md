@@ -11,7 +11,6 @@
 - MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory — DESCoped 2026-10-05: the subtitle global prefs shipped in MAR-155; the audio half is blocked on serving, not preferences — session playback maps only the primary audio stream (`-map 0:a:0` in `crates/media/src/hls.rs`, `0:a:0?` in `crates/media/src/remux.rs`), so selectable audio tracks need an audio-index serving design first. Per-show/per-item track memory follows that design.
 - MAR-067 — Scheduled jobs (trickplay, scans, image actions, markers)
 - MAR-088 — Multi-language UI + auto locale detection
-- MAR-077 — One-click setup wizard, auto-detected folders
 - MAR-069 — Watch-time stats (per-user + admin; self-service read half ships in MAR-155 as GET /me/stats)
 - MAR-061 — Import wizard from Plex/Jellyfin/Emby
 - MAR-068 — Bulk metadata edit
@@ -22,8 +21,7 @@
 - MAR-089 — Grandparent mode (MAR-155 only declares the profile `kind`; accessible shell/rendering deferred here)
 - MAR-063 — "Add via URL/barcode" media request
 - MAR-099 — Custom home screen row builder
-- MAR-097 — First-run guided tour
-- MAR-098 — Roadmap/changelog screen
+- MAR-098 — Roadmap/changelog screen (UI shape + async states done; real release/changelog source still mock-backed, blocked on v0.1.0 content)
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
 - MAR-142 — Remux webm output target for av1/vp9
 - MAR-144 — HLS seek can lose audio until pause/resume (client-side repro needed, hls.js)
@@ -131,3 +129,9 @@
     fallback → one refetch, `PlayerProvider.tsx`; documented in
     `streaming-validation.md` §items-without-probe); optionally extend the
     remux whitelist to ac3/eac3 (~90 items → zero-CPU).
+- MAR-158 — Pre-0.1.0 onboarding journey polish (MAR-077 follow-up): re-walk
+  register → detect folders → create libraries → scan → home against a fresh
+  install; revisit the hard register → `/setup` redirect and the per-step
+  "skip for now" (no re-entry point once skipped); polish wizard copy, layout,
+  and empty/error states. UI/UX only — the wizard's behavior is verified and
+  closed.

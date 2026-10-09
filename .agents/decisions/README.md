@@ -91,3 +91,4 @@ Read the founding premise first, then ADR-011 (*Human-in-the-loop*), ADR-012 (*D
 | [ADR-073](073-workspace-crate-boundaries.md) | Workspace crate boundaries | backend |  |
 | [ADR-074](074-data-lifecycle-restrict-by-default.md) | Data lifecycle -- RESTRICT by default, CASCADE exceptions, explicit retention | backend |  |
 | [ADR-075](075-code-organisation-boundaries-decomposition-grouping.md) | Code organisation -- boundaries, decomposition, grouping | process | central; umbrella over ADR-073 |
+| [ADR-076](076-onboarding-state-is-account-scoped.md) | Onboarding state is account-scoped and the tour is self-contained | frontend | builds on ADR-072 |

@@ -11,8 +11,10 @@ import { useCurrentUser, useLogout } from "@/hooks/use-auth";
 import { useRailCollapsed } from "@/hooks/use-rail-collapsed";
 import { usePartyPresenceSync } from "@/features/party/hooks/use-party-presence";
 import { useCurrentProfile } from "@/features/profile/hooks/use-profile";
+import { useResetPreference } from "@/features/profile/hooks/use-preferences";
 import { useEasyReading, EasyReadingProvider } from "@/features/profile/hooks/use-easy-reading";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
+import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -84,6 +86,15 @@ function AppShellChrome() {
     void navigate({ to: "/profile" });
   }, [navigate]);
 
+  // Replay the product tour: reset the account flag, then land on home (where
+  // the tour is mounted) so it runs again.
+  const { mutate: resetTourPreference } = useResetPreference();
+  const onReplayTour = useCallback(() => {
+    resetTourPreference(TOUR_COMPLETION_KEY, {
+      onSuccess: () => void navigate({ to: "/" }),
+    });
+  }, [resetTourPreference, navigate]);
+
   const toggleEasyReading = easyReading.toggle;
   const onToggleEasyReading = useCallback(() => toggleEasyReading(), [toggleEasyReading]);
 
@@ -105,6 +116,7 @@ function AppShellChrome() {
           onMarkAllRead={onMarkAllRead}
           onSignOut={onSignOut}
           onOpenProfile={onOpenProfile}
+          onReplayTour={onReplayTour}
           displayName={displayName}
           avatarUrl={avatarSrc}
           username={user?.username ?? ""}
