@@ -1,31 +1,83 @@
 import { useState } from "react";
-import { useParams } from "@tanstack/react-router";
-import { ArrowLeft, Play } from "lucide-react";
+import { useNavigate, useParams } from "@tanstack/react-router";
+import { Library, Play } from "lucide-react";
 import { PosterCard } from "@/components/media/PosterCard";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { LoadingState } from "@/components/ui/LoadingState";
 import { Button } from "@/components/ui/Button";
 import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
 import { WavePattern } from "@/components/WavePattern";
-import { useGuestLibraryItems } from "@/hooks/use-guest";
+import { GuestFrame } from "@/features/guest/components/GuestFrame";
+import { GuestLibraryGrid } from "@/features/guest/components/GuestLibraryGrid";
+import { useGuestScope } from "@/features/guest/hooks/use-guest";
+import { guestInvalidReason } from "@/features/guest/lib/guest-errors";
 import { strings } from "@/lib/strings";
 
-const DEMO_TOKEN = "demo";
-
-/** Public token-scoped guest landing → browse. No session. */
+/** Public token-scoped guest landing → browse / play. No session. */
 export function GuestSharePage() {
   const { token } = useParams({ from: "/share/$token" });
+  const navigate = useNavigate();
+  const scope = useGuestScope(token);
   const [entered, setEntered] = useState(false);
-  const { data: items = [] } = useGuestLibraryItems();
 
-  if (token !== DEMO_TOKEN) {
+  if (scope.status === "pending") {
+    return <LoadingState label={strings.common.loading} className="min-h-screen" />;
+  }
+
+  if (scope.status === "error") {
+    const reason = guestInvalidReason(scope.error);
+    const title =
+      reason === "expired"
+        ? strings.guest.expired
+        : reason === "revoked"
+          ? strings.guest.revoked
+          : strings.guest.invalidLink;
     return (
-      <div className="maritime-gradient vignette relative flex min-h-screen flex-col items-center justify-center overflow-hidden p-6 text-center">
+      <div className="maritime-gradient vignette relative flex min-h-screen flex-col items-center justify-center gap-6 overflow-hidden p-6 text-center">
         <WavePattern className="h-16 w-32 text-accent-sea-glass" />
-        <EmptyState title={strings.guest.expired} body={strings.guest.revoked} className="py-8 min-h-0" />
+        <EmptyState title={title} body={strings.guest.landingBody} className="min-h-0 py-8" />
       </div>
     );
   }
 
+  const data = scope.data;
+
+  // A single shared title: show it and let the guest play it directly.
+  if (data.scope_type === "item" && data.item) {
+    const item = data.item;
+    return (
+      <GuestFrame token={token}>
+        <div className="flex flex-col items-center gap-6">
+          <div className="w-48">
+            <PosterCard
+              item={item}
+              onClick={() =>
+                void navigate({
+                  to: "/share/$token/watch/$id",
+                  params: { token, id: item.id },
+                })
+              }
+            />
+          </div>
+          <Button
+            variant="accent"
+            className="gap-2"
+            onClick={() =>
+              void navigate({
+                to: "/share/$token/watch/$id",
+                params: { token, id: item.id },
+              })
+            }
+          >
+            <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+            {strings.guest.play}
+          </Button>
+        </div>
+      </GuestFrame>
+    );
+  }
+
+  // The invitation landing before showing the content.
   if (!entered) {
     return (
       <div className="maritime-gradient vignette relative flex min-h-screen flex-col overflow-hidden">
@@ -37,54 +89,53 @@ export function GuestSharePage() {
             <MarinerLogo size={40} aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.guest.landingTitle}</h1>
-            <p className="mx-auto mt-2 max-w-sm text-body-md text-on-surface-variant">{strings.guest.landingBody}</p>
+            <h1 className="text-headline-lg font-headline-lg text-on-surface">
+              {strings.guest.landingTitle}
+            </h1>
+            <p className="mx-auto mt-2 max-w-sm text-body-md text-on-surface-variant">
+              {strings.guest.landingBody}
+            </p>
           </div>
           <Button variant="accent" className="gap-2" onClick={() => setEntered(true)}>
             <Play className="h-4 w-4 fill-current" aria-hidden="true" />
             {strings.guest.browse}
           </Button>
         </div>
-        <footer className="relative z-10 flex items-center justify-between gap-4 px-gutter-desktop py-6">
-          <p className="text-label-md text-on-surface-variant">{strings.brand.footer}</p>
-          <nav className="flex gap-4">
-            {[strings.brand.footerDocs, strings.brand.footerPrivacy, strings.brand.footerSupport].map((item) => (
-              <span key={item} className="text-label-md text-on-surface-variant">
-                {item}
-              </span>
-            ))}
-          </nav>
-        </footer>
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-background">
-      <header className="flex h-16 items-center justify-between border-b border-outline-variant bg-surface px-gutter-desktop">
-        <button
-          type="button"
-          aria-label={strings.common.back}
-          onClick={() => setEntered(false)}
-          className="rounded-full p-2 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <span className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
-          <MarinerLogo size={28} aria-hidden="true" />
-          {strings.brand.name}
-        </span>
-        <span className="w-9" aria-hidden="true" />
-      </header>
-      <main className="content-main px-gutter-mobile py-8 md:px-gutter-desktop">
-        <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.guest.browseTitle}</h1>
-        <p className="mt-1 text-body-md text-on-surface-variant">{strings.guest.landingBody}</p>
-        <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-          {items.map((item) => (
-            <PosterCard key={item.id} item={item} />
+  // A whole-server share: pick which library to browse.
+  if (data.scope_type === "server") {
+    const libraries = data.libraries ?? [];
+    return (
+      <GuestFrame token={token} title={strings.guest.serverTitle} subtitle={strings.guest.serverBody}>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+          {libraries.map((library) => (
+            <button
+              key={library.id}
+              type="button"
+              onClick={() =>
+                void navigate({
+                  to: "/share/$token/library/$libraryId",
+                  params: { token, libraryId: library.id },
+                })
+              }
+              className="flex flex-col items-center gap-3 rounded-xl border border-outline-variant/40 bg-surface-container p-5 text-center transition-colors hover:bg-surface-container-high"
+            >
+              <Library className="h-8 w-8 text-accent-sea-glass" aria-hidden="true" />
+              <span className="text-body-md text-on-surface">{library.name}</span>
+            </button>
           ))}
         </div>
-      </main>
-    </div>
+      </GuestFrame>
+    );
+  }
+
+  // A shared library.
+  return (
+    <GuestFrame token={token} title={data.library?.name ?? strings.guest.browseTitle}>
+      <GuestLibraryGrid token={token} libraryId={null} />
+    </GuestFrame>
   );
 }

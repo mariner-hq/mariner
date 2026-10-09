@@ -229,7 +229,6 @@ export function createClientMockShape() {
     },
     share: {
       getById: { get: vi.fn() },
-      libraries: { get: vi.fn() },
       items: {
         get: vi.fn(),
         getById: { get: vi.fn() },

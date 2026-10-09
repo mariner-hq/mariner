@@ -291,12 +291,6 @@ export const mockDownloadOptions = {
   devices: ["Alice's iPhone", "Kitchen Tablet"],
 };
 
-/** Request-inbox preview card on the guest request page (area 13). */
-export const mockGuestRequestItem = {
-  title: "The Lighthouse Keeper",
-  meta: "Movie · 1998",
-};
-
 /* ── Activity feed (area 09) ──────────────────────────────────────────── */
 
 export type ActivityKind = "playback" | "scan" | "download" | "favorite" | "enrich" | "share";

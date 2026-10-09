@@ -16,6 +16,7 @@ import {
   type ScopeType,
   type ShareTokenResponse,
 } from "@/pages/admin/shares/share-token-utils";
+import { ShareQr } from "@/pages/admin/shares/ShareQr";
 
 /** Create-share dialog: scope (library/item) + target pickers backed by real
  *  library/item data + expiry chips; posts to `POST /api/v1/share-tokens` and
@@ -56,13 +57,18 @@ export function CreateShareTokenDialog({
   }
 
   const scopeId = scopeType === "library" ? libraryId : itemId;
-  const canCreate = scopeId.length > 0 && !createToken.isPending;
+  const isServer = scopeType === "server";
+  const canCreate = (isServer || scopeId.length > 0) && !createToken.isPending;
 
   async function submit() {
     setError(false);
     try {
       const seconds = EXPIRY_OPTIONS.find((option) => option.value === expiry)?.seconds ?? null;
-      const token = await createToken.mutateAsync({ scope_type: scopeType, scope_id: scopeId, expires_in_seconds: seconds });
+      const token = await createToken.mutateAsync(
+        isServer
+          ? { scope_type: scopeType, expires_in_seconds: seconds }
+          : { scope_type: scopeType, scope_id: scopeId, expires_in_seconds: seconds },
+      );
       setCreated(token);
       setCopied(false);
     } catch {
@@ -97,6 +103,9 @@ export function CreateShareTokenDialog({
             <Check className="h-4 w-4" aria-hidden="true" />
             {strings.admin.shares.createdLink}
           </p>
+          <div className="flex justify-center">
+            <ShareQr value={shareLink(created.token)} />
+          </div>
           <code className="block break-all rounded-lg border border-outline-variant/40 bg-surface-container p-3 text-xs text-on-surface">
             {shareLink(created.token)}
           </code>
@@ -123,33 +132,37 @@ export function CreateShareTokenDialog({
               className="mt-2 w-full"
             />
           </div>
-          <div>
-            <span className="text-sm font-medium text-on-surface">{strings.admin.shares.library}</span>
-            <Select
-              aria-label={strings.admin.shares.library}
-              value={libraryId}
-              onChange={(event) => {
-                setLibraryId(event.target.value);
-                setItemId("");
-              }}
-              options={libraries.map((lib) => ({ value: lib.id, label: lib.name }))}
-              disabled={libraries.length === 0}
-              className="mt-2 w-full"
-            />
-          </div>
-          {scopeType === "item" && (
-            <div>
-              <span className="text-sm font-medium text-on-surface">{strings.admin.shares.item}</span>
-              <Select
-                aria-label={strings.admin.shares.item}
-                value={itemId}
-                onChange={(event) => setItemId(event.target.value)}
-                options={items.map((item) => ({ value: item.id, label: item.title ?? item.id }))}
-                placeholder={itemsPending ? strings.common.loading : strings.admin.shares.item}
-                disabled={itemsPending || items.length === 0}
-                className="mt-2 w-full"
-              />
-            </div>
+          {!isServer && (
+            <>
+              <div>
+                <span className="text-sm font-medium text-on-surface">{strings.admin.shares.library}</span>
+                <Select
+                  aria-label={strings.admin.shares.library}
+                  value={libraryId}
+                  onChange={(event) => {
+                    setLibraryId(event.target.value);
+                    setItemId("");
+                  }}
+                  options={libraries.map((lib) => ({ value: lib.id, label: lib.name }))}
+                  disabled={libraries.length === 0}
+                  className="mt-2 w-full"
+                />
+              </div>
+              {scopeType === "item" && (
+                <div>
+                  <span className="text-sm font-medium text-on-surface">{strings.admin.shares.item}</span>
+                  <Select
+                    aria-label={strings.admin.shares.item}
+                    value={itemId}
+                    onChange={(event) => setItemId(event.target.value)}
+                    options={items.map((item) => ({ value: item.id, label: item.title ?? item.id }))}
+                    placeholder={itemsPending ? strings.common.loading : strings.admin.shares.item}
+                    disabled={itemsPending || items.length === 0}
+                    className="mt-2 w-full"
+                  />
+                </div>
+              )}
+            </>
           )}
           <div>
             <span className="text-sm font-medium text-on-surface">{strings.admin.shares.expiresIn}</span>

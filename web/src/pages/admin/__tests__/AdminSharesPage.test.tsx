@@ -210,4 +210,27 @@ describe("AdminSharesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.admin.shares.revoke }));
     await waitFor(() => expect(revokeMock).toHaveBeenCalledWith("tok-1"));
   });
+
+  it("creates a server-wide invite with one click and shows its QR", async () => {
+    listGetMock.mockResolvedValue(apiOk([]));
+    librariesListMock.mockResolvedValue(apiOk([]));
+    createMock.mockResolvedValue(
+      apiOk(makeToken({ token: "tok-srv", scope_type: "server", library_id: null, item_id: null })),
+    );
+
+    renderShares();
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.admin.shares.invite }));
+
+    await waitFor(() =>
+      expect(createMock).toHaveBeenCalledWith({
+        scope_type: "server",
+        expires_in_seconds: 7 * 24 * 3600,
+      }),
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: strings.admin.shares.invite });
+    expect(await within(dialog).findByRole("img", { name: strings.admin.shares.scanToJoin })).toBeInTheDocument();
+    expect(within(dialog).getByText(`${window.location.origin}/share/tok-srv`)).toBeInTheDocument();
+  });
 });

@@ -6,7 +6,7 @@ import { loginRoute, registerRoute } from "@/routes/auth.routes";
 import { collectionDetailRoute, collectionsRoute, playlistBuilderRoute, smartPlaylistDetailRoute } from "@/routes/collections.routes";
 import { downloadsRoute } from "@/routes/downloads.routes";
 import { errorPatternsRoute, forbiddenRoute, languageRoute, notFoundRoute, offlineRoute, rootNotFoundRoute, serverErrorRoute } from "@/routes/errors.routes";
-import { guestRequestRoute, guestShareRoute } from "@/routes/guest.routes";
+import { guestLibraryRoute, guestShareRoute, guestWatchRoute } from "@/routes/guest.routes";
 import { authGuardRoute, rootRoute, shellRoute } from "@/routes/layout.routes";
 import { donateRoute, roadmapRoute, setupRoute } from "@/routes/meta.routes";
 import { partyRoute, remoteRoute } from "@/routes/party.routes";
@@ -64,7 +64,8 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   registerRoute,
   guestShareRoute,
-  guestRequestRoute,
+  guestLibraryRoute,
+  guestWatchRoute,
   setupRoute,
   donateRoute,
   roadmapRoute,

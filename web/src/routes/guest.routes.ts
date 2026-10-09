@@ -5,7 +5,8 @@ import { rootRoute } from "./layout.routes";
 // Token-scoped guest access — public, no session.
 // Rarely visited — lazy-loaded.
 const GuestSharePage = lazyPage(() => import("@/pages/guest/GuestSharePage").then((m) => ({ default: m.GuestSharePage })));
-const GuestRequestPage = lazyPage(() => import("@/pages/guest/GuestRequestPage").then((m) => ({ default: m.GuestRequestPage })));
+const GuestLibraryPage = lazyPage(() => import("@/pages/guest/GuestLibraryPage").then((m) => ({ default: m.GuestLibraryPage })));
+const GuestPlayer = lazyPage(() => import("@/features/guest/GuestPlayer").then((m) => ({ default: m.GuestPlayer })));
 
 export const guestShareRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -13,8 +14,16 @@ export const guestShareRoute = createRoute({
   component: GuestSharePage,
 });
 
-export const guestRequestRoute = createRoute({
+/** Server-scoped tokens browse one chosen library. */
+export const guestLibraryRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/share/$token/request",
-  component: GuestRequestPage,
+  path: "/share/$token/library/$libraryId",
+  component: GuestLibraryPage,
+});
+
+/** Token-scoped playback — full-bleed, no shell, no session. */
+export const guestWatchRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/share/$token/watch/$id",
+  component: GuestPlayer,
 });
