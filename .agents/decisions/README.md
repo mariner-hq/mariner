@@ -91,3 +91,5 @@ Read the founding premise first, then ADR-011 (*Human-in-the-loop*), ADR-012 (*D
 | [ADR-073](073-workspace-crate-boundaries.md) | Workspace crate boundaries | backend |  |
 | [ADR-074](074-data-lifecycle-restrict-by-default.md) | Data lifecycle -- RESTRICT by default, CASCADE exceptions, explicit retention | backend |  |
 | [ADR-075](075-code-organisation-boundaries-decomposition-grouping.md) | Code organisation -- boundaries, decomposition, grouping | process | central; umbrella over ADR-073 |
+| [ADR-076](076-items-without-usable-metadata-are-hidden.md) | Items without usable metadata are hidden from user-facing listings | backend |  |
+| [ADR-077](077-duplicate-detection-and-resolution.md) | Duplicate detection is identity-first; resolutions persist and are undoable | backend |  |

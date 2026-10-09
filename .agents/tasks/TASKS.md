@@ -7,9 +7,7 @@
 ## Active (in flight)
 
 ## Lane 1 — Table Stakes
-- MAR-090 — Backup/restore
 - MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory — DESCoped 2026-10-05: the subtitle global prefs shipped in MAR-155; the audio half is blocked on serving, not preferences — session playback maps only the primary audio stream (`-map 0:a:0` in `crates/media/src/hls.rs`, `0:a:0?` in `crates/media/src/remux.rs`), so selectable audio tracks need an audio-index serving design first. Per-show/per-item track memory follows that design.
-- MAR-067 — Scheduled jobs (trickplay, scans, image actions, markers)
 - MAR-088 — Multi-language UI + auto locale detection
 - MAR-077 — One-click setup wizard, auto-detected folders
 - MAR-069 — Watch-time stats (per-user + admin; self-service read half ships in MAR-155 as GET /me/stats)
@@ -73,6 +71,7 @@
 - MAR-062 — Idle/energy shutdown scheduling
 - MAR-120 — AirPlay receiver
 - MAR-051 — Live TV / DVR
+- MAR-158 — Backup/restore depth (migration/version compatibility guard incl. downgrade protection, partial/entity backups, retention + scheduled auto-backup, restore-from-upload, persistent/global restart-required indicator, optional at-rest encryption)
 
 ## Release Prep
 - MAR-131 — Consolidate SQL migrations before 0.1.0

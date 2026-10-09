@@ -40,6 +40,7 @@
 - MAR-070 — Chapter browsing: embedded chapter titles persisted (`media_markers.title`) and surfaced in a player Chapters tab with timing, numbered fallback, active highlight, and jump-to-chapter; skip intro/credits untouched
 - MAR-128 — HLS codec selection (HEVC/AV1): code complete — `LadderEncoder` codec×mechanism matrix, per-codec startup probe, H.264 fail-closed, and the VCN-2/AV1 dav1d fallback chain (`resolve_session_encoder`/`session_fallbacks`, unit-tested). Closed: the Edge/Safari browser-matrix verification and the doc-cell sync were absorbed into the pre-release environment gate (MAR-157).
 - MAR-145 — Streaming NAS re-verify: the three code fixes landed + unit-tested (ac3 5.1 PCE reorder, AV1 dav1d fallback chain, keyframe-less AV1 trickplay). Closed: the live NAS/browser re-verification of those plus Firefox remux engagement, the remux seek-disable contract, and the MI Rogue Nation recurrence were absorbed into MAR-157.
+- MAR-090 — Backup/restore: full-DB file snapshot via rusqlite's online-backup API, stored under `database.backups_dir`, with admin create/list/download (ranged)/restore/delete. Restore is a marker file applied at boot *before* the pool opens (so forward migrations run on the restored DB) with a `restart_required` response and an in-page restart banner. Round-trip tested. Depth work (version/downgrade guard, partial backups, retention/scheduling, upload-restore, persistent indicator) deferred to MAR-158.
 
 ## Lane 2 — Trust & Transparency
 - MAR-013 — API scaffolding (Axum, health, OpenAPI)
