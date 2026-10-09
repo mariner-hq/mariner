@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
@@ -13,7 +12,6 @@ import {
   useResetPreference,
   useSetPreference,
 } from "@/features/profile/hooks/use-preferences";
-import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { useEasyReading } from "@/features/profile/hooks/use-easy-reading";
 import { asPersonaKind } from "@/features/personas/lib/persona";
 import {
@@ -44,7 +42,6 @@ function groupBySection(preferences: Preference[]): Array<[string, Preference[]]
 /** The account owner's profile page: identity, preferences, and security. */
 export function ProfilePage() {
   const { data: user, isLoading } = useCurrentUser();
-  const navigate = useNavigate();
   const updateProfile = useUpdateProfile();
   const { data: preferences, isLoading: prefsLoading, isError: prefsError } = usePreferences();
   const setPreference = useSetPreference();
@@ -86,13 +83,6 @@ export function ProfilePage() {
 
   function selectAvatar(key: string | null) {
     updateProfile.mutate({ display_name: displayName, avatar_key: key });
-  }
-
-  /** Reset the account-scoped tour flag and land on home, where the tour runs. */
-  function replayTour() {
-    resetPreference.mutate(TOUR_COMPLETION_KEY, {
-      onSuccess: () => void navigate({ to: "/" }),
-    });
   }
 
   const nameSaveError = isApiError(updateProfile.error) ? updateProfile.error.message : null;
@@ -207,15 +197,6 @@ export function ProfilePage() {
             onCheckedChange={easyReading.setEnabled}
             label={strings.profile.easyReading.label}
           />
-        </div>
-      </ProfileSection>
-
-      <ProfileSection title={strings.profile.tour.title}>
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-sm text-on-surface-variant">{strings.profile.tour.hint}</p>
-          <Button variant="outline" size="sm" onClick={replayTour} disabled={resetPreference.isPending}>
-            {strings.profile.tour.replay}
-          </Button>
         </div>
       </ProfileSection>
 

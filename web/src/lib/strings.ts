@@ -202,11 +202,6 @@ export const strings = {
       label: "Easy Reading",
       hint: "Larger text and higher contrast.",
     },
-    tour: {
-      title: "Product tour",
-      replay: "Replay product tour",
-      hint: "Take the guided tour of Mariner again.",
-    },
     password: {
       title: "Change password",
       section: "Password",

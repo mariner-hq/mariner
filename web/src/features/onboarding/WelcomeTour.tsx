@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -39,7 +40,9 @@ export function WelcomeTour() {
 
   const isLast = stepIndex === stepCount - 1;
 
-  return (
+  // Portal to the body so the overlay is a true full-viewport layer — it must
+  // not be bounded by a page/scroll container's containing block.
+  return createPortal(
     <Dialog
       open
       onOpenChange={(open) => {
@@ -92,6 +95,7 @@ export function WelcomeTour() {
           </Button>
         </div>
       </div>
-    </Dialog>
+    </Dialog>,
+    document.body,
   );
 }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
@@ -7,8 +7,6 @@ import { authSession } from "@/test/mocks/auth";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { ProfilePage } from "@/features/profile/ProfilePage";
 import { strings } from "@/lib/strings";
-import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
-import type * as TanStackRouter from "@tanstack/react-router";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -20,15 +18,8 @@ vi.mock("@/lib/client", () => {
 });
 vi.mock("@/hooks/use-auth", () => ({ useCurrentUser: vi.fn() }));
 
-const { navigateRef } = vi.hoisted(() => ({ navigateRef: { current: vi.fn() } }));
-vi.mock("@tanstack/react-router", async (importOriginal) => {
-  const actual = await importOriginal<typeof TanStackRouter>();
-  return { ...actual, useNavigate: () => navigateRef.current };
-});
-
 const mocks = createClientMocksFromRef(clientRef);
 const prefsGet = mocks("me.preferences.get");
-const prefReset = mocks("me.preferences.deleteById.delete");
 const statsGet = mocks("me.stats.get");
 const sessionsGet = mocks("me.sessions.get");
 
@@ -47,13 +38,8 @@ const PREFS = {
 
 beforeEach(() => {
   prefsGet.mockReset();
-  prefReset.mockReset();
   statsGet.mockReset();
   sessionsGet.mockReset();
-  navigateRef.current.mockReset();
-  prefReset.mockResolvedValue(
-    apiOk({ key: TOUR_COMPLETION_KEY, value: false, source: "default", applied: true }),
-  );
   vi.mocked(useCurrentUser).mockReturnValue(
     authSession({ username: "alice", display_name: "Alice", kind: "kid" }) as never,
   );
@@ -114,14 +100,5 @@ describe("ProfilePage", () => {
 
     expect(await screen.findByText(strings.profile.password.title)).toBeInTheDocument();
     expect(await screen.findByText(strings.profile.sessions.empty)).toBeInTheDocument();
-  });
-
-  it("replays the tour by resetting the account flag and returning home", async () => {
-    renderWithProvider(<ProfilePage />);
-
-    fireEvent.click(await screen.findByRole("button", { name: strings.profile.tour.replay }));
-
-    await waitFor(() => expect(prefReset).toHaveBeenCalledWith(TOUR_COMPLETION_KEY));
-    await waitFor(() => expect(navigateRef.current).toHaveBeenCalledWith({ to: "/" }));
   });
 });
