@@ -70,18 +70,16 @@ impl ItemService {
     /// removed by a background task. `MediaItemNotFound` when the item does not
     /// exist. A later rescan re-imports the file.
     pub async fn delete(&self, item_id: ItemId) -> Result<(), ServiceError> {
-        // Existence check first — 404 for unknown ids, and the download rows
-        // must be read before the cascade removes them.
-        media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        let downloads = download::find_by_item_id(&self.pool, item_id.clone()).await?;
-        let cache_paths = self.cache_cleaner.item_paths(&item_id, &downloads);
+        let cache_paths = self
+            .collect_cache_paths(std::slice::from_ref(&item_id))
+            .await?;
 
         self.wa()?
             .delete_item(item_id)
             .await
             .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        self.cache_cleaner.spawn_cleanup(cache_paths);
+        self.cleanup_caches(cache_paths);
         Ok(())
     }
 

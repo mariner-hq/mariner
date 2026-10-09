@@ -1360,6 +1360,29 @@ async fn size_duration_tier_ignores_enriched_items() {
 }
 
 #[tokio::test]
+async fn find_group_member_ids_round_trips_size_duration_key() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    // A duration whose shortest float representation exceeds SQLite's REAL→TEXT
+    // precision — parsing the key back to f64 would miss these members.
+    let a = seed_probed_item(&db, &lib, "/movies/a.mkv", 999, 12345.6789012346).await;
+    let b = seed_probed_item(&db, &lib, "/movies/b.mkv", 999, 12345.6789012346).await;
+
+    let groups = find_duplicate_groups(&db.pool, 100, 20)
+        .await
+        .expect("query");
+    assert_eq!(groups.len(), 1);
+    let key = groups[0].0.group_key.clone();
+
+    let members = find_group_member_ids(&db.pool, &key, 100)
+        .await
+        .expect("members");
+    assert_eq!(members.len(), 2, "both members resolve from the key");
+    assert!(members.contains(&a) && members.contains(&b));
+}
+
+#[tokio::test]
 async fn find_duplicate_groups_prefers_provider_identity() {
     let db = test_support::test_db().await;
     let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;

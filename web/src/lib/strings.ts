@@ -1063,11 +1063,12 @@ export const strings = {
       resolve: "Resolve",
       resolveTitle: "Resolve duplicate group",
       resolveBody:
-        "Keep every copy, or remove the ones you select. Either way this group won't be flagged again; removed files stay on disk.",
+        "Keep every copy, or remove the ones you select. Either way this group won't be flagged again; removed files stay on disk. Removals can't be undone.",
       keepAll: "Keep all",
       removeSelected: (count: number) => (count === 1 ? "Remove 1 selected" : `Remove ${count} selected`),
       resolved: "Resolved",
       undo: "Undo",
+      undoUnavailable: "Removed members can't be restored",
       resolvedBy: (who: string) => `Resolved by ${who}`,
       empty: "No duplicates found",
       emptyBody: "Items are matched by provider identity first, then by file size and probed duration. Unprobed files (no duration yet) fall back to identity only.",

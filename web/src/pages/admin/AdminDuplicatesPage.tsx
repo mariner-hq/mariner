@@ -208,8 +208,13 @@ export function AdminDuplicatesPage() {
                       <button
                         type="button"
                         onClick={() => undo.mutate(entry.group_key)}
-                        disabled={undo.isPending}
-                        className="shrink-0 underline transition-colors hover:text-on-surface"
+                        disabled={undo.isPending || entry.action === "remove"}
+                        title={
+                          entry.action === "remove"
+                            ? strings.admin.duplicatesReal.undoUnavailable
+                            : undefined
+                        }
+                        className="shrink-0 underline transition-colors hover:text-on-surface disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50"
                       >
                         {strings.admin.duplicatesReal.undo}
                       </button>
