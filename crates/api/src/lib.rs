@@ -775,6 +775,10 @@ impl AppState {
     /// cross-service delegation that can go stale.
     pub fn with_item_service(mut self, service: ItemService) -> Self {
         self.item_service = service;
+        self.duplicate_service = self
+            .duplicate_service
+            .clone()
+            .with_item_service(self.item_service.clone());
         self
     }
 
@@ -784,6 +788,11 @@ impl AppState {
     pub fn with_cleaners(mut self, cleaner: mariner_core::services::CacheCleaner) -> Self {
         self.item_service = self.item_service.with_cache_cleaner(cleaner.clone());
         self.library_service = self.library_service.with_cache_cleaner(cleaner);
+        // Keep the duplicate service's item clone on the same cache cleaner.
+        self.duplicate_service = self
+            .duplicate_service
+            .clone()
+            .with_item_service(self.item_service.clone());
         self
     }
 

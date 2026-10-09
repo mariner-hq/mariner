@@ -93,8 +93,17 @@ impl DuplicateService {
         &self,
         request: &ResolveDuplicates,
     ) -> Result<DuplicateResolution, ServiceError> {
-        // Membership is only needed for a removal; `acknowledge` is idempotent
-        // and must not re-scan the library.
+        // The group must exist; its members are the authorization set for a
+        // removal. One targeted lookup, not a full detection scan.
+        let members: HashSet<ItemId> =
+            media_item::find_group_member_ids(&self.pool, &request.group_key, MAX_GROUP_MEMBERS)
+                .await?
+                .into_iter()
+                .collect();
+        if members.is_empty() {
+            return Err(ModelError::InvalidModel("unknown duplicate group").into());
+        }
+
         let to_delete: Vec<ItemId> = match request.action {
             DuplicateAction::Acknowledge => Vec::new(),
             DuplicateAction::Remove => {
@@ -103,14 +112,6 @@ impl DuplicateService {
                         ModelError::InvalidModel("remove requires at least one member").into(),
                     );
                 }
-                let members: HashSet<ItemId> = media_item::find_group_member_ids(
-                    &self.pool,
-                    &request.group_key,
-                    MAX_GROUP_MEMBERS,
-                )
-                .await?
-                .into_iter()
-                .collect();
                 for item_id in &request.item_ids {
                     if !members.contains(item_id) {
                         return Err(ModelError::InvalidModel(

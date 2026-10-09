@@ -273,8 +273,6 @@ impl WriteActorHandle {
 // WriteCommand enum
 // ---------------------------------------------------------------------------
 
-/// Every write intent in the application.
-#[allow(clippy::large_enum_variant)]
 /// Cohesive inputs for a duplicate resolution write — the delete-members +
 /// record-resolution savepoint is one command.
 #[derive(Debug)]
@@ -287,6 +285,8 @@ pub struct ResolveDuplicatesWrite {
     pub resolved_at: i64,
 }
 
+/// Every write intent in the application.
+#[allow(clippy::large_enum_variant)]
 pub enum WriteCommand {
     EnrichItem {
         item_id: ItemId,

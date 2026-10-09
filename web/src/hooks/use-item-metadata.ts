@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { browseKeys, itemKeys } from "@/lib/query-keys";
+import { browseKeys, homeKeys, itemKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
 
 export type MetadataDetail = components["schemas"]["MetadataDetailResponse"];
@@ -58,8 +58,10 @@ function invalidateOverrideQueries(
   // The detail key is `["items", id]`, the prefix of technical-info/images/
   // subtitles — invalidate it exactly so one edit does not refetch them all.
   void queryClient.invalidateQueries({ queryKey: itemKeys.detail(itemId), exact: true });
-  // Only title/year affect listings.
+  // Only title/year affect listings; a rescue also changes the home rails.
   if (fieldName === "title" || fieldName === "year") {
     void queryClient.invalidateQueries({ queryKey: browseKeys.all });
+    void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
+    void queryClient.invalidateQueries({ queryKey: itemKeys.continueWatching });
   }
 }
