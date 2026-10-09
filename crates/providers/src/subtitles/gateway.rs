@@ -56,9 +56,11 @@ impl SubtitleGateway {
         }
     }
 
-    /// Search every provider in order, returning the union of candidates
-    /// (deduped by provider + file id). Falls through on `NotFound`; aborts on
-    /// a hard provider failure.
+    /// Search every provider, returning the union of candidates (deduped by
+    /// provider + file id, preserving first-seen order). Providers are queried
+    /// **concurrently** — each is independently paced — so the search latency
+    /// is the slowest provider, not the sum. Falls through on `NotFound`;
+    /// aborts (after all queries settle) on a hard provider failure.
     pub async fn search(
         &self,
         query: &SubtitleQuery,
@@ -66,24 +68,26 @@ impl SubtitleGateway {
         if self.providers.is_empty() {
             return Err(SubtitleGatewayError::NoProvider);
         }
-        let mut candidates: Vec<SubtitleCandidate> = Vec::new();
-        for provider in &self.providers {
+        let results = futures_util::future::join_all(self.providers.iter().map(|provider| async {
             self.pace(provider.name()).await;
-            match provider.search(query).await {
+            provider.search(query).await
+        }))
+        .await;
+
+        let mut candidates: Vec<SubtitleCandidate> = Vec::new();
+        for result in results {
+            match result {
                 Ok(mut found) => candidates.append(&mut found),
                 Err(SubtitleProviderError::NotFound(_)) => continue,
                 Err(e) => return Err(SubtitleGatewayError::from(e)),
             }
         }
-        // Dedupe by (provider, file id). `dedup_by` only removes *adjacent*
-        // duplicates, so sort by the key first — otherwise a provider that
-        // returns the same file non-adjacently would keep both copies.
-        candidates.sort_by(|a, b| {
-            (a.provider.as_str(), a.provider_file_id.as_str())
-                .cmp(&(b.provider.as_str(), b.provider_file_id.as_str()))
-        });
-        candidates
-            .dedup_by(|a, b| a.provider == b.provider && a.provider_file_id == b.provider_file_id);
+        // Order-preserving dedupe by (provider, file id). A plain `dedup_by`
+        // only removes *adjacent* duplicates, and sorting first would destroy
+        // the provider-ranked order the caller may rely on.
+        let mut seen: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
+        candidates.retain(|c| seen.insert((c.provider.clone(), c.provider_file_id.clone())));
         if candidates.is_empty() {
             return Err(SubtitleGatewayError::Exhausted);
         }

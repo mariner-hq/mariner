@@ -44,7 +44,12 @@ pub async fn insert(
                 SqlValue::text(&download.file_path),
                 SqlValue::integer(download.file_size),
                 SqlValue::opt_text(download.tier_name.as_deref()),
-                SqlValue::opt_text(download.subtitle_track_id.as_deref()),
+                SqlValue::opt_text(
+                    download
+                        .subtitle_track_id
+                        .as_ref()
+                        .map(crate::SubtitleId::as_str),
+                ),
                 SqlValue::integer(download.created_at),
                 SqlValue::integer(download.expires_at),
             ],

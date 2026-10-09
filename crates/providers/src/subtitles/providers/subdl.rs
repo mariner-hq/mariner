@@ -186,7 +186,11 @@ impl SubtitleProvider for SubdlProvider {
         }
         let bytes = read_capped(info).await?;
         if path.to_ascii_lowercase().ends_with(".zip") {
-            first_file_from_zip(&bytes).map_err(SubtitleProviderError::ProviderFailure)
+            // Inflate on the blocking pool — the ZIP body is CPU-bound.
+            tokio::task::spawn_blocking(move || first_file_from_zip(&bytes))
+                .await
+                .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?
+                .map_err(SubtitleProviderError::ProviderFailure)
         } else {
             Ok(bytes)
         }
@@ -194,7 +198,10 @@ impl SubtitleProvider for SubdlProvider {
 }
 
 fn map_reqwest(e: reqwest::Error) -> SubtitleProviderError {
-    SubtitleProviderError::ProviderFailure(e.to_string())
+    // `without_url` drops the request URL from the error's Display — the SubDL
+    // key rides as the `api_key` query param, so an un-redacted transport error
+    // would put the shared secret into the error string (and onward to logs).
+    SubtitleProviderError::ProviderFailure(e.without_url().to_string())
 }
 
 /// Read a response body, enforcing [`MAX_DOWNLOAD_BYTES`] before and after.

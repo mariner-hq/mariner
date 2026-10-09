@@ -166,12 +166,18 @@ impl SubtitleProvider for PodnapisiProvider {
                 "subtitle file exceeds size cap".into(),
             ));
         }
-        first_file_from_zip(&bytes).map_err(SubtitleProviderError::ProviderFailure)
+        let bytes = bytes.to_vec();
+        // Inflate on the blocking pool — the ZIP body is CPU-bound.
+        tokio::task::spawn_blocking(move || first_file_from_zip(&bytes))
+            .await
+            .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?
+            .map_err(SubtitleProviderError::ProviderFailure)
     }
 }
 
 fn map_reqwest(e: reqwest::Error) -> SubtitleProviderError {
-    SubtitleProviderError::ProviderFailure(e.to_string())
+    // Drop the URL from the error Display — never let provider URLs reach logs.
+    SubtitleProviderError::ProviderFailure(e.without_url().to_string())
 }
 
 fn candidate_from_entry(entry: SearchEntry) -> SubtitleCandidate {

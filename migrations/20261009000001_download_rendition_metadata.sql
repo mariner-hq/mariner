@@ -6,10 +6,12 @@
 --
 -- Additive columns: nullable, so existing rows and the no-selection request
 -- stay valid. The source of truth for playback is still `file_path`.
+--
+-- `subtitle_track_id` deliberately has NO foreign key: it is provenance for a
+-- rendered artifact, and the referenced track may legitimately be re-discovered
+-- or removed independently of the cached file. A FK would either block track
+-- deletion (RESTRICT) or silently null the provenance (SET NULL). Recorded as
+-- a deliberate exception to ADR-074.
 
 ALTER TABLE downloads ADD COLUMN tier_name TEXT;
 ALTER TABLE downloads ADD COLUMN subtitle_track_id TEXT;
-
--- Reverse lookup for the "is this item downloaded with a given track" UI query.
-CREATE INDEX IF NOT EXISTS idx_downloads_media_item_tier
-    ON downloads(media_item_id, tier_name);

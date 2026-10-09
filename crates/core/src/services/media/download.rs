@@ -1,8 +1,9 @@
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
+use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
-use crate::services::{ServiceError, SubtitleService};
+use crate::services::{ServiceError, SubtitleService, SubtitleServiceError};
 use crate::{DownloadId, ItemId, SubtitleId, UserId};
 use mariner_db::models::download::{self, Download, DownloadWithUser, NewDownload};
 use mariner_db::models::error::ModelError;
@@ -46,6 +47,14 @@ pub enum DownloadServiceError {
     #[error("download quality is not available: {0}")]
     InvalidTier(String),
 
+    /// The selected subtitle track does not exist for this item.
+    #[error("subtitle track not found: {0}")]
+    SubtitleTrackNotFound(String),
+
+    /// The selected subtitle track cannot be burned (bitmap/unsupported).
+    #[error("subtitle track cannot be burned: {0}")]
+    SubtitleUnsupported(String),
+
     #[error("transcode failed: {0}")]
     TranscodeFailed(String),
 
@@ -75,6 +84,19 @@ impl From<ModelError> for DownloadServiceError {
 // ---------------------------------------------------------------------------
 // DownloadService
 // ---------------------------------------------------------------------------
+
+/// The caller-supplied shape of an offline download request — the options a
+/// user picks in the UI. Bundling the request fields keeps the service
+/// signature cohesive as options grow (ADR-020).
+#[derive(Debug, Clone, Default)]
+pub struct DownloadRequest {
+    /// Client-supplied device identifier (opaque; not interpreted server-side).
+    pub device_id: String,
+    /// Quality tier name from the item's source-aware ladder; `None` = 720p.
+    pub tier: Option<String>,
+    /// A subtitle track to burn into the video; `None` = none.
+    pub subtitle_track_id: Option<SubtitleId>,
+}
 
 #[derive(Clone)]
 pub struct DownloadService {
@@ -159,21 +181,21 @@ impl DownloadService {
     }
 
     /// Request a download for a media item — transcode, cache, and track.
-    /// `is_admin` gates the grant check: an ungranted standard user
-    /// gets the same 404 as a missing item.
+    /// `is_admin` gates the grant check: an ungranted standard user gets the
+    /// same 404 as a missing item, and `restriction` enforces the session's
+    /// parental content ceiling (a restricted item is also a 404).
     ///
-    /// `tier` selects a rung of the shared HLS ladder (defaults to 720p when
-    /// omitted or unknown for the source); `subtitle_track_id` burns an
-    /// available track into the video (never fetched from a provider here —
-    /// the user picks from the item's existing tracks).
+    /// `request.tier` selects a rung of the shared HLS ladder (defaults to 720p
+    /// when omitted); `request.subtitle_track_id` burns an available track into
+    /// the video (never fetched from a provider here — the user picks from the
+    /// item's existing tracks).
     pub async fn request_download(
         &self,
         user_id: UserId,
         is_admin: bool,
         item_id: ItemId,
-        device_id: &str,
-        tier: Option<&str>,
-        subtitle_track_id: Option<&SubtitleId>,
+        restriction: Option<&ContentRestriction>,
+        request: DownloadRequest,
     ) -> Result<Download, DownloadServiceError> {
         let item = media_item::find_by_id(&self.pool, item_id.clone())
             .await
@@ -188,7 +210,7 @@ impl DownloadService {
             }
         }
 
-        assert_item_viewable(&self.pool, None, item_id.clone())
+        assert_item_viewable(&self.pool, restriction, item_id.clone())
             .await
             .map_err(|_| DownloadServiceError::ItemNotFound(item_id.to_string()))?;
 
@@ -200,26 +222,18 @@ impl DownloadService {
         }
 
         let source_path = PathBuf::from(&item.path);
-        if !source_path.exists() {
+        if !tokio::fs::try_exists(&source_path).await.unwrap_or(false) {
             return Err(DownloadServiceError::FileMissing(format!(
                 "source file does not exist: {}",
                 item.path
             )));
         }
 
-        let selected_tier = self.select_tier(&item_id, tier).await?;
-        let burn_path = match subtitle_track_id {
+        let selected_tier = self.select_tier(&item, request.tier.as_deref()).await?;
+        let burn_path = match &request.subtitle_track_id {
             Some(track_id) => Some(
-                self.subtitle_service
-                    .as_ref()
-                    .ok_or_else(|| {
-                        DownloadServiceError::Internal(
-                            "subtitle burn-in is not configured".to_owned(),
-                        )
-                    })?
-                    .materialize_for_burn(item_id.clone(), track_id.clone())
-                    .await
-                    .map_err(|e| DownloadServiceError::Internal(e.to_string()))?,
+                self.materialize_burn(item_id.clone(), track_id.clone())
+                    .await?,
             ),
             None => None,
         };
@@ -245,11 +259,11 @@ impl DownloadService {
         let new_download = NewDownload {
             user_id,
             media_item_id: item_id,
-            device_id: device_id.to_owned(),
+            device_id: request.device_id,
             file_path: output_path.to_string_lossy().to_string(),
             file_size,
             tier_name: Some(selected_tier.name.to_owned()),
-            subtitle_track_id: subtitle_track_id.map(|id| id.to_string()),
+            subtitle_track_id: request.subtitle_track_id,
             created_at: now,
             expires_at,
         };
@@ -288,7 +302,7 @@ impl DownloadService {
         let now = now_secs();
         if download.expires_at <= now {
             let path = Path::new(&download.file_path);
-            if path.exists() {
+            if tokio::fs::try_exists(path).await.unwrap_or(false) {
                 let _ = tokio::fs::remove_file(path).await;
             }
             let _ = download::delete_by_id(self.wa()?, download_id.clone()).await;
@@ -298,7 +312,7 @@ impl DownloadService {
         }
 
         let path = PathBuf::from(&download.file_path);
-        if !path.exists() {
+        if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
             let _ = download::delete_by_id(self.wa()?, download_id.clone()).await;
             return Err(DownloadServiceError::DownloadExpired(
                 download_id.to_string(),
@@ -428,7 +442,7 @@ impl DownloadService {
         let mut cleaned = 0;
         for record in &expired {
             let path = Path::new(&record.file_path);
-            if path.exists() {
+            if tokio::fs::try_exists(path).await.unwrap_or(false) {
                 let _ = tokio::fs::remove_file(path).await;
             }
             let _ = download::delete_by_id(self.wa()?, record.id.clone()).await;
@@ -442,21 +456,42 @@ impl DownloadService {
     // Internals
     // ------------------------------------------------------------------
 
-    /// The quality tiers available for an item's download: the source-aware
-    /// HLS ladder (capped at the source resolution), or the fixed ladder when
-    /// the item has not been probed.
+    /// The quality tiers available for an item's download, gated by the
+    /// caller's library grant and content restriction (the same 404 surface as
+    /// the item read endpoints). `viewer` is `(user_id, is_admin)`.
     pub async fn download_tiers(
         &self,
         item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<(&UserId, bool)>,
     ) -> Result<Vec<RenditionTier>, DownloadServiceError> {
-        // 404 semantics for unknown/missing items.
+        assert_item_viewable(&self.pool, restriction, item_id.clone())
+            .await
+            .map_err(|_| DownloadServiceError::ItemNotFound(item_id.to_string()))?;
         let item = media_item::find_by_id(&self.pool, item_id.clone())
             .await
             .map_err(DownloadServiceError::from)?;
+        if let Some((viewer, is_admin)) = viewer {
+            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id)
+                .await
+                .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?
+            {
+                return Err(DownloadServiceError::ItemNotFound(item_id.to_string()));
+            }
+        }
         if item.missing_since.is_some() {
             return Err(DownloadServiceError::FileMissing(item_id.to_string()));
         }
-        let tech = technical_info::find_optional_by_media_item_id(&self.pool, item_id)
+        self.resolve_tiers(&item).await
+    }
+
+    /// The source-aware HLS ladder for an already-loaded item (no auth — the
+    /// callers gate). Falls back to the fixed ladder when the item is unprobed.
+    async fn resolve_tiers(
+        &self,
+        item: &media_item::MediaItem,
+    ) -> Result<Vec<RenditionTier>, DownloadServiceError> {
+        let tech = technical_info::find_optional_by_media_item_id(&self.pool, item.id.clone())
             .await
             .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?;
         Ok(match tech {
@@ -474,15 +509,42 @@ impl DownloadService {
         })
     }
 
-    /// Pick the rendition tier for a download: the source-aware ladder,
-    /// narrowed to `requested` (defaulting to 720p, then the first available
-    /// rung, then the fixed 720p rung). An unknown requested name is an error.
+    /// Materialize a selected subtitle track to a burn-in file, mapping the
+    /// subtitle service's error classes onto download error classes so a bad
+    /// track is a 4xx, not a generic 500.
+    async fn materialize_burn(
+        &self,
+        item_id: ItemId,
+        track_id: SubtitleId,
+    ) -> Result<PathBuf, DownloadServiceError> {
+        let service = self.subtitle_service.as_ref().ok_or_else(|| {
+            DownloadServiceError::Internal("subtitle burn-in is not configured".to_owned())
+        })?;
+        service
+            .materialize_for_burn(item_id, track_id)
+            .await
+            .map_err(|e| match e {
+                SubtitleServiceError::TrackNotFound(id) => {
+                    DownloadServiceError::SubtitleTrackNotFound(id)
+                }
+                SubtitleServiceError::UnsupportedFormat(format) => {
+                    DownloadServiceError::SubtitleUnsupported(format)
+                }
+                SubtitleServiceError::FileMissing(id) => DownloadServiceError::FileMissing(id),
+                other => DownloadServiceError::Internal(other.to_string()),
+            })
+    }
+
+    /// Pick the rendition tier for a download from the **source-aware** ladder,
+    /// narrowed to `requested` (defaulting to 720p, then the first rung, then
+    /// the fixed 720p rung). A name outside the ladder is rejected — never
+    /// upscaled to a tier the source doesn't offer.
     async fn select_tier(
         &self,
-        item_id: &ItemId,
+        item: &media_item::MediaItem,
         requested: Option<&str>,
     ) -> Result<RenditionTier, DownloadServiceError> {
-        let tiers = self.download_tiers(item_id.clone()).await?;
+        let tiers = self.resolve_tiers(item).await?;
         let fixed_720p = || {
             RENDITION_LADDER
                 .iter()
@@ -494,7 +556,6 @@ impl DownloadService {
             Some(name) => tiers
                 .iter()
                 .find(|t| t.name == name)
-                .or_else(|| RENDITION_LADDER.iter().find(|t| t.name == name))
                 .cloned()
                 .ok_or_else(|| DownloadServiceError::InvalidTier(name.to_owned())),
             None => Ok(tiers
@@ -705,9 +766,11 @@ mod tests {
                 user_id.clone(),
                 true,
                 item_id.clone(),
-                device_id,
                 None,
-                None,
+                DownloadRequest {
+                    device_id: device_id.to_owned(),
+                    ..Default::default()
+                },
             )
             .await
             .expect("request_download should succeed");

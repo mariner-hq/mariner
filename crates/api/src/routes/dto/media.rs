@@ -575,7 +575,7 @@ impl DownloadResponse {
             device_id: d.device_id.clone(),
             file_size: d.file_size,
             tier_name: d.tier_name.clone(),
-            subtitle_track_id: d.subtitle_track_id.clone(),
+            subtitle_track_id: d.subtitle_track_id.as_ref().map(ToString::to_string),
             created_at: d.created_at,
             expires_at: d.expires_at,
         }

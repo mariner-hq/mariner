@@ -313,7 +313,7 @@ impl AdminDownloadResponse {
             username: d.username.clone(),
             device_id: d.device_id.clone(),
             tier_name: d.tier_name.clone(),
-            subtitle_track_id: d.subtitle_track_id.clone(),
+            subtitle_track_id: d.subtitle_track_id.as_ref().map(ToString::to_string),
         }
     }
 }

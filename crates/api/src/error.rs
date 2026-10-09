@@ -348,6 +348,12 @@ impl From<DownloadServiceError> for ApiError {
             DownloadServiceError::InvalidTier(name) => ApiError::UnprocessableEntity(format!(
                 "download quality is not available for this item: {name}"
             )),
+            DownloadServiceError::SubtitleTrackNotFound(id) => {
+                ApiError::Model(ModelError::SubtitleNotFound(id))
+            }
+            DownloadServiceError::SubtitleUnsupported(format) => ApiError::UnprocessableEntity(
+                format!("subtitle track cannot be burned into the video: {format}"),
+            ),
             DownloadServiceError::TranscodeFailed(_)
             | DownloadServiceError::TranscoderNotFound
             | DownloadServiceError::IoError(_)

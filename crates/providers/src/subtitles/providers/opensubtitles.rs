@@ -243,7 +243,9 @@ impl SubtitleProvider for OpenSubtitlesProvider {
 }
 
 fn map_reqwest(e: reqwest::Error) -> SubtitleProviderError {
-    SubtitleProviderError::ProviderFailure(e.to_string())
+    // Drop the URL from the error Display — provider URLs may carry credentials
+    // or be sensitive; never let them reach a log sink.
+    SubtitleProviderError::ProviderFailure(e.without_url().to_string())
 }
 
 /// Normalize an IMDb/TMDb id to the numeric form OpenSubtitles expects: no

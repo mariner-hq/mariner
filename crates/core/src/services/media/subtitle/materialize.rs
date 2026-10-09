@@ -147,7 +147,7 @@ impl SubtitleService {
     /// returned directly (even `.vtt` — libavformat decodes it). Embedded text
     /// tracks are extracted once to their native format. Bitmap / unsupported
     /// formats are rejected — there is nothing to burn.
-    pub async fn materialize_for_burn(
+    pub(crate) async fn materialize_for_burn(
         &self,
         item_id: ItemId,
         track_id: SubtitleId,

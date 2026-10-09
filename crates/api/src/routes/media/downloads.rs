@@ -18,6 +18,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Json, Router};
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::DownloadService;
 use mariner_core::{DownloadId, ItemId, SubtitleId};
 use serde::Deserialize;
@@ -102,14 +103,22 @@ async fn request_download(
         .as_deref()
         .map(SubtitleId::parse_str)
         .transpose()?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let download = service
         .request_download(
             auth.id(),
             auth.is_admin(),
             ItemId::parse_str(&id)?,
-            &body.device_id,
-            body.tier.as_deref(),
-            subtitle_track_id.as_ref(),
+            restriction.as_ref(),
+            mariner_core::services::DownloadRequest {
+                device_id: body.device_id,
+                tier: body.tier,
+                subtitle_track_id,
+            },
         )
         .await?;
 
@@ -140,10 +149,21 @@ async fn request_download(
 )]
 pub async fn download_options(
     State(service): State<DownloadService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<DownloadOptionsResponse>, ApiError> {
-    let tiers = service.download_tiers(ItemId::parse_str(&id)?).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let tiers = service
+        .download_tiers(
+            ItemId::parse_str(&id)?,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
+        .await?;
     Ok(Json(DownloadOptionsResponse::from_tiers(&tiers)))
 }
 
@@ -488,6 +508,34 @@ mod tests {
             .map(|tier| tier["name"].as_str().unwrap())
             .collect();
         assert!(names.contains(&"720p"), "default ladder includes 720p");
+    }
+
+    #[tokio::test]
+    async fn download_options_requires_library_grant_for_standard_user() {
+        let db = test_db().await;
+        let (item_id, _dir) = seed_item(&db.handle, "no_grant").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        // A standard user with no library grants must not learn the item's
+        // existence or its quality ladder (the same 404 as a missing item).
+        let standard = mariner_core::test_support::seed_user(&db.handle, "standard", false).await;
+        let token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{item_id}/download/options"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
