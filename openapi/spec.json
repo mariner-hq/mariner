@@ -7591,6 +7591,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Optional case-insensitive title search within the library",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7885,6 +7894,123 @@
           },
           "404": {
             "description": "Item not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/items/{id}/subtitles": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "List an item's subtitle tracks through a share token. The item must be in\nscope. No session required.",
+        "operationId": "get_guest_subtitles",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Discoverable subtitle tracks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SubtitleResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Item outside the token's scope"
+          },
+          "404": {
+            "description": "Item not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/items/{id}/subtitles/{track_id}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Serve an item's subtitle track as WebVTT through a share token. The item\nmust be in scope. No session required.",
+        "operationId": "get_guest_subtitle_track",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "track_id",
+            "in": "path",
+            "description": "Subtitle track id from the listing",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "WebVTT subtitle file",
+            "content": {
+              "text/vtt": {}
+            }
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Item outside the token's scope"
+          },
+          "404": {
+            "description": "Item or track not found"
+          },
+          "422": {
+            "description": "Track format is not convertible to WebVTT"
           },
           "500": {
             "description": "Internal server error"

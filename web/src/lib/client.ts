@@ -552,6 +552,14 @@ export const client = {
         get: (token: string, id: string, query: paths["/api/v1/share/{token}/items/{id}/stream"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/share/{token}/items/{id}/stream", { params: { path: { token, id }, query }, ...init }),
       },
+      subtitles: {
+        get: (token: string, id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/share/{token}/items/{id}/subtitles", { params: { path: { token, id } }, ...init }),
+        getById: {
+          get: (token: string, id: string, track_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/share/{token}/items/{id}/subtitles/{track_id}", { params: { path: { token, id, track_id } }, ...init }),
+        },
+      },
       technical_info: {
         get: (token: string, id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/share/{token}/items/{id}/technical-info", { params: { path: { token, id } }, ...init }),

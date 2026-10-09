@@ -2479,6 +2479,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/share/{token}/items/{id}/subtitles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an item's subtitle tracks through a share token. The item must be in
+         *     scope. No session required.
+         */
+        get: operations["get_guest_subtitles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/items/{id}/subtitles/{track_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Serve an item's subtitle track as WebVTT through a share token. The item
+         *     must be in scope. No session required.
+         */
+        get: operations["get_guest_subtitle_track"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/share/{token}/items/{id}/technical-info": {
         parameters: {
             query?: never;
@@ -11569,6 +11609,8 @@ export interface operations {
                 limit?: number;
                 /** @description Which library to browse — required for server-scoped tokens */
                 library_id?: string;
+                /** @description Optional case-insensitive title search within the library */
+                q?: string;
             };
             header?: never;
             path: {
@@ -11849,6 +11891,121 @@ export interface operations {
             };
             /** @description Item not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_subtitles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Discoverable subtitle tracks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleResponse"][];
+                };
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_subtitle_track: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Media item id */
+                id: string;
+                /** @description Subtitle track id from the listing */
+                track_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebVTT subtitle file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/vtt": unknown;
+                };
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item or track not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Track format is not convertible to WebVTT */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

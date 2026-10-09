@@ -203,6 +203,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::share::get_guest_item_image,
         routes::share::get_guest_show_image,
         routes::share::get_guest_season_image,
+        routes::share::get_guest_subtitles,
+        routes::share::get_guest_subtitle_track,
         routes::auth::login,
         routes::auth::logout,
         routes::auth::register,

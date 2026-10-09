@@ -18,7 +18,8 @@ use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
     GuestShareResponse, HlsSessionResponse, ItemResponse, LibraryResponse, PaginatedItemsResponse,
-    PaginatedLibraryItemsResponse, ShareTokenResponse, ShowDetailResponse, TechnicalInfoResponse,
+    PaginatedLibraryItemsResponse, ShareTokenResponse, ShowDetailResponse, SubtitleResponse,
+    TechnicalInfoResponse,
 };
 use crate::routes::hls::{hls_file_not_found, serve_hls_session_file, HlsStartQuery};
 use crate::routes::images::{api_error, checked_kind, respond};
@@ -35,11 +36,11 @@ use mariner_core::services::{
 };
 use mariner_core::ModelError;
 use mariner_core::ShareScope;
-use mariner_core::{ItemId, LibraryId, SeasonId, ShowId};
+use mariner_core::{FilterField, FilterNode, FilterOperator, FilterValue};
+use mariner_core::{ItemId, LibraryId, SeasonId, ShowId, SubtitleId};
 use mariner_core::{SortDirection, SortField, SortKey};
 use serde::Deserialize;
 use utoipa::ToSchema;
-
 /// Routes for share token management and guest access.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
@@ -82,6 +83,15 @@ pub fn router() -> Router<crate::AppState> {
         .route(
             "/api/v1/share/:token/items/:id/technical-info",
             get(get_guest_technical_info),
+        )
+        // Guest subtitles (list + serve WebVTT for the native <track> element).
+        .route(
+            "/api/v1/share/:token/items/:id/subtitles",
+            get(get_guest_subtitles),
+        )
+        .route(
+            "/api/v1/share/:token/items/:id/subtitles/:track_id",
+            get(get_guest_subtitle_track),
         )
         .route(
             "/api/v1/share/:token/items/:id/stream",
@@ -142,6 +152,9 @@ pub struct GuestItemsQuery {
     /// Which library to browse — required for server-scoped tokens.
     #[serde(default)]
     pub library_id: Option<String>,
+    /// Optional case-insensitive title search within the library.
+    #[serde(default)]
+    pub q: Option<String>,
 }
 
 /// List the calling admin's share tokens, newest first — including revoked
@@ -393,6 +406,7 @@ async fn get_share_scope(
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
         ("library_id" = Option<String>, Query, description = "Which library to browse — required for server-scoped tokens"),
+        ("q" = Option<String>, Query, description = "Optional case-insensitive title search within the library"),
     ),
     responses(
         (status = 200, description = "Structured entries of the shared library", body = PaginatedLibraryItemsResponse),
@@ -438,12 +452,27 @@ async fn get_share_library_items(
         offset: params.offset,
         limit: params.limit,
     });
+    // A non-empty `q` is a case-insensitive title search, run through the same
+    // compound engine the library grid uses.
+    let filter = params
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(|q| {
+            FilterNode::clause(
+                FilterField::Title,
+                FilterOperator::Contains,
+                FilterValue::Text(q.to_string()),
+            )
+        });
     // A guest's visible universe is exactly the chosen library.
     let viewer = Viewer::guest(library_id.clone());
     let result = state
         .browse_service
-        .list_library_entries(
+        .list_library_entries_filtered(
             library_id,
+            filter,
             offset,
             limit,
             vec![SortKey {
@@ -984,6 +1013,87 @@ async fn get_guest_season_image(
         Ok(resolution) => respond(resolution, &id, &kind).await,
         Err(e) => Err(api_error(e, &id, &kind)),
     }
+}
+
+/// List an item's subtitle tracks through a share token. The item must be in
+/// scope. No session required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/items/{id}/subtitles",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("id" = String, Path, description = "Media item id"),
+    ),
+    responses(
+        (status = 200, description = "Discoverable subtitle tracks", body = [SubtitleResponse]),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Item outside the token's scope"),
+        (status = 404, description = "Item not found"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn get_guest_subtitles(
+    State(state): State<crate::AppState>,
+    Path((token, id)): Path<(String, String)>,
+) -> Result<Json<Vec<SubtitleResponse>>, ApiError> {
+    let item_id = ItemId::parse_str(&id)?;
+    state
+        .share_service
+        .validate_scope_for_item(&token, item_id.clone())
+        .await?;
+    // No viewer: the token's scope is the authorization (guests get no
+    // parental restriction).
+    let tracks = state.subtitle_service.list(item_id, None, None).await?;
+    Ok(Json(
+        tracks.iter().map(SubtitleResponse::from_subtitle).collect(),
+    ))
+}
+
+/// Serve an item's subtitle track as WebVTT through a share token. The item
+/// must be in scope. No session required.
+#[utoipa::path(
+    get,
+    path = "/api/v1/share/{token}/items/{id}/subtitles/{track_id}",
+    params(
+        ("token" = String, Path, description = "The share token from the share link"),
+        ("id" = String, Path, description = "Media item id"),
+        ("track_id" = String, Path, description = "Subtitle track id from the listing"),
+    ),
+    responses(
+        (status = 200, description = "WebVTT subtitle file", content_type = "text/vtt"),
+        (status = 401, description = "Unknown, expired, or revoked token"),
+        (status = 403, description = "Item outside the token's scope"),
+        (status = 404, description = "Item or track not found"),
+        (status = 422, description = "Track format is not convertible to WebVTT"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share"
+)]
+async fn get_guest_subtitle_track(
+    State(state): State<crate::AppState>,
+    Path((token, id, track_id)): Path<(String, String, String)>,
+) -> Result<Response, ApiError> {
+    let item_id = ItemId::parse_str(&id)?;
+    state
+        .share_service
+        .validate_scope_for_item(&token, item_id.clone())
+        .await?;
+    let served = state
+        .subtitle_service
+        .serve(item_id, SubtitleId::parse_str(&track_id)?, None, None)
+        .await?;
+
+    let bytes = tokio::fs::read(&served.path)
+        .await
+        .map_err(|e| ApiError::Internal(format!("failed to read subtitle file: {e}")))?;
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/vtt; charset=utf-8")
+        .header(header::CACHE_CONTROL, "private, max-age=86400")
+        .body(axum::body::Body::from(bytes))
+        .map_err(|e| ApiError::Internal(format!("failed to build subtitle response: {e}")))
 }
 
 #[cfg(test)]
@@ -1927,6 +2037,61 @@ mod tests {
                 Request::builder()
                     .method("GET")
                     .uri(format!("/api/v1/share/{item_token}/shows/{}", show.id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn guest_library_search_filters_results() {
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
+        let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+        let app = test_app(state);
+
+        // Unfiltered listing has the seeded item.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await["total"], 1);
+
+        // A non-matching title search returns nothing.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/items?q=zzz-no-such-title"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await["total"], 0);
+    }
+
+    #[tokio::test]
+    async fn guest_subtitles_reject_an_out_of_scope_item() {
+        let (state, admin_token, lib_a, _, item_b, _db) = seed().await;
+        let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/items/{item_b}/subtitles"))
                     .body(Body::empty())
                     .unwrap(),
             )
