@@ -20,7 +20,6 @@
 - MAR-054 — Smart unconfigured home screen ordering
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
 - MAR-089 — Grandparent mode (MAR-155 only declares the profile `kind`; accessible shell/rendering deferred here)
-- MAR-063 — "Add via URL/barcode" media request
 - MAR-099 — Custom home screen row builder
 - MAR-070 — Chapter marker browsing/jump-to-chapter
 - MAR-097 — First-run guided tour
@@ -37,8 +36,6 @@
 - MAR-117 — 2FA/TOTP
 
 ## Lane 3 — Together
-- MAR-082 — Zero-setup guest share landing page
-- MAR-093 — One-button "share my server" invite flow
 - MAR-058 — Household activity presence
 - MAR-081 — Kid-safe simplified home screen (MAR-155 only declares the profile `kind`; kid shell/rendering deferred here; over-limit content PIN gate, security-sensitive; overlaps MAR-109)
 - MAR-066 — Parental screen-time limits (separate from content rating; overlaps MAR-109)
@@ -134,3 +131,8 @@
     fallback → one refetch, `PlayerProvider.tsx`; documented in
     `streaming-validation.md` §items-without-probe); optionally extend the
     remux whitelist to ac3/eac3 (~90 items → zero-CPU).
+
+## Closed / Deferred
+- MAR-063 — "Add via URL/barcode" media request: **closed**. Media requests is
+  a users-only feature (tracked by MAR-079); the guest request surface was
+  removed and barcode is out of scope.

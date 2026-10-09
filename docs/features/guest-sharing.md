@@ -7,11 +7,13 @@ outside the token's scope.
 
 ## Token model -- scope, expiry, revocation
 
-- **Scope is exactly one library or one item per token** (schema `CHECK` in
-  `share_tokens`). An admin wanting to share several things issues several
-  tokens. A library token grants read/stream access to every item in that
-  library; an item token grants access to exactly that item -- it can never be
-  used to browse the containing library (403 `ShareTokenScopeMismatch`).
+- **Scope is exactly one library, one item, or the whole server per token**
+  (schema `CHECK` in `share_tokens`). A library token grants read/stream access
+  to every item in that library; an item token grants access to exactly that
+  item -- it can never be used to browse the containing library (403
+  `ShareTokenScopeMismatch`); a **server** token (MAR-093) grants every library
+  -- the "share my server" one-button invite. An admin wanting to share several
+  specific things issues several library/item tokens.
 - **Revocation is independent of expiry.** `expires_at` (NULL = never) sets the
   natural lifetime; `revoked_at` kills the token immediately -- the "oops,
   shared the wrong thing" case -- even when `expires_at` is still in the
@@ -82,14 +84,39 @@ usual -- scope checks deliberately do not encode existence.
 
 `GET/POST /api/v1/share-tokens` and `DELETE /api/v1/share-tokens/{token}`
 are admin-only (MAR-033's admin role gates issuance). `expires_in_seconds`
-must be ≥ 60 when present (422 otherwise); the library/item must exist (404).
-`list_by_creator` returns the admin's own tokens newest-first, including
-revoked and expired ones -- the oversight view of outstanding share links.
+must be ≥ 60 when present (422 otherwise); a library/item token requires a
+`scope_id` (422 when missing) that must exist (404), while a `scope_type:
+"server"` token omits it. `list_by_creator` returns the admin's own tokens
+newest-first, including revoked and expired ones -- the oversight view of
+outstanding share links. The web admin panel offers a one-button "share my
+server" invite (a 7-day server token) that renders the link plus a scannable
+QR code (MAR-093).
+
+## Guest HLS (MAR-082)
+
+Guests get the same adaptive HLS path as authenticated users, bound to the
+token instead of a session cookie:
+
+- `GET /api/v1/share/{token}/items/{id}/hls` mints a session (the item must be
+  in scope; per-token rate limited). The session carries the token, keys its
+  transcode permit on `guest:{token}` (one link, one cap), and -- unlike the
+  authenticated path -- writes **no** `playback_state` row and publishes **no**
+  `StreamStarted` event (guests have no per-user state).
+- `GET/HEAD /api/v1/share/{token}/hls/{session_id}/*path` serves playlists and
+  segments, and `DELETE /api/v1/share/{token}/hls/{session_id}` ends a session.
+  Every serve request re-validates the token, so revoking a link cuts live
+  playback off on the next request.
+- `GET /api/v1/share/{token}/items/{id}/technical-info` returns **cached** probe
+  data only (guests never spawn ffprobe); an unprobed item falls back to HLS.
 
 ## Known v1 limits
 
-- No guest HLS sessions and no guest subtitle endpoints yet -- guests get item
-  detail + direct-play/transcode streams only (MAR-036 out of scope).
+- Guest **subtitles** are not wired yet: the guest player uses a native
+  `<video>` with no WebVTT overlay, and there are no guest subtitle endpoints.
+  (The authenticated JS overlay is the seam to extend later.)
+- Guest playback covers movies/music; the guest grid omits TV entries because
+  guest show/season navigation does not exist yet.
 - Share tokens travel in the URL path by design (share links); request logs
-  therefore record them -- same property as any token-in-URL access model.
-- A guest landing page UI is deferred (MAR-061).
+  redact the token segment (`redact_sensitive_path`), same token-in-URL model.
+- An admin can still only share via the web panel; the CLI/API surface is the
+  same admin-only token CRUD.
