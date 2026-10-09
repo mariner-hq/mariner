@@ -144,6 +144,7 @@ export function AdminScheduledTasksPage() {
   const [editing, setEditing] = useState<ScheduledTask | null>(null);
   const [editSchedule, setEditSchedule] = useState<ScheduleSpec>({ kind: "interval", seconds: 3600 });
   const [historyTask, setHistoryTask] = useState<ScheduledTask | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ScheduledTask | null>(null);
 
   const selectedKind = kinds.find((kind) => kind.kind === createKind);
   const error = create.error ?? update.error ?? run.error ?? remove.error;
@@ -273,7 +274,7 @@ export function AdminScheduledTasksPage() {
                           variant="ghost"
                           size="sm"
                           className="text-error"
-                          onClick={() => remove.mutate(task.id)}
+                          onClick={() => setDeleteTarget(task)}
                           aria-label={strings.admin.tasks.remove}
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -374,6 +375,31 @@ export function AdminScheduledTasksPage() {
         title={strings.admin.tasks.historyTitle}
       >
         <RunHistory taskId={historyTask?.id ?? null} />
+      </Dialog>
+
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={strings.admin.tasks.removeTitle}
+        description={strings.admin.tasks.removeBody}
+      >
+        <div className="flex justify-end gap-3">
+          <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+            {strings.admin.tasks.cancel}
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={remove.isPending}
+            onClick={() => {
+              if (!deleteTarget) return;
+              remove.mutate(deleteTarget.id, { onSuccess: () => setDeleteTarget(null) });
+            }}
+          >
+            {strings.admin.tasks.remove}
+          </Button>
+        </div>
       </Dialog>
     </AdminPageLayout>
   );

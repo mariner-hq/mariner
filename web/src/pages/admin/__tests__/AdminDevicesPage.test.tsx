@@ -51,8 +51,14 @@ function device(overrides: Partial<DeviceResponse>): DeviceResponse {
 }
 
 const DEVICES: DeviceResponse[] = [
-  device({ id: "d-1", label: "Chrome on macOS" }),
-  device({ id: "d-2", username: "sara", display_name: null, label: "Safari on iPad" }),
+  device({ id: "d-1", user_id: "u-1", label: "Chrome on macOS" }),
+  device({
+    id: "d-2",
+    user_id: "u-2",
+    username: "sara",
+    display_name: null,
+    label: "Safari on iPad",
+  }),
 ];
 
 function renderAdminDevices() {

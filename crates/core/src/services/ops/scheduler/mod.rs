@@ -428,6 +428,24 @@ impl SchedulerService {
     async fn dispatch(&self, task: &ScheduledTask, now: i64) {
         let Some(executor) = self.registry.get(&task.kind) else {
             tracing::warn!(kind = %task.kind, "scheduled task has no registered executor");
+            // Park the orphan (e.g. a `warm_subtitles` task after the operator
+            // turns pre-extraction off) far in the future so it stops firing
+            // every tick; the admin can re-enable the feature or delete it.
+            if let Some(wa) = self.write_actor.as_ref() {
+                let _ = scheduled_task::mark_run(
+                    wa,
+                    &task.id,
+                    &RunOutcome {
+                        last_run_at: now,
+                        next_run_at: now + 30 * 86_400,
+                        status: "failed",
+                        error: Some(format!("no executor registered for kind '{}'", task.kind)),
+                        duration_ms: 0,
+                        consecutive_failures: task.consecutive_failures + 1,
+                    },
+                )
+                .await;
+            }
             return;
         };
         {

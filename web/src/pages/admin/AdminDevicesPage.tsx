@@ -25,12 +25,16 @@ export function AdminDevicesPage() {
   const [revokeTarget, setRevokeTarget] = useState<DeviceResponse | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
 
-  const byUser = new Map<string, DeviceResponse[]>();
+  // Group by the unique user id; the display name is only the section label
+  // (two accounts may share a display name).
+  const byUser = new Map<string, { label: string; devices: DeviceResponse[] }>();
   for (const device of devices) {
-    const key = device.display_name ?? device.username ?? device.user_id;
-    const group = byUser.get(key) ?? [];
-    group.push(device);
-    byUser.set(key, group);
+    const group = byUser.get(device.user_id) ?? {
+      label: device.display_name ?? device.username ?? device.user_id,
+      devices: [],
+    };
+    group.devices.push(device);
+    byUser.set(device.user_id, group);
   }
 
   return (
@@ -50,9 +54,11 @@ export function AdminDevicesPage() {
         <EmptyState title={strings.admin.devices.empty} />
       ) : (
         <div className="space-y-6">
-          {Array.from(byUser.entries()).map(([user, userDevices]) => (
-            <section key={user} aria-label={user}>
-              <h2 className="mb-2 text-headline-md font-headline-md text-on-surface">{user}</h2>
+          {Array.from(byUser.entries()).map(([userId, group]) => (
+            <section key={userId} aria-label={group.label}>
+              <h2 className="mb-2 text-headline-md font-headline-md text-on-surface">
+                {group.label}
+              </h2>
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -63,7 +69,7 @@ export function AdminDevicesPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {userDevices.map((device) => (
+                  {group.devices.map((device) => (
                     <TableRow key={device.id}>
                       <TableCell>
                         <span className="flex items-center gap-2">

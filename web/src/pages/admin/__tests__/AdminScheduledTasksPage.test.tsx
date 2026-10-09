@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, within } from "@testing-library/react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -66,6 +66,8 @@ function renderPage() {
   return renderWithProvider(<RouterProvider router={router} />);
 }
 
+beforeEach(() => mutate.mockReset());
+
 describe("AdminScheduledTasksPage", () => {
   it("lists tasks with a human schedule description", async () => {
     renderPage();
@@ -75,5 +77,23 @@ describe("AdminScheduledTasksPage", () => {
     expect(screen.getByText("Library scan")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.tasks.intervalEvery(3600))).toBeInTheDocument();
     expect(screen.getByText("lib-1")).toBeInTheDocument();
+  });
+
+  it("confirms before deleting a task (ADR-011/074)", async () => {
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.admin.tasks.remove }),
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: strings.admin.tasks.removeTitle,
+    });
+    expect(within(dialog).getByText(strings.admin.tasks.removeBody)).toBeInTheDocument();
+    // Nothing is deleted until the confirmation is accepted.
+    expect(mutate).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.admin.tasks.remove }));
+    expect(mutate).toHaveBeenCalledWith("t-1", expect.anything());
   });
 });
