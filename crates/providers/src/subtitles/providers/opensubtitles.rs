@@ -219,7 +219,18 @@ impl SubtitleProvider for OpenSubtitlesProvider {
                 file.status()
             )));
         }
-        super::body::read_capped(file, super::body::MAX_SUBTITLE_BYTES).await
+        let bytes = super::body::read_capped(file, super::body::MAX_SUBTITLE_BYTES).await?;
+        // Some OpenSubtitles download links return a single-file ZIP — unpack
+        // it (on the blocking pool) so the caller never stores a corrupt
+        // "subtitle" that is really an archive.
+        if bytes.starts_with(b"PK\x03\x04") {
+            tokio::task::spawn_blocking(move || super::archive::first_file_from_zip(&bytes))
+                .await
+                .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?
+                .map_err(SubtitleProviderError::ProviderFailure)
+        } else {
+            Ok(bytes)
+        }
     }
 }
 

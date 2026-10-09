@@ -1073,6 +1073,86 @@ mod tests {
             .get_download(user_id, download.id, None, false)
             .await
             .expect_err("ungranted item must not serve");
+
         assert!(matches!(err, DownloadServiceError::DownloadNotFound(_)));
+    }
+
+    /// The downloads list drops rows from libraries the standard user is no
+    /// longer granted.
+    #[tokio::test]
+    async fn list_active_authorized_drops_ungranted_libraries() {
+        let db = test_support::test_db().await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let t = now();
+        let lib_a =
+            test_support::seed_library(&db.handle, "list-auth-a", LibraryType::Movie, "").await;
+        let lib_b =
+            test_support::seed_library(&db.handle, "list-auth-b", LibraryType::Movie, "").await;
+        let item_a = mariner_db::models::media_item::insert(
+            &db.handle,
+            &NewMediaItem::builder()
+                .library_id(lib_a.id.clone())
+                .path("/movies/a.mkv".to_owned())
+                .size(1)
+                .mtime(t)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid a"),
+        )
+        .await
+        .expect("insert a")
+        .id;
+        let item_b = mariner_db::models::media_item::insert(
+            &db.handle,
+            &NewMediaItem::builder()
+                .library_id(lib_b.id.clone())
+                .path("/movies/b.mkv".to_owned())
+                .size(1)
+                .mtime(t)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid b"),
+        )
+        .await
+        .expect("insert b")
+        .id;
+
+        let user_id = seed_user(&db).await;
+        mariner_db::models::user_library::grant(&db.handle, user_id.clone(), lib_a.id.clone())
+            .await
+            .expect("grant a");
+
+        for (item, name) in [(&item_a, "a"), (&item_b, "b")] {
+            let file = tmp.path().join(format!("{name}.mp4"));
+            std::fs::write(&file, b"x").expect("write");
+            mariner_db::models::download::insert(
+                &db.handle,
+                DownloadId::new(),
+                &NewDownload {
+                    user_id: user_id.clone(),
+                    media_item_id: item.clone(),
+                    device_id: "d".to_owned(),
+                    file_path: file.to_string_lossy().to_string(),
+                    file_size: 1,
+                    tier_name: None,
+                    subtitle_track_id: None,
+                    created_at: t,
+                    expires_at: t + 3600,
+                },
+            )
+            .await
+            .expect("insert download");
+        }
+
+        let service = DownloadService::new(db.pool.clone(), tmp.path().join("cache"), 3600)
+            .with_write_actor(db.handle.clone());
+        let visible = service
+            .list_active_authorized(user_id, None, None, false)
+            .await
+            .expect("list");
+        assert_eq!(visible.len(), 1, "only the granted library is listed");
+        assert_eq!(visible[0].media_item_id, item_a);
     }
 }

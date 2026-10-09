@@ -957,3 +957,34 @@ async fn list_rejects_ungranted_standard_user() {
         .expect_err("ungranted standard user must be rejected");
     assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
 }
+
+/// A standard user with no grant cannot serve a track by id (404, not 403).
+#[tokio::test]
+async fn serve_rejects_ungranted_standard_user() {
+    let ctx = setup().await;
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
+    let item_id = insert_movie(&ctx, "ungranted_serve").await;
+    let user = test_support::seed_user(&ctx.handle, "std-serve", false).await;
+    let err = service
+        .serve(item_id, SubtitleId::new(), None, Some((&user.id, false)))
+        .await
+        .expect_err("ungranted standard user must be rejected");
+    assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
+}
+
+/// A standard user with no grant cannot search providers for the item.
+#[tokio::test]
+async fn search_rejects_ungranted_standard_user() {
+    use mariner_providers::subtitles::{RecordingSubtitleProvider, SubtitleGateway};
+    let ctx = setup().await;
+    let provider = Arc::new(RecordingSubtitleProvider::new());
+    let gateway = SubtitleGateway::new().with_providers(vec![provider]);
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner)).with_gateway(gateway);
+    let item_id = insert_movie(&ctx, "ungranted_search").await;
+    let user = test_support::seed_user(&ctx.handle, "std-search", false).await;
+    let err = service
+        .search(item_id, None, Some((&user.id, false)))
+        .await
+        .expect_err("ungranted standard user must be rejected");
+    assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
+}
