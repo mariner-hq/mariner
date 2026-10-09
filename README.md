@@ -189,7 +189,10 @@ $ curl http://127.0.0.1:7797/api/v1/health
 > valid session get 401. Register the first admin (see First-run setup
 > above) or configure OIDC to get started. The one exception is guest
 > sharing: `GET /api/v1/share/{token}/…` routes validate the share token
-> itself and serve exactly the token's scope.
+> itself and serve exactly the token's scope — one library, one item, or the
+> whole server ("share my server", with a one-button invite + QR in the admin
+> panel). Guests get read/stream plus adaptive HLS playback, no account, and
+> no per-user state.
 
 **Building a client?** Read the full walkthrough (auth, pagination,
 browsing, streaming, versioning stance):
