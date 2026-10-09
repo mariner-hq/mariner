@@ -37,6 +37,9 @@ pub struct ShowDetail {
     pub companies: Vec<Company>,
     /// Genres aggregated from the show's episodes (distinct).
     pub genres: Vec<Genre>,
+    /// Whether any present episode still needs human review (ADR-076) — drives
+    /// the best-effort-match badge.
+    pub needs_review: bool,
 }
 
 /// A season with its parent show — the season-detail shape.
@@ -54,6 +57,8 @@ pub struct SeasonDetail {
     pub trailers: Vec<Trailer>,
     /// Genres aggregated from the season's episodes (distinct).
     pub genres: Vec<Genre>,
+    /// Whether any present episode still needs human review (ADR-076).
+    pub needs_review: bool,
 }
 
 /// Show capability: the show/season browse path.
@@ -124,13 +129,14 @@ impl ShowService {
         // All six reads are independent — run them concurrently so a detail
         // page doesn't serialize on the pool (same pattern as
         // `SmartPlaylistService::evaluate` / `PersonService::list_paginated`).
-        let (seasons, cast, crew, trailers, companies, genres) = tokio::try_join!(
+        let (seasons, cast, crew, trailers, companies, genres, needs_review) = tokio::try_join!(
             tv_season::find_by_show_id(&self.pool, id.clone()),
             person::find_aggregated_cast_for_show(&self.pool, id.clone()),
             person::find_aggregated_crew_for_show(&self.pool, id.clone()),
             trailer::find_by_show_id(&self.pool, id.clone()),
             company::find_companies_for_show(&self.pool, id.clone()),
             genre::find_genres_for_show(&self.pool, id),
+            tv_show::needs_review(&self.pool, show.id.clone()),
         )?;
         Ok(ShowDetail {
             show,
@@ -140,6 +146,7 @@ impl ShowService {
             trailers,
             companies,
             genres,
+            needs_review,
         })
     }
 
@@ -161,11 +168,12 @@ impl ShowService {
             }
         }
         // Independent reads — concurrent, like the show-detail fan-out above.
-        let (cast, crew, trailers, genres) = tokio::try_join!(
+        let (cast, crew, trailers, genres, needs_review) = tokio::try_join!(
             person::find_aggregated_cast_for_season(&self.pool, id.clone()),
             person::find_aggregated_crew_for_season(&self.pool, id.clone()),
             trailer::find_by_season_id(&self.pool, id.clone()),
             genre::find_genres_for_season(&self.pool, id),
+            tv_season::needs_review(&self.pool, season.id.clone()),
         )?;
         Ok(SeasonDetail {
             season,
@@ -174,6 +182,7 @@ impl ShowService {
             crew,
             trailers,
             genres,
+            needs_review,
         })
     }
 

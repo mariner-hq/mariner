@@ -9,6 +9,7 @@ const defaults: ShowResponse = {
   id: "show-1",
   library_id: "lib-1",
   title: "Test Show",
+  needs_review: false,
   created_at: 0,
   updated_at: 0,
 };
@@ -23,6 +24,7 @@ const seasonDefaults: SeasonResponse = {
   id: "season-1",
   show_id: "show-1",
   season_number: 1,
+  needs_review: false,
   created_at: 0,
   updated_at: 0,
 };

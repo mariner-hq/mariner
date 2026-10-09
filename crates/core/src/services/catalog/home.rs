@@ -35,6 +35,7 @@ use crate::services::playback::PlaybackService;
 use crate::services::viewer::Viewer;
 use crate::ItemId;
 use mariner_db::models::browse_query::{SortDirection, SortField, SortKey};
+use mariner_db::models::metadata_override::EffectiveMetadata;
 use mariner_db::models::PlaybackState;
 
 /// Entries fetched per library before the artwork filter — the rows want ≤
@@ -211,12 +212,20 @@ impl HomeService {
             .continue_watching(user_id.clone(), is_admin, restriction)
             .await?;
         let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
-        let continue_watching = self
+        let continue_watching: Vec<EnrichedItem> = self
             .browse
             .get_items_in_order(item_ids, Some(user_id.clone()))
-            .await?;
+            .await?
+            .into_iter()
+            .filter(|entry| metadata_usable(entry.metadata.as_ref()))
+            .collect();
+        let continue_ids: std::collections::HashSet<ItemId> = continue_watching
+            .iter()
+            .map(|entry| entry.item.id.clone())
+            .collect();
         let continue_states: HashMap<ItemId, PlaybackState> = states
             .into_iter()
+            .filter(|state| continue_ids.contains(&state.media_item_id))
             .map(|state| (state.media_item_id.clone(), state))
             .collect();
 
@@ -240,8 +249,9 @@ impl HomeService {
         let up_next: Vec<UpNextEntry> = recommendations
             .into_iter()
             .filter_map(|entry| {
-                Some(UpNextEntry {
-                    item: enriched.remove(&entry.item_id)?,
+                let item = enriched.remove(&entry.item_id)?;
+                metadata_usable(item.metadata.as_ref()).then_some(UpNextEntry {
+                    item,
                     show_title: entry.show_title,
                     season_number: entry.season_number,
                 })
@@ -296,14 +306,23 @@ fn entry_presentable(entry: &LibraryItem, require_backdrop: bool) -> bool {
             let Some(metadata) = &item.metadata else {
                 return false;
             };
-            !metadata.title.trim().is_empty()
-                && has_art(&metadata.poster_url, &metadata.backdrop_url)
+            metadata_usable(Some(metadata)) && has_art(&metadata.poster_url, &metadata.backdrop_url)
         }
         LibraryItem::Tv(entry) => {
             !entry.show.title.trim().is_empty()
                 && has_art(&entry.show.poster_url, &entry.show.backdrop_url)
         }
     }
+}
+
+/// ADR-076: whether an enriched item carries usable metadata. A real provider
+/// match or a fallback row with a non-empty title is usable (a `needs_review`
+/// match still surfaces, with a badge); a missing row or a bare empty-title
+/// fallback is not. User-action rails (continue-watching, up-next) use this so
+/// a fully-missing item is hidden everywhere, without the artwork requirement
+/// that curated rows carry.
+fn metadata_usable(meta: Option<&EffectiveMetadata>) -> bool {
+    meta.map(|m| !m.title.trim().is_empty()).unwrap_or(false)
 }
 
 /// Newest-first recency of a domain entry — the sort key for the featured

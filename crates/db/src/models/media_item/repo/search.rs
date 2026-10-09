@@ -50,6 +50,7 @@ pub async fn search_by_title(
     builder.push(")");
     push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
+    push_metadata_present_item(&mut builder);
     builder.push(" ORDER BY mm.title LIMIT ");
     builder.push_bind(params.limit);
     builder.push(" OFFSET ");
@@ -99,6 +100,7 @@ pub async fn count_search_by_title(
     builder.push(")");
     push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
+    push_metadata_present_item(&mut builder);
 
     let row: (i64,) = builder
         .build_query_as()
@@ -171,6 +173,7 @@ pub async fn search_matches(
     builder.push(")");
     push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
+    push_metadata_present_item(&mut builder);
     builder.push(
         " UNION ALL \
          SELECT 'show' AS result_kind, ts.id AS result_id, ts.title AS sort_title \
@@ -208,6 +211,7 @@ pub async fn search_matches(
     builder.push(" = 'tv')");
     push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+    push_metadata_present_show(&mut builder);
     builder.push(" ORDER BY sort_title, result_kind, result_id LIMIT ");
     builder.push_bind(limit);
     builder.push(" OFFSET ");

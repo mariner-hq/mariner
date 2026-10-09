@@ -509,7 +509,7 @@ mod tests {
             lib: LibraryId,
             t: i64,
         ) -> ItemId {
-            mariner_core::test_support::seed_media_item_with(
+            let item = mariner_core::test_support::seed_media_item_with(
                 handle,
                 &lib,
                 path,
@@ -521,10 +521,21 @@ mod tests {
                     ..Default::default()
                 },
             )
+            .await;
+            mariner_core::test_support::insert_media_metadata(
+                handle,
+                &mariner_core::NewMediaMetadata::builder()
+                    .media_item_id(item.id.clone())
+                    .title(path.to_owned())
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .expect("valid metadata"),
+            )
             .await
-            .id
+            .expect("insert metadata");
+            item.id
         }
-
         let item_a = insert_item(&db.handle, "/media/a.mp4", lib_a.id.clone(), t).await;
 
         let lib_b =

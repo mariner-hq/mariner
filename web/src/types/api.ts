@@ -3409,6 +3409,11 @@ export interface components {
             missing_since?: number | null;
             /** Format: int64 */
             mtime: number;
+            /**
+             * @description True when the provider match was auto-selected from ambiguous results
+             *     and still needs human review (ADR-076) — drives the best-effort badge.
+             */
+            needs_review: boolean;
             /** @description Country of origin. */
             original_country?: string | null;
             /** @description Original language (BCP 47-ish code, e.g. "en"). */
@@ -4220,6 +4225,8 @@ export interface components {
             created_at: number;
             id: string;
             name?: string | null;
+            /** @description True when any present episode still needs human review (ADR-076). */
+            needs_review: boolean;
             overview?: string | null;
             poster_url?: string | null;
             provider_id?: string | null;
@@ -4383,6 +4390,8 @@ export interface components {
              */
             last_aired?: number | null;
             library_id: string;
+            /** @description True when any present episode still needs human review (ADR-076). */
+            needs_review: boolean;
             /**
              * Format: int64
              * @description Next air date (unix seconds).

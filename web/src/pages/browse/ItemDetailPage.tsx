@@ -124,7 +124,18 @@ export function ItemDetailPage() {
         ]
           .filter(Boolean)
           .join(" · ")}
-        badge={item.has_overrides ? <Badge variant="outline">{strings.detail.customized}</Badge> : undefined}
+        badge={
+          item.needs_review || item.has_overrides ? (
+            <>
+              {item.needs_review && (
+                <Badge variant="warning">{strings.detail.needsReviewBadge}</Badge>
+              )}
+              {item.has_overrides && (
+                <Badge variant="outline">{strings.detail.customized}</Badge>
+              )}
+            </>
+          ) : undefined
+        }
         chips={
           hasChips ? (
             <>

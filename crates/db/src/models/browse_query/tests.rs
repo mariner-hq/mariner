@@ -68,6 +68,24 @@ async fn seed_rated_movie(
     item.id
 }
 
+/// ADR-076: give an item a real metadata row so a show rolls up as
+/// presentable (episodes/tests that only exercise scope/collapse).
+async fn give_metadata(db: &TestDb, item_id: &ItemId, title: &str) {
+    let t = test_support::now_secs();
+    test_support::insert_media_metadata(
+        &db.handle,
+        &NewMediaMetadata::builder()
+            .media_item_id(item_id.clone())
+            .title(title.to_owned())
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid metadata"),
+    )
+    .await
+    .expect("insert metadata");
+}
+
 #[tokio::test]
 async fn library_scope_returns_items_in_title_order() {
     let db = test_support::test_db().await;
@@ -252,6 +270,7 @@ async fn genre_filter_matches_tagged_items_and_rolls_shows_up() {
         },
     )
     .await;
+    give_metadata(&db, &ep.id, "Sitcom S1E1").await;
     test_support::tag_genre(
         &db.handle,
         &NewMediaItemGenre {
@@ -527,7 +546,7 @@ async fn library_scope_includes_a_shows_episodes_rollup() {
     let lib = test_support::seed_library(&db.handle, "Shows", LibraryType::Tv, "").await;
     let show = test_support::seed_tv_show(&db.handle, &lib.id, "Desert Storm", None).await;
     let season = test_support::seed_tv_season(&db.handle, &show.id, 1).await;
-    test_support::seed_media_item_with(
+    let episode = test_support::seed_media_item_with(
         &db.handle,
         &lib.id,
         "/tv/desert/s01e01.mkv",
@@ -538,6 +557,7 @@ async fn library_scope_includes_a_shows_episodes_rollup() {
         },
     )
     .await;
+    give_metadata(&db, &episode.id, "Desert Storm S1E1").await;
 
     let query = BrowseQuery::new(BrowseScope::Library(lib.id.clone()), 0, 20);
     let params = BrowseParams {
@@ -551,6 +571,61 @@ async fn library_scope_includes_a_shows_episodes_rollup() {
     assert_eq!(matches.len(), 1, "episodes never surface directly");
     assert_eq!(matches[0].kind(), ResultKind::Show);
     assert_eq!(matches[0].id(), show.id.to_string());
+}
+
+#[tokio::test]
+async fn metadata_less_and_bare_fallback_items_are_hidden() {
+    use crate::write_actor::{SqlValue, TableName, WritePriority};
+
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    // No metadata row at all — hidden.
+    let _hidden = test_support::seed_media_item(&db.handle, &lib.id, "/movies/hidden.mkv").await;
+
+    // A bare fallback row (`provider='fallback'`, empty title) — hidden.
+    let fallback = test_support::seed_media_item(&db.handle, &lib.id, "/movies/fallback.mkv").await;
+    let t = test_support::now_secs();
+    db.handle
+        .insert(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec![
+                "id",
+                "media_item_id",
+                "title",
+                "provider",
+                "needs_review",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(crate::MediaMetadataId::new().to_string()),
+                SqlValue::text(fallback.id.to_string()),
+                SqlValue::text(""),
+                SqlValue::text("fallback"),
+                SqlValue::integer(0),
+                SqlValue::integer(t),
+                SqlValue::integer(t),
+            ],
+        )
+        .await
+        .expect("insert bare fallback");
+
+    // A presentable row — the only survivor.
+    let shown = seed_movie(&db, &lib.id, "/movies/shown.mkv", "Shown", None, None).await;
+
+    let query = BrowseQuery::new(BrowseScope::Library(lib.id.clone()), 0, 20);
+    let params = BrowseParams {
+        query: &query,
+        restriction: None,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    };
+    let matches = browse_matches(&db.pool, &params).await.expect("browse");
+    let ids: Vec<String> = matches.iter().map(|m| m.id().to_owned()).collect();
+    assert_eq!(ids, vec![shown.to_string()]);
 }
 
 #[tokio::test]
@@ -651,6 +726,19 @@ async fn collection_scope_covers_direct_show_and_episode_memberships() {
 
     // Show A is a direct member.
     let direct = test_support::seed_tv_show(&db.handle, &lib.id, "Direct Show", None).await;
+    let direct_season = test_support::seed_tv_season(&db.handle, &direct.id, 1).await;
+    let direct_episode = test_support::seed_media_item_with(
+        &db.handle,
+        &lib.id,
+        "/tv/direct/s01e01.mkv",
+        test_support::SeedMediaItemOptions {
+            season_id: Some(direct_season.id),
+            episode_number: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    give_metadata(&db, &direct_episode.id, "Direct Show S1E1").await;
     add_collection_item(
         &db.handle,
         &NewCollectionItem {
@@ -678,6 +766,7 @@ async fn collection_scope_covers_direct_show_and_episode_memberships() {
     )
     .await
     .id;
+    give_metadata(&db, &episode, "Episode Show S1E1").await;
     add_collection_item(
         &db.handle,
         &NewCollectionItem {

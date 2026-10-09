@@ -850,6 +850,34 @@ pub async fn seed_tv_show(
     }
 }
 
+/// Seed a TV show carrying real provider metadata, so it passes the ADR-076
+/// presentability predicate without needing any enriched episodes.
+pub async fn seed_enriched_tv_show(
+    handle: &crate::write_actor::WriteActorHandle,
+    library_id: &LibraryId,
+    title: &str,
+    content_rating: Option<&str>,
+) -> TvShow {
+    let mut show = seed_tv_show(handle, library_id, title, content_rating).await;
+    handle
+        .update(
+            WritePriority::Low,
+            TableName::TvShows,
+            vec!["provider_id", "provider"],
+            vec![
+                SqlValue::text(format!("test-{}", title)),
+                SqlValue::text("test"),
+            ],
+            vec!["id"],
+            vec![SqlValue::text(show.id.to_string())],
+        )
+        .await
+        .expect("seed_enriched_tv_show: update must succeed");
+    show.provider_id = Some(format!("test-{title}"));
+    show.provider = Some("test".to_owned());
+    show
+}
+
 /// Seed a TV season belonging to a show with sensible defaults.
 ///
 /// `provider_id` defaults to `None`.

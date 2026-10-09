@@ -1,6 +1,6 @@
 use super::model::TvShow;
 use crate::models::error::ModelError;
-use crate::models::media_item::push_show_library_filter;
+use crate::models::media_item::{push_metadata_present_show, push_show_library_filter};
 use crate::models::media_metadata::push_content_rating_filter_on;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{LibraryId, ShowId};
@@ -118,6 +118,24 @@ pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
+/// Whether any present episode of the show carries a `needs_review` flag
+/// (ADR-076) — drives the best-effort-match badge on the show-detail page.
+pub async fn needs_review(pool: &SqlitePool, show_id: ShowId) -> Result<bool, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT EXISTS (\
+           SELECT 1 FROM tv_seasons tvs \
+           JOIN media_items mi ON mi.season_id = tvs.id \
+           JOIN media_metadata mm ON mm.media_item_id = mi.id \
+           WHERE tvs.show_id = ?1 AND mi.missing_since IS NULL AND mm.needs_review = 1\
+         )",
+    )
+    .bind(show_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0 != 0)
+}
+
 /// Count TV shows matching a search query — the show's own title, or any of
 /// its episodes' titles/cast/crew names. Mirrors the show branch of
 /// [`crate::models::media_item::search_matches`], including the
@@ -163,6 +181,7 @@ pub async fn count_search_shows(
     builder.push(" || '%'))");
     push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+    push_metadata_present_show(&mut builder);
 
     let row: (i64,) = builder
         .build_query_as()

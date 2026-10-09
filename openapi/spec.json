@@ -10617,6 +10617,7 @@
           "updated_at",
           "title",
           "art_chain_resolved",
+          "needs_review",
           "trailers",
           "companies",
           "has_overrides",
@@ -10730,6 +10731,10 @@
           "mtime": {
             "type": "integer",
             "format": "int64"
+          },
+          "needs_review": {
+            "type": "boolean",
+            "description": "True when the provider match was auto-selected from ambiguous results\nand still needs human review (ADR-076) — drives the best-effort badge."
           },
           "original_country": {
             "type": [
@@ -12633,6 +12638,7 @@
           "id",
           "show_id",
           "season_number",
+          "needs_review",
           "created_at",
           "updated_at"
         ],
@@ -12664,6 +12670,10 @@
               "string",
               "null"
             ]
+          },
+          "needs_review": {
+            "type": "boolean",
+            "description": "True when any present episode still needs human review (ADR-076)."
           },
           "overview": {
             "type": [
@@ -12998,6 +13008,7 @@
           "id",
           "library_id",
           "title",
+          "needs_review",
           "created_at",
           "updated_at"
         ],
@@ -13048,6 +13059,10 @@
           },
           "library_id": {
             "type": "string"
+          },
+          "needs_review": {
+            "type": "boolean",
+            "description": "True when any present episode still needs human review (ADR-076)."
           },
           "next_aired": {
             "type": [

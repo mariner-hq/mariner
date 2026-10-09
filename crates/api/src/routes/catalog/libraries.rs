@@ -812,7 +812,8 @@ mod tests {
         let db = test_db().await;
 
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
-        seed_item(&db.handle, lib.id.clone(), "/movies/one.mkv", 1_000_000).await;
+        let item = seed_item(&db.handle, lib.id.clone(), "/movies/one.mkv", 1_000_000).await;
+        seed_metadata(&db.handle, item.id, "One", None).await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -981,7 +982,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn item_response_without_metadata_has_null_title() {
+    async fn item_without_metadata_is_hidden_from_listings() {
         let db = test_db().await;
 
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
@@ -1013,13 +1014,10 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        let item = &body["items"][0]["item"];
         assert!(
-            item["title"].is_null(),
-            "title should be null when no metadata"
+            body["items"].as_array().unwrap().is_empty(),
+            "an item without usable metadata is hidden from listings (ADR-076)"
         );
-        assert!(item["content_rating"].is_null());
-        assert!(!item["has_overrides"].as_bool().unwrap());
     }
 
     #[tokio::test]
@@ -1028,8 +1026,10 @@ mod tests {
 
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
         // Insert out of path order; `sort=added` must return newest first.
-        let _a = seed_item(&db.handle, lib.id.clone(), "/movies/zzz.mkv", 100).await;
-        let _b = seed_item(&db.handle, lib.id.clone(), "/movies/aaa.mkv", 100).await;
+        let a = seed_item(&db.handle, lib.id.clone(), "/movies/zzz.mkv", 100).await;
+        seed_metadata(&db.handle, a.id, "Zzz", None).await;
+        let b = seed_item(&db.handle, lib.id.clone(), "/movies/aaa.mkv", 100).await;
+        seed_metadata(&db.handle, b.id, "Aaa", None).await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state

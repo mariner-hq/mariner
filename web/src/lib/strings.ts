@@ -355,6 +355,7 @@ export const strings = {
     rating: "Rating",
     metadataProvider: "Metadata provider",
     customized: "Customized",
+    needsReviewBadge: "Best-effort match \u00b7 pending review",
     resolution: "Resolution",
     container: "Container",
     videoCodec: "Video codec",

@@ -142,6 +142,23 @@ describe("ItemDetailPage", () => {
     });
   });
 
+  it("shows the pending-review badge for an ambiguous match", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "The Silent Void", needs_review: true })));
+
+    renderItemDetailPage();
+
+    expect(await screen.findByText(strings.detail.needsReviewBadge)).toBeInTheDocument();
+  });
+
+  it("hides the pending-review badge for a confident match", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "The Silent Void", needs_review: false })));
+
+    renderItemDetailPage();
+
+    await screen.findByText("The Silent Void");
+    expect(screen.queryByText(strings.detail.needsReviewBadge)).not.toBeInTheDocument();
+  });
+
   it("opens the art picker from the hero actions row", async () => {
     itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "The Silent Void", season_id: null })));
     // The picker only fetches once open.
@@ -444,7 +461,7 @@ describe("ItemDetailPage", () => {
       apiOk({
         items: [
           makeMovieEntry({ id: "item-2", title: "Related Film" }),
-          makeTvEntry({ show: { id: "show-ep", title: "An Episode", library_id: "lib-tv", created_at: 1, updated_at: 1 } }),
+          makeTvEntry({ show: { id: "show-ep", title: "An Episode", library_id: "lib-tv", needs_review: false, created_at: 1, updated_at: 1 } }),
           makeMusicEntry({ id: "tr-1", title: "A Track" }),
           makeMovieEntry({ id: "item-1", title: "Starred" }),
         ],

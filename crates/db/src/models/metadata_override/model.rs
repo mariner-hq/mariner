@@ -84,6 +84,10 @@ pub struct EffectiveMetadata {
     pub provider_id: Option<String>,
     /// Non-overridable: the provider name (e.g. "tmdb", "tvdb").
     pub provider: Option<String>,
+    /// Whether the provider match was auto-selected from ambiguous results and
+    /// still needs human review (ADR-076). Surfaces a best-effort badge on the
+    /// detail pages rather than a broken card.
+    pub needs_review: bool,
     /// Non-overridable: release date from provider.
     pub release_date: Option<String>,
     /// Non-overridable: average vote score from provider.
@@ -132,6 +136,7 @@ pub struct EffectiveMetadataBuilder {
     backdrop_url: Option<String>,
     provider_id: Option<String>,
     provider: Option<String>,
+    needs_review: bool,
     release_date: Option<String>,
     vote_average: Option<f64>,
     vote_count: Option<i64>,
@@ -180,6 +185,10 @@ impl EffectiveMetadataBuilder {
     }
     pub fn provider(mut self, value: Option<String>) -> Self {
         self.provider = value;
+        self
+    }
+    pub fn needs_review(mut self, value: bool) -> Self {
+        self.needs_review = value;
         self
     }
     pub fn release_date(mut self, value: Option<String>) -> Self {
@@ -257,6 +266,7 @@ impl EffectiveMetadataBuilder {
             backdrop_url: self.backdrop_url,
             provider_id: self.provider_id,
             provider: self.provider,
+            needs_review: self.needs_review,
             release_date: self.release_date,
             vote_average: self.vote_average,
             vote_count: self.vote_count,
