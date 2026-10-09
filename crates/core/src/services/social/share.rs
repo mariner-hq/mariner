@@ -108,8 +108,14 @@ impl ShareService {
         created_by: UserId,
         expires_in_seconds: Option<i64>,
     ) -> Result<ShareToken, ServiceError> {
-        self.create(created_by, ShareScope::Server, None, None, expires_in_seconds)
-            .await
+        self.create(
+            created_by,
+            ShareScope::Server,
+            None,
+            None,
+            expires_in_seconds,
+        )
+        .await
     }
 
     /// Shared creation path — validates the expiry, generates a UUID token,

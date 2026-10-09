@@ -249,11 +249,7 @@ const MAX_HLS_START_SECONDS: f64 = 10.0 * 365.25 * 24.0 * 3600.0;
 /// Resolve the effective transcode anchor for a start request: clamp to the
 /// absolute max, then (when the duration is known) to the container/video end
 /// via [`clamp_session_start`]. Shared by user and guest session starts.
-async fn resolve_requested_start(
-    file_path: &Path,
-    duration_seconds: f64,
-    requested: f64,
-) -> f64 {
+async fn resolve_requested_start(file_path: &Path, duration_seconds: f64, requested: f64) -> f64 {
     let start_seconds = requested.min(MAX_HLS_START_SECONDS);
     if duration_seconds > 0.0 {
         let video_end = if start_seconds >= duration_seconds - NEAR_END_ANCHOR_GUARD_S {
@@ -1501,10 +1497,7 @@ impl HlsService {
                 item_id,
                 file_path,
                 None,
-                HlsSessionOwner::Guest {
-                    token,
-                    library_id,
-                },
+                HlsSessionOwner::Guest { token, library_id },
                 HlsSessionOptions {
                     start_seconds,
                     client_id: options.client_id,
@@ -3233,19 +3226,17 @@ mod tests {
         register_test_guest_session(&service, &session_id, "tok-a", &test_library_id()).await;
 
         assert!(
-            service
-                .guest_session_owner(&session_id, "tok-a")
-                .await,
+            service.guest_session_owner(&session_id, "tok-a").await,
             "the owning token serves its session"
         );
         assert!(
-            !service
-                .guest_session_owner(&session_id, "tok-b")
-                .await,
+            !service.guest_session_owner(&session_id, "tok-b").await,
             "a different token must not serve another link's session"
         );
         assert!(
-            !service.guest_session_owner("no-such-session", "tok-a").await,
+            !service
+                .guest_session_owner("no-such-session", "tok-a")
+                .await,
             "an unknown session denies serving"
         );
     }
@@ -3255,10 +3246,14 @@ mod tests {
         let (_tmp, cache) = test_cache_dir();
         let service = HlsService::new(cache, 3600, 1, 1);
         let session_id = uuid::Uuid::new_v4().to_string();
-        let _rx = register_test_guest_session(&service, &session_id, "tok-a", &test_library_id()).await;
+        let _rx =
+            register_test_guest_session(&service, &session_id, "tok-a", &test_library_id()).await;
 
         // A foreign token cannot end the session (reported as not found).
-        assert!(service.end_guest_session(&session_id, "tok-b").await.is_err());
+        assert!(service
+            .end_guest_session(&session_id, "tok-b")
+            .await
+            .is_err());
         assert!(
             service.guest_session_owner(&session_id, "tok-a").await,
             "the foreign end attempt must not remove the session"

@@ -2,7 +2,7 @@ import { lazy, Suspense } from "react";
 import { strings } from "@/lib/strings";
 
 // Lazy: the QR encoder is only needed once a link is created, so it is kept
-// out of the admin chunk (ADR-052/062).
+// out of the admin chunk.
 const QRCodeSVG = lazy(async () => {
   const module = await import("qrcode.react");
   return { default: module.QRCodeSVG };

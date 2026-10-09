@@ -67,10 +67,7 @@ pub fn router() -> Router<crate::AppState> {
             get(guest_stream).head(guest_stream),
         )
         // Guest HLS (token-bound, no playback state).
-        .route(
-            "/api/v1/share/:token/items/:id/hls",
-            get(guest_hls_session),
-        )
+        .route("/api/v1/share/:token/items/:id/hls", get(guest_hls_session))
         .route(
             "/api/v1/share/:token/hls/:session_id",
             axum::routing::delete(guest_end_hls_session),
@@ -692,7 +689,9 @@ async fn guest_hls_session(
         Err(e) => {
             // Same slot-hygiene as the authenticated route: a serialization
             // failure must not hold the transcode slot for the idle timeout.
-            let _ = hls.end_guest_session(&started.info.session_id, &token).await;
+            let _ = hls
+                .end_guest_session(&started.info.session_id, &token)
+                .await;
             return Err(ApiError::Internal(format!(
                 "failed to serialize response: {e}"
             )));
@@ -727,7 +726,10 @@ async fn guest_end_hls_session(
     Path((token, session_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     state.share_service.validate(&token).await?;
-    state.hls_service.end_guest_session(&session_id, &token).await?;
+    state
+        .hls_service
+        .end_guest_session(&session_id, &token)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1562,9 +1564,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri(format!(
-                        "/api/v1/share/{token}/items?library_id={lib_a}"
-                    ))
+                    .uri(format!("/api/v1/share/{token}/items?library_id={lib_a}"))
                     .body(Body::empty())
                     .unwrap(),
             )
