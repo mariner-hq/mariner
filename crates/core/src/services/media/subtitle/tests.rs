@@ -842,3 +842,103 @@ async fn search_uses_the_show_anchor_for_episodes() {
     assert_eq!(query.imdb_id.as_deref(), Some("tt0108731"));
     assert_eq!(query.tmdb_id.as_deref(), Some("48891"));
 }
+
+/// `materialize_for_burn` returns a sidecar path directly, extracts an embedded
+/// text track to a cached native file, and rejects bitmap tracks.
+#[tokio::test]
+async fn materialize_for_burn_sidecar_embedded_and_bitmap() {
+    let ctx = setup().await;
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
+    let media_dir = tempfile::tempdir().expect("tempdir");
+    let item_id = insert_movie_with_dir(&ctx, media_dir.path(), "Burn.mkv").await;
+
+    let sidecar = media_dir.path().join("Burn.en.srt");
+    std::fs::write(&sidecar, b"1\n00:00:01,000 --> 00:00:03,000\nhi\n\n").expect("write sidecar");
+    let base = NewSubtitle {
+        media_item_id: item_id.clone(),
+        language: Some("eng".to_owned()),
+        title: None,
+        format: "srt".to_owned(),
+        source: SubtitleSource::External,
+        forced: false,
+        is_default: false,
+        hearing_impaired: false,
+        track_index: None,
+        file_path: Some(sidecar.to_string_lossy().into_owned()),
+        converted_path: None,
+        provider: None,
+        provider_file_id: None,
+        created_at: ctx.t,
+        updated_at: ctx.t,
+    };
+    subtitle::insert_or_ignore(&ctx.handle, &base)
+        .await
+        .expect("sidecar row");
+    subtitle::insert_or_ignore(
+        &ctx.handle,
+        &NewSubtitle {
+            source: SubtitleSource::Embedded,
+            track_index: Some(1),
+            file_path: None,
+            ..base.clone()
+        },
+    )
+    .await
+    .expect("embedded row");
+    subtitle::insert_or_ignore(
+        &ctx.handle,
+        &NewSubtitle {
+            format: "hdmv_pgs_subtitle".to_owned(),
+            source: SubtitleSource::Embedded,
+            track_index: Some(2),
+            file_path: None,
+            ..base.clone()
+        },
+    )
+    .await
+    .expect("bitmap row");
+
+    let rows = subtitle::find_by_media_item_id(&ctx.pool, item_id.clone())
+        .await
+        .expect("rows");
+    let external = rows
+        .iter()
+        .find(|r| r.source == SubtitleSource::External)
+        .expect("external row")
+        .id
+        .clone();
+    let embedded = rows
+        .iter()
+        .find(|r| r.source == SubtitleSource::Embedded && r.format == "srt")
+        .expect("embedded row")
+        .id
+        .clone();
+    let bitmap = rows
+        .iter()
+        .find(|r| r.format == "hdmv_pgs_subtitle")
+        .expect("bitmap row")
+        .id
+        .clone();
+
+    let path = service
+        .materialize_for_burn(item_id.clone(), external)
+        .await
+        .expect("sidecar");
+    assert_eq!(path, sidecar);
+
+    let path = service
+        .materialize_for_burn(item_id.clone(), embedded)
+        .await
+        .expect("embedded");
+    assert!(
+        path.to_string_lossy().ends_with("-native.srt"),
+        "unexpected native path {path:?}"
+    );
+    assert!(path.exists(), "native file should be written");
+
+    let err = service
+        .materialize_for_burn(item_id, bitmap)
+        .await
+        .expect_err("bitmap must be rejected");
+    assert!(matches!(err, SubtitleServiceError::UnsupportedFormat(_)));
+}

@@ -52,7 +52,7 @@ fn escape_filter_path(path: &Path) -> String {
     let raw = path.to_string_lossy();
     let mut out = String::with_capacity(raw.len());
     for c in raw.chars() {
-        if matches!(c, '\\' | '\'' | ':' | ',' | '[' | ']' | ';') {
+        if matches!(c, '\\' | '\'' | ':' | ',' | '[' | ']' | ';' | '=') {
             out.push('\\');
         }
         out.push(c);

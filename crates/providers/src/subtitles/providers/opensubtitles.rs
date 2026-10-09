@@ -230,9 +230,7 @@ impl SubtitleProvider for OpenSubtitlesProvider {
                 ));
             }
         }
-        let bytes = file.bytes().await.map_err(|e| {
-            SubtitleProviderError::ProviderFailure(format!("body read failed: {e}"))
-        })?;
+        let bytes = file.bytes().await.map_err(map_reqwest)?;
         if bytes.len() > MAX_DOWNLOAD_BYTES {
             return Err(SubtitleProviderError::ProviderFailure(
                 "subtitle file exceeds size cap".into(),

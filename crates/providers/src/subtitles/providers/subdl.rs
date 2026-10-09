@@ -61,7 +61,9 @@ impl SubdlProvider {
         self
     }
 
-    /// Override the download host (tests / self-hosted compatible endpoints).
+    /// Override the download host (tests only — production uses SubDL's fixed
+    /// `dl.subdl.com`; only the REST base is operator-configurable).
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn with_download_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.download_base_url = base_url.into().trim_end_matches('/').to_owned();
         self

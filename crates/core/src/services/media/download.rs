@@ -282,29 +282,37 @@ impl DownloadService {
     /// Return metadata for serving a cached download by its ID.
     ///
     /// Verifies that `user_id` owns this download record and that the item is
-    /// still viewable under `restriction` — returns `DownloadNotFound` on
-    /// mismatch (same 404 surface as a genuinely missing row, so caller cannot
-    /// enumerate downloads by ID, and a revoked grant/ceiling stops serving).
+    /// still viewable under `restriction` and the caller's library grants —
+    /// returns `DownloadNotFound` on mismatch (same 404 surface as a genuinely
+    /// missing row, so caller cannot enumerate downloads by ID, and a revoked
+    /// grant or a lowered ceiling stops serving the cached copy). `is_admin`
+    /// bypasses the grant check.
     pub async fn get_download(
         &self,
         user_id: UserId,
         download_id: DownloadId,
         restriction: Option<&ContentRestriction>,
+        is_admin: bool,
     ) -> Result<ServedDownload, DownloadServiceError> {
+        let not_found = || DownloadServiceError::DownloadNotFound(download_id.to_string());
         let download = download::find_by_id(&self.pool, download_id.clone())
             .await
             .map_err(DownloadServiceError::from)?;
 
         if download.user_id != user_id {
-            return Err(DownloadServiceError::DownloadNotFound(
-                download_id.to_string(),
-            ));
+            return Err(not_found());
         }
-        // Re-apply the session restriction at serve time: a revoked grant or a
-        // lowered ceiling must stop serving the cached copy.
-        assert_item_viewable(&self.pool, restriction, download.media_item_id.clone())
+
+        // Re-apply the item's access controls at serve time.
+        if !self
+            .item_access_allowed(&download.media_item_id, &user_id, is_admin, restriction)
+            .await?
+        {
+            return Err(not_found());
+        }
+        let item = media_item::find_by_id(&self.pool, download.media_item_id.clone())
             .await
-            .map_err(|_| DownloadServiceError::DownloadNotFound(download_id.to_string()))?;
+            .map_err(|_| not_found())?;
 
         let now = now_secs();
         if download.expires_at <= now {
@@ -326,10 +334,6 @@ impl DownloadService {
             ));
         }
 
-        let item = media_item::find_by_id(&self.pool, download.media_item_id.clone())
-            .await
-            .map_err(|_| DownloadServiceError::ItemNotFound(download.media_item_id.to_string()))?;
-
         let filename = Path::new(&item.path)
             .file_stem()
             .and_then(|s| s.to_str())
@@ -341,6 +345,33 @@ impl DownloadService {
             file_size: download.file_size,
             filename,
         })
+    }
+
+    /// Whether `item_id` is viewable by `user_id` under the session's content
+    /// restriction and library grants. The single access policy for the
+    /// download read paths — admins bypass the grant check.
+    async fn item_access_allowed(
+        &self,
+        item_id: &ItemId,
+        user_id: &UserId,
+        is_admin: bool,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<bool, DownloadServiceError> {
+        if assert_item_viewable(&self.pool, restriction, item_id.clone())
+            .await
+            .is_err()
+        {
+            return Ok(false);
+        }
+        if is_admin {
+            return Ok(true);
+        }
+        let item = media_item::find_by_id(&self.pool, item_id.clone())
+            .await
+            .map_err(DownloadServiceError::from)?;
+        access::can_access_library(&self.pool, false, user_id, &item.library_id)
+            .await
+            .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))
     }
 
     /// Delete a download record and its cached file.
@@ -423,6 +454,29 @@ impl DownloadService {
                 .await
                 .map_err(DownloadServiceError::from)
         }
+    }
+
+    /// List the caller's active downloads, dropping rows whose item is no
+    /// longer viewable (revoked library grant or a lowered content ceiling) —
+    /// the same access policy `get_download` enforces at serve time.
+    pub async fn list_active_authorized(
+        &self,
+        user_id: UserId,
+        device_id: Option<&str>,
+        restriction: Option<&ContentRestriction>,
+        is_admin: bool,
+    ) -> Result<Vec<Download>, DownloadServiceError> {
+        let downloads = self.list_active(user_id.clone(), device_id).await?;
+        let mut visible = Vec::with_capacity(downloads.len());
+        for download in downloads {
+            if self
+                .item_access_allowed(&download.media_item_id, &user_id, is_admin, restriction)
+                .await?
+            {
+                visible.push(download);
+            }
+        }
+        Ok(visible)
     }
 
     /// Count active downloads for a user and device.
@@ -826,7 +880,7 @@ mod tests {
 
         // Verify get_download returns correct metadata.
         let served = service
-            .get_download(user_id.clone(), download_id.clone(), None)
+            .get_download(user_id.clone(), download_id.clone(), None, true)
             .await
             .expect("get_download should succeed");
         assert_eq!(served.file_path, file_path);
@@ -844,7 +898,7 @@ mod tests {
         // Verify ownership enforcement: wrong user gets DownloadNotFound.
         let wrong_user = crate::UserId::new();
         let err = service
-            .get_download(wrong_user, download_id.clone(), None)
+            .get_download(wrong_user, download_id.clone(), None, true)
             .await
             .expect_err("wrong user should be rejected");
         assert!(
@@ -866,7 +920,7 @@ mod tests {
 
         // Verify subsequent get_download returns DownloadNotFound.
         let err = service
-            .get_download(user_id, download_id.clone(), None)
+            .get_download(user_id, download_id.clone(), None, true)
             .await
             .expect_err("get after delete should fail");
         assert!(
@@ -944,5 +998,47 @@ mod tests {
             matches!(err, DownloadServiceError::ItemNotFound(_)),
             "restricted item should be a 404, got {err:?}"
         );
+    }
+
+    /// A standard user who owns a download row but no longer has a library
+    /// grant must not be able to serve it.
+    #[tokio::test]
+    async fn get_download_rejects_ungranted_item_for_standard_user() {
+        let db = test_support::test_db().await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let input = tmp.path().join("movie.mp4");
+        std::fs::write(&input, b"fake media").expect("write");
+        let item_id = seed_media_item(&db, &input).await;
+        let user_id = seed_user(&db).await;
+
+        let cached = tmp.path().join("cached.mp4");
+        std::fs::write(&cached, b"cached bytes").expect("write");
+        let t = now();
+        let download = mariner_db::models::download::insert(
+            &db.handle,
+            DownloadId::new(),
+            &NewDownload {
+                user_id: user_id.clone(),
+                media_item_id: item_id.clone(),
+                device_id: "d".to_owned(),
+                file_path: cached.to_string_lossy().to_string(),
+                file_size: 12,
+                tier_name: None,
+                subtitle_track_id: None,
+                created_at: t,
+                expires_at: t + 3600,
+            },
+        )
+        .await
+        .expect("insert download");
+
+        let service = DownloadService::new(db.pool.clone(), tmp.path().join("cache"), 3600)
+            .with_write_actor(db.handle.clone());
+        // Standard user, no grant on the item's library.
+        let err = service
+            .get_download(user_id, download.id, None, false)
+            .await
+            .expect_err("ungranted item must not serve");
+        assert!(matches!(err, DownloadServiceError::DownloadNotFound(_)));
     }
 }

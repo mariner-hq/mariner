@@ -206,9 +206,10 @@ async fn serve_download(
     );
     let served = service
         .get_download(
-            auth.user.id,
+            auth.user.id.clone(),
             DownloadId::parse_str(&id)?,
             restriction.as_ref(),
+            auth.is_admin(),
         )
         .await?;
     serve_file(
@@ -266,8 +267,18 @@ async fn list_downloads(
     auth: AuthUser,
     Query(query): Query<ListDownloadsQuery>,
 ) -> Result<Json<Vec<DownloadResponse>>, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let downloads = service
-        .list_active(auth.user.id, query.device_id.as_deref())
+        .list_active_authorized(
+            auth.user.id.clone(),
+            query.device_id.as_deref(),
+            restriction.as_ref(),
+            auth.is_admin(),
+        )
         .await?;
 
     let item_ids: Vec<ItemId> = downloads.iter().map(|d| d.media_item_id.clone()).collect();

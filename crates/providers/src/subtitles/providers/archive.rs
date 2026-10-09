@@ -32,11 +32,16 @@ pub(crate) fn first_file_from_zip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let file = archive
         .by_index(index)
         .map_err(|e| format!("zip entry read failed: {e}"))?;
-    // Pre-size from the header (capped — a lying header cannot over-allocate).
+    // Pre-size from the header (capped — a lying header cannot over-allocate),
+    // then read one byte past the cap so an oversized entry is an error, not a
+    // silently truncated (corrupt) subtitle.
     let mut out = Vec::with_capacity(file.size().min(MAX_EXTRACTED_BYTES) as usize);
-    file.take(MAX_EXTRACTED_BYTES)
+    file.take(MAX_EXTRACTED_BYTES + 1)
         .read_to_end(&mut out)
         .map_err(|e| format!("zip extract failed: {e}"))?;
+    if out.len() as u64 > MAX_EXTRACTED_BYTES {
+        return Err("zip entry exceeds the size cap".to_owned());
+    }
     Ok(out)
 }
 
