@@ -238,6 +238,28 @@ sanity numbers, not a scale stress test; and this snapshot predates the score
 enrichment, so `provider_scores` is empty and the per-provider filter / Mariner
 sort were exercised for plan shape only, not selectivity.
 
+### FTS sync hardening (2026-10-09)
+
+The original sync triggers deleted by the UNINDEXED `entity_type`/`entity_id`
+payload columns, which scans the whole FTS table on every source write; and the
+new per-item aggregate `UPDATE` made that fire on the hot enrichment path
+(measured by the efficiency sweep at **1.1 ms/item, O(N²)**). The rowid-keyed
+`search_index_rows` map plus a change-guarded aggregate write fix both.
+
+Synthetic, in-process (SQLite 3.46), 3,000 items with a metadata upsert plus the
+aggregate write:
+
+| Shape | Before | After |
+|---|---|---|
+| metadata upsert + aggregate write | ~1.1 ms/item (growing) | **0.051 ms/item (flat)** |
+
+`EXPLAIN QUERY PLAN` for the trigger delete is now a rowid seek —
+`SCAN search_index VIRTUAL TABLE INDEX 0:=` with the map on its PK index —
+instead of `SCAN search_index VIRTUAL TABLE INDEX 0:`. The rebuilt index also
+drops episodes (never returned) and person rows (no reader), so the 150-item dev
+snapshot indexes 25 rows (19 movies + 6 shows) instead of 998.
+
+
 
 ---
 
