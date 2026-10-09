@@ -27,8 +27,10 @@ export function useJobKinds() {
 export function useTaskRuns(id: string | null) {
   return useQuery({
     queryKey: scheduledTaskKeys.runs(id ?? ""),
-    queryFn: async () =>
-      assertOk(await client.scheduled_tasks.admin.runs.get(id as string)),
+    queryFn: async () => {
+      if (id === null) throw new Error("no task id");
+      return assertOk(await client.scheduled_tasks.admin.runs.get(id));
+    },
     enabled: id !== null,
   });
 }

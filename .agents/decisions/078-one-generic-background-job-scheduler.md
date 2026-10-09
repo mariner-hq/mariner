@@ -17,8 +17,13 @@ scan-only `scan_schedules` table with one persisted, admin-visible scheduler.
    back-off after `MAX_CONSECUTIVE_FAILURES`. Work lives in `JobExecutor`s
    keyed by `kind` in an `ExecutorRegistry`; a failure never aborts the rest.
 3. **One 60 s tick.** `main.rs` registers the executors, seeds the built-in
-   global tasks idempotently, and runs one tick loop. The only real-time loops
-   kept are the 1 s/15 s party presence tasks (not scheduler candidates).
+   global tasks idempotently, and runs one tick loop. Each due task dispatches
+   in its own `tokio` task so a panicking executor cannot stop the engine. The
+   only real-time loops kept are the 1 s/15 s party presence tasks (not
+   scheduler candidates). Built-in cleanup tasks use a **fixed 30-minute
+   cadence** (not derived from `hls`/`remux`/`downloads` TTLs as the old loops
+   were) — operators lowering a TTL below 30 minutes accept up to that much
+   extra cache residency.
 4. **Admin-managed.** `GET/POST/PATCH/DELETE /admin/scheduled-tasks`,
    `POST …/{id}/run`, and `GET /admin/job-kinds` back the Scheduled tasks page;
    a typed schedule editor replaces the old per-library dialog.

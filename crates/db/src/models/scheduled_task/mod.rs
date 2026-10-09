@@ -5,3 +5,6 @@ mod repo;
 
 pub use model::*;
 pub use repo::*;
+
+#[cfg(test)]
+mod tests;

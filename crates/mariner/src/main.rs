@@ -721,9 +721,12 @@ async fn main() {
                 config.images.max_cache_mb,
             )
             .with_write_actor(write_actor_handle.clone());
-            let now = mariner_core::util::now_secs().unwrap_or(0);
-            let report = maintenance.run(now).await;
-            tracing::info!(?report, "image cache maintenance: startup pass");
+            // Background: never block readiness on a large cache sweep.
+            tokio::spawn(async move {
+                let now = mariner_core::util::now_secs().unwrap_or(0);
+                let report = maintenance.run(now).await;
+                tracing::info!(?report, "image cache maintenance: startup pass");
+            });
         }
     }
 

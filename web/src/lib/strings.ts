@@ -1098,6 +1098,8 @@ export const strings = {
       hour: "Hour",
       minute: "Minute",
       weekday: "Weekday",
+      weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+      subjectPlaceholder: "Library id",
     },
     healthReal: {
       title: "Media health",

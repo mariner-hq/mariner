@@ -169,6 +169,16 @@ export function createClientMockShape() {
       list: { get: vi.fn() },
       revoke: { post: vi.fn() },
     },
+    scheduled_tasks: {
+      admin: {
+        list: { get: vi.fn(), post: vi.fn() },
+        patch: { patch: vi.fn() },
+        deleteById: { delete: vi.fn() },
+        run: { post: vi.fn() },
+        runs: { get: vi.fn() },
+        job_kinds: { get: vi.fn() },
+      },
+    },
     settings: {
       list: { get: vi.fn() },
       update: { put: vi.fn() },

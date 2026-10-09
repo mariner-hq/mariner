@@ -28,8 +28,6 @@ import type { components } from "@/types/api";
 type ScheduledTask = components["schemas"]["ScheduledTaskResponse"];
 type ScheduleSpec = components["schemas"]["ScheduleSpecDto"];
 
-const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Short human description of a typed schedule. */
@@ -41,7 +39,7 @@ function describeSchedule(spec: ScheduleSpec): string {
       return strings.admin.tasks.dailyAt(`${pad(spec.hour)}:${pad(spec.minute)}`);
     case "weekly":
       return strings.admin.tasks.weeklyAt(
-        WEEKDAYS[spec.weekday] ?? "—",
+        strings.admin.tasks.weekdays[spec.weekday] ?? "—",
         `${pad(spec.hour)}:${pad(spec.minute)}`,
       );
   }
@@ -95,7 +93,7 @@ function ScheduleEditor({
               onChange={(event) =>
                 onChange({ kind: "weekly", weekday: Number(event.target.value), hour: value.hour, minute: value.minute })
               }
-              options={WEEKDAYS.map((label, index) => ({ value: String(index), label }))}
+              options={strings.admin.tasks.weekdays.map((label, index) => ({ value: String(index), label }))}
               className="flex-1"
             />
           )}
@@ -133,7 +131,7 @@ function ScheduleEditor({
 
 export function AdminScheduledTasksPage() {
   const { data: tasks = [], isPending, isError, refetch } = useScheduledTasks();
-  const { data: kinds = [] } = useJobKinds();
+  const { data: kinds = [], isError: kindsError } = useJobKinds();
   const create = useCreateScheduledTask();
   const update = useUpdateScheduledTask();
   const run = useRunScheduledTask();
@@ -190,7 +188,7 @@ export function AdminScheduledTasksPage() {
               {strings.admin.tasks.create}
             </Button>
           </div>
-          {error && (
+          {(error || kindsError) && (
             <p role="alert" className="text-sm text-error">
               {isApiError(error) ? error.message : strings.admin.tasks.error}
             </p>
@@ -315,7 +313,7 @@ export function AdminScheduledTasksPage() {
               <Input
                 value={createSubject}
                 onChange={(event) => setCreateSubject(event.target.value)}
-                placeholder="library id"
+                placeholder={strings.admin.tasks.subjectPlaceholder}
               />
             </label>
           )}
@@ -382,9 +380,12 @@ export function AdminScheduledTasksPage() {
 }
 
 function RunHistory({ taskId }: { taskId: string | null }) {
-  const { data: runs = [], isPending } = useTaskRuns(taskId);
+  const { data: runs = [], isPending, isError } = useTaskRuns(taskId);
   if (isPending) {
     return <p className="text-sm text-on-surface-variant">{strings.profile.loading}</p>;
+  }
+  if (isError) {
+    return <p className="text-sm text-error">{strings.admin.tasks.error}</p>;
   }
   if (runs.length === 0) {
     return <p className="text-sm text-on-surface-variant">{strings.admin.tasks.historyEmpty}</p>;
