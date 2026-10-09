@@ -41,6 +41,7 @@ const favoriteDeleteMock = resolve("favorites.deleteById.delete");
 const technicalInfoMock = resolve("items.technical_info.get");
 const genreItemsMock = resolve("genres.items.get");
 const imagesGetMock = resolve("items.images.get");
+const metadataGetMock = resolve("metadata.items.metadata.get");
 const authMeMock = resolve("auth.me.get");
 
 /** Silences the harness's "no notFoundComponent" warning when a test
@@ -54,6 +55,7 @@ beforeEach(() => {
   technicalInfoMock.mockReset();
   genreItemsMock.mockReset();
   imagesGetMock.mockReset();
+  metadataGetMock.mockReset();
   authMeMock.mockReset();
   // Defaults: an admin session (art curation is admin-only) and an unprobed
   // item (no technical block) with no related items.
@@ -157,6 +159,31 @@ describe("ItemDetailPage", () => {
 
     await screen.findByText("The Silent Void");
     expect(screen.queryByText(strings.detail.needsReviewBadge)).not.toBeInTheDocument();
+  });
+
+  it("opens the metadata editor from the hero actions row for admins", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "The Silent Void", season_id: null })));
+    metadataGetMock.mockResolvedValue(apiOk({ overrides: [] }));
+
+    renderItemDetailPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.detail.editMetadata }));
+
+    expect(
+      await screen.findByRole("dialog", { name: strings.detail.editMetadata }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the metadata editor for non-admins", async () => {
+    authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: false })));
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "The Silent Void", season_id: null })));
+
+    renderItemDetailPage();
+
+    await screen.findByText("The Silent Void");
+    expect(
+      screen.queryByRole("button", { name: strings.detail.editMetadata }),
+    ).not.toBeInTheDocument();
   });
 
   it("opens the art picker from the hero actions row", async () => {

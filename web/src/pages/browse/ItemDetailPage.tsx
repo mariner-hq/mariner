@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Captions, Image, Play } from "lucide-react";
+import { ArrowLeft, Captions, Image, Pencil, Play } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -14,6 +14,7 @@ import { entryPosterCard } from "@/lib/library-item";
 import { itemDisplayTitle } from "@/lib/item-title";
 import type { PosterCardData } from "@/components/media/PosterCard";
 import { ArtPickerDialog } from "./components/ArtPickerDialog";
+import { MetadataEditDialog } from "./components/MetadataEditDialog";
 import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { GenreChips } from "./components/GenreChips";
@@ -38,8 +39,9 @@ export function ItemDetailPage() {
   const { data: library } = useLibrary(item?.library_id ?? "");
   const canHaveSubtitles = library?.type === "movie" || library?.type === "tv";
   const { data: currentUser } = useCurrentUser();
-  // Art curation writes a metadata override, which the server gates to admins.
-  const canPickArt = currentUser?.is_admin === true;
+  // Art curation and per-field metadata overrides are admin-only (the server
+  // refuses both for non-admins).
+  const isAdmin = currentUser?.is_admin === true;
   const progressMap = useProgressMap();
   const { data: technical } = useTechnicalInfo(id);
   const { related: relatedItems } = useRelatedItems(item);
@@ -53,6 +55,7 @@ export function ItemDetailPage() {
   const [castExpanded, setCastExpanded] = useState(false);
   const [crewExpanded, setCrewExpanded] = useState(false);
   const [artOpen, setArtOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
   const pinPoster = usePosterPin();
   // The continue-watching row (if any) — powers the Resume button's launch
@@ -189,11 +192,26 @@ export function ItemDetailPage() {
             {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
             {/* Trailer sits in the actions row, next to Play. */}
             <TrailersSection trailers={item.trailers} />
-            {/* Art picker — admin-only: selecting a variant writes a metadata
-                override, which the server refuses for non-admins. Every item,
-                not just movies: episodes carry stills. */}
-            {canPickArt && (
+            {/* Art picker + metadata editor — admin-only: both write metadata
+                overrides, which the server refuses for non-admins. Every item,
+                not just movies: episodes carry stills/overrides. */}
+            {isAdmin && (
               <>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label={strings.detail.editMetadata}
+                  title={strings.detail.editMetadata}
+                  onClick={() => setEditOpen(true)}
+                >
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
+                </Button>
+                <MetadataEditDialog
+                  itemId={item.id}
+                  open={editOpen}
+                  onClose={() => setEditOpen(false)}
+                  itemTitle={itemDisplayTitle(item) ?? item.id}
+                />
                 <Button
                   variant="outline"
                   size="icon"

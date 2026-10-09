@@ -157,6 +157,15 @@ export function createClientMockShape() {
       },
     },
     search: { list: { get: vi.fn() } },
+    metadata: {
+      items: {
+        metadata: {
+          get: vi.fn(),
+          put: vi.fn(),
+          delete: vi.fn(),
+        },
+      },
+    },
     system: {
       info: { get: vi.fn() },
       storage: { get: vi.fn() },
