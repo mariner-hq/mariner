@@ -189,8 +189,55 @@ so the feature set is the same one sqlx links.
 
 Conclusion: FTS5 `unicode61` + prefix is the ranked backbone; `trigram` is at
 most a substring accelerator; typo tolerance requires the bigram-candidate +
-Damerau-Levenshtein rerank fallback (ADR-077). End-to-end search latency and
-fuzzy cost are to be re-measured on the real dataset during Phase 4.
+Damerau-Levenshtein rerank fallback (ADR-077).
+
+### Real dev dataset (2026-10-09)
+
+Measured against a **read-only snapshot of the local dev database** after
+applying the search migrations — real enriched metadata, not synthetic rows.
+
+| Table | Rows |
+|---|---|
+| `media_items` | 150 |
+| `media_metadata` | 120 |
+| `tv_shows` | 6 |
+| `people` | 872 |
+| `search_index` | 998 |
+| `search_vocab` (distinct terms) | 2331 |
+
+Method: the exact item ∪ show search statement from `search_matches` (viewer
+gating is a no-op for an unrestricted admin), 300 warm iterations per query,
+via `sqlite3` 3.46.1 (the bundled engine is 3.46.0).
+
+| Query | Match | Rows | p50 | p95 |
+|---|---|---|---|---|
+| token | `viking` | 1 | 0.65 ms | 0.70 ms |
+| prefix | `viki*` | 1 | 0.62 ms | 0.71 ms |
+| multi-token | `the dark*` | 3 | 0.48 ms | 0.54 ms |
+| common token | `the*` | 19 | 0.41 ms | 0.46 ms |
+| no match | `zzzznope*` | 0 | 0.57 ms | 0.66 ms |
+
+Fuzzy candidate prefilter (bigrams of `aavtra`, length ±2): **153 candidates,
+p50 0.97 ms, p95 1.06 ms** before the in-process Damerau-Levenshtein rerank.
+
+`EXPLAIN QUERY PLAN` confirms the intended access paths:
+
+- The `MATCH` is served by the FTS index — `SCAN search_index VIRTUAL TABLE
+  INDEX 0:M5`, materialized per branch — never a table scan.
+- All joins are index-driven (`media_items` season index, `media_metadata`
+  unique index, `libraries`/`people`/cast/crew covering indexes).
+- The per-provider filter probes `provider_scores` on its UNIQUE
+  `(entity_type, entity_id, provider, metric)` index.
+- A **direct** `ORDER BY mariner_score` uses `idx_media_metadata_mariner_score`
+  / `idx_tv_shows_mariner_score`, but the browse union's compound `ORDER BY`
+  still uses a temp b-tree (the `UNION ALL` materialization defeats
+  index-ordered scans — the same caveat recorded for `idx_media_items_browse`).
+
+Caveats: the dataset is small (150 items), so these are correctness/latency
+sanity numbers, not a scale stress test; and this snapshot predates the score
+enrichment, so `provider_scores` is empty and the per-provider filter / Mariner
+sort were exercised for plan shape only, not selectivity.
+
 
 ---
 
