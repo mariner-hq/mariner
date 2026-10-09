@@ -34,8 +34,10 @@ use crate::services::library::{LibraryService, LibraryWithCount};
 use crate::services::playback::PlaybackService;
 use crate::services::viewer::Viewer;
 use crate::ItemId;
+use crate::UserId;
 use mariner_db::models::browse_query::{SortDirection, SortField, SortKey};
-use mariner_db::models::PlaybackState;
+use mariner_db::models::{profile, profile_preference, PlaybackState};
+use sqlx::SqlitePool;
 
 use super::home_ordering::{rank, RankInput};
 
@@ -120,11 +122,24 @@ pub struct HomeService {
     browse: BrowseService,
     playback: PlaybackService,
     favorite: FavoriteService,
+    /// The profile-preference lookup reads from here directly (the composed
+    /// services keep their pools private).
+    pool: SqlitePool,
+}
+
+/// How the discovery surfaces are ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HomeOrderingChoice {
+    /// Deterministic cold-start rank (quality + popularity + recency + diversity).
+    Smart,
+    /// Plain newest-first — the opt-out for anyone who prefers it.
+    Recent,
 }
 
 impl HomeService {
     /// Create the home service over the capability services it composes.
     pub fn new(
+        pool: SqlitePool,
         library: LibraryService,
         browse: BrowseService,
         playback: PlaybackService,
@@ -135,6 +150,26 @@ impl HomeService {
             browse,
             playback,
             favorite,
+            pool,
+        }
+    }
+
+    /// The viewer profile's home-ordering choice (defaults to smart).
+    async fn ordering_choice(&self, user_id: &UserId) -> HomeOrderingChoice {
+        let Ok(profile) = profile::find_by_user_id(&self.pool, user_id.clone()).await else {
+            return HomeOrderingChoice::Smart;
+        };
+        let Ok(Some(stored)) =
+            profile_preference::find_by_key(&self.pool, profile.id, "home.ordering").await
+        else {
+            return HomeOrderingChoice::Smart;
+        };
+        let value = serde_json::from_str::<serde_json::Value>(&stored.value)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned));
+        match value.as_deref() {
+            Some("recent") => HomeOrderingChoice::Recent,
+            _ => HomeOrderingChoice::Smart,
         }
     }
 
@@ -199,16 +234,27 @@ impl HomeService {
             );
         }
 
-        // Featured: the best cold-start entries across every library that
-        // carry metadata + poster + backdrop, ordered by the deterministic
-        // home policy (quality + popularity + recency + library diversity).
-        let now = crate::util::now_secs()?;
-        let inputs: Vec<RankInput> = featured_pool.iter().map(entry_rank_input).collect();
-        let featured: Vec<LibraryItem> = rank(&inputs, now)
-            .into_iter()
-            .take(FEATURED_LIMIT)
-            .map(|index| featured_pool[index].clone())
-            .collect();
+        // Featured: the best entries across every library that carry metadata
+        // + poster + backdrop, ordered by the viewer profile's chosen policy
+        // (smart cold-start rank, or plain newest-first).
+        let featured: Vec<LibraryItem> = match self.ordering_choice(&user_id).await {
+            HomeOrderingChoice::Recent => {
+                let mut newest = featured_pool;
+                newest.sort_by_key(entry_updated_at);
+                newest.reverse();
+                newest.truncate(FEATURED_LIMIT);
+                newest
+            }
+            HomeOrderingChoice::Smart => {
+                let now = crate::util::now_secs()?;
+                let inputs: Vec<RankInput> = featured_pool.iter().map(entry_rank_input).collect();
+                rank(&inputs, now)
+                    .into_iter()
+                    .take(FEATURED_LIMIT)
+                    .map(|index| featured_pool[index].clone())
+                    .collect()
+            }
+        };
 
         // Continue-watching — same join semantics as /continue-watching
         // (states to items by id, never by position; ids that no longer
@@ -331,5 +377,13 @@ fn entry_rank_input(entry: &LibraryItem) -> RankInput {
             popularity: entry.show.mariner_popularity,
             updated_at: entry.show.updated_at,
         },
+    }
+}
+
+/// Newest-first recency of a domain entry — the "recent" ordering opt-out.
+fn entry_updated_at(entry: &LibraryItem) -> i64 {
+    match entry {
+        LibraryItem::Movie(item) | LibraryItem::Music(item) => item.item.updated_at,
+        LibraryItem::Tv(entry) => entry.show.updated_at,
     }
 }

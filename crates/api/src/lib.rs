@@ -596,6 +596,7 @@ impl AppState {
         let playback_service = PlaybackService::new(pool.clone());
         let favorite_service = FavoriteService::new(pool.clone());
         let home_service = HomeService::new(
+            pool.clone(),
             library_service.clone(),
             browse_service.clone(),
             playback_service.clone(),

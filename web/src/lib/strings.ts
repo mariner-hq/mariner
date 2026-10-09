@@ -148,6 +148,7 @@ export const strings = {
         "subtitles.default_mode": "Subtitle mode",
         "subtitles.preferred_language": "Preferred subtitle language",
         "subtitles.prefer_forced": "Prefer forced subtitles",
+        "home.ordering": "Home screen ordering",
       },
       hints: {
         "playback.autoplay_next": "Start the next episode when one finishes.",
@@ -157,6 +158,7 @@ export const strings = {
         "subtitles.default_mode": "When subtitles turn on automatically.",
         "subtitles.preferred_language": "Used to pick a subtitle track when one is available.",
         "subtitles.prefer_forced": "Prefer forced tracks for foreign-language dialogue.",
+        "home.ordering": "Smart ranks the home screen by ratings and popularity; Newest first keeps the most recently added on top.",
       },
       /** Value suffixes for integer preferences, keyed by registry key. */
       units: {
@@ -170,12 +172,15 @@ export const strings = {
         off: "Off",
         always: "Always on",
         foreign_audio: "For foreign audio only",
+        smart: "Smart",
+        recent: "Newest first",
       },
       /** Section headers for the preference cards, keyed by registry section. */
       sections: {
         playback: "Playback",
         subtitles: "Subtitles",
         accessibility: "Accessibility",
+        discovery: "Discovery",
       },
     },
     /** Preferred-subtitle-language option labels, keyed by ISO 639-1 code. */

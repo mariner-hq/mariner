@@ -61,6 +61,7 @@ pub enum PreferenceSection {
     Playback,
     Subtitles,
     Accessibility,
+    Discovery,
 }
 
 impl PreferenceSection {
@@ -70,6 +71,7 @@ impl PreferenceSection {
             PreferenceSection::Playback => "playback",
             PreferenceSection::Subtitles => "subtitles",
             PreferenceSection::Accessibility => "accessibility",
+            PreferenceSection::Discovery => "discovery",
         }
     }
 }
@@ -134,6 +136,12 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
         kind: PreferenceKind::Bool,
         default_json: "false",
         section: PreferenceSection::Subtitles,
+    },
+    PreferenceDef {
+        key: "home.ordering",
+        kind: PreferenceKind::OneOf(&["smart", "recent"]),
+        default_json: "\"smart\"",
+        section: PreferenceSection::Discovery,
     },
 ];
 
