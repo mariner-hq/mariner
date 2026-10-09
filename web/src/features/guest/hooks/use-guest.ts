@@ -1,4 +1,10 @@
-import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+  type UseInfiniteQueryResult,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { guestKeys } from "@/lib/query-keys";
@@ -12,6 +18,10 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 type ShowDetailResponse = components["schemas"]["ShowDetailResponse"];
 type TechnicalInfoResponse = components["schemas"]["TechnicalInfoResponse"];
 type HlsSessionResponse = components["schemas"]["HlsSessionResponse"];
+type SubtitleResponse = components["schemas"]["SubtitleResponse"];
+
+/** Page size for the guest browse lists (the API caps at 100). */
+const GUEST_PAGE_SIZE = 50;
 
 /** Per-tab identity for the same-client session replacement, mirroring the
  *  authenticated player. Guest tabs share the module's session id key. */
@@ -45,22 +55,25 @@ export function useGuestScope(token: string): UseQueryResult<GuestShareResponse,
   });
 }
 
-/** A page of a shared library's items. `libraryId` selects which library a
- *  server-scoped token browses; pass `null` for library tokens. */
+/** A shared library's items, paged for "load more". `libraryId` selects which
+ *  library a server-scoped token browses; `q` is an optional title search. */
 export function useGuestLibraryItems(
   token: string,
   libraryId: string | null,
-  offset: number,
-  limit: number,
-): UseQueryResult<PaginatedLibraryItemsResponse, unknown> {
-  return useQuery({
-    queryKey: guestKeys.libraryItems(token, libraryId ?? "", offset, limit),
-    queryFn: async () => {
+  q: string,
+): UseInfiniteQueryResult<
+  { pages: PaginatedLibraryItemsResponse[]; pageParams: number[] },
+  unknown
+> {
+  return useInfiniteQuery({
+    queryKey: guestKeys.libraryItems(token, libraryId ?? "", q),
+    queryFn: async ({ pageParam }) => {
       const page = assertOk(
         await client.share.items.get(token, {
-          offset,
-          limit,
+          offset: pageParam,
+          limit: GUEST_PAGE_SIZE,
           ...(libraryId ? { library_id: libraryId } : {}),
+          ...(q ? { q } : {}),
         }),
       );
       return {
@@ -71,6 +84,11 @@ export function useGuestLibraryItems(
             : { ...entry, item: withGuestArt(token, entry.item) },
         ),
       };
+    },
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => {
+      const loaded = allPages.reduce((count, page) => count + page.items.length, 0);
+      return loaded < lastPage.total ? loaded : undefined;
     },
     enabled: token.length > 0,
     placeholderData: keepPreviousData,
@@ -84,7 +102,8 @@ export function useGuestItem(
 ): UseQueryResult<ItemResponse, unknown> {
   return useQuery({
     queryKey: guestKeys.item(token, id),
-    queryFn: async () => withGuestArt(token, assertOk(await client.share.items.getById.get(token, id))),
+    queryFn: async () =>
+      withGuestArt(token, assertOk(await client.share.items.getById.get(token, id))),
     enabled: token.length > 0 && id.length > 0,
   });
 }
@@ -108,23 +127,41 @@ export function useGuestShow(
   });
 }
 
-/** A page of a season's episodes through a token. */
+/** A season's episodes through a token, paged for "load more". */
 export function useGuestSeasonItems(
   token: string,
   seasonId: string,
-  offset: number,
-  limit: number,
-): UseQueryResult<PaginatedItemsResponse, unknown> {
-  return useQuery({
-    queryKey: guestKeys.seasonItems(token, seasonId, offset, limit),
-    queryFn: async () => {
+): UseInfiniteQueryResult<{ pages: PaginatedItemsResponse[]; pageParams: number[] }, unknown> {
+  return useInfiniteQuery({
+    queryKey: guestKeys.seasonItems(token, seasonId),
+    queryFn: async ({ pageParam }) => {
       const page = assertOk(
-        await client.share.seasons.items.get(token, seasonId, { offset, limit }),
+        await client.share.seasons.items.get(token, seasonId, {
+          offset: pageParam,
+          limit: GUEST_PAGE_SIZE,
+        }),
       );
       return { ...page, items: page.items.map((item) => withGuestArt(token, item)) };
     },
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => {
+      const loaded = allPages.reduce((count, page) => count + page.items.length, 0);
+      return loaded < lastPage.total ? loaded : undefined;
+    },
     enabled: token.length > 0 && seasonId.length > 0,
     placeholderData: keepPreviousData,
+  });
+}
+
+/** An item's subtitle tracks through a token. */
+export function useGuestSubtitles(
+  token: string,
+  id: string,
+): UseQueryResult<SubtitleResponse[], unknown> {
+  return useQuery({
+    queryKey: guestKeys.subtitles(token, id),
+    queryFn: async () => assertOk(await client.share.items.subtitles.get(token, id)),
+    enabled: token.length > 0 && id.length > 0,
   });
 }
 

@@ -236,6 +236,10 @@ export function createClientMockShape() {
         technical_info: { get: vi.fn() },
         hls: { get: vi.fn() },
         images: { getById: { get: vi.fn() } },
+        subtitles: {
+          get: vi.fn(),
+          getById: { get: vi.fn() },
+        },
       },
       shows: {
         getById: { get: vi.fn() },

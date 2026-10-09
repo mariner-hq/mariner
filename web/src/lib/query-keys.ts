@@ -236,16 +236,17 @@ export const guestKeys = {
   /** The token's resolved scope (library / item / server). */
   scope: (token: string) => ["guest", "scope", token] as const,
   /** A page of a shared library's items (`libraryId` selects the library for
-   *  server-scoped tokens; empty for library tokens). */
-  libraryItems: (token: string, libraryId: string, offset: number, limit: number) =>
-    ["guest", "items", token, libraryId, offset, limit] as const,
+   *  server-scoped tokens; empty for library tokens). `q` is the title search. */
+  libraryItems: (token: string, libraryId: string, q: string) =>
+    ["guest", "items", token, libraryId, q] as const,
   /** One item's detail through a token. */
   item: (token: string, id: string) => ["guest", "item", token, id] as const,
   /** One show's detail (with seasons) through a token. */
   show: (token: string, id: string) => ["guest", "show", token, id] as const,
-  /** A page of a season's episodes through a token. */
-  seasonItems: (token: string, id: string, offset: number, limit: number) =>
-    ["guest", "season-items", token, id, offset, limit] as const,
+  /** A season's episodes through a token. */
+  seasonItems: (token: string, id: string) => ["guest", "season-items", token, id] as const,
+  /** An item's subtitle tracks through a token. */
+  subtitles: (token: string, id: string) => ["guest", "subtitles", token, id] as const,
   /** Cached probe data for a guest item. */
   technicalInfo: (token: string, id: string) =>
     ["guest", "technical-info", token, id] as const,

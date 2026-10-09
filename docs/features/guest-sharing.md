@@ -120,11 +120,26 @@ checks the entity's owning library against the token's scope
 containing show/season. Episodes are ordinary media items, so the guest
 item/stream/HLS path plays them unchanged.
 
+## Guest player, search, and subtitles
+
+- **Player:** a self-contained guest player (`web/src/features/guest/GuestPlayer.tsx`)
+  picks direct/remux/HLS from cached probe data (HLS when unprobed), shows a
+  spinner while preparing, a tap-to-play overlay when autoplay is blocked, and
+  a retry overlay on any failure (including a busy/rate-limited HLS mint).
+- **Subtitles:** `GET /share/{token}/items/{id}/subtitles` lists tracks and
+  `/subtitles/{track_id}` serves WebVTT (the token scope is the authorization;
+  guests get no parental restriction). The player renders one native `<track>`
+  per servable track with an in-header selector.
+- **Large libraries:** the guest grid and season episode list page with a
+  "load more" button, and the library grid has a debounced title search
+  (`?q=`, a `Title Contains` filter through the browse engine). Guest paging is
+  50 items per page.
+
 ## Known v1 limits
 
-- Guest **subtitles** are not wired yet: the guest player uses a native
-  `<video>` with no WebVTT overlay, and there are no guest subtitle endpoints.
-  (The authenticated JS overlay is the seam to extend later.)
+- Sharing is read-only; guests get no accounts, no resume/position, no
+  favorites/collections, no next-up/autoplay-next, and no party participation
+  (design decision — no per-user state).
 - Share tokens travel in the URL path by design (share links); request logs
   redact the token segment (`redact_sensitive_path`), same token-in-URL model.
 - An admin can still only share via the web panel; the CLI/API surface is the

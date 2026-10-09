@@ -125,6 +125,9 @@ export function GuestSharePage() {
             >
               <Library className="h-8 w-8 text-accent-sea-glass" aria-hidden="true" />
               <span className="text-body-md text-on-surface">{library.name}</span>
+              <span className="text-label-md text-on-surface-variant">
+                {strings.guest.libraryCount(library.item_count)}
+              </span>
             </button>
           ))}
         </div>
