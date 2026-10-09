@@ -1094,6 +1094,28 @@ pub async fn seed_share_token_item(
     .expect("seed_share_token_item: insert must succeed")
 }
 
+/// Seed a server-scoped share token (grants every library).
+pub async fn seed_share_token_server(
+    handle: &crate::write_actor::WriteActorHandle,
+    created_by: &UserId,
+) -> ShareToken {
+    let token = uuid::Uuid::new_v4().to_string();
+    share_token::insert(
+        handle,
+        &NewShareToken {
+            token,
+            scope: ShareScope::Server,
+            library_id: None,
+            item_id: None,
+            created_by: created_by.clone(),
+            created_at: now_secs(),
+            expires_at: None,
+        },
+    )
+    .await
+    .expect("seed_share_token_server: insert must succeed")
+}
+
 /// Seed an embedded subtitle track (e.g. probed from the container).
 ///
 /// `forced` and `is_default` default to `false`. `converted_path` defaults

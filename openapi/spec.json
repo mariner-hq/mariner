@@ -7451,12 +7451,107 @@
         }
       }
     },
+    "/api/v1/share/{token}/hls/{session_id}": {
+      "delete": {
+        "tags": [
+          "share"
+        ],
+        "summary": "End a guest HLS session. The token must still be valid and must own the\nsession. No session required.",
+        "operationId": "guest_end_hls_session",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "HLS session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session ended"
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "404": {
+            "description": "Session not found or not owned by the token"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/hls/{session_id}/{path}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Serve an HLS playlist or segment through a share token. The token must be\nvalid and must own the session. No session required.",
+        "operationId": "guest_serve_hls_file",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "HLS session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "description": "Path to playlist or segment within the session dir",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HLS file served (M3U8 or TS)"
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "404": {
+            "description": "File not found (session may have expired)"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
     "/api/v1/share/{token}/items": {
       "get": {
         "tags": [
           "share"
         ],
-        "summary": "List the items of the shared library, paginated. Library tokens only —\nan item-scoped token cannot browse the containing library (403). No session\nrequired.",
+        "summary": "List the items of a shared library, paginated. Library tokens browse their\none library (the `library_id` query is ignored); server tokens must supply\n`?library_id=` to choose which granted library to browse. An item-scoped\ntoken cannot browse a library (403). No session required.",
         "operationId": "get_share_library_items",
         "parameters": [
           {
@@ -7487,6 +7582,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "Which library to browse — required for server-scoped tokens",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7508,6 +7612,9 @@
           },
           "404": {
             "description": "Shared library no longer exists"
+          },
+          "422": {
+            "description": "Missing library_id for a server token"
           },
           "500": {
             "description": "Internal server error"
@@ -7561,6 +7668,84 @@
           },
           "404": {
             "description": "Item not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/items/{id}/hls": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Start a guest HLS transcoding session through a share token. Mirrors the\nauthenticated start route but the token is the credential: the item must be\nin scope, no playback row or `StreamStarted` event is created, and the\nsession is bound to the token. No session required.",
+        "operationId": "guest_hls_session",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_seconds",
+            "in": "query",
+            "description": "Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          {
+            "name": "client_session_id",
+            "in": "query",
+            "description": "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Guest HLS session created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HlsSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Item outside the token's scope"
+          },
+          "404": {
+            "description": "Item not found or file missing"
+          },
+          "422": {
+            "description": "Source too low-res for any tier"
+          },
+          "429": {
+            "description": "Per-token rate limit exceeded"
           },
           "500": {
             "description": "Internal server error"
@@ -7636,6 +7821,59 @@
         "responses": {
           "200": {
             "description": "Media bytes (direct play or transcode)"
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Item outside the token's scope"
+          },
+          "404": {
+            "description": "Item not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/items/{id}/technical-info": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Cached technical info for an item through a share token. The item must fall\ninside the token's scope. Read-only: guests never trigger a probe (that\nwould let any share link spawn ffprobe work), so an unprobed item returns\nthe empty shape and the guest player falls back to HLS. No session required.",
+        "operationId": "get_guest_technical_info",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Probed technical data (empty shape when unprobed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TechnicalInfoResponse"
+                }
+              }
+            }
           },
           "401": {
             "description": "Unknown, expired, or revoked token"
@@ -9851,8 +10089,7 @@
         "type": "object",
         "description": "Body for `POST /api/v1/share-tokens`.",
         "required": [
-          "scope_type",
-          "scope_id"
+          "scope_type"
         ],
         "properties": {
           "expires_in_seconds": {
@@ -9864,12 +10101,15 @@
             "description": "Optional token lifetime in seconds from creation; null = never expires.\nMust be at least 60 seconds when present."
           },
           "scope_id": {
-            "type": "string",
-            "description": "The library or item id, matching `scope_type`."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The library or item id, matching `scope_type`; omitted for server tokens."
           },
           "scope_type": {
             "type": "string",
-            "description": "`\"library\"` or `\"item\"` — what the token grants access to."
+            "description": "`\"library\"`, `\"item\"`, or `\"server\"` — what the token grants access to."
           }
         }
       },
@@ -10271,7 +10511,7 @@
       },
       "GuestShareResponse": {
         "type": "object",
-        "description": "The guest-side payload for a valid share token — the landing\ninfo a guest UI renders from a share link. Exactly one of `library` /\n`item` is present, matching `scope_type`.",
+        "description": "The guest-side payload for a valid share token — the landing\ninfo a guest UI renders from a share link. Exactly one of `library` /\n`item` / `libraries` is present, matching `scope_type`.",
         "required": [
           "scope_type"
         ],
@@ -10295,6 +10535,16 @@
               }
             ]
           },
+          "libraries": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/LibraryResponse"
+            },
+            "description": "The shared libraries; present for server tokens (one entry per library)."
+          },
           "library": {
             "oneOf": [
               {
@@ -10308,7 +10558,7 @@
           },
           "scope_type": {
             "type": "string",
-            "description": "`\"library\"` or `\"item\"`."
+            "description": "`\"library\"`, `\"item\"`, or `\"server\"`."
           }
         }
       },

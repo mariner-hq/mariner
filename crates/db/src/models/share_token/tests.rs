@@ -87,6 +87,28 @@ async fn item_token_round_trips_with_item_scope() {
 }
 
 #[tokio::test]
+async fn server_token_round_trips_with_neither_scope_id() {
+    let db = test_support::test_db().await;
+    let (user_id, _, _) = setup(&db.handle).await;
+
+    let mut new = new_token(user_id.clone());
+    new.scope = ShareScope::Server;
+    new.library_id = None;
+    new.item_id = None;
+
+    let inserted = insert(&db.handle, &new).await.expect("insert server token");
+    assert_eq!(inserted.scope, ShareScope::Server);
+    assert_eq!(inserted.library_id, None);
+    assert_eq!(inserted.item_id, None);
+
+    let found = find_by_token(&db.pool, &inserted.token)
+        .await
+        .expect("lookup should not error")
+        .expect("server token present");
+    assert_eq!(found.scope, ShareScope::Server);
+}
+
+#[tokio::test]
 async fn find_missing_token_returns_none() {
     let pool = test_support::test_pool().await;
     let found = find_by_token(&pool, "no-such-token")

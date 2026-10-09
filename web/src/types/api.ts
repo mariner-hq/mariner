@@ -2328,6 +2328,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/share/{token}/hls/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End a guest HLS session. The token must still be valid and must own the
+         *     session. No session required.
+         */
+        delete: operations["guest_end_hls_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/hls/{session_id}/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Serve an HLS playlist or segment through a share token. The token must be
+         *     valid and must own the session. No session required.
+         */
+        get: operations["guest_serve_hls_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/share/{token}/items": {
         parameters: {
             query?: never;
@@ -2336,9 +2376,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the items of the shared library, paginated. Library tokens only —
-         *     an item-scoped token cannot browse the containing library (403). No session
-         *     required.
+         * List the items of a shared library, paginated. Library tokens browse their
+         *     one library (the `library_id` query is ignored); server tokens must supply
+         *     `?library_id=` to choose which granted library to browse. An item-scoped
+         *     token cannot browse a library (403). No session required.
          */
         get: operations["get_share_library_items"];
         put?: never;
@@ -2371,6 +2412,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/share/{token}/items/{id}/hls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start a guest HLS transcoding session through a share token. Mirrors the
+         *     authenticated start route but the token is the credential: the item must be
+         *     in scope, no playback row or `StreamStarted` event is created, and the
+         *     session is bound to the token. No session required.
+         */
+        get: operations["guest_hls_session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/share/{token}/items/{id}/stream": {
         parameters: {
             query?: never;
@@ -2388,6 +2451,28 @@ export interface paths {
          *     decision).
          */
         get: operations["guest_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/items/{id}/technical-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cached technical info for an item through a share token. The item must fall
+         *     inside the token's scope. Read-only: guests never trigger a probe (that
+         *     would let any share link spawn ffprobe work), so an unprobed item returns
+         *     the empty shape and the guest player falls back to HLS. No session required.
+         */
+        get: operations["get_guest_technical_info"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3032,9 +3117,9 @@ export interface components {
              *     Must be at least 60 seconds when present.
              */
             expires_in_seconds?: number | null;
-            /** @description The library or item id, matching `scope_type`. */
-            scope_id: string;
-            /** @description `"library"` or `"item"` — what the token grants access to. */
+            /** @description The library or item id, matching `scope_type`; omitted for server tokens. */
+            scope_id?: string | null;
+            /** @description `"library"`, `"item"`, or `"server"` — what the token grants access to. */
             scope_type: string;
         };
         /** @description No `Debug`: carries a plaintext credential. */
@@ -3191,7 +3276,7 @@ export interface components {
         /**
          * @description The guest-side payload for a valid share token — the landing
          *     info a guest UI renders from a share link. Exactly one of `library` /
-         *     `item` is present, matching `scope_type`.
+         *     `item` / `libraries` is present, matching `scope_type`.
          */
         GuestShareResponse: {
             /**
@@ -3200,8 +3285,10 @@ export interface components {
              */
             expires_at?: number | null;
             item?: null | components["schemas"]["ItemResponse"];
+            /** @description The shared libraries; present for server tokens (one entry per library). */
+            libraries?: components["schemas"]["LibraryResponse"][] | null;
             library?: null | components["schemas"]["LibraryResponse"];
-            /** @description `"library"` or `"item"`. */
+            /** @description `"library"`, `"item"`, or `"server"`. */
             scope_type: string;
         };
         /** @description A health bucket (missing / needs_review / missing-metadata subgroup). */
@@ -11289,6 +11376,96 @@ export interface operations {
             };
         };
     };
+    guest_end_hls_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description HLS session id */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session ended */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Session not found or not owned by the token */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    guest_serve_hls_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description HLS session id */
+                session_id: string;
+                /** @description Path to playlist or segment within the session dir */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HLS file served (M3U8 or TS) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description File not found (session may have expired) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_share_library_items: {
         parameters: {
             query?: {
@@ -11296,6 +11473,8 @@ export interface operations {
                 offset?: number;
                 /** @description Maximum items to return (default: 20, max: 100) */
                 limit?: number;
+                /** @description Which library to browse — required for server-scoped tokens */
+                library_id?: string;
             };
             header?: never;
             path: {
@@ -11331,6 +11510,13 @@ export interface operations {
             };
             /** @description Shared library no longer exists */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing library_id for a server token */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11398,6 +11584,78 @@ export interface operations {
             };
         };
     };
+    guest_hls_session: {
+        parameters: {
+            query?: {
+                /** @description Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start. */
+                start_seconds?: number;
+                /** @description The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running. */
+                client_session_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Guest HLS session created */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HlsSessionResponse"];
+                };
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item not found or file missing */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Source too low-res for any tier */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Per-token rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     guest_stream: {
         parameters: {
             query?: {
@@ -11427,6 +11685,59 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_technical_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Probed technical data (empty shape when unprobed) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TechnicalInfoResponse"];
+                };
             };
             /** @description Unknown, expired, or revoked token */
             401: {

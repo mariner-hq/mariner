@@ -84,14 +84,46 @@ pub fn router() -> Router<crate::AppState> {
 /// Body for `POST /api/v1/share-tokens`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateShareTokenRequest {
-    /// `"library"` or `"item"` — what the token grants access to.
+    /// `"library"`, `"item"`, or `"server"` — what the token grants access to.
     pub scope_type: String,
-    /// The library or item id, matching `scope_type`.
-    pub scope_id: String,
+    /// The library or item id, matching `scope_type`; omitted for server tokens.
+    #[serde(default)]
+    pub scope_id: Option<String>,
     /// Optional token lifetime in seconds from creation; null = never expires.
     /// Must be at least 60 seconds when present.
     #[serde(default)]
     pub expires_in_seconds: Option<i64>,
+}
+
+/// A library/item token requires a non-empty `scope_id`; a missing one is a 422.
+fn require_scope_id<'a>(
+    scope_id: &'a Option<String>,
+    scope_type: &str,
+) -> Result<&'a str, ApiError> {
+    scope_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            ApiError::Model(ModelError::InvalidFieldValue {
+                field_name: "scope_id".into(),
+                message: format!("scope_id is required for '{scope_type}' tokens"),
+            })
+        })
+}
+
+/// Query for the guest library-items listing: pagination plus the library
+/// selector a server-scoped token must provide (`library` tokens ignore it).
+#[derive(Debug, Deserialize)]
+pub struct GuestItemsQuery {
+    /// Number of items to skip (default: 0).
+    #[serde(default)]
+    pub offset: Option<i64>,
+    /// Maximum items to return (default: 20, max: 100).
+    #[serde(default)]
+    pub limit: Option<i64>,
+    /// Which library to browse — required for server-scoped tokens.
+    #[serde(default)]
+    pub library_id: Option<String>,
 }
 
 /// List the calling admin's share tokens, newest first — including revoked
@@ -147,29 +179,39 @@ async fn create_share_token(
 
     let token = match req.scope_type.as_str() {
         "library" => {
+            let scope_id = require_scope_id(&req.scope_id, "library")?;
             state
                 .share_service
                 .create_library_token(
                     auth.id(),
-                    LibraryId::parse_str(&req.scope_id)?,
+                    LibraryId::parse_str(scope_id)?,
                     req.expires_in_seconds,
                 )
                 .await?
         }
         "item" => {
+            let scope_id = require_scope_id(&req.scope_id, "item")?;
             state
                 .share_service
                 .create_item_token(
                     auth.id(),
-                    ItemId::parse_str(&req.scope_id)?,
+                    ItemId::parse_str(scope_id)?,
                     req.expires_in_seconds,
                 )
+                .await?
+        }
+        "server" => {
+            state
+                .share_service
+                .create_server_token(auth.id(), req.expires_in_seconds)
                 .await?
         }
         other => {
             return Err(ApiError::Model(ModelError::InvalidFieldValue {
                 field_name: "scope_type".into(),
-                message: format!("unknown scope type: {other} (expected 'library' or 'item')"),
+                message: format!(
+                    "unknown scope type: {other} (expected 'library', 'item' or 'server')"
+                ),
             }));
         }
     };
@@ -305,12 +347,26 @@ async fn get_share_scope(
                 token.expires_at,
             )))
         }
+        ShareScope::Server => {
+            let libraries = state
+                .library_service
+                .list_all_unrestricted()
+                .await?
+                .into_iter()
+                .map(|lib| LibraryResponse::from_library(&lib.library, lib.item_count))
+                .collect();
+            Ok(Json(GuestShareResponse::for_server(
+                libraries,
+                token.expires_at,
+            )))
+        }
     }
 }
 
-/// List the items of the shared library, paginated. Library tokens only —
-/// an item-scoped token cannot browse the containing library (403). No session
-/// required.
+/// List the items of a shared library, paginated. Library tokens browse their
+/// one library (the `library_id` query is ignored); server tokens must supply
+/// `?library_id=` to choose which granted library to browse. An item-scoped
+/// token cannot browse a library (403). No session required.
 #[utoipa::path(
     get,
     path = "/api/v1/share/{token}/items",
@@ -318,12 +374,14 @@ async fn get_share_scope(
         ("token" = String, Path, description = "The share token from the share link"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
+        ("library_id" = Option<String>, Query, description = "Which library to browse — required for server-scoped tokens"),
     ),
     responses(
         (status = 200, description = "Structured entries of the shared library", body = PaginatedLibraryItemsResponse),
         (status = 401, description = "Unknown, expired, or revoked token"),
         (status = 403, description = "Item-scoped token cannot browse a library"),
         (status = 404, description = "Shared library no longer exists"),
+        (status = 422, description = "Missing library_id for a server token"),
         (status = 500, description = "Internal server error"),
     ),
     tag = "share"
@@ -331,19 +389,38 @@ async fn get_share_scope(
 async fn get_share_library_items(
     State(state): State<crate::AppState>,
     Path(token): Path<String>,
-    Query(params): Query<PaginationParams>,
+    Query(params): Query<GuestItemsQuery>,
 ) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let token = state.share_service.validate(&token).await?;
 
-    if token.scope != ShareScope::Library {
-        return Err(ApiError::Model(ModelError::ShareTokenScopeMismatch));
-    }
-    let library_id = token
-        .library_id
-        .ok_or(ModelError::ShareTokenScopeMismatch)?;
+    // Resolve the library to browse from the token kind.
+    let library_id = match token.scope {
+        ShareScope::Library => token
+            .library_id
+            .clone()
+            .ok_or(ModelError::ShareTokenScopeMismatch)?,
+        ShareScope::Server => {
+            let raw = params.library_id.as_deref().ok_or_else(|| {
+                ApiError::Model(ModelError::InvalidFieldValue {
+                    field_name: "library_id".into(),
+                    message: "library_id is required for server-scoped tokens".into(),
+                })
+            })?;
+            let id = LibraryId::parse_str(raw)?;
+            // Confirm the library exists so a server token cannot probe
+            // arbitrary ids for a 200/404 oracle.
+            state.library_service.get_by_id(id.clone(), None).await?;
+            id
+        }
+        // An item token can never browse the containing library.
+        ShareScope::Item => return Err(ApiError::Model(ModelError::ShareTokenScopeMismatch)),
+    };
 
-    let (offset, limit) = clamp_pagination(params);
-    // A guest's visible universe is exactly the token's library.
+    let (offset, limit) = clamp_pagination(PaginationParams {
+        offset: params.offset,
+        limit: params.limit,
+    });
+    // A guest's visible universe is exactly the chosen library.
     let viewer = Viewer::guest(library_id.clone());
     let result = state
         .browse_service
@@ -1382,5 +1459,140 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// Create a server-scoped token via the API and return its value.
+    async fn create_server_token_via_api(state: &crate::AppState, admin_token: &str) -> String {
+        let app = test_app(state.clone());
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/share-tokens")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"scope_type": "server"}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        body_json(res).await["token"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn admin_creates_server_token_without_a_scope_id() {
+        let (state, admin_token, _, _, _, _db) = seed().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/share-tokens")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"scope_type": "server"}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let body = body_json(res).await;
+        assert_eq!(body["scope_type"], "server");
+        assert!(body["library_id"].is_null());
+        assert!(body["item_id"].is_null());
+    }
+
+    #[tokio::test]
+    async fn library_token_without_a_scope_id_is_422() {
+        let (state, admin_token, _, _, _, _db) = seed().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/share-tokens")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"scope_type": "library"}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn server_token_resolves_to_all_libraries() {
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
+        let token = create_server_token_via_api(&state, &admin_token).await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["scope_type"], "server");
+        assert!(body["library"].is_null());
+        assert!(body["item"].is_null());
+        let libraries = body["libraries"].as_array().expect("libraries array");
+        assert!(
+            libraries.iter().any(|l| l["id"] == lib_a.to_string()),
+            "the shared server must list the seeded library"
+        );
+    }
+
+    #[tokio::test]
+    async fn server_token_browses_a_chosen_library() {
+        let (state, admin_token, lib_a, item_a, _, _db) = seed().await;
+        let token = create_server_token_via_api(&state, &admin_token).await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!(
+                        "/api/v1/share/{token}/items?library_id={lib_a}"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let items = body["items"].as_array().expect("items array");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["item"]["id"], item_a.to_string());
+    }
+
+    #[tokio::test]
+    async fn server_token_items_require_a_library_id() {
+        let (state, admin_token, _, _, _, _db) = seed().await;
+        let token = create_server_token_via_api(&state, &admin_token).await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

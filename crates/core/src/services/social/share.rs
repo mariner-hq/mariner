@@ -101,6 +101,17 @@ impl ShareService {
         .await
     }
 
+    /// Issue a token scoped to the whole server (every library). Same expiry
+    /// rules as [`ShareService::create_library_token`].
+    pub async fn create_server_token(
+        &self,
+        created_by: UserId,
+        expires_in_seconds: Option<i64>,
+    ) -> Result<ShareToken, ServiceError> {
+        self.create(created_by, ShareScope::Server, None, None, expires_in_seconds)
+            .await
+    }
+
     /// Shared creation path — validates the expiry, generates a UUID token,
     /// and persists the row.
     async fn create(
@@ -233,6 +244,8 @@ impl ShareService {
                     return Err(ModelError::ShareTokenScopeMismatch.into());
                 }
             }
+            // A server token covers every item on the server.
+            ShareScope::Server => {}
         }
         Ok(token)
     }
