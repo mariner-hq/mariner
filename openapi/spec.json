@@ -6779,7 +6779,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Search query — substring match against effective metadata title or cast/crew name",
+            "description": "Ranked full-text query over effective titles/overviews and cast/crew names (max 256 chars)",
             "required": true,
             "schema": {
               "type": "string"
@@ -6822,6 +6822,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Search query is too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }

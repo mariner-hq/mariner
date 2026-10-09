@@ -10659,7 +10659,7 @@ export interface operations {
     global_search: {
         parameters: {
             query: {
-                /** @description Search query — substring match against effective metadata title or cast/crew name */
+                /** @description Ranked full-text query over effective titles/overviews and cast/crew names (max 256 chars) */
                 q: string;
                 /** @description Optional media type filter (e.g. 'movie', 'tv', 'music') */
                 type?: string;
@@ -10681,6 +10681,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResponse"];
+                };
+            };
+            /** @description Search query is too long */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Internal server error */

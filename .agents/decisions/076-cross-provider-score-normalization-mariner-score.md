@@ -64,4 +64,7 @@ is a sample size only — it is never blended as an attention signal; the
 aggregate's attention side is `popularity` alone. (2) The sample-size
 confidence term is `1.0 + ln(1 + votes)` (a floor of 1.0, so a zero-sample
 rating is not discarded entirely), not the bare `ln(1+votes)` the original text
-implied.
+implied. (3) The legacy `rating` sort **and** filter stay on the native
+match-provider columns (a `rating` sort/filter must agree), while the cross-provider
+dimension is the normalized `mariner_score` (its own sort/filter); new UI should prefer
+`mariner_score`, and per-source filtering goes through `provider_score`.

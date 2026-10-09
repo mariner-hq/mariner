@@ -517,7 +517,7 @@ pub async fn seed_provider_score(
         .expect("seed_provider_score: upsert must succeed");
 }
 
-/// Seed a person with sensible defaults.///
+/// Seed a person with sensible defaults.
 /// `provider_id` and `headshot_url` default to `None`.
 pub async fn seed_person(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Person {
     let now = now_secs();

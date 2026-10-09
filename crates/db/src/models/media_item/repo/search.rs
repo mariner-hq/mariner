@@ -125,11 +125,20 @@ pub async fn fuzzy_suggest(pool: &SqlitePool, query: &str) -> Result<Option<Stri
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     let max_distance = (length / 3).max(1);
-    let best = terms
-        .into_iter()
-        .map(|(term,)| (edit_distance(&token, &term), term))
-        .filter(|(distance, term)| *distance > 0 && *distance <= max_distance && *term != token)
-        .min_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    // The rerank is pure CPU over a bounded candidate set; keep it off the
+    // async worker.
+    let token_for_rank = token.clone();
+    let best = tokio::task::spawn_blocking(move || {
+        terms
+            .into_iter()
+            .map(|(term,)| (edit_distance(&token_for_rank, &term), term))
+            .filter(|(distance, term)| {
+                *distance > 0 && *distance <= max_distance && *term != token_for_rank
+            })
+            .min_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+    })
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(best.map(|(_, term)| term))
 }
 

@@ -477,7 +477,7 @@ pub fn validate_clause(
                 ));
             }
             match value {
-                FilterValue::Number(_) => {}
+                FilterValue::Number(n) if (0..=100).contains(n) => {}
                 FilterValue::Float(amount)
                     if amount.is_finite() && (0.0..=100.0).contains(amount) => {}
                 _ => {

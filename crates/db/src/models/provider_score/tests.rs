@@ -64,6 +64,17 @@ fn aggregate_returns_none_without_samples() {
 }
 
 #[test]
+fn votes_is_a_sample_size_not_an_attention_signal() {
+    assert!(!ScoreMetric::Votes.is_attention());
+    let (score, popularity) = aggregate(&[
+        sample("tmdb", ScoreMetric::UserRating, 80.0, Some(1000)),
+        sample("tmdb", ScoreMetric::Votes, 50.0, None),
+    ]);
+    assert!(score.is_some());
+    assert_eq!(popularity, None, "votes must never feed mariner_popularity");
+}
+
+#[test]
 fn sample_size_confidence_breaks_a_tie_toward_the_bigger_sample() {
     // A lone rt rating of 100 vs. a tmdb rating of 0 with a huge sample: the
     // large sample must dominate, not the scale of the rating.

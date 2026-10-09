@@ -89,6 +89,7 @@ END;
 
 CREATE TRIGGER search_index_metadata_update
 AFTER UPDATE ON media_metadata
+WHEN old.title IS NOT new.title OR old.overview IS NOT new.overview
 BEGIN
     DELETE FROM search_index
     WHERE rowid = (SELECT doc_rowid FROM search_index_rows
@@ -139,6 +140,7 @@ END;
 
 CREATE TRIGGER search_index_show_update
 AFTER UPDATE ON tv_shows
+WHEN old.title IS NOT new.title OR old.overview IS NOT new.overview
 BEGIN
     DELETE FROM search_index
     WHERE rowid = (SELECT doc_rowid FROM search_index_rows

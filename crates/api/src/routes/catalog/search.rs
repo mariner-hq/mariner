@@ -54,13 +54,14 @@ pub struct SearchParams {
     get,
     path = "/api/v1/search",
     params(
-        ("q" = String, Query, description = "Search query — substring match against effective metadata title or cast/crew name"),
+        ("q" = String, Query, description = "Ranked full-text query over effective titles/overviews and cast/crew names (max 256 chars)"),
         ("type" = Option<String>, Query, description = "Optional media type filter (e.g. 'movie', 'tv', 'music')"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
         (status = 200, description = "Paginated search results with effective metadata, plus name-matched people", body = SearchResponse),
+        (status = 422, description = "Search query is too long", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "search"
@@ -1612,5 +1613,25 @@ mod tests {
             "a restricted title must never leak as a suggestion"
         );
         assert_eq!(body["total"], 0);
+    }
+
+    #[tokio::test]
+    async fn search_rejects_an_over_long_query() {
+        use crate::test_helpers::authenticated_test_state;
+
+        let (state, token, _db) = authenticated_test_state().await;
+        let app = router().with_state(state);
+        let long = "a".repeat(300);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/search?q={long}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
