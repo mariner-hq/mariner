@@ -9214,7 +9214,7 @@
       },
       "AddCollectionItemRequest": {
         "type": "object",
-        "description": "Request body for adding an item or TV show to a collection (POST .../items).",
+        "description": "Request body for adding an item or TV show to a collection (POST.../items).",
         "properties": {
           "media_item_id": {
             "type": [
@@ -10281,7 +10281,7 @@
       },
       "ErrorBody": {
         "type": "object",
-        "description": "Standard JSON error body returned by all API endpoints.\n\n# Example\n\n```json\n{\n    \"code\": \"not_found\",\n    \"message\": \"library not found: movies\"\n}\n```",
+        "description": "Standard JSON error body returned by all API endpoints.\n\n# Example\n\n```json\n{\n   \"code\": \"not_found\",\n   \"message\": \"library not found: movies\"\n}\n```",
         "required": [
           "code",
           "message"
@@ -10880,7 +10880,7 @@
           },
           "needs_review": {
             "type": "boolean",
-            "description": "True when the provider match was auto-selected from ambiguous results\nand still needs human review (the visibility policy) — drives the best-effort badge."
+            "description": "True when the provider match was auto-selected from ambiguous results\nand still needs human review — drives the best-effort badge."
           },
           "original_country": {
             "type": [
@@ -12258,7 +12258,7 @@
       },
       "PlaybackUpdateRequest": {
         "type": "object",
-        "description": "Request body for a playback-position update (PUT .../playback-state).",
+        "description": "Request body for a playback-position update (PUT.../playback-state).",
         "required": [
           "position_seconds",
           "duration_seconds"
@@ -12842,7 +12842,7 @@
           },
           "needs_review": {
             "type": "boolean",
-            "description": "True when any present episode still needs human review (the visibility policy)."
+            "description": "True when any present episode still needs human review."
           },
           "overview": {
             "type": [
@@ -13231,7 +13231,7 @@
           },
           "needs_review": {
             "type": "boolean",
-            "description": "True when any present episode still needs human review (the visibility policy)."
+            "description": "True when any present episode still needs human review."
           },
           "next_aired": {
             "type": [
@@ -14037,7 +14037,7 @@
             "description": "Total number of thumbnail frames."
           },
           "frames": {
-            "description": "Per-frame entries: `[{ \"t\": seconds, \"x\": px, \"y\": px }, ...]`."
+            "description": "Per-frame entries: `[{ \"t\": seconds, \"x\": px, \"y\": px },...]`."
           },
           "interval_seconds": {
             "type": "integer",

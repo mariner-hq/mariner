@@ -2810,7 +2810,7 @@ export interface components {
              */
             total: number;
         };
-        /** @description Request body for adding an item or TV show to a collection (POST .../items). */
+        /** @description Request body for adding an item or TV show to a collection (POST.../items). */
         AddCollectionItemRequest: {
             /** @description Media item to add — exactly one of `media_item_id` / `show_id`. */
             media_item_id?: string | null;
@@ -3212,8 +3212,8 @@ export interface components {
          *
          *     ```json
          *     {
-         *         "code": "not_found",
-         *         "message": "library not found: movies"
+         *        "code": "not_found",
+         *        "message": "library not found: movies"
          *     }
          *     ```
          */
@@ -3489,7 +3489,7 @@ export interface components {
             mtime: number;
             /**
              * @description True when the provider match was auto-selected from ambiguous results
-             *     and still needs human review (the visibility policy) — drives the best-effort badge.
+             *     and still needs human review — drives the best-effort badge.
              */
             needs_review: boolean;
             /** @description Country of origin. */
@@ -4089,7 +4089,7 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
-        /** @description Request body for a playback-position update (PUT .../playback-state). */
+        /** @description Request body for a playback-position update (PUT.../playback-state). */
         PlaybackUpdateRequest: {
             /**
              * Format: double
@@ -4310,7 +4310,7 @@ export interface components {
             created_at: number;
             id: string;
             name?: string | null;
-            /** @description True when any present episode still needs human review (the visibility policy). */
+            /** @description True when any present episode still needs human review. */
             needs_review: boolean;
             overview?: string | null;
             poster_url?: string | null;
@@ -4475,7 +4475,7 @@ export interface components {
              */
             last_aired?: number | null;
             library_id: string;
-            /** @description True when any present episode still needs human review (the visibility policy). */
+            /** @description True when any present episode still needs human review. */
             needs_review: boolean;
             /**
              * Format: int64
@@ -4805,7 +4805,7 @@ export interface components {
              * @description Total number of thumbnail frames.
              */
             frame_count: number;
-            /** @description Per-frame entries: `[{ "t": seconds, "x": px, "y": px }, ...]`. */
+            /** @description Per-frame entries: `[{ "t": seconds, "x": px, "y": px },...]`. */
             frames: unknown;
             /**
              * Format: int64

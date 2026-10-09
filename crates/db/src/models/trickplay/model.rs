@@ -31,7 +31,7 @@ pub struct TrickplayData {
     pub tile_rows: i64,
     /// Path to the sprite sheet JPEG, relative to the trickplay cache dir.
     pub sprite_path: String,
-    /// JSON array of `[{ "t": seconds, "x": px, "y": px }, ...]`.
+    /// JSON array of `[{ "t": seconds, "x": px, "y": px },...]`.
     pub manifest_json: String,
     /// Source file's mtime at generation time (freshness guard).
     pub source_mtime: i64,

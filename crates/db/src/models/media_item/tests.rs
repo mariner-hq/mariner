@@ -1330,32 +1330,31 @@ async fn size_duration_tier_ignores_enriched_items() {
     let a = seed_probed_item(&db, &lib, "/movies/a.mkv", 1_000_000, 120.0).await;
     let b = seed_probed_item(&db, &lib, "/movies/b.mkv", 1_000_000, 120.0).await;
 
-    // Enriched pair sharing size+duration but distinct identities → NOT grouped.
-    let c = seed_probed_item(&db, &lib, "/movies/c.mkv", 2_000_000, 90.0).await;
-    let d = seed_probed_item(&db, &lib, "/movies/d.mkv", 2_000_000, 90.0).await;
-    let t = test_support::now_secs();
+    // Enriched pair sharing the SAME size+duration but distinct identities →
+    // must NOT be pulled into the unenriched group's member list.
+    let c = seed_probed_item(&db, &lib, "/movies/c.mkv", 1_000_000, 120.0).await;
+    let d = seed_probed_item(&db, &lib, "/movies/d.mkv", 1_000_000, 120.0).await;
     for (item_id, provider_id) in [(&c, "700"), (&d, "701")] {
-        test_support::insert_media_metadata(
+        test_support::seed_media_metadata_with(
             &db.handle,
-            &crate::models::NewMediaMetadata::builder()
-                .media_item_id(item_id.clone())
-                .title("Enriched".to_owned())
-                .provider(Some("tmdb".to_owned()))
-                .provider_id(Some(provider_id.to_owned()))
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaMetadata"),
+            item_id,
+            "Enriched",
+            test_support::SeedMediaMetadata {
+                provider: Some("tmdb".to_owned()),
+                provider_id: Some(provider_id.to_owned()),
+                ..Default::default()
+            },
         )
-        .await
-        .expect("insert metadata");
+        .await;
     }
 
     let groups = find_duplicate_groups(&db.pool, 100, 20)
         .await
         .expect("query");
     assert_eq!(groups.len(), 1, "only the unenriched pair groups");
-    let ids: Vec<ItemId> = groups[0].1.iter().map(|item| item.id.clone()).collect();
+    let (group, members) = &groups[0];
+    assert_eq!(group.item_count, 2, "the enriched pair is not a member");
+    let ids: Vec<ItemId> = members.iter().map(|item| item.id.clone()).collect();
     assert!(ids.contains(&a) && ids.contains(&b));
     assert!(!ids.contains(&c) && !ids.contains(&d));
 }
@@ -1368,22 +1367,18 @@ async fn find_duplicate_groups_prefers_provider_identity() {
     // Same provider match, different sizes — identity groups them anyway.
     let a = test_support::seed_media_item(&db.handle, &lib.id, "/movies/a.mkv").await;
     let b = test_support::seed_media_item(&db.handle, &lib.id, "/movies/b.mkv").await;
-    let t = test_support::now_secs();
     for item in [&a, &b] {
-        test_support::insert_media_metadata(
+        test_support::seed_media_metadata_with(
             &db.handle,
-            &crate::models::NewMediaMetadata::builder()
-                .media_item_id(item.id.clone())
-                .title("Same Movie".to_owned())
-                .provider(Some("tmdb".to_owned()))
-                .provider_id(Some("603".to_owned()))
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaMetadata"),
+            &item.id,
+            "Same Movie",
+            test_support::SeedMediaMetadata {
+                provider: Some("tmdb".to_owned()),
+                provider_id: Some("603".to_owned()),
+                ..Default::default()
+            },
         )
-        .await
-        .expect("insert metadata");
+        .await;
     }
 
     let groups = find_duplicate_groups(&db.pool, 100, 20)
@@ -1403,7 +1398,7 @@ async fn find_duplicate_groups_prefers_provider_identity() {
             group_key: "identity:tmdb:603".to_owned(),
             action: "acknowledge".to_owned(),
             resolved_by: None,
-            resolved_at: t,
+            resolved_at: test_support::now_secs(),
         },
     )
     .await

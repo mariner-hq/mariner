@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Probable duplicate detection . Identity-first:
+/// Probable duplicate detection. Identity-first:
 /// items sharing a real `(provider, provider_id)` are the same title encoded
 /// differently. Unenriched rows fall back to `(size, duration_seconds)`. Each
 /// group carries a canonical `group_key` (for durable resolution) and the
@@ -208,7 +208,11 @@ async fn find_size_duration_duplicate_groups(
            LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
            JOIN libraries l ON l.id = mi.library_id \
            JOIN dups d ON d.size = mi.size AND d.duration_seconds = ti.duration_seconds \
-           WHERE mi.missing_since IS NULL",
+           WHERE mi.missing_since IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM media_metadata emm \
+                             WHERE emm.media_item_id = mi.id \
+                               AND emm.provider IS NOT NULL AND emm.provider <> 'fallback' \
+                               AND emm.provider_id IS NOT NULL)",
     );
     push_id_exclusion(&mut builder, exclude_ids);
     builder.push(
@@ -225,6 +229,65 @@ async fn find_size_duration_duplicate_groups(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(assemble_duplicate_groups(rows, "size_duration"))
+}
+
+/// The member ids of the duplicate group named by its canonical `group_key`,
+/// without running the full detection scan. Parses the key
+/// (`identity:<provider>:<provider_id>` / `size:<size>:<duration>`).
+pub async fn find_group_member_ids(
+    pool: &SqlitePool,
+    group_key: &str,
+    limit: i64,
+) -> Result<Vec<ItemId>, ModelError> {
+    if let Some(rest) = group_key.strip_prefix("identity:") {
+        let (provider, provider_id) = rest
+            .split_once(':')
+            .ok_or(ModelError::InvalidModel("invalid identity group key"))?;
+        return sqlx::query_scalar::<_, ItemId>(
+            "SELECT mi.id FROM media_metadata mm \
+             JOIN media_items mi ON mi.id = mm.media_item_id \
+             WHERE mm.provider = ?1 AND mm.provider_id = ?2 \
+               AND mm.provider IS NOT NULL AND mm.provider <> 'fallback' \
+               AND mm.provider_id IS NOT NULL AND mi.missing_since IS NULL \
+               AND NOT EXISTS (SELECT 1 FROM duplicate_resolutions dr WHERE dr.group_key = ?3) \
+             LIMIT ?4",
+        )
+        .bind(provider)
+        .bind(provider_id)
+        .bind(group_key)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()));
+    }
+    if let Some(rest) = group_key.strip_prefix("size:") {
+        let (size, duration) = rest
+            .split_once(':')
+            .ok_or(ModelError::InvalidModel("invalid size group key"))?;
+        let size: i64 = size
+            .parse()
+            .map_err(|_| ModelError::InvalidModel("invalid size group key"))?;
+        let duration: f64 = duration
+            .parse()
+            .map_err(|_| ModelError::InvalidModel("invalid size group key"))?;
+        return sqlx::query_scalar::<_, ItemId>(
+            "SELECT mi.id FROM media_items mi \
+             JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+             WHERE mi.size = ?1 AND ti.duration_seconds = ?2 AND mi.missing_since IS NULL \
+               AND NOT EXISTS (SELECT 1 FROM media_metadata emm \
+                               WHERE emm.media_item_id = mi.id \
+                                 AND emm.provider IS NOT NULL AND emm.provider <> 'fallback' \
+                                 AND emm.provider_id IS NOT NULL) \
+             LIMIT ?3",
+        )
+        .bind(size)
+        .bind(duration)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()));
+    }
+    Err(ModelError::InvalidModel("unknown duplicate group key"))
 }
 
 /// Present items whose file disappeared from disk (`missing_since` set).

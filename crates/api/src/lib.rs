@@ -559,7 +559,7 @@ pub struct AppState {
     pub system_service: SystemService,
     /// Media-item deletion (DB teardown + cache collection).
     pub item_service: ItemService,
-    /// Duplicate detection + durable resolution .
+    /// Duplicate detection + durable resolution.
     pub duplicate_service: DuplicateService,
     /// Runtime config store (DB overrides + provenance).
     pub config_store: std::sync::Arc<ConfigStore>,

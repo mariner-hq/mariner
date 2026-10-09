@@ -342,7 +342,7 @@ mod tests {
             row["poster_url"],
             format!("/api/v1/shows/{show_id}/images/poster")
         );
-        //  — the backdrop mirrors the resolved poster as its last resort.
+        // — the backdrop mirrors the resolved poster as its last resort.
         assert_eq!(
             row["backdrop_url"],
             format!("/api/v1/shows/{show_id}/images/poster")

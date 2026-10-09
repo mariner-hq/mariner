@@ -37,7 +37,7 @@ pub struct ShowDetail {
     pub companies: Vec<Company>,
     /// Genres aggregated from the show's episodes (distinct).
     pub genres: Vec<Genre>,
-    /// Whether any present episode still needs human review  — drives
+    /// Whether any present episode still needs human review — drives
     /// the best-effort-match badge.
     pub needs_review: bool,
 }
@@ -57,7 +57,7 @@ pub struct SeasonDetail {
     pub trailers: Vec<Trailer>,
     /// Genres aggregated from the season's episodes (distinct).
     pub genres: Vec<Genre>,
-    /// Whether any present episode still needs human review .
+    /// Whether any present episode still needs human review.
     pub needs_review: bool,
 }
 

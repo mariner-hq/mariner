@@ -18,8 +18,12 @@ misses same-title files encoded differently and cannot be resolved durably —
   `duplicate_resolutions` row keyed by a stable canonical `group_key`:
   acknowledge (keep both) or remove selected members. Resolved groups leave
   the queue and do not return on rescan.
+- **Membership is validated server-side, and removal is atomic.** The server
+  derives the group's members from `group_key` and rejects any requested id
+  that is not a member (or an empty `remove`). The member deletes and the
+  resolution write run in one write-actor savepoint, so they can never diverge.
 - **Removal is database-only.** Resolving with "remove" deletes the item's DB
-  rows and server caches through the existing `ItemService::delete`; the file
+  rows and server caches (the teardown reuses the item delete path); the file
   on disk is never touched. Bit-perfect file deletion is a separate decision.
 - **Resolutions are undoable.** A subtle, collapsed "Resolved" list lets an
   admin revert a resolution, which restores the group to the queue.

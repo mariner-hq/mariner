@@ -333,6 +333,7 @@ screen is built from. Anatomy notes here; exact visuals in the screens.
 | Empty state | illustration (wave motif) + headline + one action |
 | Skeleton | poster-shaped shimmer for all grids |
 | Input / field | dark surface, visible sea-glass focus ring; labels above, errors inline |
+| Textarea | multi-line sibling of Input (overview fields); same surface, ring, and disabled treatment |
 | Toggle / radio / checkbox | used for grants, autoplay, schedules, permissions |
 | Slider | range input for percentage preferences (default volume) and any continuous value; sea-glass accent, `label` required |
 | Tabs | seasons, quality, settings sections |

@@ -21,7 +21,7 @@ use std::collections::HashMap;
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
 
-/// Request body for a playback-position update (PUT .../playback-state).
+/// Request body for a playback-position update (PUT.../playback-state).
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct PlaybackUpdateRequest {
     /// Resume position in seconds, fractional.

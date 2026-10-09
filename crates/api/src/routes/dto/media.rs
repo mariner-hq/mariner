@@ -322,7 +322,7 @@ pub struct TrickplayManifestResponse {
     pub interval_seconds: i64,
     /// Total number of thumbnail frames.
     pub frame_count: i64,
-    /// Per-frame entries: `[{ "t": seconds, "x": px, "y": px }, ...]`.
+    /// Per-frame entries: `[{ "t": seconds, "x": px, "y": px },...]`.
     pub frames: serde_json::Value,
 }
 

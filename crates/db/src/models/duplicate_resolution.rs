@@ -1,4 +1,4 @@
-//! Duplicate-resolution model — one row per resolved duplicate group .
+//! Duplicate-resolution model — one row per resolved duplicate group.
 
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
@@ -35,26 +35,6 @@ impl DuplicateAction {
             DuplicateAction::Remove => "remove",
         }
     }
-
-    /// Parse the persisted/API token back into the enum.
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "acknowledge" => Some(DuplicateAction::Acknowledge),
-            "remove" => Some(DuplicateAction::Remove),
-            _ => None,
-        }
-    }
-}
-
-/// Every resolution, newest first — the admin's undo list.
-pub async fn find_all(pool: &SqlitePool) -> Result<Vec<DuplicateResolution>, ModelError> {
-    sqlx::query_as::<_, DuplicateResolution>(
-        "SELECT id, group_key, action, resolved_by, resolved_at \
-         FROM duplicate_resolutions ORDER BY resolved_at DESC, id DESC",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// The newest `limit` resolutions, newest first — a bounded undo list so the

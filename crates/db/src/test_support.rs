@@ -316,10 +316,6 @@ pub async fn seed_user(
     .expect("seed_user: insert must succeed")
 }
 
-/// Seed media metadata for an item with sensible defaults.
-///
-/// All provider-sourced optional fields default to `None`; `needs_review`
-/// defaults to `false`.
 /// Optional provider fields for [`seed_media_metadata_with`].
 #[derive(Debug, Clone, Default)]
 pub struct SeedMediaMetadata {
@@ -329,6 +325,10 @@ pub struct SeedMediaMetadata {
     pub needs_review: bool,
 }
 
+/// Seed media metadata for an item with sensible defaults.
+///
+/// All provider-sourced optional fields default to `None`; `needs_review`
+/// defaults to `false`.
 pub async fn seed_media_metadata(
     handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,

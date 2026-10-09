@@ -1251,7 +1251,7 @@ pub struct TrickplayFrame {
 /// Build the manifest JSON from generation parameters.
 ///
 /// Pure computation — no I/O. The manifest is a JSON array of
-/// `[{ "t": seconds, "x": px, "y": px }, ...]` mapping each frame index
+/// `[{ "t": seconds, "x": px, "y": px },...]` mapping each frame index
 /// to its timestamp and grid position.
 ///
 /// Parameters:

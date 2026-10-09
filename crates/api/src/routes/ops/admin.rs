@@ -82,6 +82,10 @@ pub struct GenerateTrickplayRequest {
 /// (docs/features/trickplay.md). Oversized libraries take repeated passes.
 const TRICKPLAY_PASS_BATCH: i64 = 500;
 
+/// Upper bound on members resolved in one request — matches the group-member
+/// cap so a single admin action can never drive an unbounded delete loop.
+const MAX_RESOLVE_IDS: usize = 1_000;
+
 /// Manually enqueue every probed item missing a fresh sprite — the admin's
 /// "generate thumbnails now". Non-blocking: a saturated pool drops the
 /// overflow and reports it. The DB is the queue, so repeated passes are
@@ -191,6 +195,11 @@ async fn resolve_duplicates(
     Json(body): Json<ResolveDuplicatesRequest>,
 ) -> Result<Json<DuplicateResolutionResponse>, ApiError> {
     require_admin(&auth)?;
+    if body.item_ids.len() > MAX_RESOLVE_IDS {
+        return Err(ApiError::UnprocessableEntity(format!(
+            "at most {MAX_RESOLVE_IDS} items may be resolved at once"
+        )));
+    }
     let action = match body.action {
         DuplicateResolutionAction::Acknowledge => DuplicateAction::Acknowledge,
         DuplicateResolutionAction::Remove => DuplicateAction::Remove,
@@ -743,23 +752,19 @@ mod tests {
         let lib =
             mariner_core::test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "")
                 .await;
-        let t = mariner_core::test_support::now_secs();
         for path in ["/movies/dup_a.mkv", "/movies/dup_b.mkv"] {
             let item = mariner_core::test_support::seed_media_item(&db.handle, &lib.id, path).await;
-            mariner_core::test_support::insert_media_metadata(
+            mariner_core::test_support::seed_media_metadata_with(
                 &db.handle,
-                &mariner_core::NewMediaMetadata::builder()
-                    .media_item_id(item.id)
-                    .title("Same Movie".to_owned())
-                    .provider(Some("tmdb".to_owned()))
-                    .provider_id(Some("603".to_owned()))
-                    .created_at(t)
-                    .updated_at(t)
-                    .build()
-                    .expect("metadata"),
+                &item.id,
+                "Same Movie",
+                mariner_core::test_support::SeedMediaMetadata {
+                    provider: Some("tmdb".to_owned()),
+                    provider_id: Some("603".to_owned()),
+                    ..Default::default()
+                },
             )
-            .await
-            .expect("insert metadata");
+            .await;
         }
 
         let app = router().with_state(state);
@@ -865,7 +870,6 @@ mod tests {
         let lib =
             mariner_core::test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "")
                 .await;
-        let t = mariner_core::test_support::now_secs();
         let mut ids = Vec::new();
         for (path, provider_id) in [
             ("/movies/a.mkv", "603"),
@@ -873,20 +877,17 @@ mod tests {
             ("/movies/c.mkv", "999"),
         ] {
             let item = mariner_core::test_support::seed_media_item(&db.handle, &lib.id, path).await;
-            mariner_core::test_support::insert_media_metadata(
+            mariner_core::test_support::seed_media_metadata_with(
                 &db.handle,
-                &mariner_core::NewMediaMetadata::builder()
-                    .media_item_id(item.id.clone())
-                    .title("Movie".to_owned())
-                    .provider(Some("tmdb".to_owned()))
-                    .provider_id(Some(provider_id.to_owned()))
-                    .created_at(t)
-                    .updated_at(t)
-                    .build()
-                    .expect("metadata"),
+                &item.id,
+                "Movie",
+                mariner_core::test_support::SeedMediaMetadata {
+                    provider: Some("tmdb".to_owned()),
+                    provider_id: Some(provider_id.to_owned()),
+                    ..Default::default()
+                },
             )
-            .await
-            .expect("insert metadata");
+            .await;
             ids.push(item.id);
         }
         let (a, _b, c) = (ids[0].clone(), ids[1].clone(), ids[2].clone());

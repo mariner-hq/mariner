@@ -137,32 +137,14 @@ impl WriteActor {
         Ok(())
     }
 
-    /// Delete several media items atomically — every id's rows are removed
-    /// within the caller's single savepoint, so a failure anywhere rolls the
-    /// whole batch back.
-    pub(super) async fn execute_delete_items(
-        &mut self,
-        item_ids: &[ItemId],
-    ) -> Result<(), WriteError> {
-        for item_id in item_ids {
-            self.execute_delete_item(item_id).await?;
-        }
-        Ok(())
-    }
-
     /// Delete duplicate members and upsert their resolution inside one
     /// savepoint, so members can never be removed without the resolution (or
     /// vice versa) being recorded.
     pub(super) async fn execute_resolve_duplicates(
         &mut self,
-        id: &str,
-        group_key: &str,
-        action: &str,
-        item_ids: &[ItemId],
-        resolved_by: Option<&str>,
-        resolved_at: i64,
+        request: &ResolveDuplicatesWrite,
     ) -> Result<(), WriteError> {
-        for item_id in item_ids {
+        for item_id in &request.item_ids {
             self.execute_delete_item(item_id).await?;
         }
         sqlx::query(
@@ -173,11 +155,11 @@ impl WriteActor {
                  resolved_by = excluded.resolved_by, \
                  resolved_at = excluded.resolved_at",
         )
-        .bind(id)
-        .bind(group_key)
-        .bind(action)
-        .bind(resolved_by)
-        .bind(resolved_at)
+        .bind(request.id.as_str())
+        .bind(&request.group_key)
+        .bind(request.action.as_str())
+        .bind(request.resolved_by.as_deref())
+        .bind(request.resolved_at)
         .execute(&mut self.conn)
         .await?;
         Ok(())
