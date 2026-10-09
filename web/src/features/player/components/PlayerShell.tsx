@@ -50,6 +50,7 @@ export const PlayerShell = memo(function PlayerShell() {
     hlsError,
     subtitleTracks,
     trickplay,
+    chapters,
     nextUp,
     nextUpSeason,
     nextUpDurationMinutes,
@@ -408,6 +409,7 @@ export const PlayerShell = memo(function PlayerShell() {
         onQualityChange={setQuality}
         qualityControllable={qualityControllable}
         mode={state.mode}
+        reason={state.modeReason}
         audioTracks={NO_AUDIO_TRACKS}
         activeAudio={null}
         onAudioChange={() => {}}
@@ -418,6 +420,8 @@ export const PlayerShell = memo(function PlayerShell() {
         onSubtitleOffsetChange={setSubtitleOffset}
         subtitleStyle={state.subtitleStyle}
         onSubtitleStyleChange={setSubtitleStyle}
+        chapters={chapters}
+        onChapterSelect={(seconds) => actions.seekExact(seconds)}
       />
       {/* Party chat (drawer) + fly reactions — player surface, live rooms
           only. Throw-away: chat dies with the room; it lives on its own chat

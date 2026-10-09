@@ -1,7 +1,9 @@
+import { useMemo } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { assertOk, isApiError } from "@/lib/api";
 import { client } from "@/lib/client";
+import { selectChapters } from "@/features/player/lib/chapters";
 import { clientSessionId } from "@/features/player/lib/client-session";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
 import { itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
@@ -226,6 +228,7 @@ export function usePlayerData(
   const { data: subtitleTracks } = useSubtitleTracks(activeItemId);
   const { data: trickplay } = useTrickplayManifest(activeItemId);
   const { data: markers } = useMarkers(activeItemId);
+  const chapters = useMemo(() => selectChapters(markers ?? null), [markers]);
   const { data: nextUp } = useNextUp(activeItemId, !partyMode);
   // The up-next card's runtime comes from the probe, not the metadata value
   // (the app-wide rule) — fetched here (: chrome receives data via
@@ -282,6 +285,7 @@ export function usePlayerData(
     subtitleTracks,
     trickplay,
     markers,
+    chapters,
     nextUp,
     nextUpDurationMinutes,
     playbackState,

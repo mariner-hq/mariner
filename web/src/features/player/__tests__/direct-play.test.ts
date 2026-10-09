@@ -5,6 +5,7 @@ import {
   canRemuxPlay,
   decidePlaybackMode,
   directPlayMime,
+  explainPlaybackMode,
   remuxableCodecs,
   remuxStreamUrl,
 } from "@/features/player/lib/direct-play";
@@ -192,5 +193,42 @@ describe("decidePlaybackMode", () => {
     expect(
       decidePlaybackMode(video, summary({ container: "avi", video_codec: "mpeg4", audio_codec: "mp3" })),
     ).toBe("hls");
+  });
+});
+
+describe("explainPlaybackMode (MAR-050 reasons)", () => {
+  it("explains direct play as device-supported", () => {
+    const video = videoWith((probe) => (probe.includes("avc1.64001F") ? "probably" : ""));
+    expect(explainPlaybackMode(video, summary())).toEqual({
+      mode: "direct",
+      reason: "direct_supported",
+    });
+  });
+
+  it("explains remux as a container gap", () => {
+    const video = videoWith((probe) => (probe.startsWith("video/mp4") ? "maybe" : ""));
+    expect(explainPlaybackMode(video, summary({ container: "matroska,webm" }))).toEqual({
+      mode: "remux",
+      reason: "remux_container",
+    });
+  });
+
+  it("explains high bit depth ahead of the codec checks", () => {
+    const video = videoWith(() => "probably");
+    expect(
+      explainPlaybackMode(video, summary({ video_pix_fmt: "yuv420p10le" })),
+    ).toEqual({ mode: "hls", reason: "high_bit_depth" });
+  });
+
+  it("distinguishes an unrecognised container from an unsupported codec", () => {
+    const video = videoWith(() => "");
+    expect(explainPlaybackMode(video, summary({ container: "flv" }))).toEqual({
+      mode: "hls",
+      reason: "container_unsupported",
+    });
+    expect(explainPlaybackMode(video, summary({ container: "matroska,webm" }))).toEqual({
+      mode: "hls",
+      reason: "codec_unsupported",
+    });
   });
 });

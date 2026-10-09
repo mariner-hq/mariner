@@ -16,6 +16,7 @@ describe("SettingsQualitySection", () => {
     render(
       <SettingsQualitySection
         mode="hls"
+        reason={null}
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={onQualityChange}
@@ -42,6 +43,7 @@ describe("SettingsQualitySection", () => {
     render(
       <SettingsQualitySection
         mode="hls"
+        reason={null}
         qualities={qualities}
         activeQuality="0"
         onQualityChange={onQualityChange}
@@ -58,6 +60,7 @@ describe("SettingsQualitySection", () => {
     render(
       <SettingsQualitySection
         mode="direct"
+        reason={null}
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
@@ -66,5 +69,24 @@ describe("SettingsQualitySection", () => {
 
     expect(screen.queryByRole("button", { name: /1080p/ })).not.toBeInTheDocument();
     expect(screen.getByText(strings.player.directPlayNote)).toBeInTheDocument();
+  });
+
+  it("reveals the item-specific reason through the Why? disclosure", () => {
+    render(
+      <SettingsQualitySection
+        mode="hls"
+        reason="high_bit_depth"
+        qualities={qualities}
+        activeQuality="auto"
+        onQualityChange={vi.fn()}
+      />,
+    );
+
+    const why = screen.getByRole("button", { name: strings.player.why });
+    expect(why).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(strings.player.reasonHighBitDepth)).not.toBeInTheDocument();
+
+    fireEvent.click(why);
+    expect(screen.getByText(strings.player.reasonHighBitDepth)).toBeInTheDocument();
   });
 });

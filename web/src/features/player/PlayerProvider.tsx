@@ -5,8 +5,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import type HlsType from "hls.js";
 import { client } from "@/lib/client";
 import {
-  decidePlaybackMode,
+  explainPlaybackMode,
   type PlaybackMode,
+  type PlaybackReason,
 } from "@/features/player/lib/direct-play";
 import { INITIAL_MEDIA, mediaReducer } from "@/features/player/lib/media-reducer";
 import { SESSION_KEEPALIVE_MS, HLS_END_RUNWAY_S } from "@/features/player/lib/player-constants";
@@ -97,6 +98,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [isMini, setIsMini] = useState(false);
   /** How this item plays: decided from the browser's codec support. */
   const [mode, setMode] = useState<PlaybackMode>(null);
+  /** Why it plays that way — the per-item transparency layer. */
+  const [modeReason, setModeReason] = useState<PlaybackReason | null>(null);
 
   /* ---- Server data ---- */
   const {
@@ -111,6 +114,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     subtitleTracks,
     trickplay,
     markers,
+    chapters,
     nextUp,
     nextUpDurationMinutes,
     playbackState,
@@ -376,6 +380,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     totalDurationRef.current = 0;
     liveRef.current = { ...BASE_LIVE, itemId: activeItemId };
     setMode(null);
+    setModeReason(null);
     setStartSeconds(null);
     setRemuxFinalized(false);
     setRemuxFinalizeTick(0);
@@ -431,6 +436,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     partyItemRef.current = "";
     setPartyId("");
     setMode(null);
+    setModeReason(null);
   }
   // The party session's window is the attach anchor. The tier list is
   // memoized per session id: the 1 Hz transport heartbeats carry a fresh
@@ -462,15 +468,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!activeItemId || mode !== null) return;
     if (partyActive) {
       setMode("hls");
+      setModeReason("party_session");
       return;
     }
     if (technicalInfoError) {
       setMode("hls");
+      setModeReason("probe_unavailable");
       return;
     }
     const summary = technicalInfo?.summary ?? null;
     if (summary === null) return; // probe still running
-    setMode(decidePlaybackMode(videoRef.current, summary));
+    const explanation = explainPlaybackMode(videoRef.current, summary);
+    setMode(explanation.mode);
+    setModeReason(explanation.reason);
   }, [activeItemId, mode, technicalInfo, technicalInfoError, partyActive]);
 
   /* ---- Resume decision: honour the profile's resume_behaviour. `ask` (the
@@ -656,6 +666,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
      Declared here because useVideoEvents consumes them. ---- */
   const partySeekHoldRef = useRef<number | null>(null);
   const partySeekHoldUntilRef = useRef(0);
+
+  /* ---- Post-play finish routing: when playback ends with no next
+     episode (a movie or the last episode), honour the profile's on_finish
+     preference. Party mode is excluded — a room is single-item and its shared
+     transport owns the end. The latest values live in a ref so a preference
+     change never re-wires the media listeners (useVideoEvents stores the
+     callback once). ---- */
+  const finishRef = useRef({
+    behaviour: playerPrefs.onFinish,
+    itemId: activeItemId,
+    party: partyActive,
+  });
+  finishRef.current = {
+    behaviour: playerPrefs.onFinish,
+    itemId: activeItemId,
+    party: partyActive,
+  };
+  const handleFinished = useCallback(() => {
+    const { behaviour, itemId, party } = finishRef.current;
+    if (party) return;
+    if (behaviour === "home") {
+      void navigate({ to: "/" });
+    } else if (behaviour === "details" && itemId) {
+      void navigate({ to: "/item/$id", params: { id: itemId } });
+    }
+  }, [navigate]);
+
   useVideoEvents({
     videoRef,
     activeItemId,
@@ -670,6 +707,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     pendingSeekRef,
     autoPlayRef,
     setNextUpVisible,
+    onFinished: handleFinished,
     seekHoldRef: partySeekHoldRef,
     seekHoldUntilRef: partySeekHoldUntilRef,
   });
@@ -952,6 +990,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       subtitleTracks: subtitleTracks ?? [],
       trickplay: trickplay ?? null,
       markers: markers ?? null,
+      chapters,
       nextUp: nextUp ?? null,
       nextUpSeason: nextUpSeason ?? null,
       nextUpDurationMinutes,
@@ -988,6 +1027,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         isHlsReady,
         isMini,
         mode,
+        modeReason,
       },
       derived: { showChrome },
       party: partyActive
@@ -1061,7 +1101,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playing, volume, muted, isFullscreen,
       buffering, preparingStream, offline, idle, videoError, settingsOpen,
       settingsTab, chatOpen, nextUpVisible, resumeOpen, autoplayNext, playerPrefs.nextUpWait, subtitle,
-      subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, mode, showChrome, poke,
+      subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, mode, modeReason, chapters, showChrome, poke,
       togglePlayAction, seekAction, seekExactAction, seekByAction, replayAction, forwardAction,
       setVolume, changeVolume,
       toggleMute, toggleFullscreen, enterMini, openSettings, openSubtitles,

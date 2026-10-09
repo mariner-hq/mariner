@@ -162,16 +162,49 @@ function isHighBitDepth(summary: TechnicalSummary | null): boolean {
   return /(10le|12le|10be|12be|p01[026]|yuv420p1[02]|yuv422p1[02]|yuv444p1[02])/.test(fmt);
 }
 
-/** Decide how an item plays: direct when the browser plays the source
+/** Why an item plays the way it does — the per-item transparency layer.
+ *  Client-derived on purpose: the server cannot observe the
+ *  browser's codec support, so only the client can answer "will THIS device
+ *  transcode?". `probe_unavailable` and `party_session` are assigned by the
+ *  provider (probe error / shared party session); the rest come from
+ *  `explainPlaybackMode`. */
+export type PlaybackReason =
+  | "direct_supported"
+  | "remux_container"
+  | "high_bit_depth"
+  | "codec_unsupported"
+  | "container_unsupported"
+  | "probe_unavailable"
+  | "party_session";
+
+export interface PlaybackExplanation {
+  mode: Exclude<PlaybackMode, null>;
+  reason: PlaybackReason;
+}
+
+/** Decide how an item plays AND why: direct when the browser plays the source
  *  container+codecs; remux (Direct Stream) when it can't play the container
  *  but the codecs are fMP4-remuxable; HLS (transcode) otherwise. */
+export function explainPlaybackMode(
+  video: HTMLVideoElement | null,
+  summary: TechnicalSummary | null,
+): PlaybackExplanation {
+  // >8-bit sources never direct-play or remux (see `isHighBitDepth`).
+  if (isHighBitDepth(summary)) return { mode: "hls", reason: "high_bit_depth" };
+  if (canDirectPlay(video, summary)) return { mode: "direct", reason: "direct_supported" };
+  if (canRemuxPlay(video, summary)) return { mode: "remux", reason: "remux_container" };
+  // Direct play failed. A recognised container whose codecs this engine
+  // rejects is a codec gap; an unrecognised container is a container gap.
+  return {
+    mode: "hls",
+    reason: directPlayMime(summary) ? "codec_unsupported" : "container_unsupported",
+  };
+}
+
+/** Decide how an item plays (mode only). */
 export function decidePlaybackMode(
   video: HTMLVideoElement | null,
   summary: TechnicalSummary | null,
 ): Exclude<PlaybackMode, null> {
-  // >8-bit sources never direct-play or remux (see `isHighBitDepth`).
-  if (isHighBitDepth(summary)) return "hls";
-  if (canDirectPlay(video, summary)) return "direct";
-  if (canRemuxPlay(video, summary)) return "remux";
-  return "hls";
+  return explainPlaybackMode(video, summary).mode;
 }

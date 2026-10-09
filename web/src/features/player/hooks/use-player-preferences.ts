@@ -20,6 +20,9 @@ export interface PlayerPreferences {
   /** Seconds to wait before the next episode auto-plays; 0 = immediately. */
   nextUpWait: number;
   resumeBehaviour: "ask" | "resume" | "restart";
+  /** What to do when a movie or the last episode ends: stay on the last
+   *  frame, go home, or open the item's detail page. */
+  onFinish: "stay" | "home" | "details";
   subtitleMode: SubtitlePreferenceMode;
   preferredLanguage: string;
   preferForced: boolean;
@@ -51,6 +54,7 @@ export function usePlayerPreferences(): PlayerPreferences {
     const byKey = new Map((data ?? []).map((preference) => [preference.key, preference.value]));
     const value = (key: string) => byKey.get(key);
     const resume = asString(value("playback.resume_behaviour"), "ask");
+    const finish = asString(value("playback.on_finish"), "stay");
     const mode = asString(value("subtitles.default_mode"), "always");
     const volume = asNumber(value("playback.default_volume"), 70);
     const wait = asNumber(value("playback.next_up_wait"), 10);
@@ -60,6 +64,7 @@ export function usePlayerPreferences(): PlayerPreferences {
       autoplayNext: asBoolean(value("playback.autoplay_next"), true),
       nextUpWait: Math.max(0, Math.min(30, wait)),
       resumeBehaviour: resume === "resume" || resume === "restart" ? resume : "ask",
+      onFinish: finish === "home" || finish === "details" ? finish : "stay",
       subtitleMode: mode === "off" || mode === "foreign_audio" ? mode : "always",
       preferredLanguage: asString(value("subtitles.preferred_language"), ""),
       preferForced: asBoolean(value("subtitles.prefer_forced"), false),

@@ -18,6 +18,7 @@ import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { GenreChips } from "./components/GenreChips";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
+import { PlaybackModeBadge } from "./components/PlaybackModeBadge";
 import { TrailersSection } from "./components/TrailersSection";
 import { WatchTogetherButton } from "@/features/party/components/WatchTogetherButton";
 import { SubtitlePickerDialog } from "@/features/subtitles/components/SubtitlePickerDialog";
@@ -133,6 +134,11 @@ export function ItemDetailPage() {
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
               {typeof progress === "number" && progress > 0 ? strings.detail.resume : strings.detail.play}
             </Button>
+            {/* How this item will play on the current device — a
+                pre-play hint, video items only. */}
+            {item.album_id == null && technical?.summary && (
+              <PlaybackModeBadge summary={technical.summary} />
+            )}
             {/* Watch together — video items only (music tracks can't
                 be watched in a shared session server-side). */}
             {item.album_id == null && <WatchTogetherButton itemId={item.id} />}

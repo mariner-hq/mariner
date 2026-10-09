@@ -42,6 +42,7 @@ function renderPanel() {
       onQualityChange={vi.fn()}
       qualityControllable
       mode="hls"
+      reason={null}
       audioTracks={[]}
       activeAudio={null}
       onAudioChange={vi.fn()}
@@ -52,6 +53,8 @@ function renderPanel() {
       onSubtitleOffsetChange={vi.fn()}
       subtitleStyle={DEFAULT_SUBTITLE_STYLE}
       onSubtitleStyleChange={vi.fn()}
+      chapters={[]}
+      onChapterSelect={vi.fn()}
     />,
   );
 }
@@ -95,6 +98,7 @@ describe("SettingsPanel", () => {
         activeQuality="0"
         onQualityChange={vi.fn()}
         mode="hls"
+        reason={null}
       qualityControllable
         audioTracks={[{ id: "aac", label: "AAC 2.0", channels: "2.0" }]}
         activeAudio="aac"
@@ -106,6 +110,8 @@ describe("SettingsPanel", () => {
         onSubtitleOffsetChange={vi.fn()}
         subtitleStyle={DEFAULT_SUBTITLE_STYLE}
         onSubtitleStyleChange={vi.fn()}
+        chapters={[]}
+        onChapterSelect={vi.fn()}
       />,
     );
     expect(screen.getByRole("tab", { name: strings.player.audio })).toBeInTheDocument();
@@ -123,6 +129,7 @@ describe("SettingsPanel", () => {
         onQualityChange={vi.fn()}
         qualityControllable
         mode="direct"
+        reason={null}
         audioTracks={[]}
         activeAudio={null}
         onAudioChange={vi.fn()}
@@ -133,6 +140,8 @@ describe("SettingsPanel", () => {
         onSubtitleOffsetChange={vi.fn()}
         subtitleStyle={DEFAULT_SUBTITLE_STYLE}
         onSubtitleStyleChange={vi.fn()}
+        chapters={[]}
+        onChapterSelect={vi.fn()}
       />,
     );
 
@@ -151,6 +160,7 @@ describe("SettingsPanel", () => {
         activeQuality="auto"
         onQualityChange={vi.fn()}
         mode="hls"
+        reason={null}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}
@@ -162,6 +172,8 @@ describe("SettingsPanel", () => {
         onSubtitleOffsetChange={onSubtitleOffsetChange}
         subtitleStyle={DEFAULT_SUBTITLE_STYLE}
         onSubtitleStyleChange={vi.fn()}
+        chapters={[]}
+        onChapterSelect={vi.fn()}
       />,
     );
 
@@ -200,6 +212,7 @@ describe("SettingsPanel", () => {
         activeQuality="auto"
         onQualityChange={vi.fn()}
         mode="hls"
+        reason={null}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}
@@ -211,6 +224,8 @@ describe("SettingsPanel", () => {
         onSubtitleOffsetChange={vi.fn()}
         subtitleStyle={DEFAULT_SUBTITLE_STYLE}
         onSubtitleStyleChange={vi.fn()}
+        chapters={[]}
+        onChapterSelect={vi.fn()}
       />,
     );
 
@@ -230,6 +245,7 @@ describe("SettingsPanel", () => {
         activeQuality="auto"
         onQualityChange={vi.fn()}
         mode="hls"
+        reason={null}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}
@@ -241,6 +257,8 @@ describe("SettingsPanel", () => {
         onSubtitleOffsetChange={vi.fn()}
         subtitleStyle={DEFAULT_SUBTITLE_STYLE}
         onSubtitleStyleChange={vi.fn()}
+        chapters={[]}
+        onChapterSelect={vi.fn()}
       />,
     );
     // The drawer renders null while closed but stays mounted — local tab state
@@ -254,6 +272,7 @@ describe("SettingsPanel", () => {
         activeQuality="auto"
         onQualityChange={vi.fn()}
         mode="hls"
+        reason={null}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}
@@ -265,6 +284,8 @@ describe("SettingsPanel", () => {
         onSubtitleOffsetChange={vi.fn()}
         subtitleStyle={DEFAULT_SUBTITLE_STYLE}
         onSubtitleStyleChange={vi.fn()}
+        chapters={[]}
+        onChapterSelect={vi.fn()}
       />,
     );
     rerender(
@@ -276,6 +297,7 @@ describe("SettingsPanel", () => {
         activeQuality="auto"
         onQualityChange={vi.fn()}
         mode="hls"
+        reason={null}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}
@@ -287,6 +309,8 @@ describe("SettingsPanel", () => {
         onSubtitleOffsetChange={vi.fn()}
         subtitleStyle={DEFAULT_SUBTITLE_STYLE}
         onSubtitleStyleChange={vi.fn()}
+        chapters={[]}
+        onChapterSelect={vi.fn()}
       />,
     );
 
@@ -306,6 +330,7 @@ describe("SettingsPanel", () => {
         activeQuality="auto"
         onQualityChange={vi.fn()}
         mode="hls"
+        reason={null}
       qualityControllable
         audioTracks={[]}
         activeAudio={null}
@@ -317,6 +342,8 @@ describe("SettingsPanel", () => {
         onSubtitleOffsetChange={vi.fn()}
         subtitleStyle={DEFAULT_SUBTITLE_STYLE}
         onSubtitleStyleChange={onSubtitleStyleChange}
+        chapters={[]}
+        onChapterSelect={vi.fn()}
       />,
     );
 
