@@ -81,7 +81,7 @@ pub use probe::{
 };
 pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
 pub use remux::{GrowingRemux, RemuxError, RemuxRunError, RemuxRunner, RemuxService, RemuxTarget};
-pub use schedule::{ScheduleError, ScheduleService};
+pub use schedule::{ScanSchedule, ScheduleError, ScheduleService};
 pub use search::{SearchResult, SearchService};
 pub use settings::{
     EditableSettingInfo, ReadOnlySettingInfo, SettingApplied, SettingsError, SettingsService,

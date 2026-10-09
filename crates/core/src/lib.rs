@@ -52,13 +52,12 @@ pub use mariner_db::models::{
     NewMediaMetadata, NewMetadataOverride, NewPerson, NewProfile, NewProviderId, NewSession,
     NewShareToken, NewSmartPlaylist, NewSubtitle, NewTvSeason, NewTvShow, NewUser,
     NewWebhookConfig, Person, PipelineStatus, PlaybackState, Profile, ProfilePreference,
-    ProviderId, ProviderIdEntity, ResultKind, ScanPreload, ScanSchedule, ScanStatus, SearchMatch,
-    Session, SessionWithUser, ShareScope, ShareToken, SmartPlaylist, SortDirection, SortField,
-    SortKey, Subtitle, SubtitleSource, TopWatchedTitle, Trailer, TrickplayData,
-    TrickplaySpriteResult, TvSeason, TvShow, UncreditCastParams, UncreditCrewParams,
-    UpdateAdminProfile, UpdateMediaMetadata, UpdateProfile, UpsertPlaybackState,
-    UpsertScanSchedule, User, UserFavorite, UserLibrary, UserWatchStats, WebhookConfig,
-    OVERRIDE_FIELDS,
+    ProviderId, ProviderIdEntity, ResultKind, ScanPreload, ScanStatus, SearchMatch, Session,
+    SessionWithUser, ShareScope, ShareToken, SmartPlaylist, SortDirection, SortField, SortKey,
+    Subtitle, SubtitleSource, TopWatchedTitle, Trailer, TrickplayData, TrickplaySpriteResult,
+    TvSeason, TvShow, UncreditCastParams, UncreditCrewParams, UpdateAdminProfile,
+    UpdateMediaMetadata, UpdateProfile, UpsertPlaybackState, User, UserFavorite, UserLibrary,
+    UserWatchStats, WebhookConfig, OVERRIDE_FIELDS,
 };
 pub use mariner_db::write_actor::{
     SqlValue, TableName, WriteActorHandle, WriteCommand, WriteError, WritePriority,
@@ -110,8 +109,8 @@ pub use mariner_types::{
     MarkerKind, MarkerSource, MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId,
     MediaItemCrewId, MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaTechnicalInfoId,
     MetadataOverrideId, PartyId, PersonId, PlaybackStateId, ProfileId, ProviderIdRowId,
-    ScanScheduleId, SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId, TrailerId,
-    TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
+    ScanScheduleId, ScheduledTaskId, SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId,
+    TaskRunId, TrailerId, TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
 };
 pub use parental::ContentRestriction;
 pub use profile::{ProfileError, ProfileKind};
@@ -123,10 +122,11 @@ pub use services::{
     MarkerServiceError, MarkerTask, MarkerTimes, MarkerWorkerPool, PaginatedItemsResult,
     PaginatedLibraryResult, ParseRangeResult, PartyActor, PartyControl, PartyError, PartyRegistry,
     PartyService, PartyState, PartySummary, PartyTransportView, PartyView, PersonService,
-    PersonWithCount, PlaybackService, PositionUpdate, SearchService, ServiceError, StreamError,
-    StreamMetadata, StreamService, SubtitleService, SubtitleServiceError, TranscodeProfile,
-    TranscodeService, TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TrickplayTask,
-    TrickplayWorkerPool, TvSeasonEntry, TvShowEntry, Viewer, WebhookError, WebhookService,
+    PersonWithCount, PlaybackService, PositionUpdate, ScanSchedule, SearchService, ServiceError,
+    StreamError, StreamMetadata, StreamService, SubtitleService, SubtitleServiceError,
+    TranscodeProfile, TranscodeService, TrickplayPoolStatus, TrickplayService,
+    TrickplayServiceError, TrickplayTask, TrickplayWorkerPool, TvSeasonEntry, TvShowEntry, Viewer,
+    WebhookError, WebhookService,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs`, etc.

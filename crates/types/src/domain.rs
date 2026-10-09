@@ -158,6 +158,8 @@ id_type!(ItemId, "A media item's unique identifier.");
 id_type!(UserId, "A user's unique identifier.");
 id_type!(ProfileId, "A viewer profile's unique identifier.");
 id_type!(DeviceId, "A client device's unique identifier.");
+id_type!(ScheduledTaskId, "A scheduled task's unique identifier.");
+id_type!(TaskRunId, "A scheduled-task run's unique identifier.");
 id_type!(CollectionId, "A collection's unique identifier.");
 id_type!(GenreId, "A genre's unique identifier.");
 id_type!(CompanyId, "A company's unique identifier.");

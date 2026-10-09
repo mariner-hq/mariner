@@ -29,7 +29,7 @@ pub mod playback_state;
 pub mod profile;
 pub mod profile_preference;
 pub mod provider_id;
-pub mod scan_schedule;
+pub mod scheduled_task;
 pub mod session;
 pub mod share_token;
 pub mod smart_playlist;
@@ -87,7 +87,9 @@ pub use playback_state::{
 pub use profile::{NewProfile, Profile, UpdateAdminProfile, UpdateProfile};
 pub use profile_preference::ProfilePreference;
 pub use provider_id::{NewProviderId, ProviderId, ProviderIdEntity};
-pub use scan_schedule::{ScanSchedule, UpsertScanSchedule};
+pub use scheduled_task::{
+    NewScheduledTask, NewTaskRun, RunOutcome, ScheduleSpec, ScheduledTask, TaskRun,
+};
 pub use session::{NewSession, Session, SessionWithUser};
 pub use share_token::{NewShareToken, ShareScope, ShareToken};
 pub use smart_playlist::{NewSmartPlaylist, SmartPlaylist};

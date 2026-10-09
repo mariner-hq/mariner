@@ -1,20 +1,27 @@
-//! Schedule service — per-library scan scheduling.
+//! Scan scheduling — per-library scans backed by the generic
+//! `scheduled_tasks` store (kind `"scan"`, subject = library id).
 //!
-//! One business capability: run libraries on a timer. The background tick
-//! (spawned in the binary crate) fires due schedules through the scan
-//! orchestrator; a busy library is skipped silently and its window stays put.
+//! Kept as a thin, scan-specific facade over the generic store so the
+//! per-library schedule API and its consumers stay unchanged; the generic
+//! engine (MAR-067) builds on the same table.
 
 use crate::scanner::ScanOrchestratorService;
-use crate::LibraryId;
+use crate::{LibraryId, ScheduledTaskId};
 use mariner_db::models::error::ModelError;
-use mariner_db::models::scan_schedule::{self, ScanSchedule, UpsertScanSchedule};
+use mariner_db::models::scheduled_task::{
+    self, NewScheduledTask, RunOutcome, ScheduleSpec, ScheduledTask,
+};
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
-/// Minimum scheduling interval — the schema CHECK mirrors this.
+/// Minimum scheduling interval — the generic scheduler's floor for scans.
 pub const MIN_INTERVAL_MINUTES: i64 = 15;
+
+/// The task kind scan schedules use.
+const SCAN_KIND: &str = "scan";
 
 /// Errors from the schedule service.
 #[derive(Error, Debug)]
@@ -36,22 +43,55 @@ pub enum ScheduleError {
     WriteActorNotConfigured,
 }
 
-/// Scan scheduling: upsert/list/delete + the background tick.
+/// A per-library scan schedule — the domain view of a `kind = "scan"` task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanSchedule {
+    pub id: ScheduledTaskId,
+    pub library_id: LibraryId,
+    pub enabled: bool,
+    pub interval_minutes: i64,
+    pub next_run_at: Option<i64>,
+    pub last_run_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl ScanSchedule {
+    /// Build the view from a scan task; `None` for a malformed row.
+    fn from_task(task: &ScheduledTask) -> Option<Self> {
+        let library_id = LibraryId::parse_str(task.subject.as_deref()?).ok()?;
+        let seconds = match serde_json::from_str::<ScheduleSpec>(&task.schedule).ok()? {
+            ScheduleSpec::Interval { seconds } => seconds,
+            _ => return None,
+        };
+        Some(ScanSchedule {
+            id: task.id.clone(),
+            library_id,
+            enabled: task.enabled,
+            interval_minutes: (seconds / 60) as i64,
+            next_run_at: task.next_run_at,
+            last_run_at: task.last_run_at,
+            created_at: task.created_at,
+            updated_at: task.updated_at,
+        })
+    }
+}
+
+/// Consecutive non-busy start failures before a schedule's window advances
+/// anyway, so a permanently-failing schedule stops retrying every tick.
+const MAX_CONSECUTIVE_FAILURES: u32 = 3;
+
+/// Scan scheduling: upsert/list/delete + the background tick, over the generic
+/// scheduled-task store.
 #[derive(Clone)]
 pub struct ScheduleService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
     scanner: ScanOrchestratorService,
     events: Option<crate::events::EventBus>,
-    /// Consecutive non-busy start failures per library. After the threshold
-    /// the window advances anyway, so a permanently-failing schedule (e.g. a
-    /// vanished library path) stops warning on every tick instead of forever.
-    consecutive_failures: Arc<std::sync::Mutex<std::collections::HashMap<LibraryId, u32>>>,
+    /// Consecutive non-busy start failures per library.
+    consecutive_failures: Arc<Mutex<HashMap<LibraryId, u32>>>,
 }
-
-/// How many consecutive non-busy start failures before a schedule's window
-/// is advanced despite the failure (stops the every-tick retry/warn loop).
-const MAX_CONSECUTIVE_FAILURES: u32 = 3;
 
 impl ScheduleService {
     pub fn new(pool: SqlitePool, scanner: ScanOrchestratorService) -> Self {
@@ -60,7 +100,7 @@ impl ScheduleService {
             write_actor: None,
             scanner,
             events: None,
-            consecutive_failures: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            consecutive_failures: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -82,16 +122,20 @@ impl ScheduleService {
             .ok_or(ScheduleError::WriteActorNotConfigured)
     }
 
-    /// Every schedule.
+    /// Every scan schedule.
     pub async fn list(&self) -> Result<Vec<ScanSchedule>, ScheduleError> {
-        Ok(scan_schedule::find_all(&self.pool).await?)
+        let tasks = scheduled_task::list_kind(&self.pool, SCAN_KIND).await?;
+        Ok(tasks.iter().filter_map(ScanSchedule::from_task).collect())
     }
 
     /// The schedule for one library, if any.
     pub async fn get(&self, library_id: LibraryId) -> Result<ScanSchedule, ScheduleError> {
-        scan_schedule::find_by_library_id(&self.pool, library_id.clone())
-            .await?
-            .ok_or_else(|| ScheduleError::NotFound(library_id.to_string()))
+        let task =
+            scheduled_task::find_by_kind_subject(&self.pool, SCAN_KIND, Some(library_id.as_str()))
+                .await?
+                .and_then(|task| ScanSchedule::from_task(&task))
+                .ok_or_else(|| ScheduleError::NotFound(library_id.to_string()))?;
+        Ok(task)
     }
 
     /// Create or replace the schedule for a library. A new schedule never
@@ -106,37 +150,66 @@ impl ScheduleService {
             return Err(ScheduleError::InvalidInterval);
         }
         let now = crate::util::now_secs()?;
-        let existing = scan_schedule::find_by_library_id(&self.pool, library_id.clone()).await?;
-        let next_run_at = existing
-            .and_then(|s| s.next_run_at)
-            .unwrap_or_else(|| now + interval_minutes * 60);
-        let schedule = scan_schedule::upsert(
-            self.wa()?,
-            &UpsertScanSchedule {
-                library_id: library_id.clone(),
-                enabled,
-                interval_minutes,
-                next_run_at: Some(next_run_at),
-                last_run_at: None,
-                created_at: now,
-                updated_at: now,
-            },
-        )
-        .await?;
+        let spec = ScheduleSpec::Interval {
+            seconds: (interval_minutes as u64) * 60,
+        };
+        let schedule = serde_json::to_string(&spec)
+            .map_err(|e| ScheduleError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        let existing =
+            scheduled_task::find_by_kind_subject(&self.pool, SCAN_KIND, Some(library_id.as_str()))
+                .await?;
+
+        let task = match existing {
+            Some(existing) => {
+                let next_run_at = existing
+                    .next_run_at
+                    .unwrap_or_else(|| now + interval_minutes * 60);
+                scheduled_task::update_schedule(
+                    self.wa()?,
+                    &existing.id,
+                    &schedule,
+                    enabled,
+                    next_run_at,
+                    now,
+                )
+                .await?;
+                scheduled_task::find_by_id(&self.pool, &existing.id)
+                    .await?
+                    .unwrap_or(existing)
+            }
+            None => {
+                scheduled_task::insert(
+                    self.wa()?,
+                    &NewScheduledTask {
+                        id: ScheduledTaskId::new(),
+                        kind: SCAN_KIND.to_owned(),
+                        subject: Some(library_id.to_string()),
+                        config: "{}".to_owned(),
+                        schedule,
+                        enabled,
+                        next_run_at: Some(now + interval_minutes * 60),
+                        created_at: now,
+                        updated_at: now,
+                    },
+                )
+                .await?
+            }
+        };
+
         self.publish_updated(&library_id).await;
-        Ok(schedule)
+        ScanSchedule::from_task(&task)
+            .ok_or_else(|| ScheduleError::NotFound(library_id.to_string()))
     }
 
     /// Remove the schedule for a library. Idempotent.
     pub async fn delete(&self, library_id: LibraryId) -> Result<(), ScheduleError> {
-        scan_schedule::delete_by_library(self.wa()?, library_id.clone()).await?;
+        scheduled_task::delete_by_kind_subject(self.wa()?, SCAN_KIND, library_id.as_str()).await?;
         self.publish_updated(&library_id).await;
         Ok(())
     }
 
-    /// `scan_schedule.updated` on every create/update/delete — one event name
-    /// for the whole lifecycle (the SSE/webhook consumers only need to know
-    /// that a library's schedule changed).
+    /// `scan_schedule.updated` on every create/update/delete.
     async fn publish_updated(&self, library_id: &LibraryId) {
         if let Some(bus) = &self.events {
             bus.publish(&crate::events::ScanScheduleUpdated {
@@ -146,36 +219,40 @@ impl ScheduleService {
         }
     }
 
-    /// One tick: fire every due enabled schedule. A busy library is skipped
-    /// silently and its `next_run_at` stays put — the window only advances on
-    /// a successful start (or after `MAX_CONSECUTIVE_FAILURES` non-busy
+    /// One tick: fire every due enabled scan schedule. A busy library is
+    /// skipped silently and its window stays put — the window only advances on
+    /// a successful start (or after [`MAX_CONSECUTIVE_FAILURES`] non-busy
     /// failures, so a permanently-broken schedule can't retry forever).
     pub async fn tick(&self, now: i64) -> Result<usize, ScheduleError> {
-        let due = scan_schedule::list_due(&self.pool, now).await?;
+        let due = scheduled_task::list_due(&self.pool, now).await?;
         let mut fired = 0;
-        for schedule in due {
+        for task in due {
+            if task.kind != SCAN_KIND {
+                continue;
+            }
+            let Some(schedule) = ScanSchedule::from_task(&task) else {
+                continue;
+            };
             match self.scanner.start(schedule.library_id.clone()).await {
                 Ok(()) => {
                     self.note_success(&schedule.library_id);
-                    let next = match schedule.next_run_at {
+                    let next = match task.next_run_at {
                         Some(last_window) => last_window.max(now) + schedule.interval_minutes * 60,
                         None => now + schedule.interval_minutes * 60,
                     };
-                    if let Err(e) =
-                        scan_schedule::mark_next_run(self.wa()?, schedule.id.clone(), now, next)
-                            .await
-                    {
-                        // A failed window advance must not abort the remaining
-                        // due schedules — log and keep going; the window stays
-                        // put so the next tick retries it.
-                        tracing::warn!(
-                            schedule_id = %schedule.id,
-                            library_id = %schedule.library_id,
-                            error = %e,
-                            "scheduled scan window advance failed"
-                        );
-                        continue;
-                    }
+                    scheduled_task::mark_run(
+                        self.wa()?,
+                        &task.id,
+                        &RunOutcome {
+                            last_run_at: now,
+                            next_run_at: next,
+                            status: "succeeded",
+                            error: None,
+                            duration_ms: 0,
+                            consecutive_failures: 0,
+                        },
+                    )
+                    .await?;
                     fired += 1;
                 }
                 Err(crate::scanner::ScanOrchestratorError::Busy)
@@ -191,23 +268,23 @@ impl ScheduleService {
                         error = %e,
                         "scheduled scan start failed"
                     );
-                    // Repeated failures: advance the window after the
-                    // threshold so the schedule isn't retried (and warned on)
-                    // every tick forever. The failure itself is logged above.
-                    if self.note_failure(&schedule.library_id) >= MAX_CONSECUTIVE_FAILURES {
-                        let next = schedule.next_run_at.map_or(now, |w| w.max(now))
+                    let failures = self.note_failure(&schedule.library_id);
+                    if failures >= MAX_CONSECUTIVE_FAILURES {
+                        let next = task.next_run_at.map_or(now, |w| w.max(now))
                             + schedule.interval_minutes * 60;
-                        if let Err(e) =
-                            scan_schedule::mark_next_run(self.wa()?, schedule.id.clone(), now, next)
-                                .await
-                        {
-                            tracing::warn!(
-                                schedule_id = %schedule.id,
-                                library_id = %schedule.library_id,
-                                error = %e,
-                                "repeated-failure window advance failed"
-                            );
-                        }
+                        let _ = scheduled_task::mark_run(
+                            self.wa()?,
+                            &task.id,
+                            &RunOutcome {
+                                last_run_at: now,
+                                next_run_at: next,
+                                status: "failed",
+                                error: Some(e.to_string()),
+                                duration_ms: 0,
+                                consecutive_failures: failures as i64,
+                            },
+                        )
+                        .await;
                     }
                 }
             }
@@ -253,6 +330,25 @@ mod tests {
         ScheduleService::new(db.pool.clone(), orch).with_write_actor(db.handle.clone())
     }
 
+    /// Force a scan task's window into the past so the next tick fires it.
+    async fn force_due(db: &crate::test_support::TestDb, library_id: &LibraryId, now: i64) {
+        let task =
+            scheduled_task::find_by_kind_subject(&db.pool, SCAN_KIND, Some(library_id.as_str()))
+                .await
+                .expect("find task")
+                .expect("task exists");
+        scheduled_task::update_schedule(
+            &db.handle,
+            &task.id,
+            &task.schedule,
+            true,
+            now - 60,
+            now - 120,
+        )
+        .await
+        .expect("force due");
+    }
+
     #[tokio::test]
     async fn upsert_rejects_intervals_below_the_floor() {
         let db = test_db().await;
@@ -278,12 +374,8 @@ mod tests {
         assert_eq!(schedule.interval_minutes, 60);
         assert!(schedule.enabled);
         let now = now_secs();
-        assert!(
-            schedule.next_run_at.unwrap() > now,
-            "a new schedule never fires instantly"
-        );
+        assert!(schedule.next_run_at.unwrap() > now);
 
-        // Upsert again — same library, one row (UNIQUE(library_id)).
         let again = service
             .upsert(lib.id.clone(), 30, false)
             .await
@@ -316,27 +408,13 @@ mod tests {
             .await
             .expect("upsert");
 
-        // Not yet due (next_run = now + 30min).
         assert_eq!(service.tick(now).await.expect("tick"), 0);
-
-        // Force the window into the past.
-        let schedule = service.get(lib.id.clone()).await.expect("get");
-        mariner_db::models::scan_schedule::mark_next_run(
-            &db.handle,
-            schedule.id.clone(),
-            now - 120,
-            now - 60,
-        )
-        .await
-        .expect("force due");
-
+        force_due(&db, &lib.id, now).await;
         assert_eq!(service.tick(now).await.expect("tick due"), 1);
+
         let after = service.get(lib.id).await.expect("get after");
         assert_eq!(after.last_run_at, Some(now));
-        assert!(
-            after.next_run_at.unwrap() >= now + 30 * 60,
-            "window advances by the interval"
-        );
+        assert!(after.next_run_at.unwrap() >= now + 30 * 60);
     }
 
     #[tokio::test]
@@ -364,34 +442,25 @@ mod tests {
         let db = test_db().await;
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
         let capture = Capture::default();
-        let mut bus = EventBus::new();
-        bus.subscribe(capture.clone());
-        let events = EventBus::new();
+        let mut captured = EventBus::new();
+        captured.subscribe(capture.clone());
+        let scan_events = EventBus::new();
         let orch = ScanOrchestratorService::new(
             db.pool.clone(),
-            ScannerService::with_event_bus(db.pool.clone(), events.clone()),
-            events,
+            ScannerService::with_event_bus(db.pool.clone(), scan_events.clone()),
+            scan_events,
             Some(db.handle.clone()),
         );
         let service = ScheduleService::new(db.pool.clone(), orch)
             .with_write_actor(db.handle.clone())
-            .with_events(bus);
+            .with_events(captured);
 
         service
             .upsert(lib.id.clone(), 60, true)
             .await
             .expect("upsert");
-        assert_eq!(
-            capture.names.lock().unwrap().len(),
-            1,
-            "upsert publishes scan_schedule.updated"
-        );
-
+        assert_eq!(capture.names.lock().unwrap().len(), 1);
         service.delete(lib.id).await.expect("delete");
-        assert_eq!(
-            capture.names.lock().unwrap().len(),
-            2,
-            "delete publishes scan_schedule.updated"
-        );
+        assert_eq!(capture.names.lock().unwrap().len(), 2);
     }
 }

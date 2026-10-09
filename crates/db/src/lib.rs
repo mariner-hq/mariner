@@ -24,6 +24,6 @@ pub use mariner_types::{
     MarkerKind, MarkerSource, MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId,
     MediaItemCrewId, MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaTechnicalInfoId,
     MetadataOverrideId, PartyId, PersonId, PlaybackStateId, ProfileId, ProviderIdRowId,
-    ScanScheduleId, SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId, TrailerId,
-    TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
+    ScanScheduleId, ScheduledTaskId, SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId,
+    TaskRunId, TrailerId, TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
 };
