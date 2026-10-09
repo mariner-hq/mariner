@@ -2,20 +2,19 @@
 
 use super::*;
 
-/// Probable duplicate detection (the duplicate-review policy). Identity-first: items sharing a real
-/// `(provider, provider_id)` are the same title encoded differently. Rows with
-/// no provider match fall back to `(size, duration_seconds)`. Each group
-/// carries a canonical `group_key` (for durable resolution) and the `reason`
-/// tier that formed it. Groups whose key is in `exclude_keys` (resolved) are
-/// skipped. Capped at `max_groups` / `max_items_per_group`.
+/// Probable duplicate detection . Identity-first:
+/// items sharing a real `(provider, provider_id)` are the same title encoded
+/// differently. Unenriched rows fall back to `(size, duration_seconds)`. Each
+/// group carries a canonical `group_key` (for durable resolution) and the
+/// `reason` tier that formed it. Groups the admin has resolved are excluded by
+/// an anti-join against `duplicate_resolutions`. Capped at `max_groups` /
+/// `max_items_per_group`.
 pub async fn find_duplicate_groups(
     pool: &SqlitePool,
     max_groups: i64,
     max_items_per_group: i64,
-    exclude_keys: &[String],
 ) -> Result<Vec<(DuplicateGroup, Vec<DuplicateItem>)>, ModelError> {
-    let mut groups =
-        find_identity_duplicate_groups(pool, max_groups, max_items_per_group, exclude_keys).await?;
+    let mut groups = find_identity_duplicate_groups(pool, max_groups, max_items_per_group).await?;
     let seen_ids: Vec<ItemId> = groups
         .iter()
         .flat_map(|(_, items)| items.iter().map(|item| item.id.clone()))
@@ -23,14 +22,8 @@ pub async fn find_duplicate_groups(
     let remaining = max_groups - groups.len() as i64;
     if remaining > 0 {
         groups.extend(
-            find_size_duration_duplicate_groups(
-                pool,
-                remaining,
-                max_items_per_group,
-                exclude_keys,
-                &seen_ids,
-            )
-            .await?,
+            find_size_duration_duplicate_groups(pool, remaining, max_items_per_group, &seen_ids)
+                .await?,
         );
     }
     Ok(groups)
@@ -108,21 +101,6 @@ fn assemble_duplicate_groups(
     result
 }
 
-/// Push `AND <expr> NOT IN (<keys>)` for a non-empty exclude list.
-fn push_key_exclusion(builder: &mut QueryBuilder<Sqlite>, expr: &str, keys: &[String]) {
-    if keys.is_empty() {
-        return;
-    }
-    builder.push(" AND ");
-    builder.push(expr);
-    builder.push(" NOT IN (");
-    let mut separated = builder.separated(", ");
-    for key in keys {
-        separated.push_bind(key.clone());
-    }
-    separated.push_unseparated(")");
-}
-
 /// Push `AND mi.id NOT IN (<ids>)` for a non-empty item-id list.
 fn push_id_exclusion(builder: &mut QueryBuilder<Sqlite>, ids: &[ItemId]) {
     if ids.is_empty() {
@@ -142,7 +120,6 @@ async fn find_identity_duplicate_groups(
     pool: &SqlitePool,
     max_groups: i64,
     max_items_per_group: i64,
-    exclude_keys: &[String],
 ) -> Result<Vec<(DuplicateGroup, Vec<DuplicateItem>)>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "WITH ident(provider, provider_id, item_count) AS (\
@@ -151,12 +128,9 @@ async fn find_identity_duplicate_groups(
            JOIN media_items mi ON mi.id = mm.media_item_id \
            WHERE mi.missing_since IS NULL \
              AND mm.provider IS NOT NULL AND mm.provider <> 'fallback' \
-             AND mm.provider_id IS NOT NULL",
-    );
-    push_key_exclusion(
-        &mut builder,
-        "('identity:' || mm.provider || ':' || mm.provider_id)",
-        exclude_keys,
+             AND mm.provider_id IS NOT NULL \
+             AND NOT EXISTS (SELECT 1 FROM duplicate_resolutions dr \
+                             WHERE dr.group_key = 'identity:' || mm.provider || ':' || mm.provider_id)",
     );
     builder.push(
         " GROUP BY mm.provider, mm.provider_id HAVING COUNT(*) > 1 \
@@ -192,14 +166,14 @@ async fn find_identity_duplicate_groups(
     Ok(assemble_duplicate_groups(rows, "identity"))
 }
 
-/// Tier 2: present probed items sharing `(size, duration_seconds)` — only for
-/// rows not already in an identity group and not resolved.
-/// `group_key` is `size:<size>:<duration_seconds>`.
+/// Tier 2: present, probed, **unenriched** items sharing `(size,
+/// duration_seconds)`. Enriched items are covered by the identity tier, so they
+/// are excluded here even when they merely share size+duration. Resolved groups
+/// are excluded by the anti-join. `group_key` is `size:<size>:<duration>`.
 async fn find_size_duration_duplicate_groups(
     pool: &SqlitePool,
     max_groups: i64,
     max_items_per_group: i64,
-    exclude_keys: &[String],
     exclude_ids: &[ItemId],
 ) -> Result<Vec<(DuplicateGroup, Vec<DuplicateItem>)>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
@@ -207,14 +181,15 @@ async fn find_size_duration_duplicate_groups(
            SELECT mi.size, ti.duration_seconds, COUNT(*) \
            FROM media_items mi \
            JOIN media_technical_info ti ON ti.media_item_id = mi.id \
-           WHERE mi.missing_since IS NULL AND ti.duration_seconds IS NOT NULL",
+           WHERE mi.missing_since IS NULL AND ti.duration_seconds IS NOT NULL \
+             AND NOT EXISTS (SELECT 1 FROM media_metadata mm \
+                             WHERE mm.media_item_id = mi.id \
+                               AND mm.provider IS NOT NULL AND mm.provider <> 'fallback' \
+                               AND mm.provider_id IS NOT NULL) \
+             AND NOT EXISTS (SELECT 1 FROM duplicate_resolutions dr \
+                             WHERE dr.group_key = 'size:' || mi.size || ':' || ti.duration_seconds)",
     );
     push_id_exclusion(&mut builder, exclude_ids);
-    push_key_exclusion(
-        &mut builder,
-        "('size:' || mi.size || ':' || ti.duration_seconds)",
-        exclude_keys,
-    );
     builder.push(
         " GROUP BY mi.size, ti.duration_seconds HAVING COUNT(*) > 1 \
            ORDER BY COUNT(*) DESC, mi.size DESC LIMIT ",

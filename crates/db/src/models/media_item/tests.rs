@@ -1282,7 +1282,7 @@ async fn find_duplicate_groups_groups_same_size_and_duration() {
     let d = seed_probed_item(&db, &lib, "/movies/d.mkv", 2_000_000, 90.0).await;
     let _e = seed_probed_item(&db, &lib, "/movies/e.mkv", 3_000_000, 60.0).await;
 
-    let groups = find_duplicate_groups(&db.pool, 100, 20, &[])
+    let groups = find_duplicate_groups(&db.pool, 100, 20)
         .await
         .expect("query");
     assert_eq!(groups.len(), 1, "only one duplicate group");
@@ -1308,17 +1308,56 @@ async fn find_duplicate_groups_caps_groups_and_items() {
     seed_probed_item(&db, &lib, "/movies/g2a.mkv", 2_000_000, 200.0).await;
     seed_probed_item(&db, &lib, "/movies/g2b.mkv", 2_000_000, 200.0).await;
 
-    let groups = find_duplicate_groups(&db.pool, 1, 20, &[])
+    let groups = find_duplicate_groups(&db.pool, 1, 20)
         .await
         .expect("capped");
     assert_eq!(groups.len(), 1, "group cap applies");
 
-    let groups = find_duplicate_groups(&db.pool, 100, 1, &[])
+    let groups = find_duplicate_groups(&db.pool, 100, 1)
         .await
         .expect("capped");
     for (_, items) in &groups {
         assert!(items.len() <= 1, "item cap applies");
     }
+}
+
+#[tokio::test]
+async fn size_duration_tier_ignores_enriched_items() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    // Unenriched pair sharing size+duration → grouped.
+    let a = seed_probed_item(&db, &lib, "/movies/a.mkv", 1_000_000, 120.0).await;
+    let b = seed_probed_item(&db, &lib, "/movies/b.mkv", 1_000_000, 120.0).await;
+
+    // Enriched pair sharing size+duration but distinct identities → NOT grouped.
+    let c = seed_probed_item(&db, &lib, "/movies/c.mkv", 2_000_000, 90.0).await;
+    let d = seed_probed_item(&db, &lib, "/movies/d.mkv", 2_000_000, 90.0).await;
+    let t = test_support::now_secs();
+    for (item_id, provider_id) in [(&c, "700"), (&d, "701")] {
+        test_support::insert_media_metadata(
+            &db.handle,
+            &crate::models::NewMediaMetadata::builder()
+                .media_item_id(item_id.clone())
+                .title("Enriched".to_owned())
+                .provider(Some("tmdb".to_owned()))
+                .provider_id(Some(provider_id.to_owned()))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
+        )
+        .await
+        .expect("insert metadata");
+    }
+
+    let groups = find_duplicate_groups(&db.pool, 100, 20)
+        .await
+        .expect("query");
+    assert_eq!(groups.len(), 1, "only the unenriched pair groups");
+    let ids: Vec<ItemId> = groups[0].1.iter().map(|item| item.id.clone()).collect();
+    assert!(ids.contains(&a) && ids.contains(&b));
+    assert!(!ids.contains(&c) && !ids.contains(&d));
 }
 
 #[tokio::test]
@@ -1347,7 +1386,7 @@ async fn find_duplicate_groups_prefers_provider_identity() {
         .expect("insert metadata");
     }
 
-    let groups = find_duplicate_groups(&db.pool, 100, 20, &[])
+    let groups = find_duplicate_groups(&db.pool, 100, 20)
         .await
         .expect("query");
     assert_eq!(groups.len(), 1);
@@ -1356,8 +1395,21 @@ async fn find_duplicate_groups_prefers_provider_identity() {
     assert_eq!(group.group_key, "identity:tmdb:603");
     assert_eq!(items.len(), 2);
 
-    // A resolved key excludes the group.
-    let excluded = find_duplicate_groups(&db.pool, 100, 20, &["identity:tmdb:603".to_owned()])
+    // A persisted resolution excludes the group via the anti-join.
+    crate::models::duplicate_resolution::upsert(
+        &db.handle,
+        &crate::models::DuplicateResolution {
+            id: crate::DuplicateResolutionId::new(),
+            group_key: "identity:tmdb:603".to_owned(),
+            action: "acknowledge".to_owned(),
+            resolved_by: None,
+            resolved_at: t,
+        },
+    )
+    .await
+    .expect("upsert resolution");
+
+    let excluded = find_duplicate_groups(&db.pool, 100, 20)
         .await
         .expect("query");
     assert!(excluded.is_empty());

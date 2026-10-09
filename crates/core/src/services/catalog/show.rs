@@ -37,7 +37,7 @@ pub struct ShowDetail {
     pub companies: Vec<Company>,
     /// Genres aggregated from the show's episodes (distinct).
     pub genres: Vec<Genre>,
-    /// Whether any present episode still needs human review (the visibility policy) — drives
+    /// Whether any present episode still needs human review  — drives
     /// the best-effort-match badge.
     pub needs_review: bool,
 }
@@ -57,7 +57,7 @@ pub struct SeasonDetail {
     pub trailers: Vec<Trailer>,
     /// Genres aggregated from the season's episodes (distinct).
     pub genres: Vec<Genre>,
-    /// Whether any present episode still needs human review (the visibility policy).
+    /// Whether any present episode still needs human review .
     pub needs_review: bool,
 }
 
@@ -85,7 +85,17 @@ impl ShowService {
         allowed: Option<&[LibraryId]>,
     ) -> Result<Vec<TvShow>, ServiceError> {
         let shows = match library_id {
-            Some(lib) => tv_show::find_by_library_id(&self.pool, lib).await?,
+            Some(lib) => {
+                let shows = tv_show::find_by_library_id(&self.pool, lib).await?;
+                // `find_by_library_id` is shared with scan/enrichment, so the
+                // presentability filter is applied here for the listing path.
+                let ids: Vec<_> = shows.iter().map(|show| show.id.clone()).collect();
+                let presentable = tv_show::presentable_show_ids(&self.pool, &ids).await?;
+                shows
+                    .into_iter()
+                    .filter(|show| presentable.contains(&show.id))
+                    .collect()
+            }
             None => {
                 // Admins with a limit get the cap pushed into SQL (no full
                 // table transfer); the grant-filtered path must load first,

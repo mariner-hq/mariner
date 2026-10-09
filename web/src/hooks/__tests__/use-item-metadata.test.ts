@@ -81,7 +81,10 @@ describe("use-item-metadata hooks", () => {
       value: "New",
     });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: itemKeys.metadata("item-1") });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: itemKeys.detail("item-1") });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: itemKeys.detail("item-1"),
+      exact: true,
+    });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: browseKeys.all });
   });
 

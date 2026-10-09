@@ -545,15 +545,6 @@ pub enum DuplicateResolutionAction {
     Remove,
 }
 
-impl DuplicateResolutionAction {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            DuplicateResolutionAction::Acknowledge => "acknowledge",
-            DuplicateResolutionAction::Remove => "remove",
-        }
-    }
-}
-
 /// Body for `POST /admin/duplicates/resolve`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ResolveDuplicatesRequest {

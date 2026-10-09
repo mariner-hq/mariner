@@ -55,7 +55,7 @@ pub use browse_query::{
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
 pub use company::{Company, MediaItemCompany, NewCompany, NewMediaItemCompany};
 pub use download::{Download, DownloadWithUser, NewDownload};
-pub use duplicate_resolution::DuplicateResolution;
+pub use duplicate_resolution::{DuplicateAction, DuplicateResolution};
 pub use error::ModelError;
 pub use favorite::UserFavorite;
 pub use genre::{

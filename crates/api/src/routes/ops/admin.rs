@@ -8,20 +8,21 @@ use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
     ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse,
-    DuplicateResolutionResponse, HealthGroupResponse, HealthItemResponse, HealthReason,
-    HealthReportResponse, LibraryPipelineStatusResponse, MetadataCandidateResponse,
-    MetadataHealthGroupResponse, MetadataHealthItemResponse, MetadataProviderDefaults,
-    MetadataProvidersResponse, MissingMetadataResponse, NeedsReviewPageResponse,
-    ProviderApplyRequest, ProviderSearchRequest, ResolveDuplicatesRequest,
+    DuplicateResolutionAction, DuplicateResolutionResponse, HealthGroupResponse,
+    HealthItemResponse, HealthReason, HealthReportResponse, LibraryPipelineStatusResponse,
+    MetadataCandidateResponse, MetadataHealthGroupResponse, MetadataHealthItemResponse,
+    MetadataProviderDefaults, MetadataProvidersResponse, MissingMetadataResponse,
+    NeedsReviewPageResponse, ProviderApplyRequest, ProviderSearchRequest, ResolveDuplicatesRequest,
     TrickplayGenerateResponse, UndoDuplicateResolutionRequest,
 };
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use mariner_core::services::{
-    DuplicateService, EnrichmentService, NeedsReviewKind, ServiceError, TrickplayService,
+    DuplicateService, EnrichmentService, NeedsReviewKind, ResolveDuplicates, ServiceError,
+    TrickplayService,
 };
-use mariner_core::{ItemId, LibraryId, ShowId};
+use mariner_core::{DuplicateAction, ItemId, LibraryId, ShowId};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -190,17 +191,21 @@ async fn resolve_duplicates(
     Json(body): Json<ResolveDuplicatesRequest>,
 ) -> Result<Json<DuplicateResolutionResponse>, ApiError> {
     require_admin(&auth)?;
+    let action = match body.action {
+        DuplicateResolutionAction::Acknowledge => DuplicateAction::Acknowledge,
+        DuplicateResolutionAction::Remove => DuplicateAction::Remove,
+    };
     let mut item_ids = Vec::with_capacity(body.item_ids.len());
     for id in &body.item_ids {
         item_ids.push(ItemId::parse_str(id)?);
     }
     let resolution = service
-        .resolve(
-            &body.group_key,
-            body.action.as_str(),
-            &item_ids,
-            Some(auth.user.username.clone()),
-        )
+        .resolve(&ResolveDuplicates {
+            group_key: body.group_key,
+            action,
+            item_ids,
+            resolved_by: Some(auth.user.username.clone()),
+        })
         .await?;
     Ok(Json(DuplicateResolutionResponse::from_resolution(
         &resolution,
@@ -850,6 +855,137 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(body_json(res).await.as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn duplicates_remove_rejects_non_members_and_deletes_members() {
+        use mariner_core::LibraryType;
+
+        let (state, token, db) = crate::test_helpers::authenticated_test_state().await;
+        let lib =
+            mariner_core::test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "")
+                .await;
+        let t = mariner_core::test_support::now_secs();
+        let mut ids = Vec::new();
+        for (path, provider_id) in [
+            ("/movies/a.mkv", "603"),
+            ("/movies/b.mkv", "603"),
+            ("/movies/c.mkv", "999"),
+        ] {
+            let item = mariner_core::test_support::seed_media_item(&db.handle, &lib.id, path).await;
+            mariner_core::test_support::insert_media_metadata(
+                &db.handle,
+                &mariner_core::NewMediaMetadata::builder()
+                    .media_item_id(item.id.clone())
+                    .title("Movie".to_owned())
+                    .provider(Some("tmdb".to_owned()))
+                    .provider_id(Some(provider_id.to_owned()))
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .expect("metadata"),
+            )
+            .await
+            .expect("insert metadata");
+            ids.push(item.id);
+        }
+        let (a, _b, c) = (ids[0].clone(), ids[1].clone(), ids[2].clone());
+
+        let app = router().with_state(state);
+        let cookie = format!("mariner_session={token}");
+
+        let post = |body: String| {
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/admin/duplicates/resolve")
+                .header("cookie", cookie.clone())
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap()
+        };
+
+        // A non-member id is rejected before anything is deleted.
+        let res = app
+            .clone()
+            .oneshot(post(format!(
+                r#"{{"group_key":"identity:tmdb:603","action":"remove","item_ids":["{c}"]}}"#
+            )))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            mariner_core::models::media_item::find_by_id(&db.pool, a.clone())
+                .await
+                .is_ok()
+        );
+
+        // An empty remove is rejected.
+        let res = app
+            .clone()
+            .oneshot(post(
+                r#"{"group_key":"identity:tmdb:603","action":"remove","item_ids":[]}"#.to_owned(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // A real member is deleted (DB rows only).
+        let res = app
+            .clone()
+            .oneshot(post(format!(
+                r#"{{"group_key":"identity:tmdb:603","action":"remove","item_ids":["{a}"]}}"#
+            )))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(
+            mariner_core::models::media_item::find_by_id(&db.pool, a.clone())
+                .await
+                .is_err(),
+            "the member's DB row is gone"
+        );
+    }
+
+    #[tokio::test]
+    async fn new_duplicate_routes_require_admin() {
+        let (state, token, db) = crate::test_helpers::authenticated_test_state().await;
+        let standard = seed_user(&db.handle, "standard", false).await;
+        let standard_token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .unwrap();
+        let app = router().with_state(state);
+
+        for (method, path, body) in [
+            ("GET", "/api/v1/admin/duplicates/resolved", "{}"),
+            (
+                "POST",
+                "/api/v1/admin/duplicates/resolve",
+                r#"{"group_key":"x","action":"acknowledge","item_ids":[]}"#,
+            ),
+            (
+                "POST",
+                "/api/v1/admin/duplicates/undo",
+                r#"{"group_key":"x"}"#,
+            ),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header("cookie", format!("mariner_session={standard_token}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{path} admin-only");
+        }
+        let _ = token;
     }
 
     #[tokio::test]

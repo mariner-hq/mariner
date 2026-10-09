@@ -84,4 +84,50 @@ impl ItemService {
         self.cache_cleaner.spawn_cleanup(cache_paths);
         Ok(())
     }
+
+    /// Delete several media items and everything that references them, as one
+    /// atomic DB operation.
+    ///
+    /// All ids are validated and their cache paths collected before any write,
+    /// then a single `DeleteItems` command removes every item's rows inside one
+    /// savepoint — a failure anywhere rolls the whole batch back. Cache cleanup
+    /// runs detached afterwards. Files on disk are never touched.
+    ///
+    /// An empty `item_ids` is a no-op.
+    pub async fn delete_many(&self, item_ids: &[ItemId]) -> Result<(), ServiceError> {
+        if item_ids.is_empty() {
+            return Ok(());
+        }
+
+        let cache_paths = self.collect_cache_paths(item_ids).await?;
+
+        self.wa()?
+            .delete_items(item_ids.to_vec())
+            .await
+            .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        self.cleanup_caches(cache_paths);
+        Ok(())
+    }
+
+    /// Validate that every item exists and collect its server-owned cache paths
+    /// (download files + per-item subtitle/trickplay/image/remux dirs). Must be
+    /// called before deletion — the download rows are read here.
+    pub async fn collect_cache_paths(
+        &self,
+        item_ids: &[ItemId],
+    ) -> Result<Vec<std::path::PathBuf>, ServiceError> {
+        let mut cache_paths = Vec::new();
+        for item_id in item_ids {
+            media_item::find_by_id(&self.pool, item_id.clone()).await?;
+            let downloads = download::find_by_item_id(&self.pool, item_id.clone()).await?;
+            cache_paths.extend(self.cache_cleaner.item_paths(item_id, &downloads));
+        }
+        Ok(cache_paths)
+    }
+
+    /// Spawn the detached cache cleanup collected by [`Self::collect_cache_paths`].
+    pub fn cleanup_caches(&self, cache_paths: Vec<std::path::PathBuf>) {
+        self.cache_cleaner.spawn_cleanup(cache_paths);
+    }
 }

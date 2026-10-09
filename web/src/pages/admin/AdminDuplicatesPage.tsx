@@ -16,12 +16,28 @@ import {
 import { isApiError } from "@/lib/api";
 import { formatBytes, formatTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
-import { cn } from "@/lib/utils";
 import type { components } from "@/types/api";
 
 type DuplicateGroupResponse = components["schemas"]["DuplicateGroupResponse"];
 
 const EMPTY_SELECTION: ReadonlySet<string> = new Set();
+
+/** A human label for a resolved group key (`identity:<provider>:<id>` or
+ *  `size:<size>:<duration>`) — never render the raw machine token. */
+function humanizeGroupKey(groupKey: string): string {
+  const parts = groupKey.split(":");
+  if (parts[0] === "identity" && parts.length >= 3) {
+    return `${parts[1]} · ${parts.slice(2).join(":")}`;
+  }
+  if (parts[0] === "size" && parts.length >= 3) {
+    const size = Number(parts[1]);
+    const duration = Number(parts[2]);
+    const sizeLabel = Number.isFinite(size) ? formatBytes(size) : parts[1];
+    const durationLabel = Number.isFinite(duration) ? formatTime(duration) : parts[2];
+    return `${sizeLabel} · ${durationLabel}`;
+  }
+  return groupKey;
+}
 
 /**
  * Duplicate review — identity-first groups with a single persisted Resolve
@@ -31,7 +47,11 @@ const EMPTY_SELECTION: ReadonlySet<string> = new Set();
  */
 export function AdminDuplicatesPage() {
   const { data: duplicates = [], isPending, isError, refetch } = useDuplicates();
-  const { data: resolved = [] } = useResolvedDuplicates();
+  const {
+    data: resolved = [],
+    isPending: resolvedPending,
+    isError: resolvedError,
+  } = useResolvedDuplicates();
   const resolve = useResolveDuplicates();
   const undo = useUndoDuplicateResolution();
 
@@ -53,10 +73,16 @@ export function AdminDuplicatesPage() {
     });
   };
 
-  const reasonLabel = (reason: string) =>
-    reason === "identity"
-      ? strings.admin.duplicatesReal.reasonIdentity
-      : strings.admin.duplicatesReal.reasonSizeDuration;
+  const reasonLabel = (reason: string) => {
+    switch (reason) {
+      case "identity":
+        return strings.admin.duplicatesReal.reasonIdentity;
+      case "size_duration":
+        return strings.admin.duplicatesReal.reasonSizeDuration;
+      default:
+        return reason;
+    }
+  };
 
   const submit = (action: "acknowledge" | "remove") => {
     if (!resolveTarget) return;
@@ -156,13 +182,16 @@ export function AdminDuplicatesPage() {
             );
           })}
 
-          {resolved.length > 0 && (
+          {(resolvedPending || resolvedError || resolved.length > 0) && (
             <details className="mt-6">
               <summary className="cursor-pointer text-sm text-on-surface-variant">
-                {strings.admin.duplicatesReal.resolved} ({resolved.length})
+                {strings.admin.duplicatesReal.resolved}
+                {!resolvedPending && !resolvedError ? ` (${resolved.length})` : ""}
               </summary>
-              {resolved.length === 0 ? (
-                <p className="mt-2 text-xs text-on-surface-variant">{strings.admin.duplicatesReal.resolvedEmpty}</p>
+              {resolvedPending ? (
+                <p className="mt-2 text-xs text-on-surface-variant">{strings.common.loading}</p>
+              ) : resolvedError ? (
+                <p className="mt-2 text-xs text-error">{strings.error.generic}</p>
               ) : (
                 <ul className="mt-2 space-y-1">
                   {resolved.map((entry) => (
@@ -170,7 +199,12 @@ export function AdminDuplicatesPage() {
                       key={entry.group_key}
                       className="flex items-center justify-between gap-3 rounded-md px-1 py-1 text-xs text-on-surface-variant"
                     >
-                      <span className="truncate">{entry.group_key}</span>
+                      <span className="truncate">
+                        {humanizeGroupKey(entry.group_key)}
+                        {entry.resolved_by
+                          ? ` · ${strings.admin.duplicatesReal.resolvedBy(entry.resolved_by)}`
+                          : ""}
+                      </span>
                       <button
                         type="button"
                         onClick={() => undo.mutate(entry.group_key)}
@@ -217,7 +251,6 @@ export function AdminDuplicatesPage() {
             variant="destructive"
             disabled={resolve.isPending || targetSelected.size === 0}
             onClick={() => submit("remove")}
-            className={cn(targetSelected.size === 0 && "opacity-60")}
           >
             {strings.admin.duplicatesReal.removeSelected(targetSelected.size)}
           </Button>

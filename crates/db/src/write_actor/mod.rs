@@ -239,6 +239,44 @@ impl WriteActorHandle {
         Ok(())
     }
 
+    /// Send a `DeleteItems` command — every item's rows are removed in one
+    /// savepoint, so a failure rolls the whole batch back.
+    pub async fn delete_items(&self, item_ids: Vec<ItemId>) -> Result<(), WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_high(WriteCommand::DeleteItems {
+            item_ids,
+            reply: tx,
+        })?;
+        rx.await.map_err(|_| WriteError::NotRunning)??;
+        Ok(())
+    }
+
+    /// Delete duplicate members and record their resolution in one savepoint —
+    /// the DB can never be left with members removed but no resolution.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn resolve_duplicates(
+        &self,
+        id: String,
+        group_key: String,
+        action: String,
+        item_ids: Vec<ItemId>,
+        resolved_by: Option<String>,
+        resolved_at: i64,
+    ) -> Result<(), WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_high(WriteCommand::ResolveDuplicates {
+            id,
+            group_key,
+            action,
+            item_ids,
+            resolved_by,
+            resolved_at,
+            reply: tx,
+        })?;
+        rx.await.map_err(|_| WriteError::NotRunning)??;
+        Ok(())
+    }
+
     /// Send a `ScaffoldTvHierarchy` command and await the `(title, season) →
     /// SeasonId` map. Background write (scan pipeline), so it uses `send_low`.
     pub async fn scaffold_tv_hierarchy(
@@ -385,6 +423,22 @@ pub enum WriteCommand {
     },
     DeleteItem {
         item_id: ItemId,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Delete several items and all their dependent rows in one savepoint.
+    DeleteItems {
+        item_ids: Vec<ItemId>,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Delete duplicate members and record the group's resolution in one
+    /// savepoint, so the two can never diverge.
+    ResolveDuplicates {
+        id: String,
+        group_key: String,
+        action: String,
+        item_ids: Vec<ItemId>,
+        resolved_by: Option<String>,
+        resolved_at: i64,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     ScaffoldTvHierarchy {
@@ -1007,6 +1061,31 @@ impl WriteActor {
                 .execute_delete_item(item_id)
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::DeleteItems { item_ids, .. } => {
+                let count = item_ids.len() as u64;
+                self.execute_delete_items(item_ids)
+                    .await
+                    .map(|()| CommandOutcome::Rows(count))
+            }
+            WriteCommand::ResolveDuplicates {
+                id,
+                group_key,
+                action,
+                item_ids,
+                resolved_by,
+                resolved_at,
+                ..
+            } => self
+                .execute_resolve_duplicates(
+                    id,
+                    group_key,
+                    action,
+                    item_ids,
+                    resolved_by.as_deref(),
+                    *resolved_at,
+                )
+                .await
+                .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::ScaffoldTvHierarchy {
                 library_id,
                 entries,
@@ -1193,6 +1272,8 @@ impl WriteActor {
             | WriteCommand::DeleteUserSessionsExcept { reply, .. }
             | WriteCommand::DeleteLibrary { reply, .. }
             | WriteCommand::DeleteItem { reply, .. }
+            | WriteCommand::DeleteItems { reply, .. }
+            | WriteCommand::ResolveDuplicates { reply, .. }
             | WriteCommand::CreateUserWithProfile { reply, .. }
             | WriteCommand::UpdateUserWithProfile { reply, .. }
             | WriteCommand::GenericInsert { reply, .. }

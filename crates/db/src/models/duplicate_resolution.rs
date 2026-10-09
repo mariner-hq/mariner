@@ -1,4 +1,4 @@
-//! Duplicate-resolution model — one row per resolved duplicate group (the duplicate-review policy).
+//! Duplicate-resolution model — one row per resolved duplicate group .
 
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
@@ -19,6 +19,33 @@ pub struct DuplicateResolution {
     pub resolved_at: i64,
 }
 
+/// The two allowed resolution actions — a closed vocabulary, not a free string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DuplicateAction {
+    /// Keep every member; just stop flagging the group.
+    Acknowledge,
+    /// Delete the selected members, then stop flagging the group.
+    Remove,
+}
+
+impl DuplicateAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DuplicateAction::Acknowledge => "acknowledge",
+            DuplicateAction::Remove => "remove",
+        }
+    }
+
+    /// Parse the persisted/API token back into the enum.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "acknowledge" => Some(DuplicateAction::Acknowledge),
+            "remove" => Some(DuplicateAction::Remove),
+            _ => None,
+        }
+    }
+}
+
 /// Every resolution, newest first — the admin's undo list.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<DuplicateResolution>, ModelError> {
     sqlx::query_as::<_, DuplicateResolution>(
@@ -30,17 +57,18 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<DuplicateResolution>, Mod
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// A single resolution by its group key, if present.
-pub async fn find_by_group_key(
+/// The newest `limit` resolutions, newest first — a bounded undo list so the
+/// admin page never materializes an unbounded history.
+pub async fn find_all_limited(
     pool: &SqlitePool,
-    group_key: &str,
-) -> Result<Option<DuplicateResolution>, ModelError> {
+    limit: i64,
+) -> Result<Vec<DuplicateResolution>, ModelError> {
     sqlx::query_as::<_, DuplicateResolution>(
         "SELECT id, group_key, action, resolved_by, resolved_at \
-         FROM duplicate_resolutions WHERE group_key = ?1",
+         FROM duplicate_resolutions ORDER BY resolved_at DESC, id DESC LIMIT ?1",
     )
-    .bind(group_key)
-    .fetch_optional(pool)
+    .bind(limit)
+    .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

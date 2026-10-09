@@ -30,7 +30,7 @@ export function useApplyOverride(itemId: string) {
       });
       if (result.error) throw result.error;
     },
-    onSuccess: () => invalidateOverrideQueries(queryClient, itemId),
+    onSuccess: (_data, input) => invalidateOverrideQueries(queryClient, itemId, input.fieldName),
   });
 }
 
@@ -45,15 +45,21 @@ export function useClearOverride(itemId: string) {
       });
       if (result.error) throw result.error;
     },
-    onSuccess: () => invalidateOverrideQueries(queryClient, itemId),
+    onSuccess: (_data, fieldName) => invalidateOverrideQueries(queryClient, itemId, fieldName),
   });
 }
 
 function invalidateOverrideQueries(
   queryClient: ReturnType<typeof useQueryClient>,
   itemId: string,
+  fieldName: string,
 ) {
   void queryClient.invalidateQueries({ queryKey: itemKeys.metadata(itemId) });
-  void queryClient.invalidateQueries({ queryKey: itemKeys.detail(itemId) });
-  void queryClient.invalidateQueries({ queryKey: browseKeys.all });
+  // The detail key is `["items", id]`, the prefix of technical-info/images/
+  // subtitles — invalidate it exactly so one edit does not refetch them all.
+  void queryClient.invalidateQueries({ queryKey: itemKeys.detail(itemId), exact: true });
+  // Only title/year affect listings.
+  if (fieldName === "title" || fieldName === "year") {
+    void queryClient.invalidateQueries({ queryKey: browseKeys.all });
+  }
 }

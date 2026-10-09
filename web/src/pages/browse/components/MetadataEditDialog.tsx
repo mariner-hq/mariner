@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
+import { Textarea } from "@/components/ui/Textarea";
 import { useApplyOverride, useClearOverride, useItemMetadata } from "@/hooks/use-item-metadata";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
@@ -63,13 +64,12 @@ function OverrideField({
         )}
       </div>
       {field.multiline ? (
-        <textarea
+        <Textarea
           id={inputId}
           value={value}
           placeholder={providerValue}
           rows={4}
           onChange={(event) => setValue(event.target.value)}
-          className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
       ) : (
         <Input

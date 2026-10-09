@@ -35,7 +35,6 @@ use crate::services::playback::PlaybackService;
 use crate::services::viewer::Viewer;
 use crate::ItemId;
 use mariner_db::models::browse_query::{SortDirection, SortField, SortKey};
-use mariner_db::models::metadata_override::EffectiveMetadata;
 use mariner_db::models::PlaybackState;
 
 /// Entries fetched per library before the artwork filter — the rows want ≤
@@ -217,7 +216,7 @@ impl HomeService {
             .get_items_in_order(item_ids, Some(user_id.clone()))
             .await?
             .into_iter()
-            .filter(|entry| metadata_usable(entry.metadata.as_ref()))
+            .filter(|entry| entry.metadata_presentable())
             .collect();
         let continue_ids: std::collections::HashSet<ItemId> = continue_watching
             .iter()
@@ -250,7 +249,7 @@ impl HomeService {
             .into_iter()
             .filter_map(|entry| {
                 let item = enriched.remove(&entry.item_id)?;
-                metadata_usable(item.metadata.as_ref()).then_some(UpNextEntry {
+                item.metadata_presentable().then_some(UpNextEntry {
                     item,
                     show_title: entry.show_title,
                     season_number: entry.season_number,
@@ -303,26 +302,17 @@ fn entry_presentable(entry: &LibraryItem, require_backdrop: bool) -> bool {
     };
     match entry {
         LibraryItem::Movie(item) | LibraryItem::Music(item) => {
-            let Some(metadata) = &item.metadata else {
-                return false;
-            };
-            metadata_usable(Some(metadata)) && has_art(&metadata.poster_url, &metadata.backdrop_url)
+            item.metadata_presentable()
+                && item
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|m| has_art(&m.poster_url, &m.backdrop_url))
         }
         LibraryItem::Tv(entry) => {
             !entry.show.title.trim().is_empty()
                 && has_art(&entry.show.poster_url, &entry.show.backdrop_url)
         }
     }
-}
-
-/// the visibility policy: whether an enriched item carries usable metadata. A real provider
-/// match or a fallback row with a non-empty title is usable (a `needs_review`
-/// match still surfaces, with a badge); a missing row or a bare empty-title
-/// fallback is not. User-action rails (continue-watching, up-next) use this so
-/// a fully-missing item is hidden everywhere, without the artwork requirement
-/// that curated rows carry.
-fn metadata_usable(meta: Option<&EffectiveMetadata>) -> bool {
-    meta.map(|m| !m.title.trim().is_empty()).unwrap_or(false)
 }
 
 /// Newest-first recency of a domain entry — the sort key for the featured

@@ -90,8 +90,11 @@ describe("use-duplicates hooks", () => {
       item_ids: ["item-2"],
     });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: duplicateKeys.all });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: duplicateKeys.resolved });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: libraryKeys.all });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["items", "item-2"],
+      exact: true,
+    });
   });
 
   it("useUndoDuplicateResolution posts the undo", async () => {

@@ -5,7 +5,7 @@ use crate::{SeasonId, ShowId};
 use sqlx::SqlitePool;
 
 /// Whether any present episode of the season carries a `needs_review` flag
-/// (the visibility policy) — drives the best-effort-match badge on the season-detail page.
+///  — drives the best-effort-match badge on the season-detail page.
 pub async fn needs_review(pool: &SqlitePool, season_id: SeasonId) -> Result<bool, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT EXISTS (\

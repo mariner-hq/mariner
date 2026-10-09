@@ -104,26 +104,15 @@ async fn insert_test_media_item(
     item.id
 }
 
-/// the visibility policy: a media item is hidden from listings until it has usable metadata.
+/// a media item is hidden from listings until it has usable metadata.
 /// Collection tests exercise scope/collapse, so give their items a real row.
 async fn give_metadata(
     handle: &crate::write_actor::WriteActorHandle,
     item_id: ItemId,
     title: &str,
-    t: i64,
+    _t: i64,
 ) {
-    test_support::insert_media_metadata(
-        handle,
-        &crate::models::NewMediaMetadata::builder()
-            .media_item_id(item_id)
-            .title(title.to_owned())
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewMediaMetadata"),
-    )
-    .await
-    .expect("insert metadata");
+    test_support::seed_media_metadata(handle, &item_id, title).await;
 }
 
 // -----------------------------------------------------------------------

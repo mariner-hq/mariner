@@ -44,7 +44,7 @@ pub use browse::{
 pub use cache_cleaner::CacheCleaner;
 pub use collection::{CollectionService, CollectionWithCount};
 pub use download::{DownloadService, DownloadServiceError, ServedDownload};
-pub use duplicates::DuplicateService;
+pub use duplicates::{DuplicateService, ResolveDuplicates};
 pub use enrichment::{
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
     EnrichmentTask, EnrichmentWorkerPool,

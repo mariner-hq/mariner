@@ -68,22 +68,10 @@ async fn seed_rated_movie(
     item.id
 }
 
-/// the visibility policy: give an item a real metadata row so a show rolls up as
+/// give an item a real metadata row so a show rolls up as
 /// presentable (episodes/tests that only exercise scope/collapse).
 async fn give_metadata(db: &TestDb, item_id: &ItemId, title: &str) {
-    let t = test_support::now_secs();
-    test_support::insert_media_metadata(
-        &db.handle,
-        &NewMediaMetadata::builder()
-            .media_item_id(item_id.clone())
-            .title(title.to_owned())
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid metadata"),
-    )
-    .await
-    .expect("insert metadata");
+    test_support::seed_media_metadata(&db.handle, item_id, title).await;
 }
 
 #[tokio::test]

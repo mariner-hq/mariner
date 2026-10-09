@@ -1,23 +1,37 @@
-//! Duplicate review service — detection plus durable resolution (duplicate review /
-//! the duplicate-review policy).
+//! Duplicate review service — detection plus durable resolution.
 //!
 //! One business capability: surfacing probable duplicate files and recording
 //! the admin's resolution so a reviewed group never returns. Detection itself
-//! lives in the repository; removal reuses [`ItemService::delete`] (DB rows +
+//! lives in the repository; removal reuses the item-teardown path (DB rows +
 //! server caches only — the file on disk is never touched).
 
 use crate::services::{ItemService, ServiceError};
 use crate::ItemId;
-use mariner_db::models::duplicate_resolution::{self, DuplicateResolution};
+use mariner_db::models::duplicate_resolution::{self, DuplicateAction, DuplicateResolution};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::media_item::{self, DuplicateGroup, DuplicateItem};
 use mariner_db::write_actor::WriteActorHandle;
 use mariner_db::DuplicateResolutionId;
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 
-/// The two allowed resolution actions.
-const ACTION_ACKNOWLEDGE: &str = "acknowledge";
-const ACTION_REMOVE: &str = "remove";
+/// Upper bound on the resolved-history page (and the membership lookup): a
+/// duplicate group never realistically exceeds this, and it keeps the admin
+/// page and the membership validation bounded.
+const RESOLVED_PAGE_LIMIT: i64 = 100;
+const MEMBERSHIP_SCAN_GROUPS: i64 = 1_000;
+const MEMBERSHIP_SCAN_ITEMS: i64 = 1_000;
+
+/// A cohesive resolution request — the server validates `item_ids` against the
+/// group named by `group_key` before anything is deleted.
+#[derive(Debug, Clone)]
+pub struct ResolveDuplicates {
+    pub group_key: String,
+    pub action: DuplicateAction,
+    pub item_ids: Vec<ItemId>,
+    /// Acting admin's username (display-only), when known.
+    pub resolved_by: Option<String>,
+}
 
 /// Duplicate detection + resolution.
 #[derive(Clone)]
@@ -28,8 +42,6 @@ pub struct DuplicateService {
 }
 
 impl DuplicateService {
-    /// Create a duplicate service backed by the given pool. Writes (resolution
-    /// rows) and removal require the optional handles to be attached.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -44,7 +56,8 @@ impl DuplicateService {
         self
     }
 
-    /// Attach the item service — required to remove duplicate members.
+    /// Attach the item service — required to collect cache paths before a
+    /// removal (the DB teardown itself runs through the write actor).
     pub fn with_item_service(mut self, service: ItemService) -> Self {
         self.item_service = Some(service);
         self
@@ -57,67 +70,102 @@ impl DuplicateService {
     }
 
     /// Unresolved duplicate groups, identity-first then size+duration.
-    /// A group the admin has already resolved is excluded.
+    /// Groups the admin has already resolved are excluded by the repository.
     pub async fn list_unresolved(
         &self,
         max_groups: i64,
         max_items_per_group: i64,
     ) -> Result<Vec<(DuplicateGroup, Vec<DuplicateItem>)>, ServiceError> {
-        let resolved = duplicate_resolution::find_all(&self.pool).await?;
-        let exclude: Vec<String> = resolved.into_iter().map(|row| row.group_key).collect();
-        Ok(
-            media_item::find_duplicate_groups(
-                &self.pool,
-                max_groups,
-                max_items_per_group,
-                &exclude,
-            )
-            .await?,
-        )
+        Ok(media_item::find_duplicate_groups(&self.pool, max_groups, max_items_per_group).await?)
     }
 
-    /// Every resolution, newest first — the admin's undo list.
+    /// The newest resolutions, newest first — the admin's bounded undo list.
     pub async fn list_resolved(&self) -> Result<Vec<DuplicateResolution>, ServiceError> {
-        Ok(duplicate_resolution::find_all(&self.pool).await?)
+        Ok(duplicate_resolution::find_all_limited(&self.pool, RESOLVED_PAGE_LIMIT).await?)
     }
 
-    /// Record a resolution. `remove` deletes the given members first (DB rows
-    /// only), then persists the resolution; `acknowledge` keeps everything.
+    /// Record a resolution. `remove` deletes the selected members first (DB
+    /// rows + caches only), in the same savepoint as the resolution write, so
+    /// the two can never diverge.
+    ///
+    /// The server validates `item_ids` against the group named by `group_key`:
+    /// an unknown group or a non-member id is rejected before any deletion.
     pub async fn resolve(
         &self,
-        group_key: &str,
-        action: &str,
-        item_ids: &[ItemId],
-        resolved_by: Option<String>,
+        request: &ResolveDuplicates,
     ) -> Result<DuplicateResolution, ServiceError> {
-        if action != ACTION_ACKNOWLEDGE && action != ACTION_REMOVE {
-            return Err(ModelError::InvalidModel("invalid duplicate resolution action").into());
-        }
+        let member_ids = self.group_member_ids(&request.group_key).await?;
 
-        if action == ACTION_REMOVE && !item_ids.is_empty() {
-            let item_service = self
-                .item_service
-                .as_ref()
-                .ok_or(ServiceError::WriteActorNotConfigured)?;
-            for item_id in item_ids {
-                item_service.delete(item_id.clone()).await?;
+        let to_delete: Vec<ItemId> = match request.action {
+            DuplicateAction::Acknowledge => Vec::new(),
+            DuplicateAction::Remove => {
+                if request.item_ids.is_empty() {
+                    return Err(
+                        ModelError::InvalidModel("remove requires at least one member").into(),
+                    );
+                }
+                for item_id in &request.item_ids {
+                    if !member_ids.contains(item_id) {
+                        return Err(ModelError::InvalidModel(
+                            "item is not a member of this duplicate group",
+                        )
+                        .into());
+                    }
+                }
+                request.item_ids.clone()
             }
+        };
+
+        // Collect cache paths before the rows disappear (downloads are read
+        // here). An empty batch is a pure resolution write.
+        let cache_paths = match &self.item_service {
+            Some(item_service) => item_service.collect_cache_paths(&to_delete).await?,
+            None => Vec::new(),
+        };
+
+        let id = DuplicateResolutionId::new();
+        let resolved_at = mariner_db::util::now_secs()?;
+        self.wa()?
+            .resolve_duplicates(
+                id.to_string(),
+                request.group_key.clone(),
+                request.action.as_str().to_owned(),
+                to_delete,
+                request.resolved_by.clone(),
+                resolved_at,
+            )
+            .await
+            .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        if let Some(item_service) = &self.item_service {
+            item_service.cleanup_caches(cache_paths);
         }
 
-        let resolution = DuplicateResolution {
-            id: DuplicateResolutionId::new(),
-            group_key: group_key.to_owned(),
-            action: action.to_owned(),
-            resolved_by,
-            resolved_at: mariner_db::util::now_secs()?,
-        };
-        duplicate_resolution::upsert(self.wa()?, &resolution).await?;
-        Ok(resolution)
+        Ok(DuplicateResolution {
+            id,
+            group_key: request.group_key.clone(),
+            action: request.action.as_str().to_owned(),
+            resolved_by: request.resolved_by.clone(),
+            resolved_at,
+        })
     }
 
     /// Revert a resolution so the group returns to the queue. Idempotent.
     pub async fn undo(&self, group_key: &str) -> Result<(), ServiceError> {
         duplicate_resolution::delete_by_group_key(self.wa()?, group_key).await?;
         Ok(())
+    }
+
+    /// The member ids of the unresolved group named by `group_key`, or an error
+    /// when no such group exists. Used to authorize a removal server-side.
+    async fn group_member_ids(&self, group_key: &str) -> Result<HashSet<ItemId>, ServiceError> {
+        let groups = self
+            .list_unresolved(MEMBERSHIP_SCAN_GROUPS, MEMBERSHIP_SCAN_ITEMS)
+            .await?;
+        let group = groups
+            .into_iter()
+            .find(|(group, _)| group.group_key == group_key)
+            .ok_or(ModelError::InvalidModel("unknown duplicate group"))?;
+        Ok(group.1.into_iter().map(|item| item.id).collect())
     }
 }

@@ -183,7 +183,7 @@ pub async fn count_by_user_id(
 }
 
 /// Join the favorited item's row so the viewer's library grants and the
-/// the visibility policy presentability predicate can filter it. Always joined (an
+/// presentability predicate can filter it. Always joined (an
 /// unscoped/admin viewer still needs `mi` for presentability).
 fn push_present_join(builder: &mut QueryBuilder<Sqlite>) {
     builder.push(" JOIN media_items mi ON mi.id = f.media_item_id");

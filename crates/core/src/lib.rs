@@ -39,8 +39,8 @@ pub use mariner_db::models::{
 pub use mariner_db::models::{
     ActivityFeedEntry, Album, AnalysisStatus, AppSetting, Artist, AttemptCountOp, Backup,
     BrowseQuery, BrowseScope, CastWithPerson, Collection, CollectionItem, Company, Conjunction,
-    CrewWithPerson, Download, DownloadWithUser, DuplicateGroup, DuplicateItem, DuplicateResolution,
-    EffectiveMetadata, FilterField, FilterNode, FilterOperator, FilterValue,
+    CrewWithPerson, Download, DownloadWithUser, DuplicateAction, DuplicateGroup, DuplicateItem,
+    DuplicateResolution, EffectiveMetadata, FilterField, FilterNode, FilterOperator, FilterValue,
     FindByAlbumIdPaginated, FindByArtistIdPaginated, FindByGenrePaginated, FindByPersonPaginated,
     FindBySeasonIdPaginated, FindByShowIdPaginated, FindItemsByGenreParams, Genre, GenreArtwork,
     Library, LinkToAlbumParams, LinkToSeasonParams, MarkerAnalysis, MediaAudioTrack, MediaImage,
