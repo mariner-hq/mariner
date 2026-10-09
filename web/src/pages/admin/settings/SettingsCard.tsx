@@ -38,6 +38,7 @@ const REVEAL_TOGGLE: Record<string, string | undefined> = {
   "providers.tmdb.key": "providers.tmdb.enabled",
   "providers.tvdb.key": "providers.tvdb.enabled",
   "subtitles.opensubtitles.api_key": "subtitles.opensubtitles.enabled",
+  "subtitles.subdl.api_key": "subtitles.subdl.enabled",
 };
 
 /** Parent toggle key → its revealed child key (inverse of `REVEAL_TOGGLE`). */

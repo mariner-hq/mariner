@@ -75,6 +75,13 @@ impl SubtitleGateway {
                 Err(e) => return Err(SubtitleGatewayError::from(e)),
             }
         }
+        // Dedupe by (provider, file id). `dedup_by` only removes *adjacent*
+        // duplicates, so sort by the key first — otherwise a provider that
+        // returns the same file non-adjacently would keep both copies.
+        candidates.sort_by(|a, b| {
+            (a.provider.as_str(), a.provider_file_id.as_str())
+                .cmp(&(b.provider.as_str(), b.provider_file_id.as_str()))
+        });
         candidates
             .dedup_by(|a, b| a.provider == b.provider && a.provider_file_id == b.provider_file_id);
         if candidates.is_empty() {
@@ -165,6 +172,22 @@ mod tests {
         )]);
         let bytes = gateway.download(&candidate("7")).await.expect("download");
         assert!(!bytes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn dedupes_non_adjacent_duplicates() {
+        let gateway = SubtitleGateway::new().with_providers(vec![Arc::new(
+            StubSubtitleProvider::with_candidates(vec![
+                candidate("7"),
+                candidate("9"),
+                candidate("7"),
+            ]),
+        )]);
+        let results = gateway
+            .search(&SubtitleQuery::default())
+            .await
+            .expect("search");
+        assert_eq!(results.len(), 2, "the repeated file id is removed");
     }
 
     #[tokio::test]

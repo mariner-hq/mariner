@@ -37,57 +37,53 @@ pub struct SubtitlesConfig {
     pub download: SubtitleDownloadConfig,
 }
 
-/// Provider subtitle download configuration (the `[subtitles.download]`
-/// section).
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct SubtitleDownloadConfig {
-    /// Enable provider subtitle search/download. Off by default — it requires
-    /// an API key and reaches the network.
-    ///
-    /// Default: `false`.
+/// Per-provider subtitle download settings.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct SubtitleProviderConfig {
+    /// Enable this provider. Off by default — it reaches the network and, for
+    /// keyed providers, requires an API key.
     #[serde(default)]
     pub enabled: bool,
 
-    /// Provider name. Only `opensubtitles` is implemented.
-    ///
-    /// Default: `"opensubtitles"`.
-    #[serde(default = "default_subtitle_provider")]
-    pub provider: String,
-
     /// Provider API key (never logged). Empty = the provider is not built.
-    ///
-    /// Env: `MARINER_SUBTITLES__DOWNLOAD__API_KEY`.
-    ///
-    /// Default: `""`.
     #[serde(default)]
     pub api_key: String,
 
-    /// Optional base URL override (self-hosted OpenSubtitles-compatible
-    /// endpoints). Default: the provider's built-in URL.
+    /// Optional base URL override (self-hosted compatible endpoints). Default:
+    /// the provider's built-in URL.
     #[serde(default)]
     pub base_url: Option<String>,
+}
 
+/// Provider subtitle download configuration (the `[subtitles.download]`
+/// section).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct SubtitleDownloadConfig {
     /// Preferred ISO 639-1 languages for search/download.
     ///
     /// Default: empty (no language filter).
     #[serde(default)]
     pub languages: Vec<String>,
+
+    /// OpenSubtitles.com (keyed).
+    #[serde(default)]
+    pub opensubtitles: SubtitleProviderConfig,
+
+    /// SubDL (keyed).
+    #[serde(default)]
+    pub subdl: SubtitleProviderConfig,
+
+    /// Podnapisi (keyless).
+    #[serde(default)]
+    pub podnapisi: SubtitleProviderConfig,
 }
 
-impl Default for SubtitleDownloadConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            provider: default_subtitle_provider(),
-            api_key: String::new(),
-            base_url: None,
-            languages: Vec::new(),
-        }
+impl SubtitleDownloadConfig {
+    /// Whether any provider is enabled. The gateway is built when at least one
+    /// enabled provider has a usable configuration.
+    pub fn any_enabled(&self) -> bool {
+        self.opensubtitles.enabled || self.subdl.enabled || self.podnapisi.enabled
     }
-}
-
-fn default_subtitle_provider() -> String {
-    "opensubtitles".to_owned()
 }
 
 impl Default for SubtitlesConfig {

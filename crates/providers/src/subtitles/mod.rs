@@ -19,6 +19,9 @@ pub mod types;
 
 pub use error::{SubtitleGatewayError, SubtitleProviderError};
 pub use gateway::SubtitleGateway;
-pub use providers::{NotFoundSubtitleProvider, OpenSubtitlesProvider, StubSubtitleProvider};
+pub use providers::{
+    NotFoundSubtitleProvider, OpenSubtitlesProvider, PodnapisiProvider, RecordingSubtitleProvider,
+    StubSubtitleProvider, SubdlProvider,
+};
 pub use traits::SubtitleProvider;
 pub use types::{opensubtitles_hash, SubtitleCandidate, SubtitleQuery};

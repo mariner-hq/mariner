@@ -1,12 +1,16 @@
 //! OpenSubtitles provider.
 //!
-//! **⚠️ NOT VERIFIED — needs human confirmation.** The request/response shape
-//! below follows the public OpenSubtitles.com REST v1 convention
-//! (`GET {base}/subtitles`, `POST {base}/download`). The official docs were
-//! unreachable when this was written (JS-rendered), so this must be checked
-//! against live docs and a real API key before release (see
-//! `docs/metadata-provider.md`). Tests exercise our own request construction
-//! against a mock, not the live service.
+//! Request/response shape follows the public OpenSubtitles.com REST v1
+//! convention (`GET {base}/subtitles`, `POST {base}/download`) and the
+//! canonical episode form (`parent_imdb_id`/`parent_tmdb_id` +
+//! `season_number`/`episode_number`). Search, preview and download were
+//! manually validated against the live service (happy path), and the shape is
+//! cross-checked against the reference implementation in `subliminal`'s
+//! `opensubtitlescom` provider. Edge fields (error codes, quota tuning) may
+//! still need confirmation — see `docs/metadata-provider.md`.
+//!
+//! Tests exercise our own request construction against a mock; the live shape
+//! is a human confirmation pass.
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -98,16 +102,28 @@ impl SubtitleProvider for OpenSubtitlesProvider {
         if !query.languages.is_empty() {
             req = req.query(&[("languages", query.languages.join(","))]);
         }
-        // Prefer authoritative ids over a free-text query — a title search
-        // returns noisy/partial results. Only fall back to the title when no
-        // id is known. The file hash is deliberately NOT sent: it is a strict
-        // filter, so a file OpenSubtitles has never seen returns almost
-        // nothing (the "only two results" failure mode).
+        // An episode searches its parent series: the show ids ride in
+        // `parent_imdb_id`/`parent_tmdb_id` alongside season/episode, whereas
+        // a movie uses `imdb_id`/`tmdb_id`. Prefer authoritative ids over a
+        // free-text query — only fall back to the title (the show title for an
+        // episode, set by the core anchor resolution) when no id is known. The
+        // file hash is deliberately NOT sent: it is a strict filter, so a file
+        // OpenSubtitles has never seen returns almost nothing.
+        let is_episode = query.season.is_some() || query.episode.is_some();
+        let imdb_param = if is_episode {
+            "parent_imdb_id"
+        } else {
+            "imdb_id"
+        };
+        let tmdb_param = if is_episode {
+            "parent_tmdb_id"
+        } else {
+            "tmdb_id"
+        };
         if let Some(v) = &query.imdb_id {
-            let v = v.trim_start_matches("tt");
-            req = req.query(&[("imdb_id", v)]);
+            req = req.query(&[(imdb_param, sanitize_os_id(v))]);
         } else if let Some(v) = &query.tmdb_id {
-            req = req.query(&[("tmdb_id", v.as_str())]);
+            req = req.query(&[(tmdb_param, sanitize_os_id(v))]);
         } else if let Some(v) = &query.title {
             req = req.query(&[("query", v.as_str())]);
         }
@@ -228,6 +244,17 @@ impl SubtitleProvider for OpenSubtitlesProvider {
 
 fn map_reqwest(e: reqwest::Error) -> SubtitleProviderError {
     SubtitleProviderError::ProviderFailure(e.to_string())
+}
+
+/// Normalize an IMDb/TMDb id to the numeric form OpenSubtitles expects: no
+/// `tt` prefix, no leading zeros (`tt0903747` → `0903747` → `903747`).
+fn sanitize_os_id(value: &str) -> String {
+    let stripped = value.trim_start_matches("tt").trim_start_matches('0');
+    if stripped.is_empty() {
+        "0".to_owned()
+    } else {
+        stripped.to_owned()
+    }
 }
 
 /// Reject non-http(s), userinfo-bearing, or private/loopback download hosts
@@ -421,6 +448,98 @@ mod tests {
         assert!(!is_safe_download_url("http://0.0.0.0/a.srt", false));
         // The url crate canonicalizes integer hosts to dotted v4.
         assert!(!is_safe_download_url("http://2130706433/a.srt", false));
+    }
+
+    #[test]
+    fn sanitizes_os_ids() {
+        assert_eq!(sanitize_os_id("tt0903747"), "903747");
+        assert_eq!(sanitize_os_id("tt1375666"), "1375666");
+        assert_eq!(sanitize_os_id("201"), "201");
+        assert_eq!(sanitize_os_id("0"), "0");
+    }
+
+    #[tokio::test]
+    async fn searches_episodes_with_parent_ids_and_season_episode() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/subtitles"))
+            .and(query_param("parent_imdb_id", "903747"))
+            .and(query_param("season_number", "2"))
+            .and(query_param("episode_number", "5"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [{
+                    "attributes": {
+                        "language": "en",
+                        "download_count": 3,
+                        "release": "Brooklyn.Nine-Nine.S02E05.1080p",
+                        "files": [{"file_id": 42}]
+                    }
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let provider = OpenSubtitlesProvider::new("test-key")
+            .expect("provider")
+            .with_base_url(server.uri());
+        let query = SubtitleQuery {
+            imdb_id: Some("tt0903747".to_owned()),
+            season: Some(2),
+            episode: Some(5),
+            ..Default::default()
+        };
+        let results = provider.search(&query).await.expect("search");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].provider_file_id, "42");
+    }
+
+    #[tokio::test]
+    async fn downloads_the_link_returned_by_the_service() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let link = format!("{}/file.srt", server.uri());
+        let link_body = link.clone();
+        Mock::given(method("POST"))
+            .and(path("/download"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "link": link_body })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/file.srt"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(b"1\n00:00:01,000 --> 00:00:03,000\nhi\n\n".to_vec()),
+            )
+            .mount(&server)
+            .await;
+
+        let provider = OpenSubtitlesProvider::new("test-key")
+            .expect("provider")
+            .with_base_url(server.uri())
+            .allow_private_hosts();
+        let candidate = SubtitleCandidate {
+            provider: "opensubtitles".to_owned(),
+            provider_file_id: "42".to_owned(),
+            language: None,
+            format: None,
+            title: None,
+            release_name: None,
+            hearing_impaired: false,
+            forced: false,
+            downloads: None,
+            fps: None,
+            uploader: None,
+            year: None,
+        };
+        let bytes = provider.download(&candidate).await.expect("download");
+        assert!(String::from_utf8_lossy(&bytes).contains("hi"));
     }
 
     #[test]

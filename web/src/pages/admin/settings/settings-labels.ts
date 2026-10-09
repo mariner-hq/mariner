@@ -58,6 +58,9 @@ export const SETTING_LABELS: Record<string, string> = {
   "subtitles.pre_extract": strings.settings.settings.subtitlesPreExtract,
   "subtitles.opensubtitles.enabled": strings.settings.settings.subtitlesOpenSubtitles,
   "subtitles.opensubtitles.api_key": strings.settings.settings.subtitlesApiKey,
+  "subtitles.subdl.enabled": strings.settings.settings.subtitlesSubdl,
+  "subtitles.subdl.api_key": strings.settings.settings.subtitlesSubdlApiKey,
+  "subtitles.podnapisi.enabled": strings.settings.settings.subtitlesPodnapisi,
   "subtitles.download.languages": strings.settings.settings.subtitlesLanguages,
 };
 
@@ -113,6 +116,8 @@ export const SETTING_HINTS: Record<string, string> = {
   "hardware.encoding.device": strings.settings.settings.hardwareDriverHint,
   "hardware.decoding.enabled": strings.settings.settings.hardwareDecodingHint,
   "hardware.decoding.device": strings.settings.settings.hardwareDriverHint,
+  "subtitles.subdl.api_key": strings.settings.settings.subtitlesSubdlApiKeyHint,
+  "subtitles.podnapisi.enabled": strings.settings.settings.subtitlesPodnapisiHint,
 };
 
 /** Provenance label for the `source` field ("default" | "file" | "env" | "db"). */

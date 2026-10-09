@@ -7,13 +7,16 @@ use std::path::Path;
 /// a provider uses the strongest ids it supports and falls back to title.
 #[derive(Debug, Clone, Default)]
 pub struct SubtitleQuery {
-    /// IMDb id (without the `tt` prefix or with — providers normalize).
+    /// IMDb id of the top-level title: the movie's id, or — when
+    /// `season`/`episode` are set — the parent **show's** id (providers that
+    /// need the show id send it under `parent_imdb_id`).
     pub imdb_id: Option<String>,
-    /// TMDb id.
+    /// TMDb id of the top-level title: the movie's id, or the parent show's id
+    /// for an episode.
     pub tmdb_id: Option<String>,
-    /// Title fallback.
+    /// Title fallback (the show title for an episode).
     pub title: Option<String>,
-    /// Release year (movies) or first-air year.
+    /// Release year (movies) or first-air year (shows).
     pub year: Option<i64>,
     /// Season number (TV).
     pub season: Option<i64>,

@@ -736,3 +736,109 @@ async fn serve_rejects_missing_item() {
         .expect_err("must fail");
     assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
 }
+
+/// Episodes search on their **show anchor** (show title/year + season/episode
+/// + the show's remote ids), never the bare episode title — that starved
+/// provider results (a "Brooklyn Nine-Nine S02E05" search was being sent as
+/// the episode title "Children of the Forrest 2014").
+#[tokio::test]
+async fn search_uses_the_show_anchor_for_episodes() {
+    use mariner_db::models::media_metadata::NewMediaMetadata;
+    use mariner_db::models::provider_id::{self, NewProviderId, ProviderIdEntity};
+    use mariner_db::models::{tv_season, tv_show};
+    use mariner_providers::subtitles::{RecordingSubtitleProvider, SubtitleGateway};
+
+    let ctx = setup().await;
+    let lib = test_support::seed_library(&ctx.handle, "SubAnchorLib", LibraryType::Tv, "").await;
+    let show = test_support::insert_tv_show(
+        &ctx.handle,
+        &tv_show::NewTvShow {
+            library_id: lib.id.clone(),
+            title: "Brooklyn Nine-Nine".to_owned(),
+            provider_id: Some("tmdb-tv-48891".to_owned()),
+            provider: Some("tmdb".to_owned()),
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert show");
+    provider_id::upsert_many(
+        &ctx.handle,
+        &[
+            NewProviderId {
+                entity_type: ProviderIdEntity::Show,
+                entity_id: show.id.to_string(),
+                provider: "imdb".to_owned(),
+                provider_key: "tt0108731".to_owned(),
+            },
+            NewProviderId {
+                entity_type: ProviderIdEntity::Show,
+                entity_id: show.id.to_string(),
+                provider: "tmdb".to_owned(),
+                provider_key: "tmdb-tv-48891".to_owned(),
+            },
+        ],
+    )
+    .await
+    .expect("show provider ids");
+    let season = test_support::insert_tv_season(
+        &ctx.handle,
+        &tv_season::NewTvSeason {
+            show_id: show.id.clone(),
+            season_number: 2,
+            provider_id: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert season");
+    let item = media_item::insert(
+        &ctx.handle,
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/tv/bb99/S02E05.mkv".to_owned())
+            .size(1)
+            .mtime(ctx.t)
+            .season_id(Some(season.id.clone()))
+            .episode_number(Some(5))
+            .album_id(None)
+            .track_number(None)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid episode"),
+    )
+    .await
+    .expect("insert episode")
+    .id;
+    // The episode's own metadata row must NOT drive the provider query.
+    test_support::insert_media_metadata(
+        &ctx.handle,
+        &NewMediaMetadata::builder()
+            .media_item_id(item.clone())
+            .title("Children of the Forrest")
+            .year(Some(2014))
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid metadata"),
+    )
+    .await
+    .expect("insert metadata");
+
+    let provider = Arc::new(RecordingSubtitleProvider::new());
+    let gateway = SubtitleGateway::new().with_providers(vec![provider.clone()]);
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner)).with_gateway(gateway);
+
+    // The recording provider always reports NotFound, so the walk errors —
+    // what matters is the query it captured.
+    let _ = service.search(item, None, None).await;
+    let query = provider.last_query().expect("query recorded");
+    assert_eq!(query.title.as_deref(), Some("Brooklyn Nine-Nine"));
+    assert_eq!(query.season, Some(2));
+    assert_eq!(query.episode, Some(5));
+    assert_eq!(query.imdb_id.as_deref(), Some("tt0108731"));
+    assert_eq!(query.tmdb_id.as_deref(), Some("48891"));
+}

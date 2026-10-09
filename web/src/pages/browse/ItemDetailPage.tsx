@@ -92,6 +92,19 @@ export function ItemDetailPage() {
     ? relatedShows
     : relatedItems.map(entryPosterCard);
   const seasonId = item.season_id;
+  // Episodes lead with the show anchor (`Brooklyn Nine-Nine (S2E5): …`),
+  // matching the player — never a bare episode title. Movies keep their title.
+  const episodeLabel =
+    seasonData && item.episode_number != null
+      ? strings.detail.episodeNumber(seasonData.season.season_number, item.episode_number)
+      : "";
+  const itemTitle = itemDisplayTitle(item);
+  const heroTitle =
+    isEpisode && seasonData
+      ? episodeLabel
+        ? strings.player.episodeTitle(seasonData.show.title, episodeLabel, itemTitle ?? undefined)
+        : seasonData.show.title
+      : (itemTitle ?? item.id);
   const backLink =
     seasonId && seasonData ? (
       <button
@@ -118,7 +131,7 @@ export function ItemDetailPage() {
       <DetailHero
         posterUrl={heroPoster}
         backdropUrl={heroBackdrop}
-        title={itemDisplayTitle(item) ?? item.id}
+        title={heroTitle}
         tagline={item.tagline}
         meta={[
           canSeeRatingText
@@ -173,7 +186,7 @@ export function ItemDetailPage() {
                 </Button>
                 <SubtitlePickerDialog
                   itemId={item.id}
-                  itemTitle={itemDisplayTitle(item) ?? item.id}
+                  itemTitle={heroTitle}
                   itemFps={technical?.summary?.video_frame_rate ?? null}
                   open={subtitlesOpen}
                   onClose={() => setSubtitlesOpen(false)}

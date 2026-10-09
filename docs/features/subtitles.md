@@ -41,13 +41,28 @@ skipped.
 
 ## Provider download (optional)
 
-When `[subtitles.download] enabled = true` and an API key is set, users can
-search and download missing subtitles from OpenSubtitles:
+Provider search/download is off by default and configured per provider under
+`[subtitles.download]`. Users can search and download missing subtitles from
+any enabled provider:
 
 - `GET /api/v1/items/{id}/subtitles/search` — candidate list (language,
   release, SDH/forced).
 - `POST /api/v1/items/{id}/subtitles/download` — fetch a candidate, store it
   as a `downloaded` track, then serve it like any other.
+
+**Search anchors episodes on their show.** A movie searches by its own
+IMDb/TMDb id (title/year fallback). An episode searches by its **show** —
+show title/year, the show's IMDb/TMDb ids, and season/episode — never the bare
+episode title; a provider that needs the show id sends it as the parent id
+(e.g. OpenSubtitles `parent_imdb_id`/`parent_tmdb_id`).
+
+Providers:
+
+| Provider | Auth | Notes |
+|---|---|---|
+| OpenSubtitles | API key | Search + download validated against the live service (happy path). |
+| SubDL | API key | Shape from the official SubDL API docs; free tier 2,000 req/day. |
+| Podnapisi | keyless | Shape from a reference client; ⚠️ unverified against the live service (and its TLS setup is non-standard) — confirm before enabling. |
 
 Security and safety:
 
@@ -55,13 +70,13 @@ Security and safety:
   client after an SSRF guard (https/http only, no userinfo, no private /
   loopback / link-local / CGNAT hosts, including IPv4-mapped and IPv6 forms).
 - Payloads are size-capped (10 MiB) and the format is sniffed server-side.
+  Provider ZIP archives (SubDL/Podnapisi) are unpacked to their first file.
 - Downloads are deduplicated per `(item, provider, provider_file_id)`.
-- The API key is env/TOML configuration and is never logged.
+- API keys are env/TOML configuration and are never logged.
 
-> **Verification status:** the OpenSubtitles request/response shape is
-> implemented from the public v1 REST convention but has **not** been verified
-> against live official docs (see `docs/metadata-provider.md`). It must be
-> confirmed with a real key before release.
+> **Verification status:** OpenSubtitles search/download/preview were manually
+> validated against the live service. SubDL follows its published docs; Podnapisi
+> is unverified and must be confirmed with the live service before release.
 
 ## Configuration
 

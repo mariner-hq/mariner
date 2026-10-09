@@ -154,20 +154,23 @@ cache_dir = "./data/subtitles"
 # Environment variable: MARINER_SUBTITLES__PRE_EXTRACT
 pre_extract = true
 
-# External provider subtitle download (OpenSubtitles). Off by default —
-# requires a network-reachable provider and an API key (never logged).
+# External subtitle provider download. Off by default. Each provider is
+# enabled independently; search/download becomes available once at least one
+# enabled provider is configured (keyed providers also need a key).
 [subtitles.download]
+# Preferred ISO 639-1 languages for search/download (comma-separated in env).
+# Default: [] (no filter)
+# Environment variable: MARINER_SUBTITLES__DOWNLOAD__LANGUAGES
+languages = []
+
+# OpenSubtitles.com (keyed).
+[subtitles.download.opensubtitles]
 # Default: false
 # Environment variable: MARINER_SUBTITLES__DOWNLOAD__ENABLED
 enabled = false
 
-# Provider name. Only "opensubtitles" is implemented.
-# Default: "opensubtitles"
-# Environment variable: MARINER_SUBTITLES__DOWNLOAD__PROVIDER
-provider = "opensubtitles"
-
 # Provider API key. Env-only is recommended; never logged.
-# Default: "" (provider disabled)
+# Default: "" (provider not built)
 # Environment variable: MARINER_SUBTITLES__DOWNLOAD__API_KEY
 api_key = ""
 
@@ -176,10 +179,25 @@ api_key = ""
 # Environment variable: MARINER_SUBTITLES__DOWNLOAD__BASE_URL
 # base_url = "https://api.opensubtitles.com/api/v1"
 
-# Preferred ISO 639-1 languages for search/download (comma-separated in env).
-# Default: [] (no filter)
-# Environment variable: MARINER_SUBTITLES__DOWNLOAD__LANGUAGES
-languages = []
+# SubDL (keyed). Free keys allow 2,000 requests/day.
+[subtitles.download.subdl]
+# Default: false
+# Environment variable: MARINER_SUBTITLES__DOWNLOAD__SUBDL__ENABLED
+enabled = false
+# Default: "" (provider not built)
+# Environment variable: MARINER_SUBTITLES__DOWNLOAD__SUBDL__API_KEY
+api_key = ""
+# Environment variable: MARINER_SUBTITLES__DOWNLOAD__SUBDL__BASE_URL
+# base_url = "https://api.subdl.com/api/v1"
+
+# Podnapisi (keyless). Unverified against the live service — confirm before
+# enabling.
+[subtitles.download.podnapisi]
+# Default: false
+# Environment variable: MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__ENABLED
+enabled = false
+# Environment variable: MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__BASE_URL
+# base_url = "https://www.podnapisi.net"
 
 # ── [hls] ────────────────────────────────────────────────────────────────────
 # Directory where HLS segments and playlists are cached (MAR-031).

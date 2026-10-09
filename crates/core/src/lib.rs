@@ -23,8 +23,8 @@ pub use mariner_providers::providers::{
     TvdbProvider, WikipediaEnricher,
 };
 pub use mariner_providers::subtitles::{
-    OpenSubtitlesProvider, SubtitleCandidate, SubtitleGateway, SubtitleGatewayError,
-    SubtitleProviderError,
+    OpenSubtitlesProvider, PodnapisiProvider, SubdlProvider, SubtitleCandidate, SubtitleGateway,
+    SubtitleGatewayError, SubtitleProvider, SubtitleProviderError,
 };
 pub use mariner_providers::traits::{ArtworkFetcher, FieldEnricher, MatchProvider};
 pub use mariner_providers::{
