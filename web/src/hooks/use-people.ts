@@ -17,6 +17,20 @@ export function usePerson(id: string) {
   });
 }
 
+/** People matching a search term — the person-filter picker's option source.
+ *  Disabled for very short terms so it does not fire on every keystroke. */
+export function usePersonSearch(query: string) {
+  const trimmed = query.trim();
+  return useQuery({
+    queryKey: personKeys.search(trimmed),
+    enabled: trimmed.length >= 2,
+    queryFn: async () => {
+      const page = assertOk(await client.search.list.get({ q: trimmed, limit: 8 }));
+      return page.people;
+    },
+  });
+}
+
 const PEOPLE_PER_PAGE = 24;
 
 /** People in the requested sort order, server-paginated with local offset

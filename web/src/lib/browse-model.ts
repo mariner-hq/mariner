@@ -114,6 +114,7 @@ export const FILTER_FIELDS = [
   "genre",
   "year",
   "rating",
+  "mariner_score",
   "runtime",
   "release_date",
   "added_within_days",
@@ -174,6 +175,7 @@ const FILTER_OPERATORS: Record<FilterField, readonly FilterOperator[]> = {
   genre: ["in", "not_in"],
   year: ["gt", "gte", "lt", "lte"],
   rating: ["gt", "gte", "lt", "lte"],
+  mariner_score: ["gt", "gte", "lt", "lte"],
   runtime: ["gt", "gte", "lt", "lte"],
   release_date: ["gt", "gte", "lt", "lte"],
   added_within_days: ["eq"],
@@ -271,7 +273,7 @@ function parseValue(field: FilterField, operator: FilterOperator, raw: string): 
   // 0-10 score and keeps its fraction.
   const amount = Number(raw);
   if (!Number.isFinite(amount)) return null;
-  if (field === "rating") return { type: "float", value: amount };
+  if (field === "rating" || field === "mariner_score") return { type: "float", value: amount };
   return Number.isInteger(amount) ? { type: "number", value: amount } : null;
 }
 
@@ -334,7 +336,7 @@ export function setNumberParam(
   const valid =
     trimmed.length > 0 &&
     Number.isFinite(amount) &&
-    (field === "rating" || Number.isInteger(amount));
+    (field === "rating" || field === "mariner_score" || Number.isInteger(amount));
   return withParam(params, paramKey(field, operator), valid ? trimmed : null);
 }
 
@@ -391,6 +393,8 @@ function fieldLabel(field: FilterField): string {
       return strings.browse.filterYear;
     case "rating":
       return strings.browse.filterRating;
+    case "mariner_score":
+      return strings.browse.filterMarinerScore;
     case "content_rating":
       return strings.browse.filterContentRating;
     case "company":

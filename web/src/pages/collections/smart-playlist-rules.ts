@@ -33,7 +33,7 @@ export interface RuleDraft {
 }
 
 /** How a field's value is edited. */
-export type FilterControl = "text" | "number" | "float" | "bool" | "list";
+export type FilterControl = "text" | "number" | "float" | "bool" | "list" | "person";
 
 interface FieldSpec {
   field: FilterField;
@@ -71,6 +71,12 @@ const FIELD_SPECS: readonly FieldSpec[] = [
     operators: ["gte", "lte"],
   },
   {
+    field: "mariner_score",
+    label: strings.collections.ruleFieldLabels.mariner_score,
+    control: "number",
+    operators: ["gte", "lte"],
+  },
+  {
     field: "runtime",
     label: strings.collections.ruleFieldLabels.runtime,
     control: "number",
@@ -93,6 +99,42 @@ const FIELD_SPECS: readonly FieldSpec[] = [
     label: strings.collections.ruleFieldLabels.content_rating,
     control: "list",
     operators: ["in", "not_in"],
+  },
+  {
+    field: "library",
+    label: strings.collections.ruleFieldLabels.library,
+    control: "list",
+    operators: ["in", "not_in"],
+  },
+  {
+    field: "person",
+    label: strings.collections.ruleFieldLabels.person,
+    control: "person",
+    operators: ["in", "not_in"],
+  },
+  {
+    field: "company",
+    label: strings.collections.ruleFieldLabels.company,
+    control: "text",
+    operators: ["contains"],
+  },
+  {
+    field: "network",
+    label: strings.collections.ruleFieldLabels.network,
+    control: "text",
+    operators: ["contains"],
+  },
+  {
+    field: "original_language",
+    label: strings.collections.ruleFieldLabels.original_language,
+    control: "text",
+    operators: ["eq"],
+  },
+  {
+    field: "country",
+    label: strings.collections.ruleFieldLabels.country,
+    control: "text",
+    operators: ["eq"],
   },
   {
     field: "watched",
@@ -137,6 +179,8 @@ function emptyValue(control: FilterControl): FilterValue {
     case "bool":
       return { type: "bool", value: false };
     case "list":
+      return { type: "text_list", value: [] };
+    case "person":
       return { type: "text_list", value: [] };
     case "text":
       return { type: "text", value: "" };

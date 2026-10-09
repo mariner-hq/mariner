@@ -1,6 +1,9 @@
-import { Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Trash2, X } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { useGenres } from "@/hooks/use-genres";
+import { useLibraries } from "@/hooks/use-libraries";
+import { usePerson, usePersonSearch } from "@/hooks/use-people";
 import {
   CONTENT_RATINGS,
   FIELD_INPUT_CLASSES,
@@ -99,6 +102,7 @@ function ValueControl({
   onChange: (value: FilterValue) => void;
 }) {
   const { data: genres = [] } = useGenres();
+  const { data: libraries = [] } = useLibraries();
   const label = strings.collections.ruleValue(index + 1);
 
   if (control === "bool") {
@@ -128,6 +132,10 @@ function ValueControl({
     );
   }
 
+  if (control === "person") {
+    return <PersonValueControl clause={clause} label={label} onChange={onChange} />;
+  }
+
   if (control === "list") {
     const values = clause.value.type === "text_list" ? clause.value.value : [];
     const options =
@@ -135,7 +143,9 @@ function ValueControl({
         ? LIBRARY_TYPES.map((kind) => ({ value: kind, label: LIBRARY_TYPE_LABELS[kind] }))
         : clause.field === "genre"
           ? genres.map((genre) => ({ value: genre.id, label: genre.name }))
-          : CONTENT_RATINGS.map((rating) => ({ value: rating, label: rating }));
+          : clause.field === "library"
+            ? libraries.map((library) => ({ value: library.id, label: library.name }))
+            : CONTENT_RATINGS.map((rating) => ({ value: rating, label: rating }));
     return (
       <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
         {options.map((option) => {
@@ -198,5 +208,91 @@ function ValueControl({
       placeholder={strings.collections.valuePlaceholder}
       className={cn(FIELD_INPUT_CLASSES, "min-w-32 flex-1")}
     />
+  );
+}
+
+/** A person filter value: search by name, toggle matching people in and out of
+ *  the clause's id list. Selected ids render as removable chips whose names
+ *  resolve lazily (the URL stores only ids). */
+function PersonValueControl({
+  clause,
+  label,
+  onChange,
+}: {
+  clause: FilterClause;
+  label: string;
+  onChange: (value: FilterValue) => void;
+}) {
+  const values = clause.value.type === "text_list" ? clause.value.value : [];
+  const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(query), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const { data: people = [] } = usePersonSearch(debounced);
+
+  function toggle(id: string) {
+    onChange({
+      type: "text_list",
+      value: values.includes(id) ? values.filter((value) => value !== id) : [...values, id],
+    });
+  }
+
+  return (
+    <div className="flex min-w-40 flex-1 flex-col gap-1.5">
+      {values.length > 0 && (
+        <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
+          {values.map((id) => (
+            <PersonChip key={id} id={id} onRemove={() => toggle(id)} />
+          ))}
+        </div>
+      )}
+      <input
+        type="text"
+        aria-label={label}
+        value={query}
+        placeholder={strings.collections.personSearchPlaceholder}
+        onChange={(event) => setQuery(event.target.value)}
+        className={cn(FIELD_INPUT_CLASSES, "w-full")}
+      />
+      {people.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {people.map((person) => {
+            const active = values.includes(person.id);
+            return (
+              <button
+                key={person.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => toggle(person.id)}
+                className={cn(
+                  "rounded-full border px-2.5 py-1 text-label-md transition-colors",
+                  active
+                    ? "border-accent-sea-glass bg-accent-sea-glass/15 text-accent-sea-glass"
+                    : "border-outline-variant text-on-surface-variant hover:text-on-surface",
+                )}
+              >
+                {person.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PersonChip({ id, onRemove }: { id: string; onRemove: () => void }) {
+  const { data: person } = usePerson(id);
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-accent-sea-glass bg-accent-sea-glass/15 px-2.5 py-1 text-label-md text-accent-sea-glass">
+      {person?.name ?? id}
+      <button type="button" aria-label={strings.collections.removePerson} onClick={onRemove}>
+        <X className="h-3 w-3" aria-hidden="true" />
+      </button>
+    </span>
   );
 }

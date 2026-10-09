@@ -4,14 +4,31 @@ import {
   makeClause,
   changeClauseField,
   draftToFilterNode,
+  filterNodeToDraft,
   summarizeFilterNode,
+  RULE_FIELD_OPTIONS,
   type RuleDraft,
 } from "../smart-playlist-rules";
 import { strings } from "@/lib/strings";
 
 describe("field vocabulary", () => {
+  it("exposes the full engine vocabulary in the builder", () => {
+    const fields = RULE_FIELD_OPTIONS.map((option) => option.value);
+    for (const field of [
+      "person",
+      "company",
+      "network",
+      "original_language",
+      "country",
+      "library",
+      "mariner_score",
+    ]) {
+      expect(fields).toContain(field);
+    }
+  });
+
   it("offers inclusive bounds, not a menu of near-synonyms", () => {
-    for (const field of ["year", "rating", "runtime", "release_date"] as const) {
+    for (const field of ["year", "rating", "runtime", "release_date", "mariner_score"] as const) {
       expect(fieldSpec(field).operators).toEqual(["gte", "lte"]);
     }
   });
@@ -196,5 +213,33 @@ describe("stored-rule summary", () => {
         {},
       ),
     ).toContain("g-9");
+  });
+});
+
+describe("filterNodeToDraft", () => {
+  it("rebuilds an editable draft from a stored tree", () => {
+    const stored = {
+      kind: "group",
+      conjunction: "and",
+      children: [
+        {
+          kind: "group",
+          conjunction: "and",
+          children: [
+            { kind: "clause", field: "company", operator: "contains", value: { type: "text", value: "A24" } },
+          ],
+        },
+      ],
+    };
+    const draft = filterNodeToDraft(stored);
+    expect(draft.groups).toHaveLength(1);
+    const [clause] = draft.groups[0].clauses;
+    expect(clause.field).toBe("company");
+    expect(clause.value).toEqual({ type: "text", value: "A24" });
+  });
+
+  it("returns a fresh draft for a null or unreadable tree", () => {
+    expect(filterNodeToDraft(null).groups).toHaveLength(1);
+    expect(filterNodeToDraft({ kind: "clause" }).groups).toHaveLength(1);
   });
 });
