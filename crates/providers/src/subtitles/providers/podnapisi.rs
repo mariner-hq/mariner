@@ -262,4 +262,63 @@ mod tests {
             Some("Brooklyn.Nine-Nine.S02E05.1080p")
         );
     }
+
+    #[tokio::test]
+    async fn searches_and_unzips_a_download() {
+        use std::io::Write;
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        // A single-entry ZIP, as Podnapisi serves.
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buf);
+            writer
+                .start_file("sub.srt", zip::write::SimpleFileOptions::default())
+                .expect("start file");
+            writer
+                .write_all(b"1\n00:00:01,000 --> 00:00:03,000\npodnapisi\n\n")
+                .expect("write");
+            writer.finish().expect("finish zip");
+        }
+        let payload = buf.into_inner();
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/subtitles/search/advanced"))
+            .and(query_param("keywords", "Brooklyn Nine-Nine"))
+            .and(query_param("seasons", "2"))
+            .and(query_param("episodes", "5"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [{
+                    "id": "abc123",
+                    "language": "en",
+                    "flags": [],
+                    "releases": ["Brooklyn.Nine-Nine.S02E05.1080p"],
+                    "movie": {"title": "Brooklyn Nine-Nine", "year": 2013}
+                }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/subtitles/abc123/download"))
+            .and(query_param("container", "zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload))
+            .mount(&server)
+            .await;
+
+        let provider = PodnapisiProvider::new()
+            .expect("provider")
+            .with_base_url(server.uri());
+        let query = SubtitleQuery {
+            title: Some("Brooklyn Nine-Nine".to_owned()),
+            season: Some(2),
+            episode: Some(5),
+            ..Default::default()
+        };
+        let candidates = provider.search(&query).await.expect("search");
+        assert_eq!(candidates.len(), 1);
+        let bytes = provider.download(&candidates[0]).await.expect("download");
+        assert!(String::from_utf8_lossy(&bytes).contains("podnapisi"));
+    }
 }

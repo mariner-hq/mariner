@@ -331,7 +331,8 @@ impl HomeResponse {
                 let mut response = ItemResponse::from_enriched(item)
                     .with_playback_position(state.position_seconds, state.duration_seconds)
                     .with_resolved_episode_art(artwork.continue_watching.get(&item.item.id));
-                if let Some((show_title, season_number)) = feed.continue_context.get(&item.item.id) {
+                if let Some((show_title, season_number)) = feed.continue_context.get(&item.item.id)
+                {
                     response = response.with_show_context(show_title, *season_number);
                 }
                 Some(response)

@@ -35,6 +35,7 @@ pub struct SubdlProvider {
     client: HttpClient,
     download_client: HttpClient,
     base_url: String,
+    download_base_url: String,
     api_key: String,
     user_agent: String,
 }
@@ -48,6 +49,7 @@ impl SubdlProvider {
             download_client: build_untrusted_download_client()
                 .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?,
             base_url: DEFAULT_BASE_URL.to_owned(),
+            download_base_url: DOWNLOAD_BASE_URL.to_owned(),
             api_key: api_key.into(),
             user_agent: "Mariner v0.1.0".to_owned(),
         })
@@ -56,6 +58,12 @@ impl SubdlProvider {
     /// Override the REST base URL (tests / compatible endpoints).
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into().trim_end_matches('/').to_owned();
+        self
+    }
+
+    /// Override the download host (tests / self-hosted compatible endpoints).
+    pub fn with_download_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.download_base_url = base_url.into().trim_end_matches('/').to_owned();
         self
     }
 }
@@ -164,7 +172,7 @@ impl SubtitleProvider for SubdlProvider {
         }
         let info = self
             .download_client
-            .get(format!("{DOWNLOAD_BASE_URL}{path}"))
+            .get(format!("{}{path}", self.download_base_url))
             .query(&[("api_key", self.api_key.as_str())])
             .header("User-Agent", &self.user_agent)
             .send()
@@ -354,5 +362,58 @@ mod tests {
         let candidates = candidates_from_response(body, None);
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].provider_file_id, "/subtitle/1-2.zip");
+    }
+
+    #[tokio::test]
+    async fn searches_tv_and_downloads_an_unpacked_file() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/subtitles"))
+            .and(query_param("type", "tv"))
+            .and(query_param("imdb_id", "tt0108731"))
+            .and(query_param("season_number", "2"))
+            .and(query_param("episode_number", "5"))
+            .and(query_param("unpack", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status": true,
+                "subtitles": [{
+                    "release_name": "Season Pack",
+                    "url": "/subtitle/3197651-3213944.zip",
+                    "unpack_files": [{
+                        "language": "EN",
+                        "hi": false,
+                        "format": "srt",
+                        "url": "/subtitle/parent_n_id/file123"
+                    }]
+                }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/subtitle/parent_n_id/file123"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(b"1\n00:00:01,000 --> 00:00:03,000\nsubdl\n\n".to_vec()),
+            )
+            .mount(&server)
+            .await;
+
+        let provider = SubdlProvider::new("test-key")
+            .expect("provider")
+            .with_base_url(server.uri())
+            .with_download_base_url(server.uri());
+        let query = SubtitleQuery {
+            imdb_id: Some("tt0108731".to_owned()),
+            season: Some(2),
+            episode: Some(5),
+            ..Default::default()
+        };
+        let candidates = provider.search(&query).await.expect("search");
+        assert_eq!(candidates.len(), 1);
+        let bytes = provider.download(&candidates[0]).await.expect("download");
+        assert!(String::from_utf8_lossy(&bytes).contains("subdl"));
     }
 }
