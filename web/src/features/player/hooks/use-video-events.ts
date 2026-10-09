@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
@@ -24,6 +24,9 @@ interface VideoEventsParams {
   pendingSeekRef: RefObject<number | null>;
   autoPlayRef: RefObject<boolean>;
   setNextUpVisible: (value: boolean) => void;
+  /** Runs once when playback ends with no next episode (movie / last episode).
+   *  The provider owns the profile `on_finish` routing. */
+  onFinished: () => void;
   /** Party-mode optimistic seek hold: while set, the published
    *  position stays at the held target until the element lands there (or the
    *  hold expires) — see `PlayerProvider`'s `sendPartySeek`. */
@@ -53,9 +56,15 @@ export function useVideoEvents({
   pendingSeekRef,
   autoPlayRef,
   setNextUpVisible,
+  onFinished,
   seekHoldRef,
   seekHoldUntilRef,
 }: VideoEventsParams) {
+  // Latest-value ref (assigned during render, like the provider) so a
+  // preference change never re-wires the media listeners.
+  const onFinishedRef = useRef(onFinished);
+  onFinishedRef.current = onFinished;
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -142,6 +151,10 @@ export function useVideoEvents({
         });
       }
       setNextUpVisible(Boolean(liveRef.current.nextUp));
+      // Only route to a finish action once the up-next lookup has settled —
+      // `nextUp === null` while the query is still in flight is not "no next
+      // episode".
+      if (liveRef.current.nextUpFetched && !liveRef.current.nextUp) onFinishedRef.current();
     };
     const onError = () => dispatch({ type: "error", message: strings.player.streamError });
 

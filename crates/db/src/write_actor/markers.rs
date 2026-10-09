@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// Upper bound on a persisted chapter title. ffprobe's `tags.title` is
+/// attacker-controlled file metadata; capping it keeps a hostile file from
+/// bloating the DB and every markers response.
+const MAX_CHAPTER_TITLE_CHARS: usize = 512;
+
+/// Cap a chapter title at [`MAX_CHAPTER_TITLE_CHARS`] characters (not bytes,
+/// so a multibyte title is never sliced mid-character).
+fn capped_chapter_title(title: Option<&str>) -> Option<String> {
+    title.map(|title| title.chars().take(MAX_CHAPTER_TITLE_CHARS).collect())
+}
+
 impl WriteActor {
     /// Replace the item's `embedded` markers from a probe result: every chapter
     /// becomes a `chapter` row; chapters whose title classifies (D-3) also
@@ -20,17 +31,19 @@ impl WriteActor {
         for chapter in &probed.chapters {
             let chapter_id = MediaMarkerId::new();
             let classification = classify_chapter(chapter);
+            let title = capped_chapter_title(chapter.title.as_deref());
             sqlx::query(
                 "INSERT INTO media_markers \
-                     (id, media_item_id, kind, start_seconds, end_seconds, source, \
+                     (id, media_item_id, kind, start_seconds, end_seconds, title, source, \
                       confidence, derived_from_chapter_id, created_at, updated_at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )
             .bind(&chapter_id)
             .bind(item_id)
             .bind(MarkerKind::Chapter)
             .bind(chapter.start_seconds)
             .bind(chapter.end_seconds)
+            .bind(title)
             .bind(MarkerSource::Embedded)
             .bind(Option::<f64>::None)
             .bind(Option::<MediaMarkerId>::None)
@@ -191,5 +204,36 @@ impl WriteActor {
         .execute(&mut self.conn)
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{capped_chapter_title, MAX_CHAPTER_TITLE_CHARS};
+
+    #[test]
+    fn chapter_title_is_capped_at_the_character_limit() {
+        let long = "a".repeat(MAX_CHAPTER_TITLE_CHARS + 50);
+        assert_eq!(
+            capped_chapter_title(Some(&long)).map(|t| t.chars().count()),
+            Some(MAX_CHAPTER_TITLE_CHARS)
+        );
+    }
+
+    #[test]
+    fn chapter_title_is_preserved_below_the_limit_and_absent_stays_absent() {
+        assert_eq!(
+            capped_chapter_title(Some("Opening Credits")).as_deref(),
+            Some("Opening Credits")
+        );
+        assert_eq!(capped_chapter_title(None), None);
+    }
+
+    #[test]
+    fn chapter_title_cap_never_splits_a_multibyte_character() {
+        let title = "é".repeat(MAX_CHAPTER_TITLE_CHARS + 10);
+        let capped = capped_chapter_title(Some(&title)).expect("title");
+        assert_eq!(capped.chars().count(), MAX_CHAPTER_TITLE_CHARS);
+        assert!(capped.chars().all(|c| c == 'é'));
     }
 }

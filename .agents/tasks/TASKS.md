@@ -8,7 +8,7 @@
 
 ## Lane 1 — Table Stakes
 - MAR-090 — Backup/restore
-- MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory (subtitle half ships in MAR-155; audio + per-show memory remain)
+- MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory — DESCoped 2026-10-05: the subtitle global prefs shipped in MAR-155; the audio half is blocked on serving, not preferences — session playback maps only the primary audio stream (`-map 0:a:0` in `crates/media/src/hls.rs`, `0:a:0?` in `crates/media/src/remux.rs`), so selectable audio tracks need an audio-index serving design first. Per-show/per-item track memory follows that design.
 - MAR-067 — Scheduled jobs (trickplay, scans, image actions, markers)
 - MAR-088 — Multi-language UI + auto locale detection
 - MAR-077 — One-click setup wizard, auto-detected folders
@@ -22,16 +22,13 @@
 - MAR-089 — Grandparent mode (MAR-155 only declares the profile `kind`; accessible shell/rendering deferred here)
 - MAR-063 — "Add via URL/barcode" media request
 - MAR-099 — Custom home screen row builder
-- MAR-070 — Chapter marker browsing/jump-to-chapter
 - MAR-097 — First-run guided tour
 - MAR-098 — Roadmap/changelog screen
-- MAR-140 — Post-play screen: resume / back to browse / next episode
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
 - MAR-142 — Remux webm output target for av1/vp9
 - MAR-144 — HLS seek can lose audio until pause/resume (client-side repro needed, hls.js)
 
 ## Lane 2 — Trust & Transparency
-- MAR-050 — Transcode-reason transparency
 - MAR-076 — Metadata match-confidence UI
 - MAR-118 — Live transcode dashboard
 - MAR-117 — 2FA/TOTP

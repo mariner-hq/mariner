@@ -74,6 +74,9 @@ export interface LiveState {
    *  play this is the full duration once metadata loads. */
   mediaWindowEnd: number;
   nextUp: ItemResponse | null;
+  /** Whether the up-next lookup has settled — `nextUp === null` before it has
+   *  is "unknown", not "no next episode". */
+  nextUpFetched: boolean;
 }
 
 export const BASE_LIVE: LiveState = {
@@ -82,4 +85,5 @@ export const BASE_LIVE: LiveState = {
   totalDuration: 0,
   mediaWindowEnd: 0,
   nextUp: null,
+  nextUpFetched: false,
 };

@@ -48,12 +48,13 @@ or bad value is a 422 before any write), the defaults returned when a
 profile has no override, and the UI grouping. The registry is the contract,
 mirroring `EDITABLE_SETTINGS`.
 
-Wave 1 (six keys, sections Playback / Subtitles / Accessibility):
+Wave 1 (eight keys, sections Playback / Subtitles):
 
 | Key | Kind | Default |
 |---|---|---|
 | `playback.autoplay_next` | bool | `true` |
 | `playback.next_up_wait` | int 0–30 (seconds) | `10` |
+| `playback.on_finish` | oneof `stay`/`home`/`details` | `"stay"` |
 | `playback.resume_behaviour` | oneof `ask`/`resume`/`restart` | `"ask"` |
 | `playback.default_volume` | percent 0–100 | `70` |
 | `subtitles.default_mode` | oneof `off`/`always`/`foreign_audio` | `"always"` |
@@ -66,7 +67,10 @@ the preference and writes back debounced, autoplay-next is an optimistic
 switch, `next_up_wait` is the seconds the next-up card counts down before the
 next episode starts (0 runs it straight away with no card; only meaningful
 while autoplay is on, so its control is disabled when autoplay is off — the
-stored value is untouched). `resume_behaviour` gates the resume dialog, and
+stored value is untouched). `resume_behaviour` gates the resume dialog,
+`on_finish` decides what happens when playback ends with **no** next episode
+(a movie or the last episode: stay on the last frame, go home, or open the
+item's detail page — the next-episode path is untouched), and
 subtitles resolve through a pure client-side `selectSubtitleTrack` (ADR-056)
 until burn-in (MAR-111) needs the same rule server-side.
 

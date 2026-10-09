@@ -11216,6 +11216,13 @@
             "type": "number",
             "format": "double",
             "description": "Absolute start time in seconds."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Embedded chapter title, when the file carries one; null otherwise\n(derived intro/credits rows and chapter rows without a title tag)."
           }
         }
       },

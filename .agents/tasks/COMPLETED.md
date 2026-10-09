@@ -36,6 +36,8 @@
 - MAR-129 — AV1 playback verified on NAS
 - MAR-155 — User profiles, personas & preferences (ADR-072): 1:1 account↔profile, profile-owned content ceiling + avatar + preference registry, the self-service `me` tag, `/profile` page, player preference wiring, and the persona `kind` declaration (rendering deferred to MAR-081/MAR-089); feature doc `docs/features/user-profiles.md`
 - MAR-154 — Home "up next" rail (next episode per show, after the furthest finished one)
+- MAR-140 — Post-play finish behaviour: `playback.on_finish` profile preference (`stay`/`home`/`details`) applied when playback ends with no next episode (movie or last episode); the existing TV next-episode card/autoplay path is unchanged
+- MAR-070 — Chapter browsing: embedded chapter titles persisted (`media_markers.title`) and surfaced in a player Chapters tab with timing, numbered fallback, active highlight, and jump-to-chapter; skip intro/credits untouched
 - MAR-128 — HLS codec selection (HEVC/AV1): code complete — `LadderEncoder` codec×mechanism matrix, per-codec startup probe, H.264 fail-closed, and the VCN-2/AV1 dav1d fallback chain (`resolve_session_encoder`/`session_fallbacks`, unit-tested). Closed: the Edge/Safari browser-matrix verification and the doc-cell sync were absorbed into the pre-release environment gate (MAR-157).
 - MAR-145 — Streaming NAS re-verify: the three code fixes landed + unit-tested (ac3 5.1 PCE reorder, AV1 dav1d fallback chain, keyframe-less AV1 trickplay). Closed: the live NAS/browser re-verification of those plus Firefox remux engagement, the remux seek-disable contract, and the MI Rogue Nation recurrence were absorbed into MAR-157.
 
@@ -46,6 +48,7 @@
 - MAR-122 — Technical-info depth (profile/pix_fmt/color/channels shown, not hidden)
 - MAR-121 — Drop file page cache on probe/trickplay/scan teardown (the memory floor)
 - MAR-126 — Steady-state memory audit + NAS measurement
+- MAR-050 — Transcode-reason transparency: client-derived `PlaybackReason` explaining each item's direct/remux/HLS decision, a "Why?" disclosure in the quality tab, and a playback-mode badge with tooltip on item detail (web-only; no server decision needed)
 
 ## Lane 3 — Together
 - MAR-032 — Auth (sessions, Argon2id)
