@@ -81,8 +81,9 @@ impl ScoreMetric {
     }
 
     /// Whether this metric is an attention signal (feeds `mariner_popularity`).
+    /// `Votes` is a sample size, never a blended signal.
     pub fn is_attention(self) -> bool {
-        matches!(self, ScoreMetric::Popularity | ScoreMetric::Votes)
+        matches!(self, ScoreMetric::Popularity)
     }
 }
 

@@ -2,71 +2,9 @@
 //! (repository pattern; writes via the WriteActor).
 
 use crate::models::error::ModelError;
-use crate::models::provider_score::model::{
-    validate_score, NewProviderScore, ProviderScore, ScoreEntity, ScoreMetric,
-};
+use crate::models::provider_score::model::{ProviderScore, ScoreEntity, ScoreMetric};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
-use crate::ProviderScoreRowId;
 use sqlx::SqlitePool;
-
-/// Insert or replace many score rows through the WriteActor.
-///
-/// Conflict is on `(entity_type, entity_id, provider, metric)`; a re-enrichment
-/// overwrites the native value, scale, sample size, and normalized value.
-pub async fn upsert_many(
-    write_actor: &WriteActorHandle,
-    scores: &[NewProviderScore],
-) -> Result<(), ModelError> {
-    let now = crate::util::now_secs()?;
-    for score in scores {
-        validate_score(score)?;
-        write_actor
-            .upsert(
-                WritePriority::Low,
-                TableName::ProviderScores,
-                vec![
-                    "id",
-                    "entity_type",
-                    "entity_id",
-                    "provider",
-                    "metric",
-                    "value",
-                    "scale_min",
-                    "scale_max",
-                    "sample_size",
-                    "normalized",
-                    "updated_at",
-                ],
-                vec![
-                    SqlValue::text(ProviderScoreRowId::new().to_string()),
-                    SqlValue::text(score.entity.as_str()),
-                    SqlValue::text(score.entity_id.clone()),
-                    // Provider sources are normalized to lowercase at the
-                    // registry boundary, mirroring provider_ids.
-                    SqlValue::text(score.provider.to_ascii_lowercase()),
-                    SqlValue::text(score.metric.as_str()),
-                    SqlValue::real(score.value),
-                    SqlValue::real(score.scale_min),
-                    SqlValue::real(score.scale_max),
-                    SqlValue::opt_integer(score.sample_size),
-                    SqlValue::real(score.normalized()),
-                    SqlValue::integer(now),
-                ],
-                vec!["entity_type", "entity_id", "provider", "metric"],
-                vec![
-                    "value",
-                    "scale_min",
-                    "scale_max",
-                    "sample_size",
-                    "normalized",
-                    "updated_at",
-                ],
-            )
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    }
-    Ok(())
-}
 
 /// Every score row for one entity, ordered so the detail page renders a stable
 /// source list.

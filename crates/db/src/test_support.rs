@@ -467,8 +467,57 @@ pub async fn seed_metadata_override(
     .expect("seed_metadata_override: insert must succeed")
 }
 
-/// Seed a person with sensible defaults.
-///
+/// Seed a provider score row through the WriteActor (test factory).
+pub async fn seed_provider_score(
+    handle: &crate::write_actor::WriteActorHandle,
+    score: &crate::models::provider_score::NewProviderScore,
+) {
+    let now = now_secs();
+    handle
+        .upsert(
+            WritePriority::Low,
+            TableName::ProviderScores,
+            vec![
+                "id",
+                "entity_type",
+                "entity_id",
+                "provider",
+                "metric",
+                "value",
+                "scale_min",
+                "scale_max",
+                "sample_size",
+                "normalized",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(crate::ProviderScoreRowId::new().to_string()),
+                SqlValue::text(score.entity.as_str()),
+                SqlValue::text(score.entity_id.clone()),
+                SqlValue::text(score.provider.to_ascii_lowercase()),
+                SqlValue::text(score.metric.as_str()),
+                SqlValue::real(score.value),
+                SqlValue::real(score.scale_min),
+                SqlValue::real(score.scale_max),
+                SqlValue::opt_integer(score.sample_size),
+                SqlValue::real(score.normalized()),
+                SqlValue::integer(now),
+            ],
+            vec!["entity_type", "entity_id", "provider", "metric"],
+            vec![
+                "value",
+                "scale_min",
+                "scale_max",
+                "sample_size",
+                "normalized",
+                "updated_at",
+            ],
+        )
+        .await
+        .expect("seed_provider_score: upsert must succeed");
+}
+
+/// Seed a person with sensible defaults.///
 /// `provider_id` and `headshot_url` default to `None`.
 pub async fn seed_person(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Person {
     let now = now_secs();

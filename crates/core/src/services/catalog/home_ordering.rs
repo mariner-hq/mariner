@@ -16,8 +16,6 @@ use std::collections::HashMap;
 /// kept free of the browse-entry types so the policy is trivially testable.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RankInput {
-    /// Stable identity (id string) — used only for the diversity key fallback.
-    pub id: String,
     /// The library this candidate belongs to (the diversity key).
     pub library_id: String,
     /// Normalized Mariner quality score (0–100), when known.
@@ -93,7 +91,6 @@ mod tests {
         age_days: i64,
     ) -> RankInput {
         RankInput {
-            id: format!("{library}-{age_days}"),
             library_id: library.to_owned(),
             quality,
             popularity,

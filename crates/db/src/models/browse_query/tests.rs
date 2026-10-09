@@ -817,7 +817,7 @@ fn mariner_score_sort_tokens_parse() {
     // The legacy popularity token and the explicit mariner alias are one key.
     assert_eq!(
         parse_sort_key("mariner_popularity_asc").map(|k| k.field),
-        Some(SortField::Popularity)
+        Some(SortField::MarinerPopularity)
     );
     assert_eq!(
         sort_token(SortKey {
@@ -867,40 +867,29 @@ fn provider_score_clause_requires_a_valid_threshold() {
 
 #[tokio::test]
 async fn provider_score_filter_reads_the_normalized_registry() {
-    use crate::models::provider_score::{upsert_many, NewProviderScore, ScoreEntity, ScoreMetric};
+    use crate::models::provider_score::{NewProviderScore, ScoreEntity, ScoreMetric};
 
     let db = test_support::test_db().await;
     let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
     let high = seed_movie(&db, &lib.id, "/movies/high.mkv", "High", Some(2020), None).await;
     let low = seed_movie(&db, &lib.id, "/movies/low.mkv", "Low", Some(2021), None).await;
 
-    upsert_many(
-        &db.handle,
-        &[
-            NewProviderScore {
+    for (entity_id, value) in [(high.to_string(), 92.0), (low.to_string(), 30.0)] {
+        test_support::seed_provider_score(
+            &db.handle,
+            &NewProviderScore {
                 entity: ScoreEntity::Movie,
-                entity_id: high.to_string(),
+                entity_id,
                 provider: "rottentomatoes".to_owned(),
                 metric: ScoreMetric::CriticRating,
-                value: 92.0,
+                value,
                 scale_min: 0.0,
                 scale_max: 100.0,
                 sample_size: None,
             },
-            NewProviderScore {
-                entity: ScoreEntity::Movie,
-                entity_id: low.to_string(),
-                provider: "rottentomatoes".to_owned(),
-                metric: ScoreMetric::CriticRating,
-                value: 30.0,
-                scale_min: 0.0,
-                scale_max: 100.0,
-                sample_size: None,
-            },
-        ],
-    )
-    .await
-    .expect("seed scores");
+        )
+        .await;
+    }
 
     let query = BrowseQuery {
         scope: BrowseScope::All,

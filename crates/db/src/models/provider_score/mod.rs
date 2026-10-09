@@ -12,7 +12,7 @@ pub use model::{
     aggregate, normalize, provider_scale, provider_weight, scores_from_provider_metadata,
     validate_score, NewProviderScore, ProviderScore, ScoreEntity, ScoreMetric, ScoreSample,
 };
-pub use repo::{delete_for_entity, find_for_entity, upsert_many};
+pub use repo::{delete_for_entity, find_for_entity};
 
 #[cfg(test)]
 mod tests;

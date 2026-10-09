@@ -115,9 +115,9 @@ fn validate_score_rejects_inverted_scale_and_non_finite_values() {
 }
 
 #[tokio::test]
-async fn upsert_find_and_delete_round_trip() {
+async fn seed_find_and_delete_round_trip() {
     let db = test_db().await;
-    let rows = vec![NewProviderScore {
+    let score = NewProviderScore {
         entity: ScoreEntity::Movie,
         entity_id: "item-1".to_owned(),
         provider: "tmdb".to_owned(),
@@ -126,8 +126,8 @@ async fn upsert_find_and_delete_round_trip() {
         scale_min: 0.0,
         scale_max: 10.0,
         sample_size: Some(500),
-    }];
-    upsert_many(&db.handle, &rows).await.expect("upsert");
+    };
+    crate::test_support::seed_provider_score(&db.handle, &score).await;
 
     let found = find_for_entity(&db.pool, ScoreEntity::Movie, "item-1")
         .await
@@ -136,9 +136,11 @@ async fn upsert_find_and_delete_round_trip() {
     assert_eq!(found[0].normalized, 84.0);
 
     // A re-enrichment overwrites rather than duplicates.
-    let mut updated = rows.clone();
-    updated[0].value = 9.0;
-    upsert_many(&db.handle, &updated).await.expect("re-upsert");
+    let updated = NewProviderScore {
+        value: 9.0,
+        ..score.clone()
+    };
+    crate::test_support::seed_provider_score(&db.handle, &updated).await;
     let found = find_for_entity(&db.pool, ScoreEntity::Movie, "item-1")
         .await
         .expect("find");

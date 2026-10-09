@@ -97,8 +97,9 @@ pub enum SortField {
     ReleaseDate,
     /// Provider rating.
     Rating,
-    /// Provider popularity signal.
-    Popularity,
+    /// Normalized Mariner attention score (0–100) — the `popularity`/
+    /// `mariner_popularity` tokens both resolve here.
+    MarinerPopularity,
     /// Normalized Mariner quality score (0–100).
     MarinerScore,
     /// Runtime in minutes (shows: average episode runtime).
@@ -295,7 +296,7 @@ pub fn sort_token(key: SortKey) -> String {
         SortField::Year => "year",
         SortField::ReleaseDate => "release_date",
         SortField::Rating => "rating",
-        SortField::Popularity => "popularity",
+        SortField::MarinerPopularity => "popularity",
         SortField::MarinerScore => "mariner_score",
         SortField::Runtime => "runtime",
         SortField::Size => "size",
@@ -323,7 +324,7 @@ pub fn parse_sort_key(token: &str) -> Option<SortKey> {
         "year" => SortField::Year,
         "release_date" | "release" => SortField::ReleaseDate,
         "rating" => SortField::Rating,
-        "popularity" | "mariner_popularity" => SortField::Popularity,
+        "popularity" | "mariner_popularity" => SortField::MarinerPopularity,
         "mariner_score" | "score" | "mariner" => SortField::MarinerScore,
         "runtime" => SortField::Runtime,
         "size" => SortField::Size,
@@ -476,10 +477,12 @@ pub fn validate_clause(
                 ));
             }
             match value {
-                FilterValue::Number(_) | FilterValue::Float(_) => {}
+                FilterValue::Number(_) => {}
+                FilterValue::Float(amount)
+                    if amount.is_finite() && (0.0..=100.0).contains(amount) => {}
                 _ => {
                     return Err(ModelError::InvalidModel(
-                        "mariner_score expects a numeric value",
+                        "mariner_score expects a finite number between 0 and 100",
                     ))
                 }
             }

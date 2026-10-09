@@ -58,3 +58,10 @@ provider-specific column per source does not scale to "ten more providers".
 One normalized registry plus one aggregate makes sorting, filtering, and the
 home ranker (ADR-078) speak the same language, while keeping the raw provider
 truth queryable.
+
+**Amendment (2026-10-09):** two clarifications the sweep recorded. (1) `votes`
+is a sample size only — it is never blended as an attention signal; the
+aggregate's attention side is `popularity` alone. (2) The sample-size
+confidence term is `1.0 + ln(1 + votes)` (a floor of 1.0, so a zero-sample
+rating is not discarded entirely), not the bare `ln(1+votes)` the original text
+implied.

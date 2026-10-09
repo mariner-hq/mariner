@@ -298,6 +298,12 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), Mo
         &crate::models::provider_id::show_ref(&id),
     )
     .await?;
+    crate::models::provider_score::delete_for_entity(
+        write_actor,
+        crate::models::provider_score::ScoreEntity::Show,
+        &crate::models::provider_id::show_ref(&id),
+    )
+    .await?;
     Ok(())
 }
 

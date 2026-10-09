@@ -16,19 +16,21 @@ impl WriteActor {
         entity_id: &str,
         metadata: &ProviderMetadata,
     ) -> Result<(), WriteError> {
-        if metadata.provider.trim().is_empty() {
-            return Ok(());
-        }
-        let rows = scores_from_provider_metadata(
-            entity,
-            entity_id,
-            metadata.provider.as_str(),
-            metadata.vote_average,
-            metadata.vote_count,
-            metadata.score,
-        );
-        if !rows.is_empty() {
-            self.upsert_provider_scores(&rows).await?;
+        // A named provider contributes score rows; an NFO import (no provider)
+        // does not — but the aggregate is still refreshed so a provider-less
+        // re-import cannot leave a stale Mariner score behind.
+        if !metadata.provider.trim().is_empty() {
+            let rows = scores_from_provider_metadata(
+                entity,
+                entity_id,
+                metadata.provider.as_str(),
+                metadata.vote_average,
+                metadata.vote_count,
+                metadata.score,
+            );
+            if !rows.is_empty() {
+                self.upsert_provider_scores(&rows).await?;
+            }
         }
         self.refresh_mariner_scores(entity, entity_id).await
     }
@@ -99,9 +101,13 @@ impl WriteActor {
         let (score, popularity) = aggregate(&samples);
         match entity {
             ScoreEntity::Movie | ScoreEntity::Episode => {
+                // Guarded: a no-op UPDATE would still fire the search-index
+                // sync trigger, so only write when the aggregate actually
+                // changes (`IS NOT` handles NULLs).
                 sqlx::query(
                     "UPDATE media_metadata SET mariner_score = ?1, mariner_popularity = ?2 \
-                     WHERE media_item_id = ?3",
+                     WHERE media_item_id = ?3 \
+                       AND (mariner_score IS NOT ?1 OR mariner_popularity IS NOT ?2)",
                 )
                 .bind(score)
                 .bind(popularity)
@@ -112,7 +118,8 @@ impl WriteActor {
             ScoreEntity::Show => {
                 sqlx::query(
                     "UPDATE tv_shows SET mariner_score = ?1, mariner_popularity = ?2 \
-                     WHERE id = ?3",
+                     WHERE id = ?3 \
+                       AND (mariner_score IS NOT ?1 OR mariner_popularity IS NOT ?2)",
                 )
                 .bind(score)
                 .bind(popularity)
