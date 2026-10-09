@@ -61,6 +61,8 @@ pub enum PreferenceSection {
     Playback,
     Subtitles,
     Accessibility,
+    /// Product/onboarding state the viewer does not tune directly.
+    Onboarding,
 }
 
 impl PreferenceSection {
@@ -70,6 +72,7 @@ impl PreferenceSection {
             PreferenceSection::Playback => "playback",
             PreferenceSection::Subtitles => "subtitles",
             PreferenceSection::Accessibility => "accessibility",
+            PreferenceSection::Onboarding => "onboarding",
         }
     }
 }
@@ -82,6 +85,10 @@ pub struct PreferenceDef {
     /// JSON literal; parsed by [`default_value`] and validated by a registry test.
     pub default_json: &'static str,
     pub section: PreferenceSection,
+    /// Hidden preferences are still stored, validated, and transported (their
+    /// value is readable by the client), but the settings UI must never render
+    /// them as a control. They carry product state, not viewer-facing tuning.
+    pub hidden: bool,
 }
 
 /// Where a preference's effective value came from.
@@ -98,48 +105,63 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
         kind: PreferenceKind::Bool,
         default_json: "true",
         section: PreferenceSection::Playback,
+        hidden: false,
     },
     PreferenceDef {
         key: "playback.next_up_wait",
         kind: PreferenceKind::IntRange { min: 0, max: 30 },
         default_json: "10",
         section: PreferenceSection::Playback,
+        hidden: false,
     },
     PreferenceDef {
         key: "playback.on_finish",
         kind: PreferenceKind::OneOf(&["stay", "home", "details"]),
         default_json: "\"stay\"",
         section: PreferenceSection::Playback,
+        hidden: false,
     },
     PreferenceDef {
         key: "playback.resume_behaviour",
         kind: PreferenceKind::OneOf(&["ask", "resume", "restart"]),
         default_json: "\"ask\"",
         section: PreferenceSection::Playback,
+        hidden: false,
     },
     PreferenceDef {
         key: "playback.default_volume",
         kind: PreferenceKind::Percent,
         default_json: "70",
         section: PreferenceSection::Playback,
+        hidden: false,
     },
     PreferenceDef {
         key: "subtitles.default_mode",
         kind: PreferenceKind::OneOf(&["off", "always", "foreign_audio"]),
         default_json: "\"always\"",
         section: PreferenceSection::Subtitles,
+        hidden: false,
     },
     PreferenceDef {
         key: "subtitles.preferred_language",
         kind: PreferenceKind::Language,
         default_json: "\"\"",
         section: PreferenceSection::Subtitles,
+        hidden: false,
     },
     PreferenceDef {
         key: "subtitles.prefer_forced",
         kind: PreferenceKind::Bool,
         default_json: "false",
         section: PreferenceSection::Subtitles,
+        hidden: false,
+    },
+    PreferenceDef {
+        key: "onboarding.tour_completed",
+        kind: PreferenceKind::Bool,
+        default_json: "false",
+        section: PreferenceSection::Onboarding,
+        hidden: true,
     },
 ];
 
@@ -250,6 +272,20 @@ mod tests {
                 def.key
             );
         }
+    }
+
+    #[test]
+    fn hidden_tour_preference_is_flagged_and_defaults_off() {
+        let def = find_preference_def("onboarding.tour_completed").unwrap();
+        assert!(
+            def.hidden,
+            "the tour preference must not render as a setting"
+        );
+        assert_eq!(default_value(def), json!(false));
+        assert!(PROFILE_PREFERENCES
+            .iter()
+            .filter(|d| !d.hidden)
+            .all(|d| d.key != "onboarding.tour_completed"));
     }
 
     #[test]

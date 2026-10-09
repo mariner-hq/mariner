@@ -5,6 +5,7 @@ import {
   Activity,
   Bell,
   ChevronDown,
+  Compass,
   LogOut,
   Maximize2,
   PanelLeftClose,
@@ -32,6 +33,8 @@ export interface ShellTopBarProps {
   onSignOut: () => void;
   /** Open the caller's own profile page. */
   onOpenProfile: () => void;
+  /** Replay the product tour (help). */
+  onReplayTour: () => void;
   displayName: string;
   /** Resolved avatar URL for the capsule (null renders initials). */
   avatarUrl?: string | null;
@@ -85,6 +88,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   onMarkAllRead,
   onSignOut,
   onOpenProfile,
+  onReplayTour,
   displayName,
   avatarUrl,
   username,
@@ -166,6 +170,16 @@ export const ShellTopBar = memo(function ShellTopBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 md:gap-2.5">
+        {/* Help / product tour — replays the guided tour. */}
+        <button
+          type="button"
+          onClick={onReplayTour}
+          aria-label={strings.shell.nav.help}
+          title={strings.shell.nav.help}
+          className="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-white/10 hover:text-on-surface"
+        >
+          <Compass className="h-5 w-5" aria-hidden="true" />
+        </button>
         <Popover
           label={unreadCount > 0 ? strings.activity.unreadCount(unreadCount) : strings.activity.title}
           contentClassName="w-80"

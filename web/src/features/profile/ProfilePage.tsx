@@ -29,6 +29,9 @@ import { SessionList } from "@/features/profile/components/SessionList";
 function groupBySection(preferences: Preference[]): Array<[string, Preference[]]> {
   const groups = new Map<string, Preference[]>();
   for (const preference of preferences) {
+    // Hidden preferences carry product state (e.g. onboarding completion) the
+    // client reads but must never render as a settings control.
+    if (preference.hidden) continue;
     const list = groups.get(preference.section) ?? [];
     list.push(preference);
     groups.set(preference.section, list);

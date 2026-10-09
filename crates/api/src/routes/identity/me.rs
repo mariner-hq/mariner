@@ -350,6 +350,58 @@ mod tests {
         assert!(prefs
             .iter()
             .all(|p| p["kind"].is_string() && p["section"].is_string()));
+        // Hidden product state is transported (readable) but flagged so the
+        // settings UI never renders it.
+        let tour = prefs
+            .iter()
+            .find(|p| p["key"] == "onboarding.tour_completed")
+            .expect("tour preference is registered");
+        assert_eq!(tour["hidden"], true);
+        assert_eq!(tour["value"], false);
+        assert!(prefs
+            .iter()
+            .filter(|p| p["key"] != "onboarding.tour_completed")
+            .all(|p| p["hidden"] == false));
+    }
+
+    #[tokio::test]
+    async fn tour_completion_round_trips() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let app = test_app(state);
+
+        let (status, body) = call(
+            &app,
+            "PUT",
+            "/api/v1/me/preferences/onboarding.tour_completed",
+            Some(&token),
+            Some(serde_json::json!({"value": true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["value"], true);
+        assert_eq!(body["source"], "profile");
+
+        let (status, body) = call(&app, "GET", "/api/v1/me/preferences", Some(&token), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let tour = body["preferences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["key"] == "onboarding.tour_completed")
+            .unwrap();
+        assert_eq!(tour["value"], true);
+
+        let (status, body) = call(
+            &app,
+            "DELETE",
+            "/api/v1/me/preferences/onboarding.tour_completed",
+            Some(&token),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["value"], false);
+        assert_eq!(body["source"], "default");
     }
 
     #[tokio::test]
