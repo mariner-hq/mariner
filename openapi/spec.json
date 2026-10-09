@@ -10720,6 +10720,22 @@
           "library_id": {
             "type": "string"
           },
+          "mariner_popularity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner attention score (0–100) aggregated across all sources."
+          },
+          "mariner_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner quality score (0–100) aggregated across all sources."
+          },
           "missing_since": {
             "type": [
               "integer",
@@ -13041,6 +13057,22 @@
           },
           "library_id": {
             "type": "string"
+          },
+          "mariner_popularity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner attention score (0–100) aggregated across all sources."
+          },
+          "mariner_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner quality score (0–100) aggregated across all sources."
           },
           "next_aired": {
             "type": [

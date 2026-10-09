@@ -411,6 +411,8 @@ pub async fn seed_media_metadata(
         original_country: None,
         budget: None,
         revenue: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: now,
         updated_at: now,
     }
@@ -845,6 +847,8 @@ pub async fn seed_tv_show(
         next_aired: None,
         average_runtime: None,
         score: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: now,
         updated_at: now,
     }
@@ -1389,6 +1393,8 @@ pub async fn insert_media_metadata(
         original_country: None,
         budget: None,
         revenue: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: new.created_at(),
         updated_at: new.updated_at(),
     })
@@ -1579,6 +1585,8 @@ pub async fn insert_tv_show(
         next_aired: None,
         average_runtime: None,
         score: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: new.created_at,
         updated_at: new.updated_at,
     })

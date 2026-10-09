@@ -436,6 +436,10 @@ pub struct ItemResponse {
     pub budget: Option<i64>,
     /// Movie revenue in USD (movies only).
     pub revenue: Option<i64>,
+    /// Normalized Mariner quality score (0–100) aggregated across all sources.
+    pub mariner_score: Option<f64>,
+    /// Normalized Mariner attention score (0–100) aggregated across all sources.
+    pub mariner_popularity: Option<f64>,
     /// Trailers/videos — populated on the item-detail endpoint only (lists
     /// leave it empty; a per-item trailer fetch would N+1 every listing).
     #[schema(required)]
@@ -762,6 +766,8 @@ impl ItemResponse {
             original_country: meta.and_then(|m| m.original_country.clone()),
             budget: meta.and_then(|m| m.budget),
             revenue: meta.and_then(|m| m.revenue),
+            mariner_score: meta.and_then(|m| m.mariner_score),
+            mariner_popularity: meta.and_then(|m| m.mariner_popularity),
             trailers: Vec::new(),
             companies: Vec::new(),
             has_overrides: meta.map(|m| m.has_overrides).unwrap_or(false),
@@ -1096,6 +1102,10 @@ pub struct ShowResponse {
     pub original_network: Option<String>,
     /// Provider popularity/score signal.
     pub score: Option<f64>,
+    /// Normalized Mariner quality score (0–100) aggregated across all sources.
+    pub mariner_score: Option<f64>,
+    /// Normalized Mariner attention score (0–100) aggregated across all sources.
+    pub mariner_popularity: Option<f64>,
     /// First air date (unix seconds).
     pub first_aired: Option<i64>,
     /// Last air date (unix seconds).
@@ -1208,6 +1218,8 @@ impl ShowResponse {
             original_country: show.original_country.clone(),
             original_network: show.original_network.clone(),
             score: show.score,
+            mariner_score: show.mariner_score,
+            mariner_popularity: show.mariner_popularity,
             first_aired: show.first_aired,
             last_aired: show.last_aired,
             next_aired: show.next_aired,

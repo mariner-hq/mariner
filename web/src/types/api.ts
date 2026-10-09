@@ -3405,6 +3405,16 @@ export interface components {
             has_overrides: boolean;
             id: string;
             library_id: string;
+            /**
+             * Format: double
+             * @description Normalized Mariner attention score (0–100) aggregated across all sources.
+             */
+            mariner_popularity?: number | null;
+            /**
+             * Format: double
+             * @description Normalized Mariner quality score (0–100) aggregated across all sources.
+             */
+            mariner_score?: number | null;
             /** Format: int64 */
             missing_since?: number | null;
             /** Format: int64 */
@@ -4378,6 +4388,16 @@ export interface components {
              */
             last_aired?: number | null;
             library_id: string;
+            /**
+             * Format: double
+             * @description Normalized Mariner attention score (0–100) aggregated across all sources.
+             */
+            mariner_popularity?: number | null;
+            /**
+             * Format: double
+             * @description Normalized Mariner quality score (0–100) aggregated across all sources.
+             */
+            mariner_score?: number | null;
             /**
              * Format: int64
              * @description Next air date (unix seconds).
