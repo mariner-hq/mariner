@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { Info } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -22,10 +21,7 @@ function capabilityProbe(): HTMLVideoElement | null {
 /** Pre-play hint of how this item will play on the current device, with the
  *  reason behind it. Renders nothing until the item is probed. */
 export function PlaybackModeBadge({ summary }: { summary: TechnicalSummary | null }) {
-  const explanation = useMemo(
-    () => (summary ? explainPlaybackMode(capabilityProbe(), summary) : null),
-    [summary],
-  );
+  const explanation = summary ? explainPlaybackMode(capabilityProbe(), summary) : null;
   if (!explanation) return null;
 
   return (

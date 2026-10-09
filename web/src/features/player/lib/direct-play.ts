@@ -162,6 +162,15 @@ function isHighBitDepth(summary: TechnicalSummary | null): boolean {
   return /(10le|12le|10be|12be|p01[026]|yuv420p1[02]|yuv422p1[02]|yuv444p1[02])/.test(fmt);
 }
 
+/** Whether the source's container is one the player understands — either
+ *  natively playable (`CONTAINER_MIME`) or remuxable (`REMUXABLE_CONTAINERS`).
+ *  Distinguishes a genuine container gap from a codec gap in the HLS reason. */
+function hasKnownContainer(summary: TechnicalSummary | null): boolean {
+  if (directPlayMime(summary)) return true;
+  const tokens = (summary?.container ?? "").split(",").map((token) => token.trim().toLowerCase());
+  return tokens.some((token) => REMUXABLE_CONTAINERS.includes(token));
+}
+
 /** Why an item plays the way it does — the per-item transparency layer.
  *  Client-derived on purpose: the server cannot observe the
  *  browser's codec support, so only the client can answer "will THIS device
@@ -175,7 +184,8 @@ export type PlaybackReason =
   | "codec_unsupported"
   | "container_unsupported"
   | "probe_unavailable"
-  | "party_session";
+  | "party_session"
+  | "playback_error";
 
 export interface PlaybackExplanation {
   mode: Exclude<PlaybackMode, null>;
@@ -193,18 +203,12 @@ export function explainPlaybackMode(
   if (isHighBitDepth(summary)) return { mode: "hls", reason: "high_bit_depth" };
   if (canDirectPlay(video, summary)) return { mode: "direct", reason: "direct_supported" };
   if (canRemuxPlay(video, summary)) return { mode: "remux", reason: "remux_container" };
-  // Direct play failed. A recognised container whose codecs this engine
-  // rejects is a codec gap; an unrecognised container is a container gap.
+  // Direct play failed. A container the browser can't open natively but the
+  // server can remux (`REMUXABLE_CONTAINERS`) still means the real gap is the
+  // codecs, so only a container we can neither play nor remux is a container
+  // gap.
   return {
     mode: "hls",
-    reason: directPlayMime(summary) ? "codec_unsupported" : "container_unsupported",
+    reason: hasKnownContainer(summary) ? "codec_unsupported" : "container_unsupported",
   };
-}
-
-/** Decide how an item plays (mode only). */
-export function decidePlaybackMode(
-  video: HTMLVideoElement | null,
-  summary: TechnicalSummary | null,
-): Exclude<PlaybackMode, null> {
-  return explainPlaybackMode(video, summary).mode;
 }

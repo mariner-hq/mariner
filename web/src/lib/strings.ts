@@ -535,6 +535,8 @@ export const strings = {
       "This file hasn't been analysed yet, so the server streams a safe conversion.",
     reasonPartySession:
       "Watch-together rooms stream one shared session, so this is converted for everyone.",
+    reasonPlaybackError:
+      "Direct playback failed on your device, so the server switched to a safe conversion.",
     // While a first-play remux (WI-5 v2) is still growing, seeking is
     // disabled — the hint explains the wait without promising an exact time.
     remuxPreparing: "Full quality ready in about a minute — seeking will be enabled.",

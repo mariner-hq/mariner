@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   canDirectPlay,
   canRemuxPlay,
-  decidePlaybackMode,
   directPlayMime,
   explainPlaybackMode,
   remuxableCodecs,
@@ -158,10 +157,13 @@ describe("remux (Direct Stream, WI-5)", () => {
   });
 });
 
-describe("decidePlaybackMode", () => {
+describe("playback mode decision", () => {
+  const modeOf = (video: HTMLVideoElement, summary: TechnicalSummary) =>
+    explainPlaybackMode(video, summary).mode;
+
   it("prefers direct play when the source is playable", () => {
     const video = videoWith((probe) => (probe.includes("avc1.64001F") ? "probably" : ""));
-    expect(decidePlaybackMode(video, summary())).toBe("direct");
+    expect(modeOf(video, summary())).toBe("direct");
   });
 
   it("routes >8-bit sources to HLS even when the browser claims to play them (10-bit AV1 black screen)", () => {
@@ -172,26 +174,26 @@ describe("decidePlaybackMode", () => {
     // never direct-play or remux.
     const video = videoWith(() => "probably");
     const tenBit = summary({ container: "matroska,webm", video_codec: "av1", audio_codec: "opus", video_pix_fmt: "yuv420p10le" });
-    expect(decidePlaybackMode(video, tenBit)).toBe("hls");
+    expect(modeOf(video, tenBit)).toBe("hls");
     // p010 (VAAPI decode path) and 12-bit formats gate too.
-    expect(decidePlaybackMode(video, summary({ ...tenBit, video_pix_fmt: "p010" }))).toBe("hls");
-    expect(decidePlaybackMode(video, summary({ ...tenBit, video_pix_fmt: "yuv420p12le" }))).toBe("hls");
+    expect(modeOf(video, summary({ ...tenBit, video_pix_fmt: "p010" }))).toBe("hls");
+    expect(modeOf(video, summary({ ...tenBit, video_pix_fmt: "yuv420p12le" }))).toBe("hls");
     // 8-bit AV1 stays direct — Land of Fear plays fine (same container, 8-bit).
-    expect(decidePlaybackMode(video, summary({ ...tenBit, video_pix_fmt: "yuv420p" }))).toBe("direct");
+    expect(modeOf(video, summary({ ...tenBit, video_pix_fmt: "yuv420p" }))).toBe("direct");
   });
 
   it("falls to remux when the container is not playable but the codecs are", () => {
     // Accept video/mp4 but reject video/x-matroska.
     const video = videoWith((probe) => (probe.startsWith("video/mp4") ? "maybe" : ""));
-    expect(decidePlaybackMode(video, summary({ container: "matroska,webm" }))).toBe("remux");
+    expect(modeOf(video, summary({ container: "matroska,webm" }))).toBe("remux");
   });
 
   it("falls to HLS when neither direct nor remux is playable", () => {
     const video = videoWith(() => "");
-    expect(decidePlaybackMode(video, summary({ container: "matroska,webm" }))).toBe("hls");
+    expect(modeOf(video, summary({ container: "matroska,webm" }))).toBe("hls");
     // Non-remuxable codecs (mpeg4) skip remux entirely.
     expect(
-      decidePlaybackMode(video, summary({ container: "avi", video_codec: "mpeg4", audio_codec: "mp3" })),
+      modeOf(video, summary({ container: "avi", video_codec: "mpeg4", audio_codec: "mp3" })),
     ).toBe("hls");
   });
 });
@@ -222,11 +224,18 @@ describe("explainPlaybackMode (MAR-050 reasons)", () => {
 
   it("distinguishes an unrecognised container from an unsupported codec", () => {
     const video = videoWith(() => "");
-    expect(explainPlaybackMode(video, summary({ container: "flv" }))).toEqual({
+    // A container the player can neither play nor remux is a container gap.
+    expect(explainPlaybackMode(video, summary({ container: "ogg" }))).toEqual({
       mode: "hls",
       reason: "container_unsupported",
     });
+    // A remuxable container the browser still refuses is a codec gap — even
+    // one (flv) with no native MIME mapping.
     expect(explainPlaybackMode(video, summary({ container: "matroska,webm" }))).toEqual({
+      mode: "hls",
+      reason: "codec_unsupported",
+    });
+    expect(explainPlaybackMode(video, summary({ container: "flv" }))).toEqual({
       mode: "hls",
       reason: "codec_unsupported",
     });

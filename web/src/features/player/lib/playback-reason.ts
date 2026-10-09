@@ -30,5 +30,7 @@ export function playbackReasonText(reason: PlaybackReason): string {
       return strings.player.reasonProbeUnavailable;
     case "party_session":
       return strings.player.reasonPartySession;
+    case "playback_error":
+      return strings.player.reasonPlaybackError;
   }
 }
