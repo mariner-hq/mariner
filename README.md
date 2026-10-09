@@ -232,7 +232,10 @@ browser can handle them and adaptively streams (HLS with auto quality
 selection) otherwise, with subtitle track switching, a manual subtitle
 sync offset, seek-bar previews drawn from trickplay thumbnails,
 resume-from-where-you-left-off, a "next up" card that rolls straight
-into the next episode, and a Skip Intro/Skip Credits pill over real
+into the next episode (with a configurable finish action when a movie or the
+final episode ends), browsable embedded chapters with jump-to-chapter, a
+plain-language "why is this transcoding?" disclosure and a per-item playback
+badge, and a Skip Intro/Skip Credits pill over real
 markers (embedded chapters, cross-episode audio analysis, or manual
 admin overrides — never a guess) with a 5 s auto-dismiss countdown and
 a credits heads-up 30 s before the outro. Every listing — a library, a
@@ -266,7 +269,7 @@ is live too: start a session from an item page or the player, gather in
 the lobby, and everyone rides one server-authoritative timeline — play,
 pause, and seek sync the room (drift-corrected), with the shared HLS
 session doing the transcoding once per household. Surfaces that aren't
-wired yet (cast to devices, chapters) stay hidden rather than showing
+wired yet (cast to devices) stay hidden rather than showing
 fake controls.
 
 ## Benchmarking

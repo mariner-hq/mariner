@@ -714,8 +714,11 @@ erDiagram
   purpose: `chapter` rows also feed MAR-070), `source` is `embedded` |
   `detection` | `manual` with a unique `(media_item_id, kind, source,
   start_seconds)` so same-kind rows from different sources coexist.
-  `start_seconds` is NOT NULL; `end_seconds` NULL (point markers, D-4 — the
-  player requires an end to offer a skip). `derived_from_chapter_id` links
+   `start_seconds` is NOT NULL; `end_seconds` NULL (point markers, D-4 — the
+   player requires an end to offer a skip). `title` (MAR-070) carries the
+   embedded chapter's ffprobe title, NULL when absent and for derived
+   intro/credits rows; it feeds the player's Chapters tab and never the skip
+   path. `derived_from_chapter_id` links
   detection rows back to their embedded chapter; `detection_method`
   (`audio` | `structural` | `fused`) is diagnostic provenance for the corpus pass, never
   read by the player/API/precedence. Manual rows are per-kind replacements

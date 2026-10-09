@@ -36,6 +36,8 @@
 - MAR-129 — AV1 playback verified on NAS
 - MAR-155 — User profiles, personas & preferences (ADR-072): 1:1 account↔profile, profile-owned content ceiling + avatar + preference registry, the self-service `me` tag, `/profile` page, player preference wiring, and the persona `kind` declaration (rendering deferred to MAR-081/MAR-089); feature doc `docs/features/user-profiles.md`
 - MAR-154 — Home "up next" rail (next episode per show, after the furthest finished one)
+- MAR-140 — Post-play finish behaviour: `playback.on_finish` profile preference (`stay`/`home`/`details`) applied when playback ends with no next episode (movie or last episode); the existing TV next-episode card/autoplay path is unchanged
+- MAR-070 — Chapter browsing: embedded chapter titles persisted (`media_markers.title`) and surfaced in a player Chapters tab with timing, numbered fallback, active highlight, and jump-to-chapter; skip intro/credits untouched
 
 ## Lane 2 — Trust & Transparency
 - MAR-013 — API scaffolding (Axum, health, OpenAPI)
@@ -44,6 +46,7 @@
 - MAR-122 — Technical-info depth (profile/pix_fmt/color/channels shown, not hidden)
 - MAR-121 — Drop file page cache on probe/trickplay/scan teardown (the memory floor)
 - MAR-126 — Steady-state memory audit + NAS measurement
+- MAR-050 — Transcode-reason transparency: client-derived `PlaybackReason` explaining each item's direct/remux/HLS decision, a "Why?" disclosure in the quality tab, and a playback-mode badge with tooltip on item detail (web-only; no server decision needed)
 
 ## Lane 3 — Together
 - MAR-032 — Auth (sessions, Argon2id)
