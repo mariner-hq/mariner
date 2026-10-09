@@ -20,7 +20,7 @@ export function WelcomeTour({ enabled }: { enabled: boolean }) {
   const rect = useAnchoredRect(element);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  // Focus trap, Escape-to-dismiss, and scroll lock for the overlay (ADR-049).
+  // Focus trap, Escape-to-dismiss, and scroll lock for the overlay.
   useModalFocus(active, panelRef, finish);
 
   // Arrow keys drive the steps on top of the focus trap's Escape handling.

@@ -358,7 +358,7 @@ export interface RoadmapChange {
 
 /** A release/changelog entry. `releasedAt` is Unix seconds, formatted with
  *  `formatDate` at the presentation layer. Mock-backed until the real release
- *  source lands (MAR-098 follow-up). */
+ *  source lands. */
 export interface RoadmapRelease {
   version: string;
   title: string;
