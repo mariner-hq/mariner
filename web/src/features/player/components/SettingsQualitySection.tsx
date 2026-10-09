@@ -1,14 +1,16 @@
-import { Check, Info } from "lucide-react";
+import { useId, useState } from "react";
+import { Check, ChevronDown, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
+import { playbackReasonText } from "@/features/player/lib/playback-reason";
 import type { QualityOption } from "@/features/player/hooks/use-player";
-import type { PlaybackMode } from "@/features/player/lib/direct-play";
+import type { PlaybackExplanation } from "@/features/player/lib/direct-play";
 
 export interface SettingsQualitySectionProps {
-  /** How this item is playing — decided under the hood; the tab reads it to
-   *  describe the experience honestly without exposing the direct/remux/HLS
-   *  mechanics. */
-  mode: PlaybackMode;
+  /** How this item is playing and why — decided under the hood; the tab reads
+   *  it to describe the experience honestly without exposing the
+   *  direct/remux/HLS mechanics. `null` = undecided. */
+  explanation: PlaybackExplanation | null;
   /** Quality tiers from the parsed HLS renditions, Auto first. */
   qualities: QualityOption[];
   activeQuality: string;
@@ -22,12 +24,17 @@ export interface SettingsQualitySectionProps {
 /** The quality tab: a plain-language note about how this item is playing and
  *  the rendition ladder (HLS only — direct play has none). */
 export function SettingsQualitySection({
-  mode,
+  explanation,
   qualities,
   activeQuality,
   onQualityChange,
   controllable = true,
 }: SettingsQualitySectionProps) {
+  const [whyOpen, setWhyOpen] = useState(false);
+  const whyId = useId();
+  const mode = explanation?.mode ?? null;
+  const description = explanation ? playbackReasonText(explanation.reason) : null;
+
   return (
     <section aria-label={strings.player.quality}>
       {/* Direct play and remux need no ladder — the note is plain-language
@@ -43,6 +50,28 @@ export function SettingsQualitySection({
               : strings.player.transcodeReason}
         </span>
       </div>
+      {description && (
+        <div className="mb-3">
+          <button
+            type="button"
+            aria-expanded={whyOpen}
+            aria-controls={whyOpen ? whyId : undefined}
+            onClick={() => setWhyOpen((open) => !open)}
+            className="inline-flex items-center gap-1 text-sm font-medium text-accent-sea-glass transition-colors hover:text-on-surface"
+          >
+            {strings.player.why}
+            <ChevronDown
+              className={cn("h-3.5 w-3.5 transition-transform", whyOpen && "rotate-180")}
+              aria-hidden="true"
+            />
+          </button>
+          {whyOpen && (
+            <p id={whyId} className="mt-1.5 text-sm text-on-surface-variant">
+              {description}
+            </p>
+          )}
+        </div>
+      )}
       {mode !== "direct" && mode !== "remux" && (
         <>
           {/* Safari plays HLS natively — the browser picks the rendition; the

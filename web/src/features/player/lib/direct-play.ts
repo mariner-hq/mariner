@@ -162,16 +162,53 @@ function isHighBitDepth(summary: TechnicalSummary | null): boolean {
   return /(10le|12le|10be|12be|p01[026]|yuv420p1[02]|yuv422p1[02]|yuv444p1[02])/.test(fmt);
 }
 
-/** Decide how an item plays: direct when the browser plays the source
+/** Whether the source's container is one the player understands — either
+ *  natively playable (`CONTAINER_MIME`) or remuxable (`REMUXABLE_CONTAINERS`).
+ *  Distinguishes a genuine container gap from a codec gap in the HLS reason. */
+function hasKnownContainer(summary: TechnicalSummary | null): boolean {
+  if (directPlayMime(summary)) return true;
+  const tokens = (summary?.container ?? "").split(",").map((token) => token.trim().toLowerCase());
+  return tokens.some((token) => REMUXABLE_CONTAINERS.includes(token));
+}
+
+/** Why an item plays the way it does — the per-item transparency layer.
+ *  Client-derived on purpose: the server cannot observe the
+ *  browser's codec support, so only the client can answer "will THIS device
+ *  transcode?". `probe_unavailable` and `party_session` are assigned by the
+ *  provider (probe error / shared party session); the rest come from
+ *  `explainPlaybackMode`. */
+export type PlaybackReason =
+  | "direct_supported"
+  | "remux_container"
+  | "high_bit_depth"
+  | "codec_unsupported"
+  | "container_unsupported"
+  | "probe_unavailable"
+  | "party_session"
+  | "playback_error";
+
+export interface PlaybackExplanation {
+  mode: Exclude<PlaybackMode, null>;
+  reason: PlaybackReason;
+}
+
+/** Decide how an item plays AND why: direct when the browser plays the source
  *  container+codecs; remux (Direct Stream) when it can't play the container
  *  but the codecs are fMP4-remuxable; HLS (transcode) otherwise. */
-export function decidePlaybackMode(
+export function explainPlaybackMode(
   video: HTMLVideoElement | null,
   summary: TechnicalSummary | null,
-): Exclude<PlaybackMode, null> {
+): PlaybackExplanation {
   // >8-bit sources never direct-play or remux (see `isHighBitDepth`).
-  if (isHighBitDepth(summary)) return "hls";
-  if (canDirectPlay(video, summary)) return "direct";
-  if (canRemuxPlay(video, summary)) return "remux";
-  return "hls";
+  if (isHighBitDepth(summary)) return { mode: "hls", reason: "high_bit_depth" };
+  if (canDirectPlay(video, summary)) return { mode: "direct", reason: "direct_supported" };
+  if (canRemuxPlay(video, summary)) return { mode: "remux", reason: "remux_container" };
+  // Direct play failed. A container the browser can't open natively but the
+  // server can remux (`REMUXABLE_CONTAINERS`) still means the real gap is the
+  // codecs, so only a container we can neither play nor remux is a container
+  // gap.
+  return {
+    mode: "hls",
+    reason: hasKnownContainer(summary) ? "codec_unsupported" : "container_unsupported",
+  };
 }
