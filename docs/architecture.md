@@ -1215,7 +1215,9 @@ Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the li
 | `download.opensubtitles.base_url` | `Option<String>` | provider default | `MARINER_SUBTITLES__DOWNLOAD__BASE_URL` |
 | `download.subdl.enabled` | `bool` | `false` | `MARINER_SUBTITLES__DOWNLOAD__SUBDL__ENABLED` |
 | `download.subdl.api_key` | `String` (secret) | `""` | `MARINER_SUBTITLES__DOWNLOAD__SUBDL__API_KEY` |
+| `download.subdl.base_url` | `Option<String>` | provider default | `MARINER_SUBTITLES__DOWNLOAD__SUBDL__BASE_URL` |
 | `download.podnapisi.enabled` | `bool` | `false` | `MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__ENABLED` |
+| `download.podnapisi.base_url` | `Option<String>` | provider default | `MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__BASE_URL` |
 
 **`[oidc]` section** (optional -- OIDC is disabled when absent):
 

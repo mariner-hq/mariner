@@ -1139,8 +1139,10 @@ export interface paths {
         put?: never;
         /**
          * Request a download for a media item.
-         * @description Transcodes the source file to a 720p h264+AAC mp4, caches the result,
-         *     and returns download metadata.
+         * @description Transcodes the source file to the selected quality tier (from
+         *     `GET /items/{id}/download/options`; defaults to 720p) as h264+AAC mp4,
+         *     optionally burning in one of the item's existing subtitle tracks, caches the
+         *     result, and returns download metadata.
          */
         post: operations["request_download"];
         delete?: never;
@@ -3355,7 +3357,7 @@ export interface components {
         };
         /**
          * @description The download options for an item — the quality tiers available given the
-         *     source resolution. Subtitle tracks come from the item's subtitle listing.
+         *     source resolution.
          */
         DownloadOptionsResponse: {
             tiers: components["schemas"]["DownloadTierResponse"][];
@@ -8309,14 +8311,14 @@ export interface operations {
                     "application/json": components["schemas"]["DownloadResponse"];
                 };
             };
-            /** @description Item not found */
+            /** @description Item or subtitle track not found */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Invalid id */
+            /** @description Invalid id, unknown tier, or unburnable subtitle */
             422: {
                 headers: {
                     [name: string]: unknown;

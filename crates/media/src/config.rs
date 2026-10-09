@@ -38,7 +38,7 @@ pub struct SubtitlesConfig {
 }
 
 /// Per-provider subtitle download settings.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub struct SubtitleProviderConfig {
     /// Enable this provider. Off by default — it reaches the network and, for
     /// keyed providers, requires an API key.
@@ -53,6 +53,24 @@ pub struct SubtitleProviderConfig {
     /// the provider's built-in URL.
     #[serde(default)]
     pub base_url: Option<String>,
+}
+
+/// Redacting `Debug` — the API key must never reach a log line via `{:?}`.
+impl std::fmt::Debug for SubtitleProviderConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SubtitleProviderConfig")
+            .field("enabled", &self.enabled)
+            .field(
+                "api_key",
+                &if self.api_key.is_empty() {
+                    "<unset>"
+                } else {
+                    "<redacted>"
+                },
+            )
+            .field("base_url", &self.base_url)
+            .finish()
+    }
 }
 
 /// Provider subtitle download configuration (the `[subtitles.download]`
@@ -76,14 +94,6 @@ pub struct SubtitleDownloadConfig {
     /// Podnapisi (keyless).
     #[serde(default)]
     pub podnapisi: SubtitleProviderConfig,
-}
-
-impl SubtitleDownloadConfig {
-    /// Whether any provider is enabled. The gateway is built when at least one
-    /// enabled provider has a usable configuration.
-    pub fn any_enabled(&self) -> bool {
-        self.opensubtitles.enabled || self.subdl.enabled || self.podnapisi.enabled
-    }
 }
 
 impl Default for SubtitlesConfig {

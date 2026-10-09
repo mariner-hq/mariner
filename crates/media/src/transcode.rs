@@ -438,7 +438,7 @@ pub async fn transcode_download_rendition(
         .arg("-loglevel")
         .arg("error")
         .arg("-i")
-        .arg(input)
+        .arg(anchored_input(input))
         .arg("-c:v")
         .arg(video_enc)
         .arg("-b:v")
@@ -491,6 +491,21 @@ pub async fn transcode_download_rendition(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anchor_escapes_and_download_input() {
+        // The burn-in filter path must escape every filtergraph metacharacter.
+        assert_eq!(escape_filter_path(Path::new("/a/b.srt")), "/a/b.srt");
+        assert_eq!(
+            escape_filter_path(Path::new("/a:b,c.srt")),
+            "/a\\:b\\,c.srt"
+        );
+        assert_eq!(
+            escape_filter_path(Path::new("/a'b[s];d.srt")),
+            "/a\\'b\\[s\\]\\;d.srt"
+        );
+        assert_eq!(escape_filter_path(Path::new("/a\\b.srt")), "/a\\\\b.srt");
+    }
 
     #[test]
     fn anchored_input_prefixes_only_relative_dash_paths() {

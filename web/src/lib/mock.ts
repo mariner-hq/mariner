@@ -282,16 +282,6 @@ export const mockRemoteNowPlaying = {
   seed: "silent-sea-now",
 };
 
-/** Quality + device options for the download dialog (area 14) — the browser
- *  device's label comes from strings.player.thisBrowser at the call site. */
-export const mockDownloadOptions = {
-  qualities: [
-    { value: "720p", size: "1.2 GB" },
-    { value: "480p", size: "640 MB" },
-  ],
-  devices: ["Alice's iPhone", "Kitchen Tablet"],
-};
-
 /** Request-inbox preview card on the guest request page (area 13). */
 export const mockGuestRequestItem = {
   title: "The Lighthouse Keeper",
@@ -320,20 +310,6 @@ export const mockActivity: ActivityEntry[] = [
   { id: "act-5", kind: "enrich", title: "Metadata refreshed: 12 items", detail: "TMDb", time: now - 86_400 },
   { id: "act-6", kind: "share", title: "Share link created: Movies", detail: "Expires in 7 days", time: now - 172_800 },
 ];
-
-/* ── Downloads (area 14) ──────────────────────────────────────────────── */
-
-/** The downloads page's display row — kept as the shared type (the hook maps
- *  real `DownloadResponse` rows into it; the page renders from it). */
-export interface MockDownload {
-  id: string;
-  title: string;
-  quality: string;
-  sizeBytes: number;
-  progress: number;
-  status: "active" | "paused" | "done" | "failed";
-  expiresAt: number | null;
-}
 
 /* ── Onboarding / meta (area 15) ──────────────────────────────────────── */
 

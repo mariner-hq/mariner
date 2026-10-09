@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Download } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -15,6 +15,9 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 export interface DownloadDialogProps {
   /** The target item — required, so the dialog can never render title-less. */
   item: ItemResponse;
+  /** The item's display label (show-anchored for episodes). Defaults to the
+   *  item's own title. */
+  itemLabel?: string;
   onClose: () => void;
   onStarted?: () => void;
 }
@@ -25,52 +28,69 @@ export interface DownloadDialogProps {
  * subtitle is chosen from tracks already available for the item — never
  * fetched from a provider here. The request transcodes and caches server-side.
  */
-export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps) {
+export function DownloadDialog({ item, itemLabel, onClose, onStarted }: DownloadDialogProps) {
   const tiers = useDownloadTiers(item.id);
   const tracks = useSubtitleTracks(item.id, true);
   const request = useRequestDownload(item.id);
-  const [tier, setTier] = useState("720p");
+  const [tier, setTier] = useState<string | null>(null);
   const [subtitleTrackId, setSubtitleTrackId] = useState<string | null>(null);
 
-  const availableTiers = tiers.data?.tiers ?? [];
-  const tierOptions = availableTiers.map((available) => ({
-    value: available.name,
-    label: strings.downloads.tierOption(
-      available.name,
-      available.width,
-      available.height,
-      available.video_bitrate_kbps,
-    ),
-  }));
+  const tierOptions = useMemo(
+    () =>
+      (tiers.data?.tiers ?? []).map((available) => ({
+        value: available.name,
+        label: strings.downloads.tierOption(
+          available.name,
+          available.width,
+          available.height,
+          available.video_bitrate_kbps,
+        ),
+      })),
+    [tiers.data],
+  );
 
-  // Keep the selection valid once tiers load: prefer 720p, else the top rung.
-  useEffect(() => {
-    if (tierOptions.length === 0) return;
-    if (!tierOptions.some((option) => option.value === tier)) {
-      const preferred = tierOptions.find((option) => option.value === "720p") ?? tierOptions[0];
-      setTier(preferred.value);
+  // The effective tier is derived: the user's pick when still valid,
+  // else 720p, else the first available rung — never synchronized via an
+  // effect.
+  const effectiveTier = useMemo(() => {
+    if (tier != null && tierOptions.some((option) => option.value === tier)) {
+      return tier;
     }
-  }, [tierOptions, tier]);
+    return (
+      tierOptions.find((option) => option.value === "720p")?.value ?? tierOptions.at(0)?.value ?? ""
+    );
+  }, [tier, tierOptions]);
 
-  const servableTracks = (tracks.data ?? []).filter((track) => track.servable);
-  const subtitleOptions = [
-    { value: "", label: strings.downloads.subtitlesNone },
-    ...servableTracks.map((track) => ({
-      value: track.id,
-      label: track.language
-        ? (displayLanguage(track.language) ?? track.language)
-        : (track.title ?? track.format),
-    })),
-  ];
+  const subtitleOptions = useMemo(
+    () => [
+      { value: "", label: strings.downloads.subtitlesNone },
+      ...(tracks.data ?? [])
+        .filter((track) => track.servable)
+        .map((track) => ({
+          value: track.id,
+          label: track.language
+            ? (displayLanguage(track.language) ?? track.language)
+            : (track.title ?? track.format),
+        })),
+    ],
+    [tracks.data],
+  );
 
-  // On success, hold the check briefly then close.
+  // On success, hold the check briefly then close. Latest-callback refs keep
+  // the timer from restarting on every parent render.
   const done = request.isSuccess;
+  const onCloseRef = useRef(onClose);
+  const onStartedRef = useRef(onStarted);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    onStartedRef.current = onStarted;
+  });
   useEffect(() => {
     if (!done) return;
-    onStarted?.();
-    const timeout = window.setTimeout(() => onClose(), 1_400);
+    onStartedRef.current?.();
+    const timeout = window.setTimeout(() => onCloseRef.current(), 1_400);
     return () => window.clearTimeout(timeout);
-  }, [done, onClose, onStarted]);
+  }, [done]);
 
   return (
     <Dialog
@@ -80,7 +100,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
       }}
       title={strings.downloads.dialogTitle}
     >
-      <p className="text-sm font-medium text-on-surface">{itemDisplayTitle(item)}</p>
+      <p className="text-sm font-medium text-on-surface">{itemLabel ?? itemDisplayTitle(item)}</p>
       <p className="mt-1 text-xs text-on-surface-variant">{strings.downloads.dialogBody}</p>
 
       <div className="mt-5 space-y-4">
@@ -93,7 +113,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
           </label>
           <Select
             id="dl-quality"
-            value={tier}
+            value={effectiveTier}
             onChange={(event) => setTier(event.target.value)}
             options={tierOptions}
             disabled={tiers.isLoading || done}
@@ -101,7 +121,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
           />
         </div>
 
-        {servableTracks.length > 0 && (
+        {subtitleOptions.length > 1 && (
           <div className="space-y-2">
             <label
               htmlFor="dl-subtitles"
@@ -123,8 +143,8 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
         <Button
           variant="accent"
           className="w-full gap-2"
-          onClick={() => request.mutate({ tier, subtitleTrackId })}
-          disabled={request.isPending || done || availableTiers.length === 0}
+          onClick={() => request.mutate({ tier: effectiveTier, subtitleTrackId })}
+          disabled={request.isPending || done || tierOptions.length === 0}
         >
           {done ? (
             <>
@@ -140,6 +160,11 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
             </>
           )}
         </Button>
+        {tiers.isError && (
+          <p role="alert" className="text-label-md text-error">
+            {strings.downloads.optionsFailed}
+          </p>
+        )}
         {request.isError && (
           <p role="alert" className="text-label-md text-error">
             {strings.downloads.failed}

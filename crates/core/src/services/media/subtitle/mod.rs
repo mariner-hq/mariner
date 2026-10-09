@@ -56,6 +56,13 @@ const MAX_CONCURRENT_SUBTITLE_JOBS: usize = 4;
 /// (one mutex per shard, never one per track).
 const TRACK_LOCK_SHARDS: usize = 256;
 
+/// Maximum provider-`downloaded` subtitle rows one item may accumulate.
+///
+/// A client controls the download candidate, so this bound (with the gateway's
+/// per-provider rate limit) caps how much cache and shared provider quota a
+/// single item can consume.
+const MAX_DOWNLOADED_SUBTITLES_PER_ITEM: i64 = 25;
+
 /// A servable subtitle file — the API handler reads `path` and serves it.
 #[derive(Debug, Clone)]
 pub struct ServedSubtitle {
@@ -155,6 +162,10 @@ pub enum SubtitleServiceError {
     /// A provider download failed or produced an unusable payload.
     #[error("subtitle download failed: {0}")]
     DownloadFailed(String),
+
+    /// The item already has the maximum number of provider-downloaded tracks.
+    #[error("too many downloaded subtitles for this item")]
+    DownloadQuotaExceeded,
 
     /// A subtitle provider failed.
     #[error(transparent)]

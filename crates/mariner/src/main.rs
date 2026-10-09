@@ -1449,57 +1449,97 @@ fn wire_download_service(
         .with_write_actor(write_actor)
 }
 
+/// Build one OpenSubtitles provider from its config.
+fn opensubtitles_provider(
+    cfg: &mariner_core::config::SubtitleProviderConfig,
+) -> Result<Box<dyn mariner_core::SubtitleProvider>, mariner_core::SubtitleProviderError> {
+    let mut provider = mariner_core::OpenSubtitlesProvider::new(cfg.api_key.clone())?;
+    if let Some(base) = &cfg.base_url {
+        provider = provider.with_base_url(base.clone());
+    }
+    Ok(Box::new(provider))
+}
+
+/// Build one SubDL provider from its config.
+fn subdl_provider(
+    cfg: &mariner_core::config::SubtitleProviderConfig,
+) -> Result<Box<dyn mariner_core::SubtitleProvider>, mariner_core::SubtitleProviderError> {
+    let mut provider = mariner_core::SubdlProvider::new(cfg.api_key.clone())?;
+    if let Some(base) = &cfg.base_url {
+        provider = provider.with_base_url(base.clone());
+    }
+    Ok(Box::new(provider))
+}
+
+/// Build one Podnapisi provider from its config (keyless).
+fn podnapisi_provider(
+    cfg: &mariner_core::config::SubtitleProviderConfig,
+) -> Result<Box<dyn mariner_core::SubtitleProvider>, mariner_core::SubtitleProviderError> {
+    let mut provider = mariner_core::PodnapisiProvider::new()?;
+    if let Some(base) = &cfg.base_url {
+        provider = provider.with_base_url(base.clone());
+    }
+    Ok(Box::new(provider))
+}
+
 /// Build the configured subtitle providers, in priority order.
 ///
-/// A provider is included only when enabled; keyed providers additionally need
-/// a non-empty key. A provider whose HTTP client fails to build is warned and
-/// skipped — one broken provider must never disable the others.
+/// Adding a provider is a new row in the spec table — the bin never
+/// special-cases a concrete provider's shape beyond its constructor. A provider
+/// is included only when enabled; keyed providers additionally need a non-empty
+/// key. A provider whose HTTP client fails to build is warned and skipped — one
+/// broken provider must never disable the others.
 fn build_subtitle_providers(
     config: &mariner_core::config::SubtitleDownloadConfig,
 ) -> Vec<std::sync::Arc<dyn mariner_core::SubtitleProvider>> {
-    use mariner_core::{OpenSubtitlesProvider, PodnapisiProvider, SubdlProvider, SubtitleProvider};
-    let mut providers: Vec<std::sync::Arc<dyn SubtitleProvider>> = Vec::new();
+    use mariner_core::config::SubtitleProviderConfig;
 
-    if config.opensubtitles.enabled && !config.opensubtitles.api_key.is_empty() {
-        match OpenSubtitlesProvider::new(config.opensubtitles.api_key.clone()) {
-            Ok(mut provider) => {
-                if let Some(base) = &config.opensubtitles.base_url {
-                    provider = provider.with_base_url(base.clone());
-                }
-                providers.push(std::sync::Arc::new(provider));
-            }
-            Err(e) => tracing::warn!(
-                provider = "opensubtitles",
-                error = %e,
-                "subtitle provider disabled — client build failed"
-            ),
-        }
+    type Builder =
+        fn(
+            &SubtitleProviderConfig,
+        )
+            -> Result<Box<dyn mariner_core::SubtitleProvider>, mariner_core::SubtitleProviderError>;
+
+    /// One provider's identity, whether it needs a key, its config accessor,
+    /// and its constructor.
+    struct Spec {
+        name: &'static str,
+        keyed: bool,
+        config: fn(&mariner_core::config::SubtitleDownloadConfig) -> &SubtitleProviderConfig,
+        build: Builder,
     }
-    if config.subdl.enabled && !config.subdl.api_key.is_empty() {
-        match SubdlProvider::new(config.subdl.api_key.clone()) {
-            Ok(mut provider) => {
-                if let Some(base) = &config.subdl.base_url {
-                    provider = provider.with_base_url(base.clone());
-                }
-                providers.push(std::sync::Arc::new(provider));
-            }
-            Err(e) => tracing::warn!(
-                provider = "subdl",
-                error = %e,
-                "subtitle provider disabled — client build failed"
-            ),
+
+    let specs = [
+        Spec {
+            name: "opensubtitles",
+            keyed: true,
+            config: |c| &c.opensubtitles,
+            build: opensubtitles_provider,
+        },
+        Spec {
+            name: "subdl",
+            keyed: true,
+            config: |c| &c.subdl,
+            build: subdl_provider,
+        },
+        Spec {
+            name: "podnapisi",
+            keyed: false,
+            config: |c| &c.podnapisi,
+            build: podnapisi_provider,
+        },
+    ];
+
+    let mut providers: Vec<std::sync::Arc<dyn mariner_core::SubtitleProvider>> = Vec::new();
+    for spec in &specs {
+        let provider_config = (spec.config)(config);
+        if !provider_config.enabled || (spec.keyed && provider_config.api_key.is_empty()) {
+            continue;
         }
-    }
-    if config.podnapisi.enabled {
-        match PodnapisiProvider::new() {
-            Ok(mut provider) => {
-                if let Some(base) = &config.podnapisi.base_url {
-                    provider = provider.with_base_url(base.clone());
-                }
-                providers.push(std::sync::Arc::new(provider));
-            }
+        match (spec.build)(provider_config) {
+            Ok(provider) => providers.push(std::sync::Arc::from(provider)),
             Err(e) => tracing::warn!(
-                provider = "podnapisi",
+                provider = spec.name,
                 error = %e,
                 "subtitle provider disabled — client build failed"
             ),

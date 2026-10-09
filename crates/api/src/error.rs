@@ -237,6 +237,9 @@ impl From<SubtitleServiceError> for ApiError {
             | SubtitleServiceError::Provider(mariner_core::SubtitleProviderError::NotFound(_)) => {
                 ApiError::NotFound("no subtitles found".into())
             }
+            SubtitleServiceError::DownloadQuotaExceeded => {
+                ApiError::TooManyRequests("too many downloaded subtitles for this item".into())
+            }
             SubtitleServiceError::DownloadFailed(_)
             | SubtitleServiceError::Provider(_)
             | SubtitleServiceError::Gateway(_) => ApiError::Internal(e.to_string()),

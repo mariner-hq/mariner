@@ -87,7 +87,7 @@ impl From<ModelError> for DownloadServiceError {
 
 /// The caller-supplied shape of an offline download request — the options a
 /// user picks in the UI. Bundling the request fields keeps the service
-/// signature cohesive as options grow (ADR-020).
+/// signature cohesive as options grow.
 #[derive(Debug, Clone, Default)]
 pub struct DownloadRequest {
     /// Client-supplied device identifier (opaque; not interpreted server-side).

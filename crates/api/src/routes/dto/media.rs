@@ -593,7 +593,7 @@ pub struct DownloadTierResponse {
 }
 
 /// The download options for an item — the quality tiers available given the
-/// source resolution. Subtitle tracks come from the item's subtitle listing.
+/// source resolution.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DownloadOptionsResponse {
     #[schema(required)]
@@ -604,15 +604,19 @@ impl DownloadOptionsResponse {
     /// Build from the resolved rendition ladder.
     pub fn from_tiers(tiers: &[mariner_core::RenditionTier]) -> Self {
         Self {
-            tiers: tiers
-                .iter()
-                .map(|tier| DownloadTierResponse {
-                    name: tier.name.to_owned(),
-                    width: i64::from(tier.width),
-                    height: i64::from(tier.height),
-                    video_bitrate_kbps: i64::from(tier.video_bitrate_kbps),
-                })
-                .collect(),
+            tiers: tiers.iter().map(DownloadTierResponse::from_tier).collect(),
+        }
+    }
+}
+
+impl DownloadTierResponse {
+    /// Build one tier DTO from the domain rendition tier.
+    pub fn from_tier(tier: &mariner_core::RenditionTier) -> Self {
+        Self {
+            name: tier.name.to_owned(),
+            width: i64::from(tier.width),
+            height: i64::from(tier.height),
+            video_bitrate_kbps: i64::from(tier.video_bitrate_kbps),
         }
     }
 }

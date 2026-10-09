@@ -166,6 +166,13 @@ impl SubtitleService {
             return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
         }
 
+        // Bound provider fetches per item — a client-supplied candidate must
+        // not fill the cache or exhaust the shared provider quota unboundedly.
+        let downloaded = subtitle::count_downloaded_by_item(&self.pool, item_id.clone()).await?;
+        if downloaded >= MAX_DOWNLOADED_SUBTITLES_PER_ITEM {
+            return Err(SubtitleServiceError::DownloadQuotaExceeded);
+        }
+
         let bytes = gateway.download(candidate).await?;
         if bytes.is_empty() {
             return Err(SubtitleServiceError::DownloadFailed("empty payload".into()));

@@ -71,8 +71,17 @@ Security and safety:
   loopback / link-local / CGNAT hosts, including IPv4-mapped and IPv6 forms).
 - Payloads are size-capped (10 MiB) and the format is sniffed server-side.
   Provider ZIP archives (SubDL/Podnapisi) are unpacked to their first file.
-- Downloads are deduplicated per `(item, provider, provider_file_id)`.
-- API keys are env/TOML configuration and are never logged.
+- Downloads are deduplicated per `(item, provider, provider_file_id)`, and a
+  single item is capped at 25 provider-downloaded tracks (cache/quota guard).
+- API keys are env/TOML configuration and are never logged (provider transport
+  errors have their URLs stripped before logging).
+- The SSRF guard inspects the URL's literal host; DNS is **not** resolved, so a
+  provider hostname that resolves to a private address is trusted provider
+  configuration (or an admin-set `base_url`). The download client is
+  redirect-disabled and no-proxy, which closes the redirect-based bypass.
+- Provider API keys are stored in the settings database in plain text — restrict
+  filesystem and backup access to the `data/` directory (secrets-at-rest
+  trade-off; noted for a future encryption-at-rest pass).
 
 > **Verification status:** OpenSubtitles search/download/preview were manually
 > validated against the live service. SubDL follows its published docs; Podnapisi
@@ -83,10 +92,12 @@ Security and safety:
 See `[subtitles]` / `[subtitles.download]` in `mariner.toml.example`. These are
 also editable in the admin Settings UI: the **Enrichment** card carries a
 per-provider toggle (TMDb/TVDb) whose API-key field appears only when the
-provider is on, and the **Subtitles** card carries pre-extraction plus an
-OpenSubtitles toggle whose key field is revealed the same way. API keys are
-**secret** settings: the value is stored server-side and never echoed back —
-the input is masked with show/hide and copy affordances, and the API reports
-only whether a key is set. Secret/provider changes apply after a restart.
+provider is on, and the **Subtitles** card carries pre-extraction plus a
+per-provider block — OpenSubtitles and SubDL each with a toggle and a
+reveal-on-enable key field, Podnapisi with a keyless toggle, and the shared
+preferred-languages list. API keys are **secret** settings: the value is
+stored server-side and never echoed back — the input is masked with show/hide
+and copy affordances, and the API reports only whether a key is set.
+Secret/provider changes apply after a restart.
 Profile language/forced preferences (MAR-155) select the initial track
 client-side; server-side selection is a future MAR-111 (burn-in) concern.

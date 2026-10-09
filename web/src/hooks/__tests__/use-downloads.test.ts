@@ -50,7 +50,6 @@ describe("use-download hooks", () => {
       {
         id: "dl-1",
         title: "The Silent Void",
-        deviceId: "dev-1",
         quality: "1080p",
         sizeBytes: 1_230_000_000,
         expiresAt: 1_700_086_400,

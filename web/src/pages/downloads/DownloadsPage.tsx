@@ -1,6 +1,8 @@
 import { Download, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useDeleteDownload, useDownloads } from "@/hooks/use-downloads";
 import { formatBytes, formatDate } from "@/lib/format";
@@ -12,7 +14,7 @@ import { strings } from "@/lib/strings";
  * both the row and the file.
  */
 export function DownloadsPage() {
-  const { data: downloads = [], isLoading } = useDownloads();
+  const { data: downloads = [], isLoading, isError, refetch } = useDownloads();
   const deleteDownload = useDeleteDownload();
 
   return (
@@ -29,6 +31,15 @@ export function DownloadsPage() {
           <Skeleton className="h-20 w-full rounded-xl" />
           <Skeleton className="h-20 w-full rounded-xl" />
         </div>
+      ) : isError ? (
+        <ErrorState
+          title={strings.downloads.downloadsFailed}
+          action={
+            <Button variant="outline" onClick={() => void refetch()}>
+              {strings.downloads.retry}
+            </Button>
+          }
+        />
       ) : downloads.length === 0 ? (
         <EmptyState title={strings.downloads.emptyTitle} body={strings.downloads.emptyBody} />
       ) : (
@@ -44,10 +55,7 @@ export function DownloadsPage() {
                   <div className="min-w-0">
                     <p className="truncate font-medium text-on-surface">{download.title}</p>
                     <p className="mt-0.5 text-label-md text-on-surface-variant">
-                      {strings.downloads.metaLine(
-                        download.quality,
-                        formatBytes(download.sizeBytes),
-                      )}
+                      {strings.downloads.metaLine(download.quality, formatBytes(download.sizeBytes))}
                       {strings.downloads.expiresOn(formatDate(download.expiresAt))}
                     </p>
                   </div>
@@ -70,6 +78,12 @@ export function DownloadsPage() {
             </li>
           ))}
         </ul>
+      )}
+
+      {deleteDownload.isError && (
+        <p role="alert" className="mt-4 text-label-md text-error">
+          {strings.downloads.deleteFailed}
+        </p>
       )}
     </div>
   );

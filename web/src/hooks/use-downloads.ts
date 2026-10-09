@@ -13,7 +13,6 @@ export type DownloadTier = components["schemas"]["DownloadTierResponse"];
 export interface DownloadRow {
   id: string;
   title: string;
-  deviceId: string;
   quality: string;
   sizeBytes: number;
   expiresAt: number;
@@ -24,7 +23,6 @@ function toDownloadRow(download: DownloadResponse): DownloadRow {
   return {
     id: download.id,
     title: download.title,
-    deviceId: download.device_id,
     // A download always has a tier; fall back to the historical default.
     quality: download.tier_name ?? "720p",
     sizeBytes: download.file_size,
@@ -50,6 +48,8 @@ export function useDownloadTiers(itemId: string) {
     queryKey: downloadKeys.tiers(itemId),
     queryFn: async () => assertOk(await client.downloads.items.download.options.get(itemId)),
     enabled: itemId.length > 0,
+    // The ladder only changes on re-probe — keep it warm across dialog reopens.
+    staleTime: 5 * 60_000,
   });
 }
 

@@ -3292,7 +3292,7 @@
           "downloads"
         ],
         "summary": "Request a download for a media item.",
-        "description": "Transcodes the source file to a 720p h264+AAC mp4, caches the result,\nand returns download metadata.",
+        "description": "Transcodes the source file to the selected quality tier (from\n`GET /items/{id}/download/options`; defaults to 720p) as h264+AAC mp4,\noptionally burning in one of the item's existing subtitle tracks, caches the\nresult, and returns download metadata.",
         "operationId": "request_download",
         "parameters": [
           {
@@ -3327,10 +3327,10 @@
             }
           },
           "404": {
-            "description": "Item not found"
+            "description": "Item or subtitle track not found"
           },
           "422": {
-            "description": "Invalid id",
+            "description": "Invalid id, unknown tier, or unburnable subtitle",
             "content": {
               "application/json": {
                 "schema": {
@@ -10750,7 +10750,7 @@
       },
       "DownloadOptionsResponse": {
         "type": "object",
-        "description": "The download options for an item — the quality tiers available given the\nsource resolution. Subtitle tracks come from the item's subtitle listing.",
+        "description": "The download options for an item — the quality tiers available given the\nsource resolution.",
         "required": [
           "tiers"
         ],

@@ -111,6 +111,22 @@ pub async fn find_embedded_by_media_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Count the provider-`downloaded` subtitle rows for an item. Bounds how many
+/// provider fetches a single item can accumulate (cache/abuse guard).
+pub async fn count_downloaded_by_item(
+    pool: &sqlx::SqlitePool,
+    media_item_id: ItemId,
+) -> Result<i64, ModelError> {
+    let row = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM subtitles WHERE media_item_id = ?1 AND source = 'downloaded'",
+    )
+    .bind(media_item_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row)
+}
+
 /// Find a single subtitle track, scoped to its owning media item.
 ///
 /// Used by the serve endpoint — a track id that exists but belongs to a

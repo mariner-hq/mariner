@@ -5,11 +5,10 @@
 //! taxonomy. `mariner-core` composes the gateway and owns the download use
 //! case; this crate only talks to the network.
 //!
-//! **Verification status:** the OpenSubtitles request/response shape is
-//! implemented from the public v1 REST convention but has NOT been verified
-//! against live official docs (see `docs/metadata-provider.md`, OpenSubtitles
-//! entry). Tests exercise our request construction against a mock; the live
-//! shape needs a human confirmation pass before release.
+//! **Verification status:** OpenSubtitles search/download/preview were manually
+//! validated against the live service (happy path); SubDL follows its published
+//! API docs; Podnapisi is unverified against the live service. See
+//! `docs/features/subtitles.md` and `docs/metadata-provider.md`.
 
 pub mod error;
 pub mod gateway;
@@ -19,9 +18,8 @@ pub mod types;
 
 pub use error::{SubtitleGatewayError, SubtitleProviderError};
 pub use gateway::SubtitleGateway;
-pub use providers::{
-    NotFoundSubtitleProvider, OpenSubtitlesProvider, PodnapisiProvider, RecordingSubtitleProvider,
-    StubSubtitleProvider, SubdlProvider,
-};
+#[cfg(any(test, feature = "test-utils"))]
+pub use providers::{NotFoundSubtitleProvider, RecordingSubtitleProvider, StubSubtitleProvider};
+pub use providers::{OpenSubtitlesProvider, PodnapisiProvider, SubdlProvider};
 pub use traits::SubtitleProvider;
 pub use types::{opensubtitles_hash, SubtitleCandidate, SubtitleQuery};

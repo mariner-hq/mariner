@@ -18,7 +18,7 @@ use super::super::error::SubtitleProviderError;
 use super::super::traits::SubtitleProvider;
 use super::super::types::{SubtitleCandidate, SubtitleQuery};
 use super::archive::first_file_from_zip;
-use crate::http_client::{build_http_client, HttpClient};
+use crate::http_client::{build_http_client, build_untrusted_download_client, HttpClient};
 use crate::traits::RateLimit;
 
 /// Default Podnapisi base URL.
@@ -31,6 +31,8 @@ const MAX_DOWNLOAD_BYTES: usize = 10 * 1024 * 1024;
 #[derive(Clone)]
 pub struct PodnapisiProvider {
     client: HttpClient,
+    /// Untrusted file-fetch client (redirects disabled, no proxy).
+    download_client: HttpClient,
     base_url: String,
     user_agent: String,
 }
@@ -40,6 +42,8 @@ impl PodnapisiProvider {
     pub fn new() -> Result<Self, SubtitleProviderError> {
         Ok(Self {
             client: build_http_client()
+                .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?,
+            download_client: build_untrusted_download_client()
                 .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?,
             base_url: DEFAULT_BASE_URL.to_owned(),
             user_agent: "Mariner v0.1.0".to_owned(),
@@ -140,7 +144,7 @@ impl SubtitleProvider for PodnapisiProvider {
             ));
         }
         let resp = self
-            .client
+            .download_client
             .get(format!("{}/subtitles/{id}/download", self.base_url))
             .query(&[("container", "zip")])
             .header("User-Agent", &self.user_agent)

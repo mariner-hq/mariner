@@ -76,8 +76,10 @@ struct ListDownloadsQuery {
 
 /// Request a download for a media item.
 ///
-/// Transcodes the source file to a 720p h264+AAC mp4, caches the result,
-/// and returns download metadata.
+/// Transcodes the source file to the selected quality tier (from
+/// `GET /items/{id}/download/options`; defaults to 720p) as h264+AAC mp4,
+/// optionally burning in one of the item's existing subtitle tracks, caches the
+/// result, and returns download metadata.
 #[utoipa::path(
     post,
     path = "/api/v1/items/{id}/download",
@@ -88,8 +90,8 @@ struct ListDownloadsQuery {
     request_body = DownloadRequest,
     responses(
         (status = 200, description = "Download ready", body = DownloadResponse),
-        (status = 404, description = "Item not found"),
-        (status = 422, description = "Invalid id", body = ErrorBody),
+        (status = 404, description = "Item or subtitle track not found"),
+        (status = 422, description = "Invalid id, unknown tier, or unburnable subtitle", body = ErrorBody),
     )
 )]
 async fn request_download(
@@ -98,6 +100,12 @@ async fn request_download(
     Path(id): Path<String>,
     Json(body): Json<DownloadRequest>,
 ) -> Result<Json<DownloadResponse>, ApiError> {
+    // Bound the client-supplied device id (stored and echoed back).
+    if body.device_id.is_empty() || body.device_id.len() > 128 {
+        return Err(ApiError::UnprocessableEntity(
+            "device_id must be 1–128 characters".into(),
+        ));
+    }
     let subtitle_track_id = body
         .subtitle_track_id
         .as_deref()
