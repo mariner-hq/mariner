@@ -493,11 +493,18 @@ impl IntoResponse for ApiError {
                 // Demoting/deleting the last admin would brick the server.
                 ModelError::LastAdminLocked(_) => (StatusCode::CONFLICT, "conflict"),
                 // Invalid share tokens — unknown, expired, and revoked are all
-                // rejected as unauthorized with distinct messages so the guest
-                // UI can tell the cases apart.
-                ModelError::ShareTokenNotFound(_)
-                | ModelError::ShareTokenExpired(_)
-                | ModelError::ShareTokenRevoked(_) => (StatusCode::UNAUTHORIZED, "unauthorized"),
+                // rejected as unauthorized. Distinct machine-readable codes let
+                // the guest UI branch without parsing messages; the unknown
+                // case stays generic so it never confirms a token ever existed.
+                ModelError::ShareTokenNotFound(_) => {
+                    (StatusCode::UNAUTHORIZED, "share_token_invalid")
+                }
+                ModelError::ShareTokenExpired(_) => {
+                    (StatusCode::UNAUTHORIZED, "share_token_expired")
+                }
+                ModelError::ShareTokenRevoked(_) => {
+                    (StatusCode::UNAUTHORIZED, "share_token_revoked")
+                }
                 // A valid token used outside its scope (e.g. an item token
                 // browsing the containing library) is a permissions problem.
                 ModelError::ShareTokenScopeMismatch => (StatusCode::FORBIDDEN, "forbidden"),
@@ -712,6 +719,30 @@ mod tests {
         let (status, body) = response_for(err).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn share_token_not_found_is_401_with_generic_code() {
+        let err = ApiError::Model(ModelError::ShareTokenNotFound("deadbeef".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["code"], "share_token_invalid");
+    }
+
+    #[tokio::test]
+    async fn share_token_expired_is_401_with_distinct_code() {
+        let err = ApiError::Model(ModelError::ShareTokenExpired("deadbeef".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["code"], "share_token_expired");
+    }
+
+    #[tokio::test]
+    async fn share_token_revoked_is_401_with_distinct_code() {
+        let err = ApiError::Model(ModelError::ShareTokenRevoked("deadbeef".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["code"], "share_token_revoked");
     }
 
     #[tokio::test]

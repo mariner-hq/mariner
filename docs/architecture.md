@@ -1322,7 +1322,9 @@ graph TD
 | `ParseError`, `InvalidEnvVar` | 422 | `unprocessable_entity` |
 | `RegistrationClosed` | 403 | `forbidden` |
 | `InsufficientPermissions` | 403 | `forbidden` |
-| `ShareTokenNotFound`, `ShareTokenExpired`, `ShareTokenRevoked` (MAR-036) | 401 | `unauthorized` |
+| `ShareTokenNotFound` (MAR-036 -- generic, never confirms existence) | 401 | `share_token_invalid` |
+| `ShareTokenExpired` (MAR-036) | 401 | `share_token_expired` |
+| `ShareTokenRevoked` (MAR-036) | 401 | `share_token_revoked` |
 | `ShareTokenScopeMismatch` (MAR-036 -- valid token used outside its scope) | 403 | `forbidden` |
 | `WebhookConfigNotFound` (MAR-048) | 404 | `not_found` |
 | `WebhookError::InvalidUrl` (MAR-048) | 422 | `unprocessable_entity` |

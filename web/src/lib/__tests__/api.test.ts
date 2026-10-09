@@ -55,6 +55,20 @@ describe("session-expiry middleware", () => {
     expect(assignMock).not.toHaveBeenCalled();
   });
 
+  it("skips guest share 401s (the token is the credential)", () => {
+    const response = new Response("{}", { status: 401 });
+    Object.defineProperty(response, "url", { value: "http://localhost/api/v1/share/abc" });
+    sessionExpiryMiddleware.onResponse({ response });
+    expect(assignMock).not.toHaveBeenCalled();
+  });
+
+  it("still redirects admin share-token 401s", () => {
+    const response = new Response("{}", { status: 401 });
+    Object.defineProperty(response, "url", { value: "http://localhost/api/v1/share-tokens" });
+    sessionExpiryMiddleware.onResponse({ response });
+    expect(assignMock).toHaveBeenCalledWith("/login?reason=expired&redirect=%2Flibrary%3Fq%3Dfilm");
+  });
+
   it("skips non-401 responses", () => {
     const response = new Response("{}", { status: 200 });
     sessionExpiryMiddleware.onResponse({ response });
