@@ -169,6 +169,31 @@ method.
 
 ---
 
+## 4. Search — FTS5 spike (2026-10-09, ADR-077)
+
+Scratch validation of SQLite FTS5 behavior before committing the search
+architecture. Executed against SQLite **3.46.1** CLI; the bundled engine is
+**3.46.0** with `-DSQLITE_ENABLE_FTS5` (`libsqlite3-sys 0.30.1` `build.rs:129`),
+so the feature set is the same one sqlx links.
+
+| Capability | Result |
+|---|---|
+| `tokenize='unicode61 remove_diacritics 2'` | ✅ token match, case-insensitive |
+| Diacritic folding (`amelie` → `Amélie`) | ✅ matches |
+| Prefix (`avat*` → Avatar) | ✅ |
+| `bm25(fts)` ranking | ✅ returns ordered scores |
+| `trigram` substring (`vata` → Avatar) | ✅ |
+| `trigram` typo (`aavtra` → Avatar) | ❌ no match (no shared trigram) |
+| bigram overlap (`aavtra` ∩ `avatar`) | ✅ shares `av` |
+| Damerau-Levenshtein(`aavtra`,`avatar`) | `2` |
+
+Conclusion: FTS5 `unicode61` + prefix is the ranked backbone; `trigram` is at
+most a substring accelerator; typo tolerance requires the bigram-candidate +
+Damerau-Levenshtein rerank fallback (ADR-077). End-to-end search latency and
+fuzzy cost are to be re-measured on the real dataset during Phase 4.
+
+---
+
 ## Analysis (as of 2026-08-30)
 
 - **Scanning is not the bottleneck.** Synthetic cold scan 48 ms / ~6.2k files;

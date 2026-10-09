@@ -113,3 +113,12 @@ gating a single fact.
 **Amendment (2026-10-04):** the browse vocabulary and compiler now live in
 `crates/db/src/models/browse_query/` (`mariner-db`), not `crates/core/src/models/`
 (ADR-073).
+
+**Amendment (2026-10-09):** the sort/filter vocabulary gains the normalized
+score dimensions from ADR-076 — `SortField::MarinerScore`/`MarinerPopularity`,
+`FilterField::MarinerScore`, and `FilterField::ProviderScore` carrying a
+structured `FilterValue::ProviderScore { provider, metric, threshold }`. The
+legacy `SortField::Popularity` token aliases to `MarinerPopularity`. Global
+search is explicitly **not** a `BrowseQuery`: it ranks heterogeneous items +
+shows + people and gets its own FTS5 path (ADR-077), sharing only
+`hydrate_union_entries` for its structured results.
