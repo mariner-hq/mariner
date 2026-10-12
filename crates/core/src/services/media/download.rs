@@ -197,29 +197,9 @@ impl DownloadService {
         restriction: Option<&ContentRestriction>,
         request: DownloadRequest,
     ) -> Result<Download, DownloadServiceError> {
-        let item = media_item::find_by_id(&self.pool, item_id.clone())
-            .await
-            .map_err(DownloadServiceError::from)?;
-
-        if !is_admin {
-            let allowed = access::can_access_library(&self.pool, false, &user_id, &item.library_id)
-                .await
-                .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?;
-            if !allowed {
-                return Err(DownloadServiceError::ItemNotFound(item_id.to_string()));
-            }
-        }
-
-        assert_item_viewable(&self.pool, restriction, item_id.clone())
-            .await
-            .map_err(|_| DownloadServiceError::ItemNotFound(item_id.to_string()))?;
-
-        if item.missing_since.is_some() {
-            return Err(DownloadServiceError::FileMissing(format!(
-                "item {} is missing from disk",
-                item_id
-            )));
-        }
+        let item = self
+            .authorize_present_item(&item_id, restriction, Some((&user_id, is_admin)))
+            .await?;
 
         let source_path = PathBuf::from(&item.path);
         if !tokio::fs::try_exists(&source_path).await.unwrap_or(false) {
@@ -357,21 +337,57 @@ impl DownloadService {
         is_admin: bool,
         restriction: Option<&ContentRestriction>,
     ) -> Result<bool, DownloadServiceError> {
-        if assert_item_viewable(&self.pool, restriction, item_id.clone())
+        match self
+            .authorize_item(item_id, restriction, Some((user_id, is_admin)))
             .await
-            .is_err()
         {
-            return Ok(false);
+            Ok(_) => Ok(true),
+            Err(DownloadServiceError::ItemNotFound(_)) => Ok(false),
+            Err(e) => Err(e),
         }
-        if is_admin {
-            return Ok(true);
-        }
+    }
+
+    /// The shared item-authorization gate for the download surfaces: the
+    /// caller's parental `restriction` and the optional viewer's library grant.
+    /// A missing item, an item in a library the viewer has no grant for, and a
+    /// restricted item are indistinguishable to the caller — all surface as
+    /// `ItemNotFound`. Returns the loaded item so the caller reuses one lookup.
+    async fn authorize_item(
+        &self,
+        item_id: &ItemId,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<(&UserId, bool)>,
+    ) -> Result<media_item::MediaItem, DownloadServiceError> {
+        assert_item_viewable(&self.pool, restriction, item_id.clone())
+            .await
+            .map_err(|_| DownloadServiceError::ItemNotFound(item_id.to_string()))?;
         let item = media_item::find_by_id(&self.pool, item_id.clone())
             .await
             .map_err(DownloadServiceError::from)?;
-        access::can_access_library(&self.pool, false, user_id, &item.library_id)
-            .await
-            .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))
+        if let Some((user_id, is_admin)) = viewer {
+            if !access::can_access_library(&self.pool, is_admin, user_id, &item.library_id)
+                .await
+                .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?
+            {
+                return Err(DownloadServiceError::ItemNotFound(item_id.to_string()));
+            }
+        }
+        Ok(item)
+    }
+
+    /// [`Self::authorize_item`] plus the "the scanner has not removed the file"
+    /// check — the gate for every download surface that reads the media file.
+    async fn authorize_present_item(
+        &self,
+        item_id: &ItemId,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<(&UserId, bool)>,
+    ) -> Result<media_item::MediaItem, DownloadServiceError> {
+        let item = self.authorize_item(item_id, restriction, viewer).await?;
+        if item.missing_since.is_some() {
+            return Err(DownloadServiceError::FileMissing(item_id.to_string()));
+        }
+        Ok(item)
     }
 
     /// Delete a download record and its cached file.
@@ -560,23 +576,9 @@ impl DownloadService {
         restriction: Option<&ContentRestriction>,
         viewer: Option<(&UserId, bool)>,
     ) -> Result<Vec<RenditionTier>, DownloadServiceError> {
-        assert_item_viewable(&self.pool, restriction, item_id.clone())
-            .await
-            .map_err(|_| DownloadServiceError::ItemNotFound(item_id.to_string()))?;
-        let item = media_item::find_by_id(&self.pool, item_id.clone())
-            .await
-            .map_err(DownloadServiceError::from)?;
-        if let Some((viewer, is_admin)) = viewer {
-            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id)
-                .await
-                .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?
-            {
-                return Err(DownloadServiceError::ItemNotFound(item_id.to_string()));
-            }
-        }
-        if item.missing_since.is_some() {
-            return Err(DownloadServiceError::FileMissing(item_id.to_string()));
-        }
+        let item = self
+            .authorize_present_item(&item_id, restriction, viewer)
+            .await?;
         self.resolve_tiers(&item).await
     }
 

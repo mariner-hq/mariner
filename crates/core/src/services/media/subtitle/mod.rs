@@ -314,6 +314,48 @@ impl SubtitleService {
             )
         })
     }
+
+    /// The shared item-authorization gate for every subtitle surface.
+    ///
+    /// Enforces the caller's parental `restriction`, then the optional viewer's
+    /// library grant. A missing item, one in a library the viewer has no grant
+    /// for, and one above the ceiling are indistinguishable to the caller —
+    /// all surface as `ItemNotFound`. `viewer` is `None` for system/guest-token
+    /// contexts, which are authorized elsewhere. Returns the loaded item so the
+    /// caller reuses one lookup.
+    async fn authorize_item(
+        &self,
+        item_id: &ItemId,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<(&UserId, bool)>,
+    ) -> Result<media_item::MediaItem, SubtitleServiceError> {
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
+        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        if let Some((user_id, is_admin)) = viewer {
+            if !access::can_access_library(&self.pool, is_admin, user_id, &item.library_id)
+                .await
+                .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
+            {
+                return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
+            }
+        }
+        Ok(item)
+    }
+
+    /// [`Self::authorize_item`] plus the "the scanner has not removed the file"
+    /// check — the gate for every surface that reads the media file itself.
+    async fn authorize_present_item(
+        &self,
+        item_id: &ItemId,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<(&UserId, bool)>,
+    ) -> Result<media_item::MediaItem, SubtitleServiceError> {
+        let item = self.authorize_item(item_id, restriction, viewer).await?;
+        if item.missing_since.is_some() {
+            return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
+        }
+        Ok(item)
+    }
 }
 
 mod discovery;
