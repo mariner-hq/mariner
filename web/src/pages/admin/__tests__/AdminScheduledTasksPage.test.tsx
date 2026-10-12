@@ -46,6 +46,10 @@ vi.mock("@/hooks/use-scheduled-tasks", () => ({
   useTaskRuns: () => ({ data: [], isPending: false }),
 }));
 
+vi.mock("@/hooks/use-libraries", () => ({
+  useLibraries: () => ({ data: [{ id: "lib-1", name: "Movies" }], isPending: false }),
+}));
+
 import { AdminScheduledTasksPage } from "../AdminScheduledTasksPage";
 
 function renderPage() {
@@ -69,14 +73,23 @@ function renderPage() {
 beforeEach(() => mutate.mockReset());
 
 describe("AdminScheduledTasksPage", () => {
-  it("lists tasks with a human schedule description", async () => {
+  it("lists tasks with a human schedule description and the library name as scope", async () => {
     renderPage();
 
     expect(await screen.findByRole("heading", { name: strings.admin.tasks.title })).toBeInTheDocument();
     // Kind label resolved from the registry, not the raw token.
     expect(screen.getByText("Library scan")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.tasks.intervalEvery(3600))).toBeInTheDocument();
-    expect(screen.getByText("lib-1")).toBeInTheDocument();
+    // The scan subject is rendered as the library's name, not its opaque id.
+    expect(screen.getByText("Movies")).toBeInTheDocument();
+  });
+
+  it("offers no add action when every task already exists", async () => {
+    renderPage();
+
+    const add = await screen.findByRole("button", { name: strings.admin.tasks.create });
+    expect(add).toBeDisabled();
+    expect(screen.getByText(strings.admin.tasks.allScheduled)).toBeInTheDocument();
   });
 
   it("confirms before deleting a task (ADR-011/074)", async () => {

@@ -2,9 +2,10 @@
 
 use super::model::{Device, DeviceWithCounts, DeviceWithUser, NewDevice};
 use crate::models::error::ModelError;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
 use crate::{DeviceId, UserId};
 use sqlx::SqlitePool;
+use tokio::sync::oneshot;
 
 const INSERT_COLUMNS: [&str; 13] = [
     "id",
@@ -191,36 +192,46 @@ pub async fn rename(
 }
 
 /// Merge `from` into `into`: every session on the source is re-pointed at the
-/// target and the source is marked merged (so it disappears from the list but
-/// its history is preserved). Both must belong to the same account — the
-/// caller enforces that.
+/// target, any device that had been merged into the source is re-pointed at the
+/// target directly (flattening the chain), and the source is marked merged (so
+/// it disappears from the list but its history is preserved). `into`'s
+/// `last_seen_at` is advanced to `last_seen_at` (the newest of the two) so the
+/// surviving entry reflects recent activity on either device. Both must belong
+/// to the same account — the caller enforces that.
 pub async fn merge(
     write_actor: &WriteActorHandle,
     from: &DeviceId,
     into: &DeviceId,
+    last_seen_at: i64,
     now: i64,
 ) -> Result<(), ModelError> {
+    let (tx, rx) = oneshot::channel();
     write_actor
-        .update(
-            WritePriority::High,
-            TableName::Sessions,
-            vec!["device_id"],
-            vec![SqlValue::text(into.to_string())],
-            vec!["device_id"],
-            vec![SqlValue::text(from.to_string())],
-        )
-        .await
+        .send_high(WriteCommand::MergeDevices {
+            from: from.clone(),
+            into: into.clone(),
+            last_seen_at,
+            now,
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
+
+/// Delete a device and every device merged into it (one atomic statement).
+pub async fn delete_tree(write_actor: &WriteActorHandle, id: &DeviceId) -> Result<(), ModelError> {
+    let (tx, rx) = oneshot::channel();
     write_actor
-        .update(
-            WritePriority::High,
-            TableName::Devices,
-            vec!["merged_into_id", "updated_at"],
-            vec![SqlValue::text(into.to_string()), SqlValue::integer(now)],
-            vec!["id"],
-            vec![SqlValue::text(from.to_string())],
-        )
-        .await
+        .send_high(WriteCommand::DeleteDeviceTree {
+            id: id.clone(),
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }

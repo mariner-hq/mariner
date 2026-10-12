@@ -2,12 +2,22 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { scheduledTaskKeys } from "@/lib/query-keys";
+import { useSseEvents } from "@/hooks/use-event-source";
 import type { components } from "@/types/api";
 
 type ScheduleSpec = components["schemas"]["ScheduleSpecDto"];
 
-/** Every scheduled task (admin). */
+/** Every scheduled task (admin).
+ *
+ * Live-updates on the server's `scheduled_task.updated` event — the engine
+ * publishes it after a create/edit/delete *and* after each completed run, so a
+ * "Run now" flips the Last-run badge without a manual refresh (the HTTP call
+ * itself is fire-and-forget and returns before the run finishes). */
 export function useScheduledTasks() {
+  const queryClient = useQueryClient();
+  useSseEvents(["scheduled_task.updated"], () => {
+    void queryClient.invalidateQueries({ queryKey: scheduledTaskKeys.all });
+  });
   return useQuery({
     queryKey: scheduledTaskKeys.all,
     queryFn: async () => assertOk(await client.scheduled_tasks.admin.list.get()),

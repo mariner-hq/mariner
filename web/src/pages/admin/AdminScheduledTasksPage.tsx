@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { isApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
+import { useLibraries } from "@/hooks/use-libraries";
 import {
   useCreateScheduledTask,
   useDeleteScheduledTask,
@@ -29,6 +30,11 @@ type ScheduledTask = components["schemas"]["ScheduledTaskResponse"];
 type ScheduleSpec = components["schemas"]["ScheduleSpecDto"];
 
 const pad = (n: number) => String(n).padStart(2, "0");
+
+/** The scan kind is scoped to a library; other subject kinds to date use the
+ *  free-text scope. Kept as a named constant so the two places that branch on
+ *  it can never drift. */
+const SCAN_KIND = "scan";
 
 /** Short human description of a typed schedule. */
 function describeSchedule(spec: ScheduleSpec): string {
@@ -132,6 +138,7 @@ function ScheduleEditor({
 export function AdminScheduledTasksPage() {
   const { data: tasks = [], isPending, isError, refetch } = useScheduledTasks();
   const { data: kinds = [], isError: kindsError } = useJobKinds();
+  const { data: libraries = [] } = useLibraries();
   const create = useCreateScheduledTask();
   const update = useUpdateScheduledTask();
   const run = useRunScheduledTask();
@@ -147,12 +154,42 @@ export function AdminScheduledTasksPage() {
   const [deleteTarget, setDeleteTarget] = useState<ScheduledTask | null>(null);
 
   const selectedKind = kinds.find((kind) => kind.kind === createKind);
-  const error = create.error ?? update.error ?? run.error ?? remove.error;
+  const isScan = selectedKind?.kind === SCAN_KIND;
+  // Page-level error for the inline actions; the create dialog owns its own
+  // error so a failed add is shown inside the still-open modal, not behind it.
+  const actionError = update.error ?? run.error ?? remove.error;
+
+  const libraryName = (id: string) => libraries.find((l) => l.id === id)?.name ?? id;
+
+  // Libraries that do not already have a scan task — the only valid subjects
+  // for a new scan task.
+  const scanSubjectsUsed = new Set(
+    tasks.filter((task) => task.kind === SCAN_KIND).map((task) => task.subject),
+  );
+  const selectableLibraries = libraries.filter((library) => !scanSubjectsUsed.has(library.id));
+
+  // Kinds that still have room for another task: a global kind may exist only
+  // once, and a scan kind only once per library. Prevents offering a task the
+  // backend would reject as a duplicate.
+  const availableKinds = kinds.filter((kind) => {
+    if (kind.kind === SCAN_KIND) return selectableLibraries.length > 0;
+    if (kind.requires_subject) return true;
+    return !tasks.some((task) => task.kind === kind.kind && task.subject === null);
+  });
+
+  const canSave =
+    createKind.length > 0 &&
+    (!selectedKind?.requires_subject ||
+      (isScan
+        ? selectableLibraries.some((library) => library.id === createSubject)
+        : createSubject.trim().length > 0));
 
   function openCreate() {
-    const first = kinds.at(0);
+    const first = availableKinds.at(0);
     setCreateKind(first?.kind ?? "");
-    setCreateSubject("");
+    setCreateSubject(
+      first?.kind === SCAN_KIND ? (selectableLibraries.at(0)?.id ?? "") : "",
+    );
     setCreateSchedule(first?.default_spec ?? { kind: "interval", seconds: 3600 });
     setCreating(true);
   }
@@ -184,14 +221,21 @@ export function AdminScheduledTasksPage() {
         />
       ) : (
         <div className="space-y-4">
-          <div className="flex justify-end">
-            <Button variant="accent" onClick={openCreate}>
+          <div className="flex items-center justify-end gap-3">
+            {availableKinds.length === 0 && (
+              <span className="text-xs text-on-surface-variant">{strings.admin.tasks.allScheduled}</span>
+            )}
+            <Button
+              variant="accent"
+              disabled={availableKinds.length === 0}
+              onClick={openCreate}
+            >
               {strings.admin.tasks.create}
             </Button>
           </div>
-          {(error || kindsError) && (
+          {(actionError || kindsError) && (
             <p role="alert" className="text-sm text-error">
-              {isApiError(error) ? error.message : strings.admin.tasks.error}
+              {isApiError(actionError) ? actionError.message : strings.admin.tasks.error}
             </p>
           )}
           {tasks.length === 0 ? (
@@ -216,7 +260,11 @@ export function AdminScheduledTasksPage() {
                       {kinds.find((kind) => kind.kind === task.kind)?.label ?? task.kind}
                     </TableCell>
                     <TableCell className="text-on-surface-variant">
-                      {task.subject ?? strings.admin.tasks.global}
+                      {task.subject
+                        ? task.kind === SCAN_KIND
+                          ? libraryName(task.subject)
+                          : task.subject
+                        : strings.admin.tasks.global}
                     </TableCell>
                     <TableCell className="text-on-surface-variant">
                       <button
@@ -300,35 +348,57 @@ export function AdminScheduledTasksPage() {
             <Select
               value={createKind}
               onChange={(event) => {
-                const kind = kinds.find((k) => k.kind === event.target.value);
+                const kind = availableKinds.find((k) => k.kind === event.target.value);
                 setCreateKind(event.target.value);
+                setCreateSubject(
+                  kind?.kind === SCAN_KIND ? (selectableLibraries.at(0)?.id ?? "") : "",
+                );
                 setCreateSchedule(kind?.default_spec ?? { kind: "interval", seconds: 3600 });
               }}
-              options={kinds.map((kind) => ({ value: kind.kind, label: kind.label }))}
+              options={availableKinds.map((kind) => ({ value: kind.kind, label: kind.label }))}
               className="w-full"
             />
           </label>
-          {selectedKind?.requires_subject && (
-            <label className="block text-xs text-on-surface-variant">
-              {strings.admin.tasks.scope}
-              <Input
-                value={createSubject}
-                onChange={(event) => setCreateSubject(event.target.value)}
-                placeholder={strings.admin.tasks.subjectPlaceholder}
-              />
-            </label>
-          )}
+          {selectedKind?.requires_subject &&
+            (isScan ? (
+              <label className="block text-xs text-on-surface-variant">
+                {strings.admin.tasks.library}
+                <Select
+                  value={createSubject}
+                  onChange={(event) => setCreateSubject(event.target.value)}
+                  options={selectableLibraries.map((library) => ({
+                    value: library.id,
+                    label: library.name,
+                  }))}
+                  className="w-full"
+                />
+              </label>
+            ) : (
+              <label className="block text-xs text-on-surface-variant">
+                {strings.admin.tasks.scope}
+                <Input
+                  value={createSubject}
+                  onChange={(event) => setCreateSubject(event.target.value)}
+                  placeholder={strings.admin.tasks.subjectPlaceholder}
+                />
+              </label>
+            ))}
           <div>
             <p className="mb-1 text-xs text-on-surface-variant">{strings.admin.tasks.schedule}</p>
             <ScheduleEditor value={createSchedule} onChange={setCreateSchedule} />
           </div>
+          {create.error && (
+            <p role="alert" className="text-sm text-error">
+              {isApiError(create.error) ? create.error.message : strings.admin.tasks.error}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setCreating(false)}>
               {strings.admin.tasks.cancel}
             </Button>
             <Button
               variant="accent"
-              disabled={create.isPending || !createKind}
+              disabled={create.isPending || !canSave}
               onClick={submitCreate}
             >
               {create.isPending ? strings.admin.tasks.saving : strings.admin.tasks.save}

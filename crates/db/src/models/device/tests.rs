@@ -83,7 +83,7 @@ async fn merge_moves_sessions_and_hides_the_source() {
         .await
         .expect("link");
 
-    merge(&db.handle, &source.id, &target.id, now_secs())
+    merge(&db.handle, &source.id, &target.id, now_secs(), now_secs())
         .await
         .expect("merge");
 

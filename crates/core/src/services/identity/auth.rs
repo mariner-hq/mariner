@@ -21,8 +21,9 @@ use std::sync::Arc;
 pub const DEFAULT_SESSION_EXPIRY_SECONDS: i64 = 72 * 3600;
 
 /// How stale a session's last-seen stamp may get before the request path
-/// records fresh activity (5 minutes) — keeps the background write lane quiet.
-pub const SESSION_TOUCH_INTERVAL_SECONDS: i64 = 300;
+/// records fresh activity (1 minute) — a compromise between an accurate
+/// "active now" readout and keeping the background write lane quiet.
+pub const SESSION_TOUCH_INTERVAL_SECONDS: i64 = 60;
 
 /// Result of validating a session token: the authenticated user, the profile
 /// it acts as, and the session-level state relevant to request handling.

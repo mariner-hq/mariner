@@ -236,11 +236,6 @@ export const shareTokenKeys = {
   items: (libraryId: string) => ["share-tokens", "items", libraryId] as const,
 };
 
-/** Per-library scan schedules (admin Scan page). */
-export const scheduleKeys = {
-  all: ["scan-schedules"] as const,
-};
-
 export const metaKeys = {
   roadmap: ["roadmap"] as const,
 };

@@ -381,6 +381,8 @@ impl DeviceResponse {
 pub struct UserStatsResponse {
     pub total_watched_seconds: i64,
     pub total_completed_items: i64,
+    /// Total completed viewings, rewatches included.
+    pub total_plays: i64,
     pub monthly: Vec<MonthlyStatResponse>,
 }
 
@@ -389,6 +391,7 @@ impl UserStatsResponse {
         UserStatsResponse {
             total_watched_seconds: s.total_watched_seconds,
             total_completed_items: s.total_completed_items,
+            total_plays: s.total_plays,
             monthly: s
                 .monthly
                 .iter()
@@ -405,6 +408,8 @@ pub struct LibraryStatResponse {
     pub library_name: String,
     pub watched_seconds: i64,
     pub completed_items: i64,
+    /// Total completed viewings in this library, rewatches included.
+    pub plays: i64,
 }
 
 impl LibraryStatResponse {
@@ -414,6 +419,7 @@ impl LibraryStatResponse {
             library_name: s.library_name.clone(),
             watched_seconds: s.watched_seconds,
             completed_items: s.completed_items,
+            plays: s.plays,
         }
     }
 }
@@ -425,6 +431,8 @@ pub struct TopTitleResponse {
     pub title: String,
     pub poster_url: Option<String>,
     pub watched_seconds: i64,
+    /// Completed viewings of this title, rewatches included.
+    pub plays: i64,
 }
 
 impl TopTitleResponse {
@@ -439,6 +447,7 @@ impl TopTitleResponse {
                 .as_ref()
                 .map(|_| format!("/api/v1/items/{}/images/poster", t.media_item_id)),
             watched_seconds: t.watched_seconds,
+            plays: t.plays,
         }
     }
 }
@@ -448,6 +457,8 @@ impl TopTitleResponse {
 pub struct AdminUserStatsResponse {
     pub total_watched_seconds: i64,
     pub total_completed_items: i64,
+    /// Total completed viewings, rewatches included.
+    pub total_plays: i64,
     pub in_progress_items: i64,
     pub monthly: Vec<MonthlyStatResponse>,
     pub library_breakdown: Vec<LibraryStatResponse>,
@@ -459,6 +470,7 @@ impl AdminUserStatsResponse {
         AdminUserStatsResponse {
             total_watched_seconds: s.totals.total_watched_seconds,
             total_completed_items: s.totals.total_completed_items,
+            total_plays: s.totals.total_plays,
             in_progress_items: s.in_progress_items,
             monthly: s
                 .totals

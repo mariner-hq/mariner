@@ -1,7 +1,7 @@
-import { PRIMARY_NAV } from "@/components/shell/ShellNav";
+import { PRIMARY_NAV, type NavItem } from "@/components/shell/ShellNav";
 import type { PersonaKind } from "@/features/personas/lib/persona";
 
-export type NavItem = (typeof PRIMARY_NAV)[number];
+export type { NavItem };
 
 /** What a persona may see / how the shell behaves. Components read these
  *  flags instead of branching on the persona id, so rendering stays

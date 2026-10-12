@@ -9700,6 +9700,7 @@
         "required": [
           "total_watched_seconds",
           "total_completed_items",
+          "total_plays",
           "in_progress_items",
           "monthly",
           "library_breakdown",
@@ -9731,6 +9732,11 @@
           "total_completed_items": {
             "type": "integer",
             "format": "int64"
+          },
+          "total_plays": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total completed viewings, rewatches included."
           },
           "total_watched_seconds": {
             "type": "integer",
@@ -11820,7 +11826,8 @@
           "library_id",
           "library_name",
           "watched_seconds",
-          "completed_items"
+          "completed_items",
+          "plays"
         ],
         "properties": {
           "completed_items": {
@@ -11832,6 +11839,11 @@
           },
           "library_name": {
             "type": "string"
+          },
+          "plays": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total completed viewings in this library, rewatches included."
           },
           "watched_seconds": {
             "type": "integer",
@@ -14723,11 +14735,17 @@
         "required": [
           "media_item_id",
           "title",
-          "watched_seconds"
+          "watched_seconds",
+          "plays"
         ],
         "properties": {
           "media_item_id": {
             "type": "string"
+          },
+          "plays": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Completed viewings of this title, rewatches included."
           },
           "poster_url": {
             "type": [
@@ -15170,6 +15188,7 @@
         "required": [
           "total_watched_seconds",
           "total_completed_items",
+          "total_plays",
           "monthly"
         ],
         "properties": {
@@ -15182,6 +15201,11 @@
           "total_completed_items": {
             "type": "integer",
             "format": "int64"
+          },
+          "total_plays": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total completed viewings, rewatches included."
           },
           "total_watched_seconds": {
             "type": "integer",

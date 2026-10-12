@@ -20,6 +20,10 @@ pub struct PlaybackState {
     /// True once a position update reached ≥95% of duration. Completed rows
     /// leave the continue-watching surface.
     pub completed: bool,
+    /// Number of completed viewings for this pair. 1 after a first-watch
+    /// completion, incremented on each rewatch completion, so stats can count
+    /// plays rather than distinct titles.
+    pub play_count: i64,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -49,8 +53,13 @@ pub struct UpsertPlaybackState {
 /// so rather than discounting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserWatchStats {
+    /// Total seconds watched across every viewing, rewatches included
+    /// (`duration × play_count`).
     pub total_watched_seconds: i64,
+    /// Distinct titles completed at least once (`COUNT(*)`).
     pub total_completed_items: i64,
+    /// Total completed viewings, rewatches included (`SUM(play_count)`).
+    pub total_plays: i64,
     pub monthly: Vec<MonthlyWatchStat>,
 }
 
@@ -66,8 +75,12 @@ pub struct MonthlyWatchStat {
 pub struct LibraryWatchStat {
     pub library_id: LibraryId,
     pub library_name: String,
+    /// Seconds watched across every viewing (rewatches included).
     pub watched_seconds: i64,
+    /// Distinct titles completed.
     pub completed_items: i64,
+    /// Total completed viewings (rewatches included).
+    pub plays: i64,
 }
 
 /// A most-watched title for the admin watch-stats surface.
@@ -78,7 +91,10 @@ pub struct TopWatchedTitle {
     /// Provider-origin poster URL. Its presence signals the item has artwork;
     /// the API DTO rewrites it to the local image route.
     pub poster_url: Option<String>,
+    /// Seconds watched across every viewing (rewatches included).
     pub watched_seconds: i64,
+    /// Completed viewings of this title (rewatches included).
+    pub plays: i64,
 }
 
 /// Rich per-user watch stats for the admin user-detail Stats tab — the light

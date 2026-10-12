@@ -116,7 +116,7 @@ impl FromRequestParts<crate::AppState> for AuthUser {
 /// Best-effort session/device last-seen stamp, off the request path. Stale
 /// requests only: a fresh stamp (< the session touch interval) returns before
 /// spawning anything, so the request path does no DB work and the roll-up stays
-/// at ≤ one write per session per 5 minutes.
+/// at ≤ one write per session per minute.
 fn record_activity(state: &crate::AppState, session: &mariner_core::services::ValidatedSession) {
     let Ok(now) = mariner_core::util::now_secs() else {
         return;

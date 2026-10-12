@@ -155,6 +155,7 @@ describe("AdminUserDetailPage", () => {
       apiOk({
         total_watched_seconds: 36_000,
         total_completed_items: 12,
+        total_plays: 20,
         in_progress_items: 3,
         monthly: [
           { month: "2026-07", watched_seconds: 20_000 },
@@ -166,6 +167,7 @@ describe("AdminUserDetailPage", () => {
             library_name: "Movies",
             watched_seconds: 20_000,
             completed_items: 5,
+            plays: 8,
           },
         ],
         top_titles: [
@@ -174,6 +176,7 @@ describe("AdminUserDetailPage", () => {
             title: "Inception",
             poster_url: null,
             watched_seconds: 20_000,
+            plays: 8,
           },
         ],
       }),
@@ -186,6 +189,7 @@ describe("AdminUserDetailPage", () => {
 
     expect(await screen.findByText(strings.admin.users.statsTotalWatched)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.users.hours(10))).toBeInTheDocument();
-    expect(screen.getByText("12")).toBeInTheDocument();
+    // Total watches counts plays (rewatches included).
+    expect(screen.getByText("20")).toBeInTheDocument();
   });
 });

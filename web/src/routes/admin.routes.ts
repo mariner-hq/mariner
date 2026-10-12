@@ -64,19 +64,6 @@ export const adminLibraryFormRoute = createRoute({
 export const adminScanRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/admin/scan",
-  // Deep-linkable schedule target: /admin/scan?library={id}&schedule=1
-  // auto-opens that library's schedule dialog (Libraries page button).
-  validateSearch: (search: Record<string, unknown>) => ({
-    library: typeof search.library === "string" ? search.library : undefined,
-    // Search params are plain strings and validateSearch runs twice
-    // (raw then already-validated) — accept every form `?schedule=1` can take
-    // so the validator is idempotent.
-    schedule:
-      search.schedule === "1" ||
-      search.schedule === "true" ||
-      search.schedule === 1 ||
-      search.schedule === true,
-  }),
   component: AdminScanPage,
 });
 

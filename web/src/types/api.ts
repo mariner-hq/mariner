@@ -2977,6 +2977,11 @@ export interface components {
             top_titles: components["schemas"]["TopTitleResponse"][];
             /** Format: int64 */
             total_completed_items: number;
+            /**
+             * Format: int64
+             * @description Total completed viewings, rewatches included.
+             */
+            total_plays: number;
             /** Format: int64 */
             total_watched_seconds: number;
         };
@@ -3808,6 +3813,11 @@ export interface components {
             completed_items: number;
             library_id: string;
             library_name: string;
+            /**
+             * Format: int64
+             * @description Total completed viewings in this library, rewatches included.
+             */
+            plays: number;
             /** Format: int64 */
             watched_seconds: number;
         };
@@ -4977,6 +4987,11 @@ export interface components {
         /** @description One most-watched title in the admin watch-stats breakdown. */
         TopTitleResponse: {
             media_item_id: string;
+            /**
+             * Format: int64
+             * @description Completed viewings of this title, rewatches included.
+             */
+            plays: number;
             poster_url?: string | null;
             title: string;
             /** Format: int64 */
@@ -5198,6 +5213,11 @@ export interface components {
             monthly: components["schemas"]["MonthlyStatResponse"][];
             /** Format: int64 */
             total_completed_items: number;
+            /**
+             * Format: int64
+             * @description Total completed viewings, rewatches included.
+             */
+            total_plays: number;
             /** Format: int64 */
             total_watched_seconds: number;
         };

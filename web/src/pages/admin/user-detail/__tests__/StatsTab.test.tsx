@@ -48,13 +48,14 @@ function renderTab() {
 const STATS = {
   total_watched_seconds: 36_000,
   total_completed_items: 12,
+  total_plays: 20,
   in_progress_items: 3,
   monthly: [
     { month: "2026-07", watched_seconds: 20_000 },
     { month: "2026-06", watched_seconds: 16_000 },
   ],
   library_breakdown: [
-    { library_id: "lib-1", library_name: "Movies", watched_seconds: 20_000, completed_items: 5 },
+    { library_id: "lib-1", library_name: "Movies", watched_seconds: 20_000, completed_items: 5, plays: 8 },
   ],
   top_titles: [
     {
@@ -62,6 +63,7 @@ const STATS = {
       title: "Inception",
       poster_url: null,
       watched_seconds: 20_000,
+      plays: 8,
     },
   ],
 };
@@ -73,7 +75,8 @@ describe("StatsTab", () => {
     renderTab();
 
     expect(await screen.findByText(strings.admin.users.statsTotalWatched)).toBeInTheDocument();
-    expect(await screen.findByText("12")).toBeInTheDocument();
+    // Total watches counts rewatches (plays), not distinct titles.
+    expect(await screen.findByText("20")).toBeInTheDocument();
     expect(await screen.findByText("Movies")).toBeInTheDocument();
     expect((await screen.findAllByText("Inception")).length).toBeGreaterThan(0);
   });
@@ -83,6 +86,7 @@ describe("StatsTab", () => {
       data: {
         total_watched_seconds: 0,
         total_completed_items: 0,
+        total_plays: 0,
         in_progress_items: 0,
         monthly: [],
         library_breakdown: [],

@@ -543,6 +543,9 @@ impl SchedulerService {
             // Bounded history: drop runs beyond the newest N.
             let _ = scheduled_task::prune_runs(wa, &task.id, MAX_RUNS_PER_TASK).await;
         }
+        // Let the admin UI refresh the Last-run badge live once the
+        // fire-and-forget run has actually finished.
+        self.publish_updated(task).await;
     }
 }
 

@@ -54,6 +54,13 @@ export function formatRelativeTime(unixSeconds: number, locale = "en", now = Dat
   return rtf.format(-Math.round(elapsed / 604800), "week");
 }
 
+/** True when an activity stamp is fresh enough to call "active now" — the
+ *  window is slightly wider than the server's 60s last-seen throttle so an
+ *  actively-used device never reads "1 minute ago". */
+export function isActiveNow(unixSeconds: number, now = Date.now()): boolean {
+  return now / 1000 - unixSeconds < 90;
+}
+
 /** Remaining watch time from runtime in minutes and watched fraction (0–1),
  *  e.g. "1h 12m". */
 export function formatRemaining(runtimeMinutes: number, progress: number): string {

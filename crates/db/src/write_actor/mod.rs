@@ -17,10 +17,10 @@ use crate::models::{
 };
 use crate::util::normalize_genre_name;
 use crate::{
-    AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
+    AlbumId, ArtistId, CompanyId, DeviceId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
     MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
-    MediaMetadataId, MediaTechnicalInfoId, PersonId, ProfileId, ProviderIdRowId, SeasonId, ShowId,
-    SubtitleId, TrailerId, UserId,
+    MediaMetadataId, MediaTechnicalInfoId, PersonId, PlaybackStateId, ProfileId, ProviderIdRowId,
+    SeasonId, ShowId, SubtitleId, TrailerId, UserId,
 };
 use futures_util::FutureExt;
 use mariner_types::probe::classify_chapter;
@@ -434,6 +434,37 @@ pub enum WriteCommand {
         profile_kind: ProfileKind,
         profile_avatar_key: Option<String>,
         profile_max_content_rating: Option<String>,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+
+    /// Atomic playback-state upsert that also maintains the completed-viewing
+    /// counter — one statement, so a concurrent position update can never
+    /// clobber a completion or its `play_count` increment.
+    UpsertPlaybackState {
+        id: PlaybackStateId,
+        user_id: UserId,
+        media_item_id: ItemId,
+        position_seconds: f64,
+        duration_seconds: f64,
+        completed: bool,
+        updated_at: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+
+    /// Merge one client device into another — atomic across `sessions` and
+    /// `devices`, so a failure can never leave sessions on a device still
+    /// presented as live.
+    MergeDevices {
+        from: DeviceId,
+        into: DeviceId,
+        last_seen_at: i64,
+        now: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+
+    /// Delete a device together with every device merged into it.
+    DeleteDeviceTree {
+        id: DeviceId,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
@@ -1119,6 +1150,41 @@ impl WriteActor {
                 .execute_generic_upsert(*table, columns, values, conflict_columns, update_columns)
                 .await
                 .map(CommandOutcome::Rows),
+            WriteCommand::UpsertPlaybackState {
+                id,
+                user_id,
+                media_item_id,
+                position_seconds,
+                duration_seconds,
+                completed,
+                updated_at,
+                ..
+            } => self
+                .execute_upsert_playback_state(
+                    id,
+                    user_id,
+                    media_item_id,
+                    *position_seconds,
+                    *duration_seconds,
+                    *completed,
+                    *updated_at,
+                )
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::MergeDevices {
+                from,
+                into,
+                last_seen_at,
+                now,
+                ..
+            } => self
+                .execute_merge_devices(from, into, *last_seen_at, *now)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::DeleteDeviceTree { id, .. } => self
+                .execute_delete_device_tree(id)
+                .await
+                .map(CommandOutcome::Rows),
             #[cfg(any(test, feature = "test-utils"))]
             WriteCommand::TestPanic { .. } => {
                 panic!("intentional test panic in WriteActor");
@@ -1224,6 +1290,9 @@ impl WriteActor {
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }
             | WriteCommand::GenericUpsert { reply, .. }
+            | WriteCommand::UpsertPlaybackState { reply, .. }
+            | WriteCommand::MergeDevices { reply, .. }
+            | WriteCommand::DeleteDeviceTree { reply, .. }
             | WriteCommand::ReplaceMarkers { reply, .. }
             | WriteCommand::ClearManualMarkers { reply, .. }
             | WriteCommand::UpsertMarkerAnalysis { reply, .. } => ReplyChannel::Rows(reply),
@@ -1234,10 +1303,12 @@ impl WriteActor {
 }
 
 mod batch;
+mod devices;
 mod enrich;
 mod generic;
 mod linkage;
 mod markers;
+mod playback;
 mod probe;
 mod sessions;
 

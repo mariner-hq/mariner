@@ -17,7 +17,7 @@ management, feature backends, wire-up, new pages, cleanup) — plan at
 | Storage | `GET /system/storage`, `GET /admin/downloads` | per-library bytes, caches (capitalised + tooltips), data-dir gauge, per-row download delete |
 | Backups | `/backups` CRUD | create, download, delete, restore (applied on next restart); readable file names (`SERVER_DATE_TIME_mariner_backup.db`) + creator username |
 | Duplicates | `GET /admin/duplicates` | remove an item (file stays on disk), keep (local dismissal) |
-| Devices | `GET /devices`, `POST /devices/{id}/revoke` | one row per device (browser/app installation), labelled from the User-Agent, grouped by user with a device-level sign-out |
+| Devices | `GET /devices`, `POST /devices/{id}/revoke` | one row per device (browser/app installation), labelled from the User-Agent, grouped by user with a device-level sign-out that removes the device |
 | Health | `GET /admin/health`, `GET /admin/metadata/providers`, `POST /admin/metadata/{id}/search`, `POST /admin/metadata/{id}/apply` | needs-review + missing-files buckets, missing-metadata buckets (media items / seasons / shows), manual metadata resolve modal (pick provider → search or provider id → apply) |
 | Share links | `GET/POST /share-tokens`, `DELETE /share-tokens/{token}` (revoke), `DELETE /share-tokens/{token}/purge` (delete) | create share links (guest UI page `/share/{token}`), revoke (keeps row) or delete (removes row) |
 | Webhooks | `/webhooks` CRUD | create/delete, per-webhook test delivery; event names render human-readable |

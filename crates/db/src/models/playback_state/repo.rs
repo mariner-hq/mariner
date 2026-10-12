@@ -7,7 +7,7 @@ use crate::models::media_metadata::{
     push_content_rating_filter, push_content_rating_filter_on, push_content_rating_join,
     push_episode_show_rating_join,
 };
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::write_actor::{WriteActorHandle, WriteCommand};
 use crate::{ItemId, LibraryId, PlaybackStateId, UserId};
 use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -50,9 +50,11 @@ pub struct UpNextEpisode {
 /// Upsert a playback position for a (user, item) pair.
 ///
 /// Exactly one row per pair: a fresh insert when none exists, otherwise the
-/// position, duration, completion flag, and `updated_at` are replaced in
-/// place (the original `created_at` is preserved). The write goes through the
-/// WriteActor; since the actor returns `rows_affected` rather than the row, the
+/// position, duration, completion flag, and `updated_at` are replaced in place
+/// (the original `created_at` is preserved). The write is a single atomic
+/// statement through the WriteActor — it also maintains `play_count` without a
+/// read-modify-write, so a concurrent position update can never clobber a
+/// completion. Since the actor returns `rows_affected` rather than the row, the
 /// result is read back from the pool so callers get the preserved `created_at`.
 ///
 /// Returns `DatabaseError` if the user or media item does not exist — a
@@ -63,41 +65,16 @@ pub async fn upsert(
     write_actor: &WriteActorHandle,
     params: &UpsertPlaybackState,
 ) -> Result<PlaybackState, ModelError> {
-    let completed: i64 = if params.completed { 1 } else { 0 };
-
-    let id = PlaybackStateId::new();
-
     let (tx, rx) = oneshot::channel();
     write_actor
-        .send_high(WriteCommand::GenericUpsert {
-            table: TableName::PlaybackState,
-            columns: vec![
-                "id",
-                "user_id",
-                "media_item_id",
-                "position_seconds",
-                "duration_seconds",
-                "completed",
-                "created_at",
-                "updated_at",
-            ],
-            values: vec![
-                SqlValue::text(id.to_string()),
-                SqlValue::text(params.user_id.to_string()),
-                SqlValue::text(params.media_item_id.to_string()),
-                SqlValue::real(params.position_seconds),
-                SqlValue::real(params.duration_seconds),
-                SqlValue::integer(completed),
-                SqlValue::integer(params.updated_at),
-                SqlValue::integer(params.updated_at),
-            ],
-            conflict_columns: vec!["user_id", "media_item_id"],
-            update_columns: vec![
-                "position_seconds",
-                "duration_seconds",
-                "completed",
-                "updated_at",
-            ],
+        .send_high(WriteCommand::UpsertPlaybackState {
+            id: PlaybackStateId::new(),
+            user_id: params.user_id.clone(),
+            media_item_id: params.media_item_id.clone(),
+            position_seconds: params.position_seconds,
+            duration_seconds: params.duration_seconds,
+            completed: params.completed,
+            updated_at: params.updated_at,
             reply: tx,
         })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -127,7 +104,7 @@ pub async fn find_by_user_and_item(
 ) -> Result<Option<PlaybackState>, ModelError> {
     sqlx::query_as::<_, PlaybackState>(
         "SELECT id, user_id, media_item_id, position_seconds, duration_seconds, \
-                    completed, created_at, updated_at \
+                    completed, play_count, created_at, updated_at \
          FROM playback_state WHERE user_id = ?1 AND media_item_id = ?2",
     )
     .bind(user_id)
@@ -156,7 +133,7 @@ pub async fn find_continue_watching(
 ) -> Result<Vec<PlaybackState>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT ps.id, ps.user_id, ps.media_item_id, ps.position_seconds, \
-                    ps.duration_seconds, ps.completed, ps.created_at, ps.updated_at \
+                    ps.duration_seconds, ps.completed, ps.play_count, ps.created_at, ps.updated_at \
          FROM playback_state ps",
     );
     push_content_rating_join(&mut builder, restriction, "ps.media_item_id");
@@ -273,8 +250,9 @@ pub async fn stats_for_user(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> Result<UserWatchStats, ModelError> {
-    let totals: (i64, i64) = sqlx::query_as(
-        "SELECT CAST(COALESCE(SUM(duration_seconds), 0) AS INTEGER), COUNT(*) \
+    let totals: (i64, i64, i64) = sqlx::query_as(
+        "SELECT CAST(COALESCE(SUM(duration_seconds * play_count), 0) AS INTEGER), \
+                COUNT(*), CAST(COALESCE(SUM(play_count), 0) AS INTEGER) \
          FROM playback_state \
          WHERE user_id = ?1 AND completed = 1",
     )
@@ -292,7 +270,7 @@ pub async fn stats_for_user(
     let cutoff = month_start_secs(month_keys[0].as_str());
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT strftime('%Y-%m', datetime(updated_at, 'unixepoch')) AS month, \
-                CAST(SUM(duration_seconds) AS INTEGER) \
+                CAST(SUM(duration_seconds * play_count) AS INTEGER) \
          FROM playback_state \
          WHERE user_id = ?1 AND completed = 1 AND updated_at >= ?2 \
          GROUP BY month ORDER BY month",
@@ -320,6 +298,7 @@ pub async fn stats_for_user(
     Ok(UserWatchStats {
         total_watched_seconds: totals.0,
         total_completed_items: totals.1,
+        total_plays: totals.2,
         monthly,
     })
 }
@@ -344,8 +323,10 @@ pub async fn admin_stats_for_user(
 
     let library_breakdown: Vec<LibraryWatchStat> = sqlx::query_as(
         "SELECT mi.library_id AS library_id, l.name AS library_name, \
-                CAST(COALESCE(SUM(ps.duration_seconds), 0) AS INTEGER) AS watched_seconds, \
-                COUNT(*) AS completed_items \
+                CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) \
+                    AS watched_seconds, \
+                COUNT(*) AS completed_items, \
+                CAST(COALESCE(SUM(ps.play_count), 0) AS INTEGER) AS plays \
          FROM playback_state ps \
          JOIN media_items mi ON mi.id = ps.media_item_id \
          JOIN libraries l ON l.id = mi.library_id \
@@ -361,7 +342,9 @@ pub async fn admin_stats_for_user(
     let top_titles: Vec<TopWatchedTitle> = sqlx::query_as(
         "SELECT ps.media_item_id AS media_item_id, mm.title AS title, \
                 mm.poster_url AS poster_url, \
-                CAST(COALESCE(SUM(ps.duration_seconds), 0) AS INTEGER) AS watched_seconds \
+                CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) \
+                    AS watched_seconds, \
+                CAST(COALESCE(SUM(ps.play_count), 0) AS INTEGER) AS plays \
          FROM playback_state ps \
          JOIN media_metadata mm ON mm.media_item_id = ps.media_item_id \
          WHERE ps.user_id = ?1 AND ps.completed = 1 \

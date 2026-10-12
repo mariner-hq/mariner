@@ -10,7 +10,7 @@ import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useAdminDevices, useAdminRevokeDevice } from "@/features/profile/hooks/use-devices";
 import { isApiError } from "@/lib/api";
-import { formatRelativeTime } from "@/lib/format";
+import { formatRelativeTime, isActiveNow } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -85,7 +85,9 @@ export function AdminDevicesPage() {
                         </span>
                       </TableCell>
                       <TableCell className="text-on-surface-variant">
-                        {formatRelativeTime(device.last_seen_at)}
+                        {isActiveNow(device.last_seen_at)
+                          ? strings.common.activeNow
+                          : formatRelativeTime(device.last_seen_at)}
                       </TableCell>
                       <TableCell>
                         <Badge variant="muted">

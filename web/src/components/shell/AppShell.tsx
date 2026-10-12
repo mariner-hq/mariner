@@ -128,13 +128,14 @@ function AppShellChrome() {
           easyReading={easyReading.enabled}
           onToggleEasyReading={onToggleEasyReading}
           isAdmin={isAdmin}
+          hasRail={variant.layout === "rail"}
           railCollapsed={railCollapsed}
           onToggleRail={toggleRail}
         />
         {variant.layout === "rail" ? (
           <ShellRail isAdmin={isAdmin} collapsed={railCollapsed} />
         ) : (
-          <PersonaTileNav nav={variant.nav} largeTargets={variant.capabilities.largeTargets} />
+          <PersonaTileNav persona={persona} nav={variant.nav} />
         )}
         <main
           id="main-content"
@@ -156,7 +157,11 @@ function AppShellChrome() {
             </Suspense>
           </div>
         </main>
-        <ShellBottomNav isAdmin={isAdmin} />
+        <ShellBottomNav
+          isAdmin={isAdmin}
+          items={variant.layout === "rail" ? undefined : variant.nav}
+          largeTargets={variant.capabilities.largeTargets}
+        />
         </div>
       </PosterHoverProvider>
     </PersonaProvider>

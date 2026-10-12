@@ -19,7 +19,7 @@ function renderNav() {
   const navRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
-    component: () => <PersonaTileNav nav={NAV} largeTargets />,
+    component: () => <PersonaTileNav persona="kid" nav={NAV} />,
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([navRoute]),

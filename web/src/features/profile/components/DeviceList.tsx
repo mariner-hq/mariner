@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { strings } from "@/lib/strings";
-import { formatRelativeTime } from "@/lib/format";
+import { formatRelativeTime, isActiveNow } from "@/lib/format";
 import {
   useMergeDevice,
   useOwnDevices,
@@ -77,8 +77,10 @@ export function DeviceList() {
                   </p>
                   <p className="text-xs text-on-surface-variant">
                     {strings.profile.devices.lastActive}{" "}
-                    {formatRelativeTime(device.last_seen_at)} ·{" "}
-                    {strings.profile.devices.sessions(device.active_session_count)}
+                    {isActiveNow(device.last_seen_at)
+                      ? strings.common.activeNow
+                      : formatRelativeTime(device.last_seen_at)}{" "}
+                    · {strings.profile.devices.sessions(device.active_session_count)}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">

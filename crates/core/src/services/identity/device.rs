@@ -117,24 +117,31 @@ impl DeviceService {
         user_agent: Option<&str>,
     ) -> Result<Device, ServiceError> {
         if let Some(token) = token {
-            if let Some(mut existing) =
+            if let Some(existing) =
                 device::find_by_token_for_user(&self.pool, &user_id, token).await?
             {
                 // Walk the merge chain to its terminal target so a device
                 // merged more than once still resolves to the live entry. The
                 // hop cap guards against a cycle.
+                let mut target = existing;
                 let mut hops = 0u8;
-                while let Some(target) = existing.merged_into_id.clone() {
+                while let Some(next_id) = target.merged_into_id.clone() {
                     hops += 1;
                     if hops > 8 {
                         break;
                     }
-                    match device::find_by_id(&self.pool, &target).await? {
-                        Some(next) => existing = next,
+                    match device::find_by_id(&self.pool, &next_id).await? {
+                        Some(next) => target = next,
                         None => break,
                     }
                 }
-                return Ok(existing);
+                // A login is real activity: stamp the terminal device *now* so
+                // the profile/admin lists reflect it immediately, rather than
+                // waiting for the next throttled request-path touch.
+                let now = util::now_secs()?;
+                device::touch(self.wa()?, &target.id, now).await?;
+                target.last_seen_at = now;
+                return Ok(target);
             }
         }
 
@@ -210,7 +217,10 @@ impl DeviceService {
         Ok(device::rename(self.wa()?, id, name, now).await?)
     }
 
-    /// Revoke every session on a device, enforcing ownership.
+    /// Revoke every session on a device and remove the device itself (with
+    /// any devices merged into it). An empty device is dead weight the moment
+    /// its last session is gone, so the sign-out also cleans up the entry
+    /// rather than leaving a zero-session row behind.
     pub async fn revoke(
         &self,
         id: &DeviceId,
@@ -218,7 +228,9 @@ impl DeviceService {
         is_admin: bool,
     ) -> Result<u64, ServiceError> {
         self.get_owned(id, owner, is_admin).await?;
-        Ok(device::revoke_sessions(self.wa()?, id).await?)
+        let removed = device::revoke_sessions(self.wa()?, id).await?;
+        device::delete_tree(self.wa()?, id).await?;
+        Ok(removed)
     }
 
     /// Merge `from` into `into` — both must belong to the caller. Sessions on
@@ -248,7 +260,9 @@ impl DeviceService {
             ));
         }
         let now = util::now_secs()?;
-        Ok(device::merge(self.wa()?, from, into, now).await?)
+        // The surviving entry inherits the newest activity of the two.
+        let last_seen_at = source.last_seen_at.max(target.last_seen_at);
+        Ok(device::merge(self.wa()?, from, into, last_seen_at, now).await?)
     }
 
     /// Bump a device's last-seen stamp (best-effort; called from the request
@@ -303,6 +317,20 @@ mod tests {
             .await
             .expect_err("b is already merged away");
         assert!(matches!(err, ServiceError::InvalidInput(_)));
+    }
+
+    #[tokio::test]
+    async fn revoke_removes_the_device_when_its_sessions_are_gone() {
+        let db = test_db().await;
+        let user = seed_user(&db.handle, "viewer", false).await;
+        let svc = service(&db);
+        let device = seed_device(&db.handle, &user.id).await;
+
+        svc.revoke(&device.id, &user.id, false)
+            .await
+            .expect("revoke");
+        let devices = svc.list_for_user(&user.id).await.expect("list");
+        assert!(devices.is_empty(), "an emptied device must be removed");
     }
 
     #[test]

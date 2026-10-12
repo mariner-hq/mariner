@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderHookWithProvider } from "@/test/render-page";
+import { FakeEventSource } from "@/test/mocks/event-source";
 import { apiOk } from "@/test/api";
 import {
   useCreateScheduledTask,
@@ -50,6 +51,14 @@ beforeEach(() => {
   for (const mock of [listGet, listPost, patchMock, deleteMock, runMock, runsGet, kindsGet]) {
     mock.mockReset();
   }
+  // `useScheduledTasks` subscribes to the SSE feed for live refresh; jsdom has
+  // no EventSource.
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("use-scheduled-tasks", () => {

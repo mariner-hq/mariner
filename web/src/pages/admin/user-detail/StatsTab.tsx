@@ -48,7 +48,7 @@ export function StatsTab({ userId }: StatsTabProps) {
 
   const tiles = [
     { label: strings.admin.users.statsTotalWatched, value: hours(stats.total_watched_seconds) },
-    { label: strings.admin.users.statsTitlesWatched, value: String(stats.total_completed_items) },
+    { label: strings.admin.users.statsWatches, value: String(stats.total_plays) },
     { label: strings.admin.users.statsInProgress, value: String(stats.in_progress_items) },
     { label: strings.admin.users.statsCompletion, value: `${completion}%` },
   ];
@@ -118,8 +118,8 @@ export function StatsTab({ userId }: StatsTabProps) {
                       {library.library_name}
                     </span>
                     <span className="shrink-0 text-xs text-on-surface-variant">
-                      {hours(library.watched_seconds)} · {library.completed_items}{" "}
-                      {strings.admin.users.statsTitlesWatched.toLowerCase()}
+                      {hours(library.watched_seconds)} · {library.plays}{" "}
+                      {strings.admin.users.statsWatchesLower}
                     </span>
                   </li>
                 ))}
