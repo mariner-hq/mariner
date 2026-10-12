@@ -156,9 +156,22 @@ export const systemKeys = {
   storage: ["system", "storage"] as const,
 };
 
-/** Session/device list + revocation (admin Devices page). */
+/** Session list + revocation (admin Devices page). */
 export const sessionKeys = {
   all: ["sessions"] as const,
+};
+
+/** Client devices (self + admin); mutations invalidate the relevant root. */
+export const deviceKeys = {
+  own: ["me", "devices"] as const,
+  all: ["devices"] as const,
+};
+
+/** Scheduled tasks (admin) — list, per-task runs, and the kind registry. */
+export const scheduledTaskKeys = {
+  all: ["admin", "scheduled-tasks"] as const,
+  runs: (id: string) => ["admin", "scheduled-tasks", id, "runs"] as const,
+  kinds: ["admin", "job-kinds"] as const,
 };
 
 /** Runtime settings snapshot (admin Settings page). */
@@ -221,11 +234,6 @@ export const shareTokenKeys = {
    *  its own root: the picker stores a bare `ItemSummary[]`, which must never
    *  collide with the grid's paginated `libraryKeys.items` entries. */
   items: (libraryId: string) => ["share-tokens", "items", libraryId] as const,
-};
-
-/** Per-library scan schedules (admin Scan page). */
-export const scheduleKeys = {
-  all: ["scan-schedules"] as const,
 };
 
 export const metaKeys = {

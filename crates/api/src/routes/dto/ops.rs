@@ -952,3 +952,166 @@ impl ScanScheduleResponse {
 }
 
 // ── HLS ─────────────────────────────────────────────────────────────────────
+
+// ── Scheduled tasks ───────────────────────────────────────────────
+
+/// A typed recurrence, mirrored for the API so the generated client is typed.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduleSpecDto {
+    Interval { seconds: u64 },
+    Daily { hour: u8, minute: u8 },
+    Weekly { weekday: u8, hour: u8, minute: u8 },
+}
+
+impl From<&mariner_core::ScheduleSpec> for ScheduleSpecDto {
+    fn from(spec: &mariner_core::ScheduleSpec) -> Self {
+        match spec {
+            mariner_core::ScheduleSpec::Interval { seconds } => {
+                ScheduleSpecDto::Interval { seconds: *seconds }
+            }
+            mariner_core::ScheduleSpec::Daily { hour, minute } => ScheduleSpecDto::Daily {
+                hour: *hour,
+                minute: *minute,
+            },
+            mariner_core::ScheduleSpec::Weekly {
+                weekday,
+                hour,
+                minute,
+            } => ScheduleSpecDto::Weekly {
+                weekday: *weekday,
+                hour: *hour,
+                minute: *minute,
+            },
+        }
+    }
+}
+
+impl From<ScheduleSpecDto> for mariner_core::ScheduleSpec {
+    fn from(spec: ScheduleSpecDto) -> Self {
+        match spec {
+            ScheduleSpecDto::Interval { seconds } => {
+                mariner_core::ScheduleSpec::Interval { seconds }
+            }
+            ScheduleSpecDto::Daily { hour, minute } => {
+                mariner_core::ScheduleSpec::Daily { hour, minute }
+            }
+            ScheduleSpecDto::Weekly {
+                weekday,
+                hour,
+                minute,
+            } => mariner_core::ScheduleSpec::Weekly {
+                weekday,
+                hour,
+                minute,
+            },
+        }
+    }
+}
+
+/// One scheduled task.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScheduledTaskResponse {
+    pub id: String,
+    pub kind: String,
+    pub subject: Option<String>,
+    pub schedule: ScheduleSpecDto,
+    pub enabled: bool,
+    pub next_run_at: Option<i64>,
+    pub last_run_at: Option<i64>,
+    pub last_status: Option<String>,
+    pub last_error: Option<String>,
+    pub last_duration_ms: Option<i64>,
+    pub consecutive_failures: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl ScheduledTaskResponse {
+    pub fn from_task(task: &mariner_core::ScheduledTask) -> Self {
+        let schedule = serde_json::from_str::<mariner_core::ScheduleSpec>(&task.schedule)
+            .map(|spec| ScheduleSpecDto::from(&spec))
+            .unwrap_or(ScheduleSpecDto::Interval { seconds: 0 });
+        ScheduledTaskResponse {
+            id: task.id.to_string(),
+            kind: task.kind.clone(),
+            subject: task.subject.clone(),
+            schedule,
+            enabled: task.enabled,
+            next_run_at: task.next_run_at,
+            last_run_at: task.last_run_at,
+            last_status: task.last_status.clone(),
+            last_error: task.last_error.clone(),
+            last_duration_ms: task.last_duration_ms,
+            consecutive_failures: task.consecutive_failures,
+            created_at: task.created_at,
+            updated_at: task.updated_at,
+        }
+    }
+}
+
+/// One execution of a scheduled task.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScheduledTaskRunResponse {
+    pub id: String,
+    pub task_id: String,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+    pub status: String,
+    pub summary: Option<String>,
+    pub error: Option<String>,
+}
+
+impl ScheduledTaskRunResponse {
+    pub fn from_run(run: &mariner_core::TaskRun) -> Self {
+        ScheduledTaskRunResponse {
+            id: run.id.to_string(),
+            task_id: run.task_id.to_string(),
+            started_at: run.started_at,
+            finished_at: run.finished_at,
+            status: run.status.clone(),
+            summary: run.summary.clone(),
+            error: run.error.clone(),
+        }
+    }
+}
+
+/// A registered task kind (the admin UI's dropdown).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct JobKindResponse {
+    pub kind: String,
+    pub label: String,
+    pub requires_subject: bool,
+    pub default_spec: Option<ScheduleSpecDto>,
+}
+
+impl JobKindResponse {
+    pub fn from_info(info: &mariner_core::services::JobKindInfo) -> Self {
+        JobKindResponse {
+            kind: info.kind.to_owned(),
+            label: info.label.to_owned(),
+            requires_subject: info.requires_subject,
+            default_spec: info.default_spec.as_ref().map(ScheduleSpecDto::from),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateScheduledTaskRequest {
+    pub kind: String,
+    #[serde(default)]
+    pub subject: Option<String>,
+    pub schedule: ScheduleSpecDto,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateScheduledTaskRequest {
+    pub schedule: ScheduleSpecDto,
+    pub enabled: bool,
+}

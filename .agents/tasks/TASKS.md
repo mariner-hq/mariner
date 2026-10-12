@@ -9,16 +9,13 @@
 ## Lane 1 — Table Stakes
 - MAR-090 — Backup/restore
 - MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory — DESCoped 2026-10-05: the subtitle global prefs shipped in MAR-155; the audio half is blocked on serving, not preferences — session playback maps only the primary audio stream (`-map 0:a:0` in `crates/media/src/hls.rs`, `0:a:0?` in `crates/media/src/remux.rs`), so selectable audio tracks need an audio-index serving design first. Per-show/per-item track memory follows that design.
-- MAR-067 — Scheduled jobs (trickplay, scans, image actions, markers)
 - MAR-088 — Multi-language UI + auto locale detection
-- MAR-069 — Watch-time stats (per-user + admin; self-service read half ships in MAR-155 as GET /me/stats)
 - MAR-061 — Import wizard from Plex/Jellyfin/Emby
 - MAR-068 — Bulk metadata edit
 - MAR-079 — "Request something" inbox for non-admin users
 - MAR-060 — Duplicate-file detection with merge prompts
 - MAR-054 — Smart unconfigured home screen ordering
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
-- MAR-089 — Grandparent mode (MAR-155 only declares the profile `kind`; accessible shell/rendering deferred here)
 - MAR-063 — "Add via URL/barcode" media request
 - MAR-099 — Custom home screen row builder
 - MAR-098 — Roadmap/changelog screen (UI shape + async states done; real release/changelog source still mock-backed, blocked on v0.1.0 content)
@@ -35,14 +32,14 @@
 - MAR-082 — Zero-setup guest share landing page
 - MAR-093 — One-button "share my server" invite flow
 - MAR-058 — Household activity presence
-- MAR-081 — Kid-safe simplified home screen (MAR-155 only declares the profile `kind`; kid shell/rendering deferred here; over-limit content PIN gate, security-sensitive; overlaps MAR-109)
+- MAR-081 — Kid-safe simplified home screen (shell + tile nav + rating-text hiding ship; a dedicated simplified home layout and the over-limit PIN gate remain — the PIN override endpoint already exists, security-sensitive; overlaps MAR-109)
 - MAR-066 — Parental screen-time limits (separate from content rating; overlaps MAR-109)
 - MAR-052 — QR-code device pairing
 - MAR-057 — Send-to-TV handoff
 - MAR-075 — Chromecast casting (needs HLS subtitle renditions — `#EXT-X-MEDIA:TYPE=SUBTITLES` in the master playlist / an out-of-band wrapped master — so native/cast players get subtitles; the web player uses a JS WebVTT overlay and is unaffected)
 - MAR-065 — Local network auto-discovery for mobile app
 - MAR-083 — Gesture-based mobile remote control
-- MAR-096 — Client device management screen
+- MAR-096 — Client device management screen (phase 1 ships: device grouping, token, last-seen, rename/revoke/merge; phase 2 merge polish + stale cleanup, phase 3 native true id remain)
 
 ## Lane 4 — AI Vision
 - MAR-135 — Decide-don't-recommend: household-rhythm-aware autoplay with one-line reasoning shown (builds on MAR-085)

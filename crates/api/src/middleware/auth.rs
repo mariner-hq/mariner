@@ -99,15 +99,51 @@ impl FromRequestParts<crate::AppState> for AuthUser {
         };
 
         match state.auth_service.validate_session(&token).await {
-            Ok(session) => Ok(AuthUser {
-                user: session.user,
-                profile: session.profile,
-                session_token: token,
-                pin_override_active: session.pin_override_active,
-            }),
+            Ok(session) => {
+                record_activity(state, &session);
+                Ok(AuthUser {
+                    user: session.user,
+                    profile: session.profile,
+                    session_token: token,
+                    pin_override_active: session.pin_override_active,
+                })
+            }
             Err(_) => Err(AuthRejection),
         }
     }
+}
+
+/// Best-effort session/device last-seen stamp, off the request path. Stale
+/// requests only: a fresh stamp (< the session touch interval) returns before
+/// spawning anything, so the request path does no DB work and the roll-up stays
+/// at ≤ one write per session per minute.
+fn record_activity(state: &crate::AppState, session: &mariner_core::services::ValidatedSession) {
+    let Ok(now) = mariner_core::util::now_secs() else {
+        return;
+    };
+    if now.saturating_sub(session.last_seen_at)
+        < mariner_core::services::SESSION_TOUCH_INTERVAL_SECONDS
+    {
+        return;
+    }
+    let auth = state.auth_service.clone();
+    let devices = state.device_service.clone();
+    let session_id = session.session_id.clone();
+    let device_id = session.device_id.clone();
+    let last_seen_at = session.last_seen_at;
+    tokio::spawn(async move {
+        // `touch_session` owns the throttle; the pre-check above is a cheap
+        // short-circuit only.
+        if auth
+            .touch_session(&session_id, last_seen_at, now)
+            .await
+            .is_ok()
+        {
+            if let Some(device_id) = device_id {
+                let _ = devices.touch(&device_id, now).await;
+            }
+        }
+    });
 }
 
 /// Extract the value of the `mariner_session` cookie from a `Cookie` header.

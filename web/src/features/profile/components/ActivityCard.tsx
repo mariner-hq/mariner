@@ -1,5 +1,5 @@
+import { WatchBarChart } from "@/components/charts/WatchBarChart";
 import { strings } from "@/lib/strings";
-import { cssVars } from "@/lib/utils";
 import { useMyStats } from "@/features/profile/hooks/use-profile";
 
 const HOURS_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
@@ -30,7 +30,6 @@ export function ActivityCard() {
     return <p className="text-sm text-on-surface-variant">{strings.profile.activity.empty}</p>;
   }
 
-  const maxWatched = Math.max(1, ...data.monthly.map((month) => month.watched_seconds));
 
   return (
     <div className="space-y-4">
@@ -54,29 +53,15 @@ export function ActivityCard() {
         <p className="mb-2 text-xs uppercase tracking-wider text-on-surface-variant">
           {strings.profile.activity.lastSixMonths}
         </p>
-        <div className="flex h-20 items-end gap-2" aria-hidden="true">
-          {data.monthly.map((month) => (
-            <div
-              key={month.month}
-              title={`${month.month}: ${formatHours(month.watched_seconds)}`}
-              className="activity-bar-height flex-1 rounded-t bg-accent-sea-glass/40"
-              style={cssVars({
-                "--activity-bar-height": `${Math.max(4, (month.watched_seconds / maxWatched) * 100)}%`,
-              })}
-            />
-          ))}
-        </div>
-        {/* Text equivalent so the chart's data is not colour/height-only.
-            Mirrors the bars' flex geometry (same gap, each column `flex-1`) so
-            every label sits under its own bar. */}
-        <ul className="mt-2 flex gap-2 text-xs text-on-surface-variant">
-          {data.monthly.map((month) => (
-            <li key={month.month} className="flex min-w-0 flex-1 flex-col items-center">
-              <span className="truncate">{monthLabel(month.month)}</span>
-              <span className="truncate">{formatHours(month.watched_seconds)}</span>
-            </li>
-          ))}
-        </ul>
+        <WatchBarChart
+          data={data.monthly.map((month) => ({
+            key: month.month,
+            label: monthLabel(month.month),
+            seconds: month.watched_seconds,
+          }))}
+          formatValue={formatHours}
+          ariaLabel={strings.profile.activity.lastSixMonths}
+        />
       </div>
     </div>
   );

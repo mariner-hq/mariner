@@ -17,7 +17,14 @@ policy its real home.
   `user_favorites` row. Each exception is named here as it is introduced.
 - **Retention is explicit.** Append-only logs state their window and cap;
   the background prune task enforces them, not the write path. The activity
-  feed keeps the newest 10,000 rows or 30 days, whichever is smaller.
+   feed keeps the newest 10,000 rows or 30 days, whichever is smaller. The
+   scheduler's `task_runs` keeps the newest 50 per task, pruned after each run.
+- **Named exceptions (2026-10-10):** `devices.user_id` and `task_runs.task_id`
+  CASCADE with their parent (a device/run has no identity without it);
+  `sessions.device_id` and `devices.merged_into_id` are `ON DELETE SET NULL`
+  (the link is history, not identity). `scheduled_tasks.subject` carries no FK,
+  so the library-delete path removes its scan task explicitly
+  (`execute_delete_library`).
 - **No silent destructive deletes.** Anything that removes user-visible data
   goes through ADR-011's confirmation bar.
 

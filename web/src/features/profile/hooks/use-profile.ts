@@ -36,28 +36,6 @@ export function useChangePassword() {
   });
 }
 
-/** The caller's own sessions — `GET /api/v1/me/sessions`. */
-export function useOwnSessions() {
-  return useQuery({
-    queryKey: profileKeys.sessions,
-    queryFn: async () => assertOk(await client.me.sessions.get()),
-  });
-}
-
-/** Revoke one of the caller's sessions — `DELETE /api/v1/me/sessions/{id}`. */
-export function useRevokeOwnSession() {
-  const queryClient = useQueryClient();
-  return useMutation<void, ApiErrorBody, string>({
-    mutationFn: async (id) => {
-      const result = await client.me.sessions.deleteById.delete(id);
-      if (result.error) throw result.error;
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: profileKeys.sessions });
-    },
-  });
-}
-
 /** The caller's own watch stats — `GET /api/v1/me/stats`. */
 export function useMyStats() {
   return useQuery({

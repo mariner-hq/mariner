@@ -664,25 +664,8 @@ async fn main() {
         if let Some(probe_pool) = state.probe_pool.clone() {
             subtitle_service = subtitle_service.with_probe_pool(probe_pool);
         }
-        // Background convergence: warm embedded text subtitles that have not
-        // been materialized yet (items already visited warm on `list`).
-        if config.subtitles.pre_extract {
-            let warm = subtitle_service.clone();
-            tokio::spawn(async move {
-                loop {
-                    match warm.warm_pending(200).await {
-                        Ok(0) => {}
-                        Ok(n) => {
-                            tracing::info!(items = n, "subtitle pre-extraction: warmed a batch")
-                        }
-                        Err(e) => {
-                            tracing::warn!(error = %e, "subtitle pre-extraction pass failed")
-                        }
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
-                }
-            });
-        }
+        // Subtitle pre-extraction is a scheduled task (`warm_subtitles`),
+        // registered below when `[subtitles] pre_extract` is on.
         state = state.with_subtitles(subtitle_service);
     }
 
@@ -727,11 +710,9 @@ async fn main() {
             };
         }
 
-        // Image cache maintenance: a startup pass + a daily
-        // sweep — size-cap LRU eviction (the max_cache_mb budget), orphan-file
-        // removal, and cache-state self-healing. Same driver pattern as the
-        // download/subtitle/activity-feed loops below; the MaintenanceTask
-        // trait is the seam the scheduled-jobs runner will iterate.
+        // Image cache maintenance runs as a scheduled task (`image_maintenance`,
+        // daily) registered below; keep the startup pass so a stale cache is
+        // self-healed immediately on boot.
         {
             use mariner_core::services::{ImageMaintenance, MaintenanceTask};
             let maintenance = ImageMaintenance::new(
@@ -740,17 +721,11 @@ async fn main() {
                 config.images.max_cache_mb,
             )
             .with_write_actor(write_actor_handle.clone());
+            // Background: never block readiness on a large cache sweep.
             tokio::spawn(async move {
                 let now = mariner_core::util::now_secs().unwrap_or(0);
                 let report = maintenance.run(now).await;
                 tracing::info!(?report, "image cache maintenance: startup pass");
-                let mut ticker = tokio::time::interval(std::time::Duration::from_secs(86_400));
-                loop {
-                    ticker.tick().await;
-                    let now = mariner_core::util::now_secs().unwrap_or(0);
-                    let report = maintenance.run(now).await;
-                    tracing::info!(?report, "image cache maintenance: daily sweep");
-                }
             });
         }
     }
@@ -787,89 +762,6 @@ async fn main() {
     // route handlers and the subscribers operate on the same instances.
     state.webhook_service = webhook_service;
     state.activity_feed_service = activity_feed_service;
-
-    // Download TTL is hot — the cleanup interval follows the effective value.
-    let dl_service = state.download_service.clone();
-    let store_for_loop = config_store.clone();
-    tokio::spawn(async move {
-        loop {
-            let ttl = {
-                use mariner_core::config::find_setting_def;
-                match find_setting_def("downloads.ttl_seconds") {
-                    Some(def) => store_for_loop
-                        .get(def)
-                        .as_u64()
-                        .unwrap_or(config.downloads.ttl_seconds),
-                    None => config.downloads.ttl_seconds,
-                }
-            };
-            let interval_secs = if ttl == 0 { 3600 } else { ttl.max(60) / 2 };
-            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
-            match dl_service.cleanup_expired().await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!("cleaned up {n} expired download(s)"),
-                Err(e) => tracing::warn!("download cleanup error: {e}"),
-            }
-        }
-    });
-
-    // HLS session dirs accumulate until their TTL expires — without this loop
-    // the cache grows without bound (~8 GB per 2h transcode) and the session
-    // registry fills with dead entries. `hls.segment_ttl_seconds` is not hot
-    // (the service is built at startup), so the interval follows the service's
-    // fixed TTL: half the TTL, clamped to a sane cadence.
-    let hls_service_for_loop = state.hls_service.clone();
-    tokio::spawn(async move {
-        loop {
-            let ttl_secs = hls_service_for_loop.segment_ttl().as_secs();
-            let interval_secs = if ttl_secs == 0 {
-                3600
-            } else {
-                ttl_secs.max(60) / 2
-            };
-            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
-            match hls_service_for_loop.cleanup_expired().await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!("cleaned up {n} expired HLS session(s)"),
-                Err(e) => tracing::warn!("HLS cleanup error: {e}"),
-            }
-        }
-    });
-
-    // Start the background remux (Direct Stream) cache cleanup: cached fMP4s
-    // older than `remux.ttl_seconds` are evicted on a half-TTL cadence (same
-    // driver pattern as the HLS loop — the cache is a pure function of the
-    // source file, so eviction only bounds disk growth, never correctness).
-    let remux_service_for_loop = state.remux_service.clone();
-    tokio::spawn(async move {
-        loop {
-            let ttl_secs = remux_service_for_loop.ttl().as_secs();
-            let interval_secs = ttl_secs.max(60) / 2;
-            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
-            match remux_service_for_loop.cleanup_expired().await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!("cleaned up {n} expired remux cache file(s)"),
-                Err(e) => tracing::warn!("remux cache cleanup error: {e}"),
-            }
-        }
-    });
-
-    // Start the background activity-feed cleanup task: hourly prune of entries
-    // past the retention window or the row cap.
-    let feed_service = state.activity_feed_service.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
-            match feed_service
-                .prune_expired(mariner_core::util::now_secs().unwrap_or(0))
-                .await
-            {
-                Ok(0) => {}
-                Ok(n) => tracing::debug!("pruned {n} expired activity-feed entr(ies)"),
-                Err(e) => tracing::warn!("activity-feed cleanup error: {e}"),
-            }
-        }
-    });
 
     state.events = events;
     state.event_broadcast = event_tx;
@@ -941,28 +833,63 @@ async fn main() {
 
     state.scan_orchestrator = orch.clone();
 
-    // Wire the schedule service against the fully-wired orchestrator and
-    // start the background tick: one tick immediately at boot (a schedule
-    // that fell due while the server was down fires within seconds), then
-    // every 60 seconds.
+    // Scan-schedule CRUD service + the generic scheduler engine that ticks it
+    // and every global maintenance task. One 60 s tick replaces the ad-hoc
+    // background loops; the first tick fires immediately so a window that fell
+    // due while the server was down runs within seconds.
     {
-        use mariner_core::services::ScheduleService;
-        let schedule_service = ScheduleService::new(pool.clone(), orch)
+        use mariner_core::services::{
+            builtin_jobs, DbMaintenance, ExecutorRegistry, ImageMaintenance, JobDeps,
+            ScheduleService, SchedulerService,
+        };
+
+        let schedule_service = ScheduleService::new(pool.clone())
             .with_write_actor(write_actor_handle.clone())
             .with_events(state.events.clone());
-        let ticker = schedule_service.clone();
+        state = state.with_schedule_service(schedule_service);
+
+        // Every built-in job is registered from the catalog — see
+        // `core::services::ops::scheduler::builtins`. Adding a job touches only
+        // that module.
+        let registry = ExecutorRegistry::from_jobs(builtin_jobs(JobDeps {
+            scanner: orch,
+            auth: state.auth_service.clone(),
+            activity_feed: state.activity_feed_service.clone(),
+            downloads: state.download_service.clone(),
+            hls: state.hls_service.clone(),
+            remux: state.remux_service.clone(),
+            images: ImageMaintenance::new(
+                pool.clone(),
+                config.images.cache_dir.clone(),
+                config.images.max_cache_mb,
+            )
+            .with_write_actor(write_actor_handle.clone()),
+            db: DbMaintenance::new(write_actor_handle.clone()),
+            subtitles: config
+                .subtitles
+                .pre_extract
+                .then(|| state.subtitle_service.clone()),
+        }));
+
+        let scheduler = SchedulerService::new(pool.clone(), registry)
+            .with_write_actor(write_actor_handle.clone())
+            .with_events(state.events.clone());
+        if let Err(e) = scheduler.ensure_seeded().await {
+            tracing::warn!(error = %e, "scheduled-task seeding failed");
+        }
+        let ticker = scheduler.clone();
         tokio::spawn(async move {
             loop {
                 let now = mariner_core::util::now_secs().unwrap_or(0);
                 match ticker.tick(now).await {
                     Ok(0) => {}
-                    Ok(n) => tracing::info!("scheduled scans fired: {n}"),
-                    Err(e) => tracing::warn!("scan schedule tick error: {e}"),
+                    Ok(n) => tracing::debug!("scheduled tasks fired: {n}"),
+                    Err(e) => tracing::warn!("scheduled-task tick error: {e}"),
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }
         });
-        state = state.with_schedule_service(schedule_service);
+        state = state.with_scheduler_service(scheduler);
     }
 
     // Party background tasks: the 1 Hz transport heartbeat keeps a

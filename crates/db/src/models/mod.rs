@@ -12,6 +12,7 @@ pub mod backup;
 pub mod browse_query;
 pub mod collection;
 pub mod company;
+pub mod device;
 pub mod download;
 pub mod error;
 pub mod favorite;
@@ -28,7 +29,7 @@ pub mod playback_state;
 pub mod profile;
 pub mod profile_preference;
 pub mod provider_id;
-pub mod scan_schedule;
+pub mod scheduled_task;
 pub mod session;
 pub mod share_token;
 pub mod smart_playlist;
@@ -53,6 +54,7 @@ pub use browse_query::{
 };
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
 pub use company::{Company, MediaItemCompany, NewCompany, NewMediaItemCompany};
+pub use device::{Device, DeviceWithCounts, DeviceWithUser, NewDevice};
 pub use download::{Download, DownloadWithUser, NewDownload};
 pub use error::ModelError;
 pub use favorite::UserFavorite;
@@ -78,11 +80,16 @@ pub use person::{
     NewMediaItemCast, NewMediaItemCrew, NewPerson, Person, PersonSort, UncreditCastParams,
     UncreditCrewParams,
 };
-pub use playback_state::{MonthlyWatchStat, PlaybackState, UpsertPlaybackState, UserWatchStats};
+pub use playback_state::{
+    AdminUserWatchStats, LibraryWatchStat, MonthlyWatchStat, PlaybackState, TopWatchedTitle,
+    UpsertPlaybackState, UserWatchStats,
+};
 pub use profile::{NewProfile, Profile, UpdateAdminProfile, UpdateProfile};
 pub use profile_preference::ProfilePreference;
 pub use provider_id::{NewProviderId, ProviderId, ProviderIdEntity};
-pub use scan_schedule::{ScanSchedule, UpsertScanSchedule};
+pub use scheduled_task::{
+    NewScheduledTask, NewTaskRun, RunOutcome, ScheduleSpec, ScheduledTask, TaskRun,
+};
 pub use session::{NewSession, Session, SessionWithUser};
 pub use share_token::{NewShareToken, ShareScope, ShareToken};
 pub use smart_playlist::{NewSmartPlaylist, SmartPlaylist};

@@ -387,17 +387,28 @@ shrink) · mobile < 768 (bottom nav, stacked cards, sheet menus).
 
 ## 12. Persona-aware rendering
 
-Same language, different rooms:
+Same language, different rooms. Personas are **declarative shell variants**
+(`web/src/features/personas/lib/shells.ts`), never forked components: a variant
+picks the navigation chrome (`rail` | `tiles`), a nav set, and a
+`PersonaCapabilities` record (`canSeeRatingText`, `navDensity`,
+`forcedReadingMode`, `largeTargets`). Components read the capability flags via
+`usePersonaCapabilities()` instead of branching on the persona id, so a new
+persona (or a community theme) is a config entry, not a fork.
 
 - **Admin:** everything — users, shares, webhooks, settings, health.
-- **Standard user:** browse, search, play, collections, requests; no
-  admin surfaces exist in the rail, not even greyed out.
-- **Kid:** simplified rail, warmer palette, no ratings text, PIN gate
-  for over-limit content; screen-time limits later.
-- **Guest:** no rail, no profile, no search — the token's scope and
-  nothing else; distinct expired/revoked states.
-- **Grandparent / easy reading:** oversized typography (200%),
-  high-contrast foam-on-navy, simplified tile-based navigation.
+- **Standard user:** the full rail, browse/search/play/collections; no admin
+  surfaces exist in the rail, not even greyed out.
+- **Kid:** tile nav (Home / Libraries / Favorites), `canSeeRatingText: false`
+  (rating text is omitted from item and show metadata), large targets; the
+  server-side PIN gate lifts the content ceiling for one session.
+- **Guest:** no rail, no profile, no search — the token's scope and nothing
+  else; distinct expired/revoked states.
+- **Grandparent:** tile nav with large targets and **forced Easy Reading**
+  (18px root + higher contrast via `html[data-persona="grandparent"]`),
+  independent of the standard shell's Easy Reading toggle.
+
+The active persona is exposed as `data-persona` on `<html>` (set by
+`AppShell`) so token/scale overrides are pure CSS and stay out of components.
 
 ---
 

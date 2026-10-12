@@ -215,6 +215,28 @@ impl DomainEvent for ScanScheduleUpdated {
     }
 }
 
+/// Emitted when a scheduled task is created, edited, or deleted via the admin
+/// API. Payload-minimal (no scope details) so it is safe on the public stream.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScheduledTaskUpdated {
+    pub task_id: String,
+}
+
+impl ScheduledTaskUpdated {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "scheduled_task.updated";
+}
+
+impl DomainEvent for ScheduledTaskUpdated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 /// Emitted after a media item's metadata is (re)written by a provider.
 ///
 /// Published by [`EnrichmentService::enrich_item`](crate::services::EnrichmentService::enrich_item)

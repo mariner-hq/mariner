@@ -202,9 +202,10 @@ browsing, streaming, versioning stance):
 
 Sign in as the admin and open `/admin` — every admin destination is a
 real, server-backed screen: user management + watch stats, library
-cards + scan schedules, storage usage, database backups (with
-restore-on-next-boot), duplicate detection, media health, active
-sessions (per-session revoke), webhooks (with test delivery), and a
+cards, storage usage, database backups (with
+restore-on-next-boot), duplicate detection, media health, signed-in
+devices (revoke per device), a scheduled-tasks page (scans, cache
+cleanup, and maintenance with a run-history view), webhooks (with test delivery), and a
 settings page that edits the live configuration (a card grid running
 Server → Session → Sign-in → Hardware → Playback → Streaming → Enrichment →
 Downloads → Images → Logging → Events, with a search box, value source

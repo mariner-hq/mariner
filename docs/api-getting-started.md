@@ -78,6 +78,13 @@ header:
 Cookie: mariner_session=<token>
 ```
 
+Login, registration, and the OIDC callback also set a second, long-lived
+cookie, `mariner_device` (same flags). It is **not** a credential — it only
+groups the caller's sessions under one device for the device list
+(`GET /api/v1/me/devices`). Persist it like the session cookie so repeated
+logins from the same client map to one device; native clients may send it as
+the `X-Mariner-Device` header instead.
+
 ### Logout
 
 ```http

@@ -93,6 +93,10 @@ impl WriteActor {
             "DELETE FROM tv_show_images \
                  WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1)",
             "DELETE FROM tv_shows WHERE library_id = ?1",
+            // scheduled_tasks.subject has no FK, so the library's scan task is
+            // removed here — otherwise it would outlive the library and fail
+            // every tick.
+            "DELETE FROM scheduled_tasks WHERE kind = 'scan' AND subject = ?1",
             "DELETE FROM libraries WHERE id = ?1",
         ];
 
@@ -104,6 +108,24 @@ impl WriteActor {
         }
         Ok(())
     }
+    /// Keep only the newest `keep` run rows for one scheduled task.
+    pub(super) async fn execute_prune_task_runs(
+        &mut self,
+        task_id: &str,
+        keep: i64,
+    ) -> Result<u64, WriteError> {
+        let result = sqlx::query(
+            "DELETE FROM task_runs WHERE task_id = ?1 AND id NOT IN \
+                 (SELECT id FROM task_runs WHERE task_id = ?1 \
+                  ORDER BY started_at DESC LIMIT ?2)",
+        )
+        .bind(task_id)
+        .bind(keep)
+        .execute(&mut self.conn)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
     /// Delete a single media item and every database row that references it,
     /// in FK order, inside one transaction.
     ///

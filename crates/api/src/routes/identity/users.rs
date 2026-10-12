@@ -366,12 +366,12 @@ async fn set_user_libraries(
     Ok(Json(serde_json::json!({ "status": "updated" })))
 }
 
-/// Aggregate watch stats for one user — the user-detail Stats tab. Admin only.
+/// Rich watch stats for one user — the user-detail Stats tab. Admin only.
 #[utoipa::path(
     get,
     path = "/api/v1/users/{id}/stats",
     responses(
-        (status = 200, description = "Watch stats", body = dto::UserStatsResponse),
+        (status = 200, description = "Watch stats", body = dto::AdminUserStatsResponse),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
         (status = 404, description = "User not found"),
@@ -383,12 +383,12 @@ async fn get_user_stats(
     State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(id): Path<String>,
-) -> Result<Json<dto::UserStatsResponse>, ApiError> {
+) -> Result<Json<dto::AdminUserStatsResponse>, ApiError> {
     require_admin(&auth)?;
 
     let target_id = UserId::parse_str(&id)?;
-    let stats = state.user_service.watch_stats(target_id).await?;
-    Ok(Json(dto::UserStatsResponse::from_stats(&stats)))
+    let stats = state.user_service.admin_watch_stats(target_id).await?;
+    Ok(Json(dto::AdminUserStatsResponse::from_admin_stats(&stats)))
 }
 
 #[cfg(test)]
@@ -501,7 +501,14 @@ mod stats_tests {
             serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(body["total_watched_seconds"], 3600);
         assert_eq!(body["total_completed_items"], 1);
+        assert_eq!(body["in_progress_items"], 1);
         assert_eq!(body["monthly"].as_array().unwrap().len(), 6);
+        assert_eq!(body["library_breakdown"][0]["library_name"], "Movies");
+        assert_eq!(body["library_breakdown"][0]["completed_items"], 1);
+        assert!(
+            body["top_titles"].as_array().unwrap().is_empty(),
+            "no metadata rows are seeded, so there are no top titles"
+        );
     }
 }
 
