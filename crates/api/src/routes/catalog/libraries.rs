@@ -1674,15 +1674,8 @@ mod tests {
             .unwrap();
         let token = state.auth_service.create_session(admin.id).await.unwrap();
         // Wire a schedule service with the write actor.
-        let events = mariner_core::events::EventBus::new();
-        let orch = mariner_core::scanner::ScanOrchestratorService::new(
-            db.pool.clone(),
-            mariner_core::scanner::ScannerService::with_event_bus(db.pool.clone(), events.clone()),
-            events.clone(),
-            Some(db.handle.clone()),
-        );
         state = state.with_schedule_service(
-            mariner_core::services::ScheduleService::new(db.pool.clone(), orch)
+            mariner_core::services::ScheduleService::new(db.pool.clone())
                 .with_write_actor(db.handle.clone()),
         );
         let app = router().with_state(state);

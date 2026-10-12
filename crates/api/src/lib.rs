@@ -40,13 +40,13 @@ use mariner_core::events::EventBus;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
-    DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, HomeService,
-    ImageService, ItemService, LibraryService, MarkerService, MusicService, OidcService,
-    OverrideService, PartyRegistry, PartyService, PersonService, PlaybackService, ProbeService,
-    ProbeWorkerPool, ProfileService, RemuxService, ScheduleService, SearchService, SettingsService,
-    ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService,
-    SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool, UserService,
-    WebhookService,
+    DeviceService, DownloadService, EnrichmentService, ExecutorRegistry, FavoriteService,
+    GenreService, HlsService, HomeService, ImageService, ItemService, LibraryService,
+    MarkerService, MusicService, OidcService, OverrideService, PartyRegistry, PartyService,
+    PersonService, PlaybackService, ProbeService, ProbeWorkerPool, ProfileService, RemuxService,
+    ScheduleService, SchedulerService, SearchService, SettingsService, ShareService, ShowService,
+    SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
+    TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
 };
 use mariner_core::Mechanism;
 use sqlx::SqlitePool;
@@ -209,6 +209,12 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::me::get_stats,
         routes::me::list_own_sessions,
         routes::me::revoke_own_session,
+        routes::devices::list_own_devices,
+        routes::devices::rename_own_device,
+        routes::devices::revoke_own_device,
+        routes::devices::merge_own_device,
+        routes::devices::list_all_devices,
+        routes::devices::revoke_device,
         routes::users::list_users,
         routes::users::create_user,
         routes::users::get_user,
@@ -247,6 +253,13 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::sessions::list_sessions,
         routes::sessions::revoke_all_sessions,
         routes::sessions::revoke_session,
+        routes::scheduled_tasks::list_tasks,
+        routes::scheduled_tasks::list_job_kinds,
+        routes::scheduled_tasks::create_task,
+        routes::scheduled_tasks::update_task,
+        routes::scheduled_tasks::delete_task,
+        routes::scheduled_tasks::run_task,
+        routes::scheduled_tasks::list_runs,
         routes::system::get_system_info,
         routes::system::get_system_storage,
         routes::settings::get_settings,
@@ -355,6 +368,15 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::CacheUsageResponse,
             routes::dto::DiskUsageResponse,
             routes::dto::SessionResponse,
+            routes::dto::DeviceResponse,
+            routes::devices::RenameDeviceRequest,
+            routes::devices::MergeDeviceRequest,
+            routes::dto::ScheduleSpecDto,
+            routes::dto::ScheduledTaskResponse,
+            routes::dto::ScheduledTaskRunResponse,
+            routes::dto::JobKindResponse,
+            routes::dto::CreateScheduledTaskRequest,
+            routes::dto::UpdateScheduledTaskRequest,
             routes::dto::AdminDownloadResponse,
             routes::dto::SettingValueResponse,
             routes::dto::ReadOnlySettingResponse,
@@ -372,6 +394,9 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::BackupResponse,
             routes::dto::RestoreAcceptedResponse,
             routes::dto::UserStatsResponse,
+            routes::dto::AdminUserStatsResponse,
+            routes::dto::LibraryStatResponse,
+            routes::dto::TopTitleResponse,
             routes::dto::MonthlyStatResponse,
             routes::dto::WebhookTestResponse,
             routes::dto::ScanScheduleResponse,
@@ -391,8 +416,9 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
     tags(
         (name = "system", description = "System endpoints — health, metrics, version"),
         (name = "auth", description = "Authentication — login, logout, session management, OIDC"),
-        (name = "me", description = "Self-service — the caller's own profile, preferences, password, stats, and sessions"),
+        (name = "me", description = "Self-service — the caller's own profile, preferences, password, stats, sessions, and devices"),
         (name = "sessions", description = "Session management — admin device list and revocation"),
+        (name = "devices", description = "Client devices — admin device list and revocation"),
         (name = "settings", description = "Runtime settings — read, apply, and reset editable config"),
         (name = "users", description = "User management — admin-invite flow, profile, library grants, parental controls"),
         (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
@@ -420,6 +446,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "webhooks", description = "Admin-managed webhook destinations for domain events"),
         (name = "admin", description = "Admin diagnostics — duplicates and media health"),
         (name = "backups", description = "Database backups — create, list, download, delete, restore"),
+        (name = "scheduled-tasks", description = "Background scheduled tasks — list, edit, run, and inspect run history"),
     )
 )]
 pub struct ApiDoc;
@@ -466,6 +493,8 @@ pub struct AppState {
     pub user_service: UserService,
     /// Viewer profiles: persona, avatar, and per-profile preferences.
     pub profile_service: ProfileService,
+    /// Client devices: grouping sessions per browser/app installation.
+    pub device_service: DeviceService,
     /// Guest sharing: admin-issued, time-limited share tokens scoped to one
     /// library or one item, plus guest scope resolution.
     pub share_service: ShareService,
@@ -560,6 +589,8 @@ pub struct AppState {
     pub backup_service: BackupService,
     /// Per-library scan scheduling.
     pub schedule_service: ScheduleService,
+    /// Generic scheduled-task engine.
+    pub scheduler_service: SchedulerService,
     /// Auth attempt rate limiter — bounds login/register/PIN-override per
     /// (client IP, account) key to blunt online brute force.
     pub auth_rate_limiter: std::sync::Arc<crate::middleware::RateLimiter>,
@@ -602,17 +633,10 @@ impl AppState {
             favorite_service.clone(),
         );
 
-        // Default schedule service — the binary replaces it with the
-        // fully-wired orchestrator clone.
-        let schedule_service = ScheduleService::new(
-            pool.clone(),
-            ScanOrchestratorService::new(
-                pool.clone(),
-                mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), events.clone()),
-                events.clone(),
-                None,
-            ),
-        );
+        // Scan-schedule CRUD over the generic store.
+        let schedule_service = ScheduleService::new(pool.clone());
+        // Empty scheduler — the binary registers the executors and replaces it.
+        let scheduler_service = SchedulerService::new(pool.clone(), ExecutorRegistry::new());
 
         // Party rooms: one registry shared between the party service
         // and the HLS serving gate (no core-service cycle), and the party
@@ -649,6 +673,7 @@ impl AppState {
             auth_service: AuthService::with_expiry(pool.clone(), expiry),
             user_service: UserService::new(pool.clone()),
             profile_service: ProfileService::new(pool.clone()),
+            device_service: DeviceService::new(pool.clone()),
             share_service: ShareService::new(pool.clone()),
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
@@ -735,6 +760,7 @@ impl AppState {
                 "Mariner".to_owned(),
             ),
             schedule_service,
+            scheduler_service,
         }
     }
 
@@ -745,10 +771,16 @@ impl AppState {
         self
     }
 
-    /// Attach the schedule service — called from `main.rs` with the fully-wired
-    /// scan orchestrator.
+    /// Attach the scan-schedule service.
     pub fn with_schedule_service(mut self, service: ScheduleService) -> Self {
         self.schedule_service = service;
+        self
+    }
+
+    /// Attach the fully-wired scheduler engine — called from `main.rs` once the
+    /// executors are registered.
+    pub fn with_scheduler_service(mut self, service: SchedulerService) -> Self {
+        self.scheduler_service = service;
         self
     }
 
@@ -817,6 +849,7 @@ impl AppState {
         self.webhook_service = self.webhook_service.with_write_actor(h.clone());
         self.user_service = self.user_service.with_write_actor(h.clone());
         self.profile_service = self.profile_service.with_write_actor(h.clone());
+        self.device_service = self.device_service.with_write_actor(h.clone());
         self.playback_service = self.playback_service.with_write_actor(h.clone());
         self.collection_service = self.collection_service.with_write_actor(h.clone());
         self.favorite_service = self.favorite_service.with_write_actor(h.clone());
@@ -1051,6 +1084,12 @@ impl axum::extract::FromRef<AppState> for UserService {
     }
 }
 
+impl axum::extract::FromRef<AppState> for DeviceService {
+    fn from_ref(state: &AppState) -> Self {
+        state.device_service.clone()
+    }
+}
+
 impl axum::extract::FromRef<AppState> for ShareService {
     fn from_ref(state: &AppState) -> Self {
         state.share_service.clone()
@@ -1210,6 +1249,12 @@ impl axum::extract::FromRef<AppState> for BackupService {
 impl axum::extract::FromRef<AppState> for ScheduleService {
     fn from_ref(state: &AppState) -> Self {
         state.schedule_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for SchedulerService {
+    fn from_ref(state: &AppState) -> Self {
+        state.scheduler_service.clone()
     }
 }
 

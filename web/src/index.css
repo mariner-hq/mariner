@@ -401,6 +401,32 @@ html[data-reading="on"] body {
   --muted-foreground: #d8dee9;
 }
 
+/* Persona shell: the grandparent persona forces the readable
+   type scale + contrast (independent of the Easy Reading toggle), and the
+   tile nav replaces the rail. */
+html[data-persona="grandparent"] {
+  font-size: 18px;
+}
+html[data-persona="grandparent"] body {
+  --muted-foreground: #e7edf5;
+}
+/* A thicker, unmissable focus ring for the grandparent shell. */
+html[data-persona="grandparent"] :focus-visible {
+  outline: 3px solid #7fd3ff;
+  outline-offset: 2px;
+}
+
+/* Kid shell: a warm, playful glow behind the content so the fun tiles read as
+   intentional rather than the standard dark chrome with bigger buttons. */
+html[data-persona="kid"] body {
+  background-color: #1b1030;
+  background-image:
+    radial-gradient(at 15% 8%, rgba(255, 138, 199, 0.28), transparent 45%),
+    radial-gradient(at 85% 12%, rgba(120, 200, 255, 0.28), transparent 45%),
+    radial-gradient(at 50% 92%, rgba(160, 255, 180, 0.22), transparent 50%);
+  background-attachment: fixed;
+}
+
 /* design-system.md §8/§13: respect reduced-motion globally — no exceptions. */
 @media (prefers-reduced-motion: reduce) {
   *,

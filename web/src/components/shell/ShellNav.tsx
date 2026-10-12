@@ -23,6 +23,9 @@ export const BOTTOM_NAV = PRIMARY_NAV.filter(
   (item) => item.to === "/" || item.to === "/library" || item.to === "/favorites",
 );
 
+/** A navigation destination (a `PRIMARY_NAV` entry). */
+export type NavItem = (typeof PRIMARY_NAV)[number];
+
 /** True when `to` matches the current route (`/` matches exactly, others by prefix). */
 export function isActive(pathname: string, to: string): boolean {
   return to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`);

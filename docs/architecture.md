@@ -261,12 +261,64 @@ erDiagram
         TEXT id PK "UUID v7, opaque revocation id -- never a bearer credential (20260815000005)"
         TEXT token UK "UUID v4 bearer credential; never serialized to clients"
         TEXT user_id FK
+        TEXT device_id FK "nullable, ON DELETE SET NULL -- client installation (MAR-096)"
+        INTEGER last_seen_at "request-path touch, ≤ once per minute (MAR-096)"
         INTEGER created_at
         INTEGER expires_at "auth middleware rejects past this"
         INTEGER pin_override_expires_at "MAR-034: NULL = no override; set to expires_at on PIN verify"
     }
 
     USERS ||--o{ SESSIONS : "ON DELETE CASCADE, user_id"
+
+    DEVICES {
+        TEXT id PK "UUID v7"
+        TEXT user_id FK "ON DELETE CASCADE; UNIQUE (user_id, token)"
+        TEXT token UK "server-issued opaque token -- NOT an auth credential (MAR-096)"
+        TEXT kind "web | ios | android | tv"
+        TEXT label "auto from the User-Agent parser, nullable"
+        TEXT name "user-set, nullable"
+        TEXT platform
+        TEXT browser
+        TEXT model
+        INTEGER first_seen_at
+        INTEGER last_seen_at "stamped on login + request-path touch"
+        TEXT merged_into_id FK "self-ref, ON DELETE SET NULL; target is always the terminal device"
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    USERS ||--o{ DEVICES : "ON DELETE CASCADE, user_id"
+    DEVICES ||--o{ SESSIONS : "ON DELETE SET NULL, device_id"
+    DEVICES }o--o| DEVICES : "merged_into_id, ON DELETE SET NULL"
+
+    SCHEDULED_TASKS {
+        TEXT id PK "UUID v7"
+        TEXT kind "stable token selecting the executor (MAR-067)"
+        TEXT subject "scope ref (e.g. library id); NULL = global"
+        TEXT config "opaque JSON per-executor config, default {}"
+        TEXT schedule "typed ScheduleSpec JSON (interval | daily | weekly)"
+        INTEGER enabled
+        INTEGER next_run_at
+        INTEGER last_run_at
+        TEXT last_status "succeeded | failed"
+        TEXT last_error
+        INTEGER last_duration_ms
+        INTEGER consecutive_failures "drives backoff; parks after 3"
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    TASK_RUNS {
+        TEXT id PK "UUID v7"
+        TEXT task_id FK "ON DELETE CASCADE; bounded to newest N per task"
+        INTEGER started_at
+        INTEGER finished_at
+        TEXT status "succeeded | failed"
+        TEXT summary
+        TEXT error
+    }
+
+    SCHEDULED_TASKS ||--o{ TASK_RUNS : "ON DELETE CASCADE, task_id"
 
     USER_LIBRARIES {
         TEXT user_id FK "composite PK (user_id, library_id)"
@@ -293,6 +345,7 @@ erDiagram
         REAL position_seconds "fractional"
         REAL duration_seconds "fractional"
         INTEGER completed "≥95% of duration (MAR-025)"
+        INTEGER play_count "completed viewings; rewatches counted (2026-10-11)"
         INTEGER created_at "first-seen, preserved on upsert"
         INTEGER updated_at
     }
@@ -687,7 +740,7 @@ erDiagram
 - **CASCADE on join tables:** `collection_items` (MAR-016) and `media_item_genres` (MAR-019) use `ON DELETE CASCADE` -- a deliberate exception to the RESTRICT-everywhere default. Losing a join-row when the parent or child is deleted is not meaningful data loss.
 - **Collections are owner-private (MAR-016, enforced 2026-09-13).** `collection_items` stores a pure membership marker -- an item id or a whole-show id, no ordering (the engine owns order, ADR-070). Every by-id entry point (`get`/rename/delete/list items/add/remove) resolves the row through one `owned_collection` guard: a foreign id and a missing id are the same 404, so an id alone can never enumerate or mutate another account's collections. Targets are checked with `access::assert_item_visible`/`access::assert_show_visible`, so an ungranted library is a 404 rather than an existence oracle.
 - **Favorites/watchlist (MAR-022):** `user_favorites` is a pure (user, item) marker table backing the "+ Add to Watchlist" UI. Both FKs use `ON DELETE CASCADE` -- deliberately different from `collections.owner_user_id`'s `RESTRICT` (MAR-016). A collection has its own identity worth preserving (a name, a curated membership) even if its owner is deleted, which is why MAR-016 chose RESTRICT; a favorite is not an independent entity, so cascading it away when either side disappears loses nothing worth preserving. `UNIQUE(user_id, media_item_id)` prevents duplicate entries; `idx_user_favorites_media_item_id` covers reverse item→user lookups and the FK check scan on item deletion (the UNIQUE index has `user_id` as its leftmost column). Both the favorites page and the home rail read through the engine's viewer-gated flat path (ADR-070), so a favorite in an ungranted or over-ceiling library never appears.
-- **Playback resume state (MAR-025):** `playback_state` holds one row per (user, media_item) pair -- the "where did this user leave off" record that streaming tasks (MAR-027 onward) write to via periodic player updates (upsert, not an append log). Both FKs use `ON DELETE CASCADE` -- the same deliberate exception to ADR-074 as MAR-022's favorites: a resume position has no identity of its own. `position_seconds`/`duration_seconds` are REAL (fractional, consistent with `media_technical_info`). Business thresholds live in `PlaybackService`: position updates below 5% of duration create no row (ignore floor -- brief opens don't clutter continue-watching); updates at/above 95% flip `completed` (credits-skipping convention) and the row drops out of continue-watching (which is `completed = 0` + SQL-pushed floor, ordered `updated_at DESC`). The floor/threshold math uses the item's **probed** duration (`media_technical_info`) when one exists — a lazy HLS player reports the growing transcode window as its duration, and trusting that value would mark a 30s-in position of a 2h movie as 95% complete (the pre-2026-08-18 bug). The player-sent duration is only a fallback for unprobed items, and positions are clamped to the probed duration. "Next up" resolves the next episode after a completed one -- same season, falling back to the next season. The home feed's **up next** rail (MAR-154) aggregates that per show: anchored on the furthest finished episode by sequence position, walking forward past files the scanner marked missing, dropped when the first candidate is already on the continue-watching surface (the same 5% floor predicate) or is filtered by the session's parental restriction — which for TV means the **show's** rating, since episodes carry none — never a skip-ahead to the episode after it — ordered by the anchor's `updated_at` DESC; the repository fetches a 50-row window and the service applies the MAR-033 grant filter and the rail's 12-card cap to it, each payload carrying the show title and season number for the card's `Show · S2E5` label. Multi-user (MAR-033) landed: `user_id` is the authenticated user's id — favorites, collections, smart playlists, and playback state are per-account, and the synthetic `owner` account was removed (2026-08-14). API endpoints deferred (same pattern as MAR-016/022).
+- **Playback resume state (MAR-025):** `playback_state` holds one row per (user, media_item) pair -- the "where did this user leave off" record that streaming tasks (MAR-027 onward) write to via periodic player updates (upsert, not an append log). Both FKs use `ON DELETE CASCADE` -- the same deliberate exception to ADR-074 as MAR-022's favorites: a resume position has no identity of its own. `position_seconds`/`duration_seconds` are REAL (fractional, consistent with `media_technical_info`). Business thresholds live in `PlaybackService`: position updates below 5% of duration create no row (ignore floor -- brief opens don't clutter continue-watching); updates at/above 95% flip `completed` (credits-skipping convention) and the row drops out of continue-watching (which is `completed = 0` + SQL-pushed floor, ordered `updated_at DESC`). `play_count` makes rewatches countable: a completion on a not-yet-completed row increments it (a duplicate end-of-item report while still completed does not), so watch stats sum `play_count` and the same title watched three times reads as three plays while distinct titles stay `COUNT(*)`. The floor/threshold math uses the item's **probed** duration (`media_technical_info`) when one exists — a lazy HLS player reports the growing transcode window as its duration, and trusting that value would mark a 30s-in position of a 2h movie as 95% complete (the pre-2026-08-18 bug). The player-sent duration is only a fallback for unprobed items, and positions are clamped to the probed duration. "Next up" resolves the next episode after a completed one -- same season, falling back to the next season. The home feed's **up next** rail (MAR-154) aggregates that per show: anchored on the furthest finished episode by sequence position, walking forward past files the scanner marked missing, dropped when the first candidate is already on the continue-watching surface (the same 5% floor predicate) or is filtered by the session's parental restriction — which for TV means the **show's** rating, since episodes carry none — never a skip-ahead to the episode after it — ordered by the anchor's `updated_at` DESC; the repository fetches a 50-row window and the service applies the MAR-033 grant filter and the rail's 12-card cap to it, each payload carrying the show title and season number for the card's `Show · S2E5` label. Multi-user (MAR-033) landed: `user_id` is the authenticated user's id — favorites, collections, smart playlists, and playback state are per-account, and the synthetic `owner` account was removed (2026-08-14). API endpoints deferred (same pattern as MAR-016/022).
 - **One compound listing engine (ADR-070):** every media listing is
   `crates/db/src/models/browse_query/` compiled into one items ∪ shows predicate --
   `BrowseService::query_entries`/`count_entries` for pages and totals,
@@ -746,8 +799,10 @@ erDiagram
 - **Artwork variants + local image cache (ADR-068, 2026-08-26/27):** artwork is a first-class subsystem instead of a hotlinked poster URL. `media_item_images` / `tv_show_images` / `tv_season_images` (migration `20260827000001_artwork_images.sql`) store **every artwork variant** (kind, provider, origin url, width/height, language, provider score, sort) **and the cache state** (`content_type`, `cached_at`, `cached_size`) — the trailer-tables precedent (one shape, per-owner key column). The existing `poster_url` columns plus new `backdrop_url` columns on `media_metadata`/`tv_shows`/`tv_seasons` stay the denormalized read fast-path (list DTOs never pay a group-join); the write path updates them from the best row per kind. RESTRICT FKs, added to the FK-order delete cascades. Providers harvest `images`: TMDb captures `backdrop_path` (already in the payloads we fetch — zero extra requests); TVDb calls `series|movies/{id}/artworks` resolving the type map via `artwork/types` (one lenient call per item, never hardcoded type ids); NFO gains Kodi `<fanart>`; iTunes/MusicBrainz are poster-only. The movie `still_url` ≈ poster duplicate is gone — movies write a real `backdrop_url`. **Serving:** `GET /api/v1/items|shows|seasons/{id}/images/{kind}` is a fetch-through proxy — cache hit serves the deterministic per-row file `{images.cache_dir}/{owner_id}/{kind}/{image_id}`; miss fetches the origin (bounded semaphore, shared HttpClient), validates the content-type is an image, stores, and marks the row cached via the WriteActor; no row → 302 to the effective (override-aware) origin URL; backdrop with no backdrop → chains to the poster route (which chains to the episode still) so hero washes always resolve; disabled (`[images] enabled = false`) → 302 to origin. **AuthZ + SSRF (2026-10-04):** every kind/variant/select route gates on the item/show's library grant and the parental ceiling (ungranted or over-ceiling → the same 404 as missing); the fetch-through client refuses redirects and private/loopback origins. The item-level metadata-override and trickplay routes apply the same grant + parental gate. The DTOs rewrite `poster_url`/`backdrop_url` to the local routes (Jellyfin model — the server serves images), the CSP is `img-src 'self' https: data:` (`https:` keeps the proxy's 302-to-origin fallback and the still-hotlinked cast/crew headshots renderable — the cache is a progressive fill, not a hard block; regression 2026-08-27: a strict `img-src 'self' data:` rendered every uncached artwork as a broken image), and `CacheCleaner` (ADR-016) removes the per-item image dir on item/library delete. **People headshots (2026-08-27):** `people_images` (migration `20260827000002_people_images.sql`) gives people the same variant-row shape (only the owner key column differs); `GET /api/v1/people/{id}/images/headshot` serves through the cache, the DTOs rewrite `headshot_url` to the local route, and the write path (`reconcile_people`, cast + crew) upserts a `headshot` row per headshotted member and refreshes `people.headshot_url` — including reused people (one VALUES-CTE update, no-op-guarded; scalar subqueries rather than `UPDATE ... FROM` so system-linked SQLite < 3.33 works) — while `ImageMaintenance` sweeps people rows like the other three tables. Enrichment prefetches poster+backdrop after each successful write (`[images] prefetch`, default on). **Maintenance (Phase 4):** the `MaintenanceTask` seam (`services/maintenance.rs`) + `ImageMaintenance` run from a startup pass + a daily `main.rs` loop (the download/subtitle/activity-feed loop pattern): size-cap LRU eviction (the `max_cache_mb` budget — files + `cached_*` only, rows survive), orphan-file removal (stale re-enrich rows, interrupted tmp writes, empty dirs), and cache-state self-healing (rows whose file vanished). No backfill — pre-alpha, no legacy data. **Art picker (Phase 5):** `GET /items/{id}/images` (variants + best-of-kind `selected`), `GET /items/{id}/images/variant/{image_id}` (one variant through the cache), `PUT /items/{id}/images/{image_id}/select` (promote → metadata override; `backdrop_url` joined `OVERRIDE_FIELDS`) — the picker dialog on the item page. Refresh (`ArtworkFetcher`) and local asset files are deferred to the backlog; the scheduled-jobs runner (MAR-101) will iterate the same `MaintenanceTask` registry.
 - **Activity feed (MAR-048):** `activity_feed` is an append-only log of domain events -- `event_name` (stable name), `event_data` (the JSON-serialized event, self-describing via its `event` field), and `created_at`. `user_id` (added 2026-08-17) is the owning user extracted from the event payload at insert time; NULL for system events (scans, background work) which are admin-only. Standard users see only their own rows; admins see everything. No FKs (events reference items/users that may be soft-deleted) and no updates, ever. Retention is enforced by the background prune task, not by the write path: entries older than 30 days OR beyond the newest 10 000 rows are deleted hourly (ADR-074 -- window and cap stated explicitly). **Schema note:** the table lives on the migration-less `events.db` — `init_event_pool` (crates/db/src/db.rs) is the schema source of truth there (fresh create + guarded ALTER for pre-existing files). New columns must be added there, not by sqlx migration alone (regression 2026-08-17: `user_id` migration-only caused "no such column" 500s on existing `events.db` files).
 - **Webhook configs (MAR-048):** `webhook_configs` holds one row per admin-defined webhook destination -- `url`, `event_types` (JSON array of event-name strings; the catalog grows over time so unknown names are stored, not rejected), `created_by` (FK to `users`, `ON DELETE CASCADE` -- configs die with the admin who created them), and an `enabled` flag. The event-type filter runs in Rust after fetching enabled rows (admin-sized table, a SQL `json_each` join would be premature). `created_by` CASCADE is the same exception pattern as sessions/share tokens (an admin's configs are meaningless without them).
-- **Admin tables (admin panel, 2026-08-15):** three additive tables. `app_settings` is the DB layer of the config stack -- `key` IS the primary key (ADR-030 §8 allows key-as-PK for token-like tables), values are JSON-encoded so every `SettingKind` round-trips through `serde_json::Value`. `backups` holds one row per backup file under `[database].backups_dir`; the file name is server-constructed (`SERVER_DATE_TIME_mariner_backup.db`). `created_by` stores the creator's **username** at backup time -- display-only, historical data, so it has **no FK** (migration `20260816000001_backups_created_by_username.sql` dropped the original FK-to-users(id): a deleted user must never block backup rows, and the name stays as recorded). `scan_schedules` keeps one row per library (`UNIQUE(library_id)`, upsert-conflict target) with `interval_minutes CHECK (>= 15)`; the FK CASCADEs with the library -- a schedule is meaningless without it (join-row exception, same pattern as MAR-016/019/020).
+- **Admin tables (admin panel, 2026-08-15):** three additive tables. `app_settings` is the DB layer of the config stack -- `key` IS the primary key (ADR-030 §8 allows key-as-PK for token-like tables), values are JSON-encoded so every `SettingKind` round-trips through `serde_json::Value`. `backups` holds one row per backup file under `[database].backups_dir`; the file name is server-constructed (`SERVER_DATE_TIME_mariner_backup.db`). `created_by` stores the creator's **username** at backup time -- display-only, historical data, so it has **no FK** (migration `20260816000001_backups_created_by_username.sql` dropped the original FK-to-users(id): a deleted user must never block backup rows, and the name stays as recorded).
 - **Review hardening (2026-08-15):** `sessions` gained an opaque `id` (TEXT PK, UUID) so the admin device list revokes by id -- the raw bearer token stays the UNIQUE token column, never serialized. `media_metadata` gained `idx_media_metadata_needs_review(needs_review, updated_at)` for the health page (the column alone was a full scan).
+- **Scheduled tasks (MAR-067, 2026-10-10, ADR-079):** `scheduled_tasks` holds every background task (stable `kind`, nullable `subject` scope ref, typed `ScheduleSpec` JSON, `enabled`, run stamps, persisted `consecutive_failures`; partial-unique per `(kind, subject)`), and `task_runs` is bounded run history. `SchedulerService` (in `services/ops/scheduler/engine.rs`) only schedules/dispatches to `JobExecutor`s in an `ExecutorRegistry`; a job is a declarative `Job` value (metadata + handler) and every built-in lives in `services/ops/scheduler/builtins.rs` — the single registration point (add a factory + one line in `builtin_jobs`). One 60 s `main.rs` tick replaced the ad-hoc loops (scan tick, image maintenance, download/HLS/remux cleanup, activity prune, subtitle warm, expired-session cleanup, database maintenance). Scans are `kind="scan"` (subject = library id) and the per-library schedule API is a view over them; the scan-only `scan_schedules` table is gone (no backfill). Admin CRUD lives at `/admin/scheduled-tasks` + `/admin/job-kinds`. Daily/Weekly evaluate in UTC.
+- **Client devices (MAR-096, 2026-10-10):** `devices` groups the sessions from one browser/app installation so the device list shows one entry per device, not one per login. `sessions` gained `device_id` (nullable FK, `ON DELETE SET NULL`) and `last_seen_at`. A device is identified by a **server-issued opaque token** (`mariner_device` cookie / `X-Mariner-Device` header) minted on first login and reused thereafter; it is **not** an auth credential -- the session token still authenticates. The token is labelled from the User-Agent (a dependency-free internal parser) and may be renamed, merged into another device, or revoked (all scoped to the owning account). A login that reuses a device stamps its `last_seen_at` immediately; the request middleware otherwise touches it at most once per session per minute, off the request path (low-priority write lane), and rolls the stamp up to the device. A merge re-points the source's sessions at the target and flattens any device already merged into the source, so the target is always the terminal device; revoking a device deletes its sessions and the device row together with anything merged into it, so an emptied device never lingers. The web cannot identify a physical machine across browsers without fingerprinting, so per-browser identity + explicit merge is the deliberate design (ADR-077).
 - **Round-1 refinement (2026-08-16):** `SystemCounts` gained `movies` (present items in movie-type libraries) and `missing_metadata` (present items with no provider-metadata row); `LibraryStorage` gained `library_type` for the overview's per-type storage lines. The health report gained a `missing_metadata` bucket (media items / seasons / shows -- items with no `media_metadata` row, seasons with no name, shows with no poster). New admin-only metadata-resolve endpoints (`GET /admin/metadata/providers`, `POST /admin/metadata/{id}/search`, `POST /admin/metadata/{id}/apply`) drive the health page's manual re-match modal. `GET /libraries/detect-folders` takes an optional `?path=` that lists that folder's subdirectories. Share tokens gained a hard-delete route (`DELETE /share-tokens/{token}/purge`); revoke (`DELETE /share-tokens/{token}`) keeps the row, purge removes it.
 - **Hardware guardrail + fallback reporting (2026-08-23):** `HwAccel::validate` decodes a real H.264 clip (software libx264 encode → hwaccel decode with runtime flags) so stable GPU/driver decode failures fail the trickplay pipeline closed to software at boot (Part 1). `FfmpegTrickplayRunner` carries a shared `Arc<AtomicU8>` circuit-breaker: the first hwaccel failure — or a successful job exceeding `[trickplay] hwaccel_time_budget_secs` (default 60 s) — degrades trickplay to software for the rest of the run; a device-set change (via `hardware::device_fingerprint`) re-arms + re-validates (Part 2, incl. 2.2). The probe temp file lives in a private 0700 per-process dir with cleanup on all paths. The admin health check now also surfaces ignored filename-title fallback items (`media_metadata.provider = 'fallback'`) via `find_fallback_metadata` / `count_fallback_metadata`, a new `fallback` bucket in `MediaHealth`/`HealthReportResponse` (`HealthItemResponse.reason` is a typed `HealthReason` enum), and `SystemCounts.fallback_items` (Part 4). Web scan status already splits
 probe/enrich; it now also shows honest per-phase elapsed (Part 3).
@@ -1430,7 +1485,8 @@ graph LR
         WC[webhook_config/<br/>model.rs + repo.rs]
         AS[app_setting/<br/>model.rs + repo.rs]
         BK[backup/<br/>model.rs + repo.rs]
-        SS[scan_schedule/<br/>model.rs + repo.rs]
+        DVC[device/<br/>model.rs + repo.rs]
+        ST[scheduled_task/<br/>model.rs + repo.rs]
         BQ[browse_query/<br/>model.rs + repo.rs]
     end
 
@@ -1515,9 +1571,13 @@ in one file, no `repo.rs` split — small entities, one table each):
 - `backup.rs` -- `Backup` (id/file_path/size_bytes/created_by/created_at);
   `find_all`, `find_by_id`, `insert`, `delete` (via the WriteActor); the file
   itself lives under `[database].backups_dir`
-- `scan_schedule.rs` -- `ScanSchedule` + `UpsertScanSchedule`; `upsert`
-  (conflicts on `UNIQUE(library_id)`), `find_by_library_id`, `find_all`,
-  `list_due`, `mark_next_run`, `delete_by_library` (cascades with the library)
+- `device.rs` -- `Device` / `DeviceWithCounts` / `DeviceWithUser` + `NewDevice`;
+  `insert`, `find_by_id`, `find_by_token_for_user`, `list_for_user`, `list_all`,
+  `touch`, `rename`, `merge`, `delete`, `revoke_sessions`
+- `scheduled_task.rs` -- `ScheduledTask` / `TaskRun` + `ScheduleSpec`;
+  `insert`, `find_by_id`, `find_by_kind_subject`, `list`, `list_kind`,
+  `list_due`, `update_schedule`, `mark_run`, `delete`, `delete_by_kind_subject`,
+  `insert_run`, `recent_runs`, `prune_runs` (scans are `kind = "scan"`)
 
 ---
 

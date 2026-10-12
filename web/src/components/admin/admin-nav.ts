@@ -1,5 +1,6 @@
 import {
   Archive,
+  Clock,
   CopyX,
   HardDrive,
   HeartPulse,
@@ -69,6 +70,7 @@ export const ADMIN_NAV_GROUPS: { label: string; items: AdminNavItem[] }[] = [
     label: strings.admin.navGroups.system,
     items: [
       { to: "/admin/devices", label: strings.settings.devices, icon: Monitor },
+      { to: "/admin/tasks", label: strings.admin.nav.tasks, icon: Clock },
       { to: "/admin/sync", label: strings.settings.sync, icon: RefreshCw },
       { to: "/admin/settings", label: strings.settings.title, icon: Settings },
     ],

@@ -42,6 +42,9 @@ export interface ShellTopBarProps {
   easyReading: boolean;
   onToggleEasyReading: () => void;
   isAdmin: boolean;
+  /** True when the shell renders a left rail. Persona shells use a tile nav
+   *  instead, so the rail toggle and rail offsets must not appear. */
+  hasRail: boolean;
   /** Desktop rail dock expanded — drives the header offset and the toggle icon. */
   railCollapsed: boolean;
   /** Collapse/expand the desktop rail (the shell owns the shared state). */
@@ -95,6 +98,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   easyReading,
   onToggleEasyReading,
   isAdmin,
+  hasRail,
   railCollapsed,
   onToggleRail,
 }: ShellTopBarProps) {
@@ -109,7 +113,7 @@ export const ShellTopBar = memo(function ShellTopBar({
     <header
       className={cn(
         "fixed right-0 top-0 z-50 flex h-16 items-center border-b border-white/10 bg-surface-container-low/30 px-gutter-mobile backdrop-blur-xl transition-left duration-300 ease-out md:px-gutter-desktop max-lg:left-0",
-        railCollapsed ? "lg:left-20" : "lg:left-64",
+        !hasRail ? "lg:left-0" : railCollapsed ? "lg:left-20" : "lg:left-64",
       )}
     >
       <Link to="/" className="flex shrink-0 items-center gap-2 lg:hidden">
@@ -119,22 +123,24 @@ export const ShellTopBar = memo(function ShellTopBar({
         </span>
       </Link>
 
-      {/* Rail dock toggle — only where the rail exists (lg+). Owns the
-          accessible state; the rail itself is the aria-controls target. */}
-      <button
-        type="button"
-        onClick={onToggleRail}
-        aria-label={railCollapsed ? strings.shell.expandSidebar : strings.shell.collapseSidebar}
-        aria-expanded={!railCollapsed}
-        aria-controls="shell-rail"
-        className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors hover:border-white/10 hover:bg-white/10 hover:text-on-surface lg:flex"
-      >
-        {railCollapsed ? (
-          <PanelLeftOpen className="h-5 w-5" aria-hidden="true" />
-        ) : (
-          <PanelLeftClose className="h-5 w-5" aria-hidden="true" />
-        )}
-      </button>
+      {/* Rail dock toggle — only where the rail exists (lg+). Hidden entirely
+          for persona shells, which have no rail to collapse. */}
+      {hasRail && (
+        <button
+          type="button"
+          onClick={onToggleRail}
+          aria-label={railCollapsed ? strings.shell.expandSidebar : strings.shell.collapseSidebar}
+          aria-expanded={!railCollapsed}
+          aria-controls="shell-rail"
+          className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors hover:border-white/10 hover:bg-white/10 hover:text-on-surface lg:flex"
+        >
+          {railCollapsed ? (
+            <PanelLeftOpen className="h-5 w-5" aria-hidden="true" />
+          ) : (
+            <PanelLeftClose className="h-5 w-5" aria-hidden="true" />
+          )}
+        </button>
+      )}
 
       {/* Center stage — the search grows to fill the space between the left
           chrome and the account cluster, staying centered in that space at
