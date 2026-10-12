@@ -84,6 +84,9 @@ pub struct HomeFeed {
     /// The saved resume state per in-progress item — matched to
     /// [`HomeFeed::continue_watching`] by id, never by position.
     pub continue_states: HashMap<ItemId, PlaybackState>,
+    /// The `(show_title, season_number)` anchor per continue-watching episode,
+    /// so the card labels it with the show instead of a bare episode title.
+    pub continue_context: HashMap<ItemId, (String, i64)>,
     /// The viewer's favorites, newest first, capped at [`FAVORITES_LIMIT`].
     /// Never artwork-filtered (user action).
     pub favorites: Vec<EnrichedItem>,
@@ -318,6 +321,10 @@ impl HomeService {
 
         // Resolve each flat rail's episode → season → show poster fallback in one
         // batched pass per rail, so the response needs no follow-up requests.
+        let continue_context = self
+            .browse
+            .resolve_episode_show_context(&continue_watching)
+            .await?;
         let artwork = HomeArtwork {
             continue_watching: self
                 .browse
@@ -339,6 +346,7 @@ impl HomeService {
             featured,
             continue_watching,
             continue_states,
+            continue_context,
             favorites,
             up_next,
             artwork,

@@ -43,3 +43,6 @@ filetime = "0.2"
 tower-http = { version = "0.6", default-features = false, features = [] }
 libc = "0.2"
 rusqlite = { version = "0.32", features = ["backup"] }
+# Subtitle provider archives (SubDL/Podnapisi download endpoints return ZIPs).
+# Only deflate is enabled — the formats those providers serve.
+zip = { version = "2", default-features = false, features = ["deflate"] }

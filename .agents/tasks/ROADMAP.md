@@ -66,7 +66,9 @@ turning the home-video library into browsable people and moments instead
 of folders, something no cloud platform could sincerely ask permission
 for; and a weekly digest with an actual voice — a small local model,
 styled and specific, that reads like a note from someone who knows the
-household instead of an algorithmic row.
+household instead of an algorithmic row; and on-device bitmap-subtitle OCR
+(PGS/VobSub → text), split out of the subtitle ecosystem (MAR-158) because it
+is a vision problem, not an extraction one.
 
 ## Lane 5 — Platform Maturity
 **Vision:** the deep, multi-week investments that separate a hobby project
@@ -78,7 +80,7 @@ webhooks/activity feed, and HLS session lifecycle hardening (all shipped)
 are the first wave. Still ahead: HDR tone mapping, a public plugin SDK,
 managed profiles with access schedules, a deeper metadata editor, a real
 subtitle ecosystem, real-time library watching, full-text search, music
-depth, notifications, live TV/DVR, and AirPlay.
+depth, notifications, live TV/DVR, AirPlay, and ASS subtitle burn-in (MAR-159).
 
 ## Release Prep
 0.1.0 is gated on consolidating the SQL migration history — everything

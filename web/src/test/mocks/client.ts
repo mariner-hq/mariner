@@ -165,6 +165,20 @@ export function createClientMockShape() {
       list: { get: vi.fn(), delete: vi.fn() },
       deleteById: { delete: vi.fn() },
     },
+    devices: {
+      list: { get: vi.fn() },
+      revoke: { post: vi.fn() },
+    },
+    scheduled_tasks: {
+      admin: {
+        list: { get: vi.fn(), post: vi.fn() },
+        patch: { patch: vi.fn() },
+        deleteById: { delete: vi.fn() },
+        run: { post: vi.fn() },
+        runs: { get: vi.fn() },
+        job_kinds: { get: vi.fn() },
+      },
+    },
     settings: {
       list: { get: vi.fn() },
       update: { put: vi.fn() },
@@ -197,6 +211,14 @@ export function createClientMockShape() {
     },
     downloads: {
       list: { get: vi.fn() },
+      deleteById: { delete: vi.fn() },
+      file: { get: vi.fn() },
+      items: {
+        download: {
+          post: vi.fn(),
+          options: { get: vi.fn() },
+        },
+      },
       admin: {
         list: { get: vi.fn() },
         deleteById: { delete: vi.fn() },
@@ -224,6 +246,12 @@ export function createClientMockShape() {
       sessions: {
         get: vi.fn(),
         deleteById: { delete: vi.fn() },
+      },
+      devices: {
+        get: vi.fn(),
+        patch: { patch: vi.fn() },
+        revoke: { post: vi.fn() },
+        merge: { post: vi.fn() },
       },
       stats: { get: vi.fn() },
     },

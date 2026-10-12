@@ -119,6 +119,12 @@ describe("AppShell", () => {
     expect(await screen.findByRole("link", { name: strings.shell.nav.settings })).toBeInTheDocument();
   });
 
+  it("shows the help/product-tour control in the top bar", async () => {
+    renderAppShell();
+
+    expect(await screen.findByRole("button", { name: strings.shell.nav.help })).toBeInTheDocument();
+  });
+
   it("hides the settings shortcut from a non-admin", async () => {
     vi.mocked(useCurrentUser).mockReturnValue(
       authSession({ username: "viewer", display_name: "Viewer", is_admin: false }) as never,

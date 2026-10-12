@@ -148,6 +148,16 @@ export const client = {
         api.PUT("/api/v1/collections/{id}", { params: { path: { id } }, body, ...init }),
     },
   },
+  devices: {
+    list: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/devices", { ...init }),
+    },
+    revoke: {
+      post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.POST("/api/v1/devices/{id}/revoke", { params: { path: { id } }, ...init }),
+    },
+  },
   downloads: {
     admin: {
       deleteById: {
@@ -171,6 +181,10 @@ export const client = {
       download: {
         post: (id: string, body: components["schemas"]["DownloadRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.POST("/api/v1/items/{id}/download", { params: { path: { id } }, body, ...init }),
+        options: {
+          get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/items/{id}/download/options", { params: { path: { id } }, ...init }),
+        },
       },
     },
     list: {
@@ -333,6 +347,22 @@ export const client = {
     },
   },
   me: {
+    devices: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/me/devices", { ...init }),
+      merge: {
+        post: (id: string, body: components["schemas"]["MergeDeviceRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/me/devices/{id}/merge", { params: { path: { id } }, body, ...init }),
+      },
+      patch: {
+        patch: (id: string, body: components["schemas"]["RenameDeviceRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.PATCH("/api/v1/me/devices/{id}", { params: { path: { id } }, body, ...init }),
+      },
+      revoke: {
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/me/devices/{id}/revoke", { params: { path: { id } }, ...init }),
+      },
+    },
     password: {
       put: (body: components["schemas"]["ChangePasswordRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/me/password", { body, ...init }),
@@ -481,6 +511,36 @@ export const client = {
           api.GET("/api/v1/items/{id}/playback-state", { params: { path: { id } }, ...init }),
         put: (id: string, body: components["schemas"]["PlaybackUpdateRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.PUT("/api/v1/items/{id}/playback-state", { params: { path: { id } }, body, ...init }),
+      },
+    },
+  },
+  scheduled_tasks: {
+    admin: {
+      deleteById: {
+        delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.DELETE("/api/v1/admin/scheduled-tasks/{id}", { params: { path: { id } }, ...init }),
+      },
+      job_kinds: {
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/job-kinds", { ...init }),
+      },
+      list: {
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/scheduled-tasks", { ...init }),
+        post: (body: components["schemas"]["CreateScheduledTaskRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/scheduled-tasks", { body, ...init }),
+      },
+      patch: {
+        patch: (id: string, body: components["schemas"]["UpdateScheduledTaskRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.PATCH("/api/v1/admin/scheduled-tasks/{id}", { params: { path: { id } }, body, ...init }),
+      },
+      run: {
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/scheduled-tasks/{id}/run", { params: { path: { id } }, ...init }),
+      },
+      runs: {
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/scheduled-tasks/{id}/runs", { params: { path: { id } }, ...init }),
       },
     },
   },
@@ -643,6 +703,10 @@ export const client = {
       subtitles: {
         get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{id}/subtitles", { params: { path: { id } }, ...init }),
+        deleteById: {
+          delete: (id: string, track_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.DELETE("/api/v1/items/{id}/subtitles/{track_id}", { params: { path: { id, track_id } }, ...init }),
+        },
         download: {
           post: (id: string, body: components["schemas"]["SubtitleDownloadRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
             api.POST("/api/v1/items/{id}/subtitles/download", { params: { path: { id } }, body, ...init }),

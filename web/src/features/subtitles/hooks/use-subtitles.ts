@@ -66,3 +66,17 @@ export function usePreviewSubtitle(itemId: string) {
     },
   });
 }
+
+/** Delete a provider-downloaded subtitle track, then refresh the item's list. */
+export function useDeleteSubtitle(itemId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (trackId: string) => {
+      const result = await client.subtitles.items.subtitles.deleteById.delete(itemId, trackId);
+      if (result.error != null) throw result.error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: subtitleKeys.list(itemId) });
+    },
+  });
+}

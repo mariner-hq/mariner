@@ -8,9 +8,10 @@ minimumReleaseAgeExclude:
   - seroval@1.6.9
 
 # Security-patch overrides: js-yaml <4.3.1 (GHSA-5p4m-2wfm-xmqj, via
-# openapi-typescript's @redocly/openapi-core) and nanoid <3.3.18
-# (GHSA-2v37-7h3g-55p8, via vite's postcss) are dev/build-time only, but the
-# audit should stay clean. Both are patch-level bumps within the pinned lines.
+# openapi-typescript's @redocly/openapi-core), nanoid <3.3.18
+# (GHSA-2v37-7h3g-55p8, via vite's postcss), and seroval <1.6.3
+# (GHSA-jp82-f5mq-hwhp, via @tanstack/react-router's router-core) are all
+# patch-level bumps within the pinned lines.
 overrides:
   js-yaml: ^4.3.1
   nanoid: ^3.3.18

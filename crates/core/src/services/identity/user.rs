@@ -468,12 +468,21 @@ impl UserService {
         Ok((user, profile))
     }
 
-    /// Aggregate watch stats for one user — the admin user-detail Stats tab.
+    /// Aggregate watch stats for one user — the light self-service path also
+    /// used by the admin route before the richer surface below.
     pub async fn watch_stats(
         &self,
         user_id: UserId,
     ) -> Result<mariner_db::models::UserWatchStats, ServiceError> {
         Ok(mariner_db::models::playback_state::stats_for_user(&self.pool, user_id).await?)
+    }
+
+    /// Rich watch stats for one user — the admin user-detail Stats tab.
+    pub async fn admin_watch_stats(
+        &self,
+        user_id: UserId,
+    ) -> Result<mariner_db::models::AdminUserWatchStats, ServiceError> {
+        Ok(mariner_db::models::playback_state::admin_stats_for_user(&self.pool, user_id).await?)
     }
 
     /// Delete a user account and all associated data (sessions, library

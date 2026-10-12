@@ -204,6 +204,36 @@
         }
       }
     },
+    "/api/v1/admin/job-kinds": {
+      "get": {
+        "tags": [
+          "scheduled-tasks"
+        ],
+        "summary": "The registered task kinds (for the create/edit dropdown).",
+        "operationId": "list_job_kinds",
+        "responses": {
+          "200": {
+            "description": "Registered task kinds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JobKindResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          }
+        }
+      }
+    },
     "/api/v1/admin/markers/analyze": {
       "post": {
         "tags": [
@@ -482,6 +512,259 @@
           },
           "422": {
             "description": "Invalid type / page / limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/scheduled-tasks": {
+      "get": {
+        "tags": [
+          "scheduled-tasks"
+        ],
+        "summary": "Every scheduled task.",
+        "operationId": "list_tasks",
+        "responses": {
+          "200": {
+            "description": "All scheduled tasks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduledTaskResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "scheduled-tasks"
+        ],
+        "summary": "Create a scheduled task.",
+        "operationId": "create_task",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateScheduledTaskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Task created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledTaskResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "422": {
+            "description": "Unknown kind, missing subject, or duplicate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/scheduled-tasks/{id}": {
+      "delete": {
+        "tags": [
+          "scheduled-tasks"
+        ],
+        "summary": "Delete a scheduled task.",
+        "operationId": "delete_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Task deleted"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "422": {
+            "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "scheduled-tasks"
+        ],
+        "summary": "Edit a scheduled task's schedule and enabled flag.",
+        "operationId": "update_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateScheduledTaskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Task updated"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/scheduled-tasks/{id}/run": {
+      "post": {
+        "tags": [
+          "scheduled-tasks"
+        ],
+        "summary": "Run a scheduled task immediately.",
+        "operationId": "run_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Task triggered"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "422": {
+            "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/scheduled-tasks/{id}/runs": {
+      "get": {
+        "tags": [
+          "scheduled-tasks"
+        ],
+        "summary": "The most recent runs of a task.",
+        "operationId": "list_runs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recent runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduledTaskRunResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "422": {
+            "description": "Invalid id",
             "content": {
               "application/json": {
                 "schema": {
@@ -2191,6 +2474,76 @@
         }
       }
     },
+    "/api/v1/devices": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Every device with its owner. Admin only.",
+        "operationId": "list_all_devices",
+        "responses": {
+          "200": {
+            "description": "All devices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{id}/revoke": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Revoke every session on a device. Admin only.",
+        "operationId": "revoke_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Device sessions revoked"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "404": {
+            "description": "Device not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/downloads": {
       "get": {
         "tags": [
@@ -2939,7 +3292,7 @@
           "downloads"
         ],
         "summary": "Request a download for a media item.",
-        "description": "Transcodes the source file to a 720p h264+AAC mp4, caches the result,\nand returns download metadata.",
+        "description": "Transcodes the source file to the selected quality tier (from\n`GET /items/{id}/download/options`; defaults to 720p) as h264+AAC mp4,\noptionally burning in one of the item's existing subtitle tracks, caches the\nresult, and returns download metadata.",
         "operationId": "request_download",
         "parameters": [
           {
@@ -2974,7 +3327,69 @@
             }
           },
           "404": {
-            "description": "Item not found"
+            "description": "Item or subtitle track not found"
+          },
+          "422": {
+            "description": "Invalid id, unknown tier, or unburnable subtitle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/download/options": {
+      "get": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "The quality tiers available for an item's download, given its source\nresolution.",
+        "operationId": "download_options",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Available download quality tiers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadOptionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "422": {
             "description": "Invalid id",
@@ -3975,6 +4390,16 @@
               }
             }
           },
+          "429": {
+            "description": "Per-item downloaded-subtitle quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -4179,6 +4604,59 @@
           },
           "500": {
             "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "subtitles"
+        ],
+        "summary": "Delete a provider-downloaded subtitle track (row + cached file).",
+        "description": "Embedded streams and sidecar files cannot be deleted here — they are owned\nby the probe/scanner and would just be re-discovered.",
+        "operationId": "delete_subtitle",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "track_id",
+            "in": "path",
+            "description": "Subtitle track id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Subtitle track deleted"
+          },
+          "404": {
+            "description": "Item or track not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Track is not a downloaded subtitle",
             "content": {
               "application/json": {
                 "schema": {
@@ -5503,6 +5981,164 @@
           },
           "503": {
             "description": "Trickplay not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/devices": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "summary": "The caller's own devices, newest-seen first.",
+        "operationId": "list_own_devices",
+        "responses": {
+          "200": {
+            "description": "The caller's devices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/api/v1/me/devices/{id}": {
+      "patch": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Rename one of the caller's devices.",
+        "operationId": "rename_own_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Device renamed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Device not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/devices/{id}/merge": {
+      "post": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Merge one of the caller's devices into another (same account).",
+        "operationId": "merge_own_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Device merged"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Device not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/devices/{id}/revoke": {
+      "post": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Revoke every session on one of the caller's devices.",
+        "operationId": "revoke_own_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Device sessions revoked"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Device not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -8789,7 +9425,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Aggregate watch stats for one user — the user-detail Stats tab. Admin only.",
+        "summary": "Rich watch stats for one user — the user-detail Stats tab. Admin only.",
         "operationId": "get_user_stats",
         "parameters": [
           {
@@ -8807,7 +9443,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserStatsResponse"
+                  "$ref": "#/components/schemas/AdminUserStatsResponse"
                 }
               }
             }
@@ -9182,6 +9818,20 @@
             "type": "integer",
             "format": "int64"
           },
+          "subtitle_track_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Subtitle track burned into the video, if one was selected."
+          },
+          "tier_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Quality tier name from the shared HLS ladder, if chosen."
+          },
           "title": {
             "type": "string"
           },
@@ -9190,6 +9840,56 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "AdminUserStatsResponse": {
+        "type": "object",
+        "description": "Rich watch stats for one user — the admin user-detail Stats tab.",
+        "required": [
+          "total_watched_seconds",
+          "total_completed_items",
+          "total_plays",
+          "in_progress_items",
+          "monthly",
+          "library_breakdown",
+          "top_titles"
+        ],
+        "properties": {
+          "in_progress_items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_breakdown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryStatResponse"
+            }
+          },
+          "monthly": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonthlyStatResponse"
+            }
+          },
+          "top_titles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopTitleResponse"
+            }
+          },
+          "total_completed_items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_plays": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total completed viewings, rewatches included."
+          },
+          "total_watched_seconds": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -9857,6 +10557,30 @@
           }
         }
       },
+      "CreateScheduledTaskRequest": {
+        "type": "object",
+        "required": [
+          "kind",
+          "schedule"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/ScheduleSpecDto"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CreateShareTokenRequest": {
         "type": "object",
         "description": "Body for `POST /api/v1/share-tokens`.",
@@ -10002,6 +10726,88 @@
           }
         }
       },
+      "DeviceResponse": {
+        "type": "object",
+        "description": "One client device as exposed to the device list. The owner identity fields\nare present on the admin list and absent (`null`) on the self list.",
+        "required": [
+          "id",
+          "user_id",
+          "kind",
+          "first_seen_at",
+          "last_seen_at",
+          "session_count",
+          "active_session_count"
+        ],
+        "properties": {
+          "active_session_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "browser": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "first_seen_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_seen_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "DiskUsageResponse": {
         "type": "object",
         "description": "Disk usage of a mounted filesystem.",
@@ -10032,6 +10838,21 @@
           }
         }
       },
+      "DownloadOptionsResponse": {
+        "type": "object",
+        "description": "The download options for an item — the quality tiers available given the\nsource resolution.",
+        "required": [
+          "tiers"
+        ],
+        "properties": {
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DownloadTierResponse"
+            }
+          }
+        }
+      },
       "DownloadRequest": {
         "type": "object",
         "required": [
@@ -10040,6 +10861,20 @@
         "properties": {
           "device_id": {
             "type": "string"
+          },
+          "subtitle_track_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A subtitle track to burn into the video, from the item's existing\ntracks. Omitted = no burned subtitles."
+          },
+          "tier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Quality tier name (from `GET /items/{id}/download/options`). Omitted =\n720p (or the best rung for below-ladder sources)."
           }
         }
       },
@@ -10050,6 +10885,7 @@
           "id",
           "user_id",
           "media_item_id",
+          "title",
           "device_id",
           "file_size",
           "created_at",
@@ -10077,8 +10913,54 @@
           "media_item_id": {
             "type": "string"
           },
+          "subtitle_track_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Subtitle track burned into the video, if one was selected."
+          },
+          "tier_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Quality tier name from the shared HLS ladder (e.g. `\"720p\"`), if chosen."
+          },
+          "title": {
+            "type": "string",
+            "description": "The media item's effective display title."
+          },
           "user_id": {
             "type": "string"
+          }
+        }
+      },
+      "DownloadTierResponse": {
+        "type": "object",
+        "description": "One selectable download quality tier.",
+        "required": [
+          "name",
+          "width",
+          "height",
+          "video_bitrate_kbps"
+        ],
+        "properties": {
+          "height": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tier label, e.g. `\"720p\"` (or `\"source\"` for below-ladder content)."
+          },
+          "video_bitrate_kbps": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "width": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -10915,6 +11797,36 @@
           }
         }
       },
+      "JobKindResponse": {
+        "type": "object",
+        "description": "A registered task kind (the admin UI's dropdown).",
+        "required": [
+          "kind",
+          "label",
+          "requires_subject"
+        ],
+        "properties": {
+          "default_spec": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScheduleSpecDto"
+              }
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "requires_subject": {
+            "type": "boolean"
+          }
+        }
+      },
       "LibraryItemResponse": {
         "oneOf": [
           {
@@ -11148,6 +12060,38 @@
           }
         }
       },
+      "LibraryStatResponse": {
+        "type": "object",
+        "description": "Per-library slice of the admin watch-stats breakdown.",
+        "required": [
+          "library_id",
+          "library_name",
+          "watched_seconds",
+          "completed_items",
+          "plays"
+        ],
+        "properties": {
+          "completed_items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "library_name": {
+            "type": "string"
+          },
+          "plays": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total completed viewings in this library, rewatches included."
+          },
+          "watched_seconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "LibraryStorageResponse": {
         "type": "object",
         "description": "Per-library storage footprint.",
@@ -11242,6 +12186,13 @@
             "type": "number",
             "format": "double",
             "description": "Absolute start time in seconds."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Embedded chapter title, when the file carries one; null otherwise\n(derived intro/credits rows and chapter rows without a title tag)."
           }
         }
       },
@@ -11325,6 +12276,18 @@
               "$ref": "#/components/schemas/MarkerDto"
             },
             "description": "Markers in player precedence order per kind (manual > detection >\nembedded), then by start time."
+          }
+        }
+      },
+      "MergeDeviceRequest": {
+        "type": "object",
+        "required": [
+          "target_id"
+        ],
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "description": "The device to merge this one into (both must belong to the caller)."
           }
         }
       },
@@ -12175,9 +13138,14 @@
           "source",
           "kind",
           "section",
-          "options"
+          "options",
+          "hidden"
         ],
         "properties": {
+          "hidden": {
+            "type": "boolean",
+            "description": "Hidden preferences carry product state the client reads but must never\nrender as a settings control."
+          },
           "key": {
             "type": "string"
           },
@@ -12210,7 +13178,7 @@
           },
           "section": {
             "type": "string",
-            "description": "\"playback\" | \"subtitles\" | \"accessibility\"."
+            "description": "\"playback\" | \"subtitles\" | \"accessibility\" | \"onboarding\"."
           },
           "source": {
             "type": "string",
@@ -12461,6 +13429,18 @@
           }
         }
       },
+      "RenameDeviceRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New user-facing name; `null` clears it."
+          }
+        }
+      },
       "RestoreAcceptedResponse": {
         "type": "object",
         "description": "Restore-accepted response — the UI shows the restart banner.",
@@ -12554,6 +13534,211 @@
             "type": "integer",
             "format": "int64",
             "description": "Minutes between scheduled scans (min 15)."
+          }
+        }
+      },
+      "ScheduleSpecDto": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "seconds",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "interval"
+                ]
+              },
+              "seconds": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "hour",
+              "minute",
+              "kind"
+            ],
+            "properties": {
+              "hour": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "daily"
+                ]
+              },
+              "minute": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "weekday",
+              "hour",
+              "minute",
+              "kind"
+            ],
+            "properties": {
+              "hour": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "weekly"
+                ]
+              },
+              "minute": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "weekday": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "A typed recurrence, mirrored for the API so the generated client is typed."
+      },
+      "ScheduledTaskResponse": {
+        "type": "object",
+        "description": "One scheduled task.",
+        "required": [
+          "id",
+          "kind",
+          "schedule",
+          "enabled",
+          "consecutive_failures",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "consecutive_failures": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "last_duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_run_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_run_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/ScheduleSpecDto"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ScheduledTaskRunResponse": {
+        "type": "object",
+        "description": "One execution of a scheduled task.",
+        "required": [
+          "id",
+          "task_id",
+          "started_at",
+          "status"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task_id": {
+            "type": "string"
           }
         }
       },
@@ -12737,14 +13922,42 @@
           "id",
           "user_id",
           "username",
+          "last_seen_at",
           "created_at",
           "expires_at",
           "is_current"
         ],
         "properties": {
+          "browser": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
+          },
+          "device_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device this session belongs to, when known."
+          },
+          "device_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Auto-derived device label (\"Chrome on macOS\"); null when unrecognised."
+          },
+          "device_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "User-set device name, when the owner renamed it."
           },
           "display_name": {
             "type": [
@@ -12763,6 +13976,17 @@
           "is_current": {
             "type": "boolean",
             "description": "True when this is the requesting admin's own session."
+          },
+          "last_seen_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds of the session's last recorded activity."
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "user_id": {
             "type": "string"
@@ -13781,6 +15005,39 @@
           }
         }
       },
+      "TopTitleResponse": {
+        "type": "object",
+        "description": "One most-watched title in the admin watch-stats breakdown.",
+        "required": [
+          "media_item_id",
+          "title",
+          "watched_seconds",
+          "plays"
+        ],
+        "properties": {
+          "media_item_id": {
+            "type": "string"
+          },
+          "plays": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Completed viewings of this title, rewatches included."
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "watched_seconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "TrailerSummary": {
         "type": "object",
         "description": "A trailer/video link as exposed to the UI — enough to render a \"watch\ntrailer\" button (open the resolved URL) without leaking provider ids.",
@@ -14085,6 +15342,21 @@
           }
         }
       },
+      "UpdateScheduledTaskRequest": {
+        "type": "object",
+        "required": [
+          "schedule",
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/ScheduleSpecDto"
+          }
+        }
+      },
       "UpdateSettingRequest": {
         "type": "object",
         "description": "The body for `PUT /api/v1/settings/{key}`.",
@@ -14192,6 +15464,7 @@
         "required": [
           "total_watched_seconds",
           "total_completed_items",
+          "total_plays",
           "monthly"
         ],
         "properties": {
@@ -14204,6 +15477,11 @@
           "total_completed_items": {
             "type": "integer",
             "format": "int64"
+          },
+          "total_plays": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total completed viewings, rewatches included."
           },
           "total_watched_seconds": {
             "type": "integer",
@@ -14294,11 +15572,15 @@
     },
     {
       "name": "me",
-      "description": "Self-service — the caller's own profile, preferences, password, stats, and sessions"
+      "description": "Self-service — the caller's own profile, preferences, password, stats, sessions, and devices"
     },
     {
       "name": "sessions",
       "description": "Session management — admin device list and revocation"
+    },
+    {
+      "name": "devices",
+      "description": "Client devices — admin device list and revocation"
     },
     {
       "name": "settings",
@@ -14407,6 +15689,10 @@
     {
       "name": "backups",
       "description": "Database backups — create, list, download, delete, restore"
+    },
+    {
+      "name": "scheduled-tasks",
+      "description": "Background scheduled tasks — list, edit, run, and inspect run history"
     }
   ]
 }

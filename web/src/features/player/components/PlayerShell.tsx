@@ -27,6 +27,10 @@ import { useCurrentUser } from "@/hooks/use-auth";
  *  identity every render (a literal would defeat the memo). */
 const NO_AUDIO_TRACKS: AudioTrackOption[] = [];
 
+/** Stable no-op for the (currently) non-interactive audio tab — a fresh arrow
+ *  each render would defeat `SettingsPanel`'s memo. */
+const NOOP = () => {};
+
 /**
  * Full-bleed player chrome (07): the top bar, transport, seek bar, overlays,
  * dialogs, and settings drawer that sit on top of the provider-owned video
@@ -50,6 +54,7 @@ export const PlayerShell = memo(function PlayerShell() {
     hlsError,
     subtitleTracks,
     trickplay,
+    chapters,
     nextUp,
     nextUpSeason,
     nextUpDurationMinutes,
@@ -67,6 +72,7 @@ export const PlayerShell = memo(function PlayerShell() {
   const {
     togglePlay,
     seek,
+    seekExact,
     replay,
     forward,
     setVolume,
@@ -152,6 +158,10 @@ export const PlayerShell = memo(function PlayerShell() {
   const handlePlayNext = useCallback(() => {
     if (nextUp?.id) void navigate({ to: "/player/$id", params: { id: nextUp.id } });
   }, [navigate, nextUp]);
+  const handleChapterSelect = useCallback(
+    (seconds: number) => seekExact(seconds),
+    [seekExact],
+  );
   const handleCloseNextUp = useCallback(() => setNextUpVisible(false), [setNextUpVisible]);
 
   /* Autoplay with a zero wait means "no card at all": the next episode starts
@@ -254,6 +264,7 @@ export const PlayerShell = memo(function PlayerShell() {
           label: languageName || track.language || strings.player.default,
           languageName,
           language: track.language ?? "",
+          detail: track.title ?? null,
           forced: track.forced,
           servable: track.servable,
           hearingImpaired: track.hearing_impaired,
@@ -407,10 +418,10 @@ export const PlayerShell = memo(function PlayerShell() {
         activeQuality={activeQuality}
         onQualityChange={setQuality}
         qualityControllable={qualityControllable}
-        mode={state.mode}
+        explanation={state.playback}
         audioTracks={NO_AUDIO_TRACKS}
         activeAudio={null}
-        onAudioChange={() => {}}
+        onAudioChange={NOOP}
         subtitleTracks={subtitleOptions}
         activeSubtitle={state.subtitle}
         onSubtitleChange={setSubtitle}
@@ -418,6 +429,8 @@ export const PlayerShell = memo(function PlayerShell() {
         onSubtitleOffsetChange={setSubtitleOffset}
         subtitleStyle={state.subtitleStyle}
         onSubtitleStyleChange={setSubtitleStyle}
+        chapters={chapters}
+        onChapterSelect={handleChapterSelect}
       />
       {/* Party chat (drawer) + fly reactions — player surface, live rooms
           only. Throw-away: chat dies with the room; it lives on its own chat

@@ -9,7 +9,6 @@ import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { ItemActionMenu } from "@/components/media/ItemActionMenu";
 import type { components } from "@/types/api";
 import { type ViewMode } from "@/lib/constants";
-import { useDownloadOptions } from "@/hooks/use-downloads";
 import { useProgressMap } from "@/hooks/use-items";
 import { useLibraries } from "@/hooks/use-libraries";
 import { useStartScan } from "@/hooks/use-scan";
@@ -57,7 +56,6 @@ export function LibraryPage() {
   const { items: entries, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } =
     useBrowseEntries({ kind: "library", id: libraryId }, sort, filters);
   const progressMap = useProgressMap();
-  const { data: downloadOptions } = useDownloadOptions();
   const startScan = useStartScan();
   const [scanError, setScanError] = useState<string | null>(null);
 
@@ -251,8 +249,6 @@ export function LibraryPage() {
           key={downloadItem.id}
           item={downloadItem}
           onClose={closeDownloadDialog}
-          qualities={downloadOptions.qualities}
-          devices={downloadOptions.devices}
         />
       )}
     </div>

@@ -1095,6 +1095,58 @@ pub async fn seed_session(
     .expect("seed_session: insert must succeed")
 }
 
+/// Seed a client device for a user (fresh token + a neutral label).
+pub async fn seed_device(
+    handle: &crate::write_actor::WriteActorHandle,
+    user_id: &UserId,
+) -> crate::models::Device {
+    let now = now_secs();
+    crate::models::device::insert(
+        handle,
+        &crate::models::NewDevice {
+            id: crate::DeviceId::new(),
+            user_id: user_id.clone(),
+            token: uuid::Uuid::new_v4().to_string(),
+            kind: "web".to_owned(),
+            label: Some("Test device".to_owned()),
+            platform: Some("Test".to_owned()),
+            browser: Some("Test".to_owned()),
+            model: None,
+            first_seen_at: now,
+            last_seen_at: now,
+        },
+    )
+    .await
+    .expect("seed_device: insert must succeed")
+}
+
+/// Seed a scheduled task with an hourly interval.
+pub async fn seed_scheduled_task(
+    handle: &crate::write_actor::WriteActorHandle,
+    kind: &str,
+    subject: Option<&str>,
+) -> crate::models::ScheduledTask {
+    let now = now_secs();
+    let schedule = serde_json::to_string(&crate::models::ScheduleSpec::Interval { seconds: 3600 })
+        .expect("seed_scheduled_task: schedule serializes");
+    crate::models::scheduled_task::insert(
+        handle,
+        &crate::models::NewScheduledTask {
+            id: crate::ScheduledTaskId::new(),
+            kind: kind.to_owned(),
+            subject: subject.map(str::to_owned),
+            config: "{}".to_owned(),
+            schedule,
+            enabled: true,
+            next_run_at: Some(now + 3600),
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .await
+    .expect("seed_scheduled_task: insert must succeed")
+}
+
 /// Seed a library-scoped share token.
 ///
 /// `token` defaults to a fresh UUID v4 string. `expires_at` and `revoked_at`
@@ -1313,6 +1365,8 @@ pub async fn seed_download(
             device_id: device_id.to_owned(),
             file_path: file_path.to_owned(),
             file_size,
+            tier_name: None,
+            subtitle_track_id: None,
             created_at: now,
             expires_at,
         },

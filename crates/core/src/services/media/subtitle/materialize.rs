@@ -22,19 +22,9 @@ impl SubtitleService {
         restriction: Option<&ContentRestriction>,
         viewer: Option<(&UserId, bool)>,
     ) -> Result<ServedSubtitle, SubtitleServiceError> {
-        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
-        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        if let Some((viewer, is_admin)) = viewer {
-            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id)
-                .await
-                .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
-            {
-                return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
-            }
-        }
-        if item.missing_since.is_some() {
-            return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
-        }
+        let item = self
+            .authorize_present_item(&item_id, restriction, viewer)
+            .await?;
 
         let track = subtitle::find_by_id_and_item(&self.pool, track_id.clone(), item_id.clone())
             .await?
@@ -140,6 +130,60 @@ impl SubtitleService {
         }
     }
 
+    /// Materialize a subtitle track as a **native** file for ffmpeg's
+    /// `subtitles=` burn-in filter, caching it under the subtitle cache dir.
+    ///
+    /// Sidecar / downloaded text tracks already have a standalone file and are
+    /// returned directly (even `.vtt` — libavformat decodes it). Embedded text
+    /// tracks are extracted once to their native format. Bitmap / unsupported
+    /// formats are rejected — there is nothing to burn.
+    pub(crate) async fn materialize_for_burn(
+        &self,
+        item_id: ItemId,
+        track_id: SubtitleId,
+    ) -> Result<PathBuf, SubtitleServiceError> {
+        let track = subtitle::find_by_id_and_item(&self.pool, track_id.clone(), item_id.clone())
+            .await?
+            .ok_or_else(|| SubtitleServiceError::TrackNotFound(track_id.to_string()))?;
+        let format = format_from_string(&track.format);
+        if format == SubtitleFormat::Unsupported {
+            return Err(SubtitleServiceError::UnsupportedFormat(track.format));
+        }
+        // A sidecar / downloaded track is already a standalone file.
+        if let Some(path) = &track.file_path {
+            return Ok(PathBuf::from(path));
+        }
+
+        // Embedded: extract to a native text file, cached for reuse.
+        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        if item.missing_since.is_some() {
+            return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
+        }
+        let track_index = track.track_index.ok_or_else(|| {
+            SubtitleServiceError::Internal(format!(
+                "embedded subtitle track {track_id} has no track index"
+            ))
+        })?;
+        let extension = native_extension(format).unwrap_or("vtt");
+        let output = self
+            .cache_dir
+            .join(item_id.to_string())
+            .join(format!("{track_id}-native.{extension}"));
+        if tokio::fs::try_exists(&output).await.unwrap_or(false) {
+            return Ok(output);
+        }
+        let _track_lock = self.acquire_track_lock(&track.id).await;
+        if tokio::fs::try_exists(&output).await.unwrap_or(false) {
+            return Ok(output);
+        }
+        self.create_cache_dir(item_id).await?;
+        let _permit = self.acquire_job().await?;
+        self.runner
+            .extract(Path::new(&item.path), track_index, format, &output)
+            .await?;
+        Ok(output)
+    }
+
     /// Warm a bounded batch of embedded text tracks that lack a converted
     /// WebVTT file — the background pre-extraction pass. Returns the number of
     /// items queued.
@@ -149,8 +193,11 @@ impl SubtitleService {
         }
         let items = subtitle::find_items_with_unconverted_embedded(&self.pool, limit).await?;
         let count = items.len();
+        // One batched query for every item's tracks — not one per item.
+        let ids: Vec<ItemId> = items.iter().map(|(item_id, _)| item_id.clone()).collect();
+        let mut rows_by_item = subtitle::find_by_media_item_ids(&self.pool, &ids).await?;
         for (item_id, path) in items {
-            let rows = subtitle::find_by_media_item_id(&self.pool, item_id.clone()).await?;
+            let rows = rows_by_item.remove(&item_id).unwrap_or_default();
             self.spawn_warm(item_id, path, rows);
         }
         Ok(count)

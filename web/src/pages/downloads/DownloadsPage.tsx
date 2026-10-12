@@ -1,120 +1,89 @@
-import { useEffect, useState } from "react";
-import { CheckCircle2, Pause, Play, Trash2 } from "lucide-react";
-import { Progress } from "@/components/ui/Progress";
+import { Download, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { useDownloads } from "@/hooks/use-downloads";
-import type { MockDownload } from "@/hooks/use-downloads";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { useDeleteDownload, useDownloads } from "@/hooks/use-downloads";
 import { formatBytes, formatDate } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
-const STATUS_LABEL = {
-  active: strings.downloads.active,
-  paused: strings.downloads.paused,
-  done: strings.downloads.done,
-  failed: strings.downloads.failed,
-} as const;
-
-/** Downloads manager — offline cache with progress + actions (14). */
+/**
+ * Downloads manager — the user's offline copies, with the quality and expiry
+ * the server recorded. A finished download is a cached file; delete removes
+ * both the row and the file.
+ */
 export function DownloadsPage() {
-  const { data: downloads = [] } = useDownloads();
-  // Editable-draft copy of the (mock) server rows: local pause/resume/cancel
-  // mutations live here until the API swap routes them through the cache
-  // .
-  const [state, setState] = useState(downloads);
-  const [toast, setToast] = useState<string | null>(null);
-
-  // Effect-owned toast timer: cleared on unmount and keyed on the toast value,
-  // so two completions in a row can't race each other's timers.
-  useEffect(() => {
-    if (!toast) return;
-    const timeout = window.setTimeout(() => setToast(null), 3_000);
-    return () => window.clearTimeout(timeout);
-  }, [toast]);
-
-  function update(id: string, patch: Partial<MockDownload>) {
-    // Toast decision reads the render snapshot — never call setState inside a
-    // state updater (StrictMode double-invokes them; updaters must be pure).
-    const entry = state.find((item) => item.id === id);
-    setState((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
-    if (entry && patch.status === "done" && entry.status !== "done") setToast(strings.downloads.complete);
-  }
+  const { data: downloads = [], isLoading, isError, refetch } = useDownloads();
+  const deleteDownload = useDeleteDownload();
 
   return (
     <div className="mx-auto max-w-2xl py-4">
       <div className="mb-8 border-b border-outline-variant/30 pb-4">
-        <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{strings.downloads.title}</h1>
+        <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">
+          {strings.downloads.title}
+        </h1>
         <p className="mt-2 text-body-md text-on-surface-variant">{strings.downloads.body}</p>
       </div>
 
-      {toast && (
-        <div role="status" aria-live="polite" className="mb-4 flex items-center gap-2 rounded-lg border border-accent-sea-glass/40 bg-accent-sea-glass/10 px-4 py-3 text-sm text-accent-sea-glass">
-          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-          {toast}
+      {isLoading ? (
+        <div className="space-y-3">
+          <Skeleton className="h-20 w-full rounded-xl" />
+          <Skeleton className="h-20 w-full rounded-xl" />
         </div>
-      )}
-
-      {state.length === 0 ? (
+      ) : isError ? (
+        <ErrorState
+          title={strings.downloads.downloadsFailed}
+          action={
+            <Button variant="outline" onClick={() => void refetch()}>
+              {strings.downloads.retry}
+            </Button>
+          }
+        />
+      ) : downloads.length === 0 ? (
         <EmptyState title={strings.downloads.emptyTitle} body={strings.downloads.emptyBody} />
       ) : (
         <ul className="space-y-3">
-          {state.map((download) => (
-            <li key={download.id} className="rounded-xl border border-outline-variant/30 bg-surface-container p-4">
+          {downloads.map((download) => (
+            <li
+              key={download.id}
+              className="rounded-xl border border-outline-variant/30 bg-surface-container p-4"
+            >
               <div className="flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <p className="truncate font-medium text-on-surface">{download.title}</p>
-                  <p className="mt-0.5 text-label-md text-on-surface-variant">
-                    {strings.downloads.metaLine(download.quality, formatBytes(download.sizeBytes))}
-                    {download.expiresAt && strings.downloads.expiresOn(formatDate(download.expiresAt))}
-                  </p>
+                <div className="flex min-w-0 items-center gap-3">
+                  <Download className="h-5 w-5 shrink-0 text-on-surface-variant" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-on-surface">{download.title}</p>
+                    <p className="mt-0.5 text-label-md text-on-surface-variant">
+                      {strings.downloads.metaLine(download.quality, formatBytes(download.sizeBytes))}
+                      {strings.downloads.expiresOn(formatDate(download.expiresAt))}
+                    </p>
+                  </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <Badge variant={download.status === "done" ? "accent" : download.status === "failed" ? "destructive" : "muted"}>
-                    {STATUS_LABEL[download.status]}
-                  </Badge>
-                  {download.status === "active" && (
-                    <button
-                      type="button"
-                      aria-label={strings.downloads.pauseItem(download.title)}
-                      onClick={() => update(download.id, { status: "paused" })}
-                      className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
-                    >
-                      <Pause className="h-4 w-4" />
-                    </button>
-                  )}
-                  {download.status === "paused" && (
-                    <button
-                      type="button"
-                      aria-label={strings.downloads.resumeItem(download.title)}
-                      onClick={() => update(download.id, { status: "active" })}
-                      className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
-                    >
-                      <Play className="h-4 w-4" />
-                    </button>
+                  {download.subtitleTrackId != null && (
+                    <Badge variant="accent">{strings.subtitles.heading}</Badge>
                   )}
                   <button
                     type="button"
-                    aria-label={strings.downloads.cancelItem(download.title)}
-                    onClick={() => setState((current) => current.filter((entry) => entry.id !== download.id))}
-                    className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-error"
+                    aria-label={strings.downloads.deleteItem(download.title)}
+                    onClick={() => deleteDownload.mutate(download.id)}
+                    disabled={deleteDownload.isPending}
+                    className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-error disabled:opacity-50"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
               </div>
-              {download.status !== "done" && (
-                <div className="mt-3 flex items-center gap-3">
-                  <Progress
-                    value={download.progress}
-                    variant={download.status === "failed" ? "destructive" : "accent"}
-                    className="flex-1"
-                  />
-                  <span className="w-10 text-right text-numeral-data text-on-surface-variant">{download.progress}%</span>
-                </div>
-              )}
             </li>
           ))}
         </ul>
+      )}
+
+      {deleteDownload.isError && (
+        <p role="alert" className="mt-4 text-label-md text-error">
+          {strings.downloads.deleteFailed}
+        </p>
       )}
     </div>
   );

@@ -33,7 +33,7 @@ ceiling, and the preference registry.
    duplicated (one query, no cache fan-out). The self-service surface lives
    under the new `me` tag.
 6. **The preference registry is the single source of truth.** `PROFILE_PREFERENCES`
-   in `crates/core/src/preferences.rs` declares every key, type, default,
+   in `crates/core/src/profile/preferences.rs` declares every key, type, default,
    and section; an unknown key or invalid value is rejected before write
    (never silently accepted). Like `EDITABLE_SETTINGS`, the registry is the
    contract.

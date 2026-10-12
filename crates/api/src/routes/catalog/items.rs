@@ -240,6 +240,8 @@ mod tests {
                 device_id: "phone-a".to_owned(),
                 file_path: dl_path.to_string_lossy().to_string(),
                 file_size: 12,
+                tier_name: None,
+                subtitle_track_id: None,
                 created_at: t,
                 expires_at: t + 86400,
             },

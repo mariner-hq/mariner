@@ -157,6 +157,9 @@ id_type!(LibraryId, "A library's unique identifier.");
 id_type!(ItemId, "A media item's unique identifier.");
 id_type!(UserId, "A user's unique identifier.");
 id_type!(ProfileId, "A viewer profile's unique identifier.");
+id_type!(DeviceId, "A client device's unique identifier.");
+id_type!(ScheduledTaskId, "A scheduled task's unique identifier.");
+id_type!(TaskRunId, "A scheduled-task run's unique identifier.");
 id_type!(CollectionId, "A collection's unique identifier.");
 id_type!(GenreId, "A genre's unique identifier.");
 id_type!(CompanyId, "A company's unique identifier.");
@@ -223,7 +226,6 @@ id_type!(TrickplayId, "A trickplay data row's unique identifier.");
 id_type!(MediaMarkerId, "A media marker row's unique identifier.");
 id_type!(DownloadId, "A download record's unique identifier.");
 id_type!(BackupId, "A database backup row's unique identifier.");
-id_type!(ScanScheduleId, "A scan schedule row's unique identifier.");
 id_type!(
     ActivityFeedId,
     "An activity-feed entry row's unique identifier."

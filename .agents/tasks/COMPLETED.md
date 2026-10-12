@@ -10,6 +10,9 @@
 - MAR-114 — Full-text search + advanced filters: ranked SQLite FTS5 (`search_index` over item/show titles+overviews and person names, trigger-synced, `unicode61` + diacritic folding) with bm25 ordering and prefix tokens, plus a scarce-result fuzzy "did you mean" fallback (`fts5vocab` vocabulary + Damerau-Levenshtein) surfaced in the palette (ADR-081). The advanced-filters half shipped earlier via ADR-070.
 
 ## Lane 1 — Table Stakes
+- MAR-067 — Generic background-job scheduler (ADR-079): `scheduled_tasks`/`task_runs`, `SchedulerService` + executor registry, one 60s tick replacing the ad-hoc loops, scan scheduling migrated off `scan_schedules`, admin CRUD + Scheduled tasks page
+- MAR-089 — Grandparent mode (ADR-078): declarative shell variants — tile nav, large targets, forced easy reading via `data-persona`
+- MAR-069 — Watch-time stats (per-user + admin): lifetime totals, completion rate, in-progress, per-library breakdown, top titles + monthly chart on `/users/{id}/stats`; self-service `/me/stats`/`ActivityCard`
 - MAR-001 — Project scaffolding and repo structure
 - MAR-002 — Core configuration system
 - MAR-003 / MAR-003-1 — SQLite schema design + repository-pattern convention (ADR-014)
@@ -37,13 +40,17 @@
 - MAR-031 — HLS adaptive-bitrate streaming
 - MAR-044 — Trickplay scrubbing thumbnails
 - MAR-045 — Skip intro/credits
-- MAR-046 — Offline downloads / mobile sync (follow-up: package the item's text subtitles as sidecar `.vtt` alongside the downloaded file so offline playback has subtitles)
+- MAR-046 — Offline downloads / mobile sync: source-aware quality ladder (shared with the HLS `RenditionTier` ladder), optional subtitle burn-in from the item's existing tracks, and item titles/quality/expiry in the downloads API + manager UI. (The MAR-046 sidecar-`.vtt` follow-up is superseded by burn-in.) The download path's UX overhaul — adaptive original-file passthrough + moving the transcode onto an async job queue — is split out to MAR-161.
 - MAR-119 — mkv→fMP4 remux
 - MAR-129 — AV1 playback verified on NAS
 - MAR-155 — User profiles, personas & preferences (ADR-072): 1:1 account↔profile, profile-owned content ceiling + avatar + preference registry, the self-service `me` tag, `/profile` page, player preference wiring, and the persona `kind` declaration (rendering deferred to MAR-081/MAR-089); feature doc `docs/features/user-profiles.md`
 - MAR-154 — Home "up next" rail (next episode per show, after the furthest finished one)
+- MAR-140 — Post-play finish behaviour: `playback.on_finish` profile preference (`stay`/`home`/`details`) applied when playback ends with no next episode (movie or last episode); the existing TV next-episode card/autoplay path is unchanged
+- MAR-070 — Chapter browsing: embedded chapter titles persisted (`media_markers.title`) and surfaced in a player Chapters tab with timing, numbered fallback, active highlight, and jump-to-chapter; skip intro/credits untouched
 - MAR-128 — HLS codec selection (HEVC/AV1): code complete — `LadderEncoder` codec×mechanism matrix, per-codec startup probe, H.264 fail-closed, and the VCN-2/AV1 dav1d fallback chain (`resolve_session_encoder`/`session_fallbacks`, unit-tested). Closed: the Edge/Safari browser-matrix verification and the doc-cell sync were absorbed into the pre-release environment gate (MAR-157).
 - MAR-145 — Streaming NAS re-verify: the three code fixes landed + unit-tested (ac3 5.1 PCE reorder, AV1 dav1d fallback chain, keyframe-less AV1 trickplay). Closed: the live NAS/browser re-verification of those plus Firefox remux engagement, the remux seek-disable contract, and the MI Rogue Nation recurrence were absorbed into MAR-157.
+- MAR-077 — One-click setup wizard, auto-detected folders: the first-run wizard (welcome → detected folders → create → scan → home), the `detect-folders` probe (bounded depth/file cap, 5-min cache, type guess, scoped-path variant), library creation per folder with inline error/retry, and the aggregated SSE scan step. Verified end-to-end (web + core + API tests green); pre-0.1.0 journey polish tracked as MAR-158.
+- MAR-097 — First-run guided tour (ADR-076): replaced the static, per-device localStorage modal with a self-contained mock-UI walkthrough, and moved completion to an account-scoped hidden profile preference (`onboarding.tour_completed`). Skipping/finishing/Escape/arrow keys, restart-on-replay, an empty-library-capable flow, and a top-bar help/replay control; hook/component/HomePage/AppShell tests.
 
 ## Lane 2 — Trust & Transparency
 - MAR-013 — API scaffolding (Axum, health, OpenAPI)
@@ -52,6 +59,7 @@
 - MAR-122 — Technical-info depth (profile/pix_fmt/color/channels shown, not hidden)
 - MAR-121 — Drop file page cache on probe/trickplay/scan teardown (the memory floor)
 - MAR-126 — Steady-state memory audit + NAS measurement
+- MAR-050 — Transcode-reason transparency: client-derived `PlaybackReason` explaining each item's direct/remux/HLS decision, a "Why?" disclosure in the quality tab, and a playback-mode badge with tooltip on item detail (web-only; no server decision needed)
 
 ## Lane 3 — Together
 - MAR-032 — Auth (sessions, Argon2id)
