@@ -67,7 +67,7 @@ Providers:
 | SubDL | API key | Requests `unpack=1&hi=1&releases=1`; exposes fps/SDH but **no download count, uploader, or forced flag** (API limitation), so its rows show fewer tags. |
 | Podnapisi | — | **Disabled** (unverified against the live service; non-standard TLS). The implementation is kept but not built or offered until verified. |
 
-**Multiple providers.** When more than one provider is enabled, a search queries them **concurrently** and returns the **union** (deduped by provider + file id), then ranks by download count. Downloads dispatch to the candidate's own provider. There is no "default + fallback" — the user sees releases from every provider and picks. (SubDL rows have no download count, so they naturally rank after OpenSubtitles' most-downloaded results.)
+**Multiple providers.** When more than one provider is enabled, a search queries them **concurrently** and returns the **union** (deduped by provider + file id), then ranks by download count. Downloads dispatch to the candidate's own provider. There is no "default + fallback" — the user sees releases from every provider and picks. (SubDL rows have no download count, so they naturally rank after OpenSubtitles' most-downloaded results.) A per-provider preference/ranking is deliberately not implemented — the union is the intended design.
 
 Security and safety:
 
