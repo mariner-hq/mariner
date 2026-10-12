@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { History, Play, Trash2 } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Badge } from "@/components/ui/Badge";
@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { isApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
+import { cn } from "@/lib/utils";
 import { useLibraries } from "@/hooks/use-libraries";
 import {
   useCreateScheduledTask,
@@ -78,6 +79,25 @@ function fromTime(value: string): { hour: number; minute: number } {
   };
 }
 
+/** A labelled form field: the label stacks above its control with a comfortable
+ *  gap (a bare inline `<label>` sat the text flush against the input). */
+function Field({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label className={cn("flex flex-col gap-2 text-xs text-on-surface-variant", className)}>
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
 /** Interval row: a number plus a unit select, so the user never thinks in raw
  *  seconds. The backend floor (60 s) is applied as they type. */
 function IntervalEditor({
@@ -94,18 +114,16 @@ function IntervalEditor({
       seconds: Math.max(60, Math.round(nextAmount) * UNIT_SECONDS[nextUnit]),
     });
   return (
-    <div className="flex items-end gap-2">
-      <label className="block w-24 text-xs text-on-surface-variant">
-        {strings.admin.tasks.every}
+    <div className="flex gap-3">
+      <Field label={strings.admin.tasks.every} className="w-24 shrink-0">
         <Input
           type="number"
           min={1}
           value={amount}
           onChange={(event) => emit(Number(event.target.value) || 1, unit)}
         />
-      </label>
-      <label className="block flex-1 text-xs text-on-surface-variant">
-        {strings.admin.tasks.unit}
+      </Field>
+      <Field label={strings.admin.tasks.unit} className="min-w-0 flex-1">
         <Select
           value={unit}
           onChange={(event) => emit(amount, event.target.value as IntervalUnit)}
@@ -116,7 +134,7 @@ function IntervalEditor({
           ]}
           className="w-full"
         />
-      </label>
+      </Field>
     </div>
   );
 }
@@ -136,9 +154,8 @@ function ScheduleEditor({
     label,
   }));
   return (
-    <div className="space-y-3">
-      <label className="block text-xs text-on-surface-variant">
-        {strings.admin.tasks.repeats}
+    <div className="space-y-5">
+      <Field label={strings.admin.tasks.repeats}>
         <Select
           id="schedule-kind"
           value={value.kind}
@@ -155,15 +172,14 @@ function ScheduleEditor({
           ]}
           className="w-full"
         />
-      </label>
+      </Field>
 
       {value.kind === "interval" && (
         <IntervalEditor seconds={value.seconds} onChange={onChange} />
       )}
 
       {value.kind === "daily" && (
-        <label className="block text-xs text-on-surface-variant">
-          {strings.admin.tasks.atTime}
+        <Field label={strings.admin.tasks.atTime}>
           <Input
             type="time"
             value={toTime(value.hour, value.minute)}
@@ -172,13 +188,12 @@ function ScheduleEditor({
               onChange({ kind: "daily", hour, minute });
             }}
           />
-        </label>
+        </Field>
       )}
 
       {value.kind === "weekly" && (
-        <div className="flex items-end gap-2">
-          <label className="block flex-1 text-xs text-on-surface-variant">
-            {strings.admin.tasks.onWeekday}
+        <div className="flex gap-3">
+          <Field label={strings.admin.tasks.onWeekday} className="min-w-0 flex-1">
             <Select
               value={String(value.weekday)}
               onChange={(event) =>
@@ -192,9 +207,8 @@ function ScheduleEditor({
               options={weekdayOptions}
               className="w-full"
             />
-          </label>
-          <label className="block flex-1 text-xs text-on-surface-variant">
-            {strings.admin.tasks.atTime}
+          </Field>
+          <Field label={strings.admin.tasks.atTime} className="min-w-0 flex-1">
             <Input
               type="time"
               value={toTime(value.hour, value.minute)}
@@ -203,11 +217,11 @@ function ScheduleEditor({
                 onChange({ kind: "weekly", weekday: value.weekday, hour, minute });
               }}
             />
-          </label>
+          </Field>
         </div>
       )}
 
-      <p className="text-[11px] text-on-surface-variant">{strings.admin.tasks.timezoneNote}</p>
+      <p className="-mt-1 text-[11px] text-on-surface-variant">{strings.admin.tasks.timezoneNote}</p>
     </div>
   );
 }
@@ -419,9 +433,8 @@ export function AdminScheduledTasksPage() {
         onOpenChange={setCreating}
         title={strings.admin.tasks.createTitle}
       >
-        <div className="space-y-3">
-          <label className="block text-xs text-on-surface-variant">
-            {strings.admin.tasks.kind}
+        <div className="space-y-5">
+          <Field label={strings.admin.tasks.kind}>
             <Select
               value={createKind}
               onChange={(event) => {
@@ -435,11 +448,10 @@ export function AdminScheduledTasksPage() {
               options={availableKinds.map((kind) => ({ value: kind.kind, label: kind.label }))}
               className="w-full"
             />
-          </label>
+          </Field>
           {selectedKind?.requires_subject &&
             (isScan ? (
-              <label className="block text-xs text-on-surface-variant">
-                {strings.admin.tasks.library}
+              <Field label={strings.admin.tasks.library}>
                 <Select
                   value={createSubject}
                   onChange={(event) => setCreateSubject(event.target.value)}
@@ -449,19 +461,18 @@ export function AdminScheduledTasksPage() {
                   }))}
                   className="w-full"
                 />
-              </label>
+              </Field>
             ) : (
-              <label className="block text-xs text-on-surface-variant">
-                {strings.admin.tasks.scope}
+              <Field label={strings.admin.tasks.scope}>
                 <Input
                   value={createSubject}
                   onChange={(event) => setCreateSubject(event.target.value)}
                   placeholder={strings.admin.tasks.subjectPlaceholder}
                 />
-              </label>
+              </Field>
             ))}
           <div>
-            <p className="mb-1 text-xs text-on-surface-variant">{strings.admin.tasks.schedule}</p>
+            <p className="mb-2 text-xs text-on-surface-variant">{strings.admin.tasks.schedule}</p>
             <ScheduleEditor value={createSchedule} onChange={setCreateSchedule} />
           </div>
           {create.error && (
@@ -491,7 +502,7 @@ export function AdminScheduledTasksPage() {
         }}
         title={strings.admin.tasks.editTitle}
       >
-        <div className="space-y-3">
+        <div className="space-y-5">
           <ScheduleEditor value={editSchedule} onChange={setEditSchedule} />
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setEditing(null)}>
