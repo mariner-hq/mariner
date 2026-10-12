@@ -45,18 +45,19 @@ impl WriteActor {
         Ok(sessions.rows_affected())
     }
 
-    /// Delete a device and every device merged into it. A single statement
-    /// (rather than children-then-parent) so the deletion is atomic and the
-    /// `ON DELETE SET NULL` on `merged_into_id` can never re-surface a child
-    /// as an empty entry.
-    pub(super) async fn execute_delete_device_tree(
-        &mut self,
-        id: &DeviceId,
-    ) -> Result<u64, WriteError> {
-        let r = sqlx::query("DELETE FROM devices WHERE id = ?1 OR merged_into_id = ?1")
+    /// Revoke a device: end every session on it, then delete the device and
+    /// every device merged into it. One command → one savepoint, so an emptied
+    /// device can never be left behind by a partial failure. Returns the number
+    /// of sessions revoked.
+    pub(super) async fn execute_revoke_device(&mut self, id: &DeviceId) -> Result<u64, WriteError> {
+        let sessions = sqlx::query("DELETE FROM sessions WHERE device_id = ?1")
             .bind(id)
             .execute(&mut self.conn)
             .await?;
-        Ok(r.rows_affected())
+        sqlx::query("DELETE FROM devices WHERE id = ?1 OR merged_into_id = ?1")
+            .bind(id)
+            .execute(&mut self.conn)
+            .await?;
+        Ok(sessions.rows_affected())
     }
 }

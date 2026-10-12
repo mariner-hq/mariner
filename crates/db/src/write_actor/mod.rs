@@ -462,8 +462,9 @@ pub enum WriteCommand {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
-    /// Delete a device together with every device merged into it.
-    DeleteDeviceTree {
+    /// End every session on a device and delete it (with every device merged
+    /// into it) — atomic, so a revoke never leaves an emptied device behind.
+    RevokeDevice {
         id: DeviceId,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
@@ -1181,8 +1182,8 @@ impl WriteActor {
                 .execute_merge_devices(from, into, *last_seen_at, *now)
                 .await
                 .map(CommandOutcome::Rows),
-            WriteCommand::DeleteDeviceTree { id, .. } => self
-                .execute_delete_device_tree(id)
+            WriteCommand::RevokeDevice { id, .. } => self
+                .execute_revoke_device(id)
                 .await
                 .map(CommandOutcome::Rows),
             #[cfg(any(test, feature = "test-utils"))]
@@ -1292,7 +1293,7 @@ impl WriteActor {
             | WriteCommand::GenericUpsert { reply, .. }
             | WriteCommand::UpsertPlaybackState { reply, .. }
             | WriteCommand::MergeDevices { reply, .. }
-            | WriteCommand::DeleteDeviceTree { reply, .. }
+            | WriteCommand::RevokeDevice { reply, .. }
             | WriteCommand::ReplaceMarkers { reply, .. }
             | WriteCommand::ClearManualMarkers { reply, .. }
             | WriteCommand::UpsertMarkerAnalysis { reply, .. } => ReplyChannel::Rows(reply),

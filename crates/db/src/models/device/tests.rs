@@ -42,7 +42,7 @@ async fn insert_and_find_round_trip_scoped_to_user() {
 }
 
 #[tokio::test]
-async fn list_counts_sessions_and_revoke_kills_them() {
+async fn revoke_kills_sessions_and_removes_the_device() {
     let db = test_db().await;
     let user = seed_user(&db.handle, "viewer", false).await;
     let device = insert(&db.handle, &new_device(&user.id, "token-1"))
@@ -59,12 +59,57 @@ async fn list_counts_sessions_and_revoke_kills_them() {
     assert_eq!(devices[0].session_count, 1);
     assert_eq!(devices[0].active_session_count, 1);
 
-    let revoked = revoke_sessions(&db.handle, &device.id)
-        .await
-        .expect("revoke");
+    let revoked = revoke(&db.handle, &device.id).await.expect("revoke");
     assert_eq!(revoked, 1);
-    let devices = list_for_user(&db.pool, &user.id).await.expect("list 2");
-    assert_eq!(devices[0].session_count, 0);
+    // The session and the device row are both gone — no zero-session entry.
+    assert!(session::find_by_id(&db.pool, session.id)
+        .await
+        .expect("find")
+        .is_none());
+    assert!(list_for_user(&db.pool, &user.id)
+        .await
+        .expect("list 2")
+        .is_empty());
+}
+
+#[tokio::test]
+async fn revoke_removes_the_whole_merged_group() {
+    let db = test_db().await;
+    let user = seed_user(&db.handle, "viewer", false).await;
+    let a = insert(&db.handle, &new_device(&user.id, "ta"))
+        .await
+        .expect("a");
+    let b = insert(&db.handle, &new_device(&user.id, "tb"))
+        .await
+        .expect("b");
+    let c = insert(&db.handle, &new_device(&user.id, "tc"))
+        .await
+        .expect("c");
+
+    // A → B → C; merge flattens, so A and B both point straight at C.
+    merge(&db.handle, &a.id, &b.id, now_secs(), now_secs())
+        .await
+        .expect("a→b");
+    merge(&db.handle, &b.id, &c.id, now_secs(), now_secs())
+        .await
+        .expect("b→c");
+
+    let session = seed_session(&db.handle, &user.id).await;
+    session::set_device(&db.handle, &session.id, &c.id)
+        .await
+        .expect("link");
+
+    let revoked = revoke(&db.handle, &c.id).await.expect("revoke");
+    assert_eq!(revoked, 1);
+    // The whole group is gone; no merged source re-surfaces as an empty entry.
+    assert!(list_for_user(&db.pool, &user.id)
+        .await
+        .expect("list")
+        .is_empty());
+    assert!(session::find_by_id(&db.pool, session.id)
+        .await
+        .expect("find")
+        .is_none());
 }
 
 #[tokio::test]

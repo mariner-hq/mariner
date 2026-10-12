@@ -220,7 +220,8 @@ impl DeviceService {
     /// Revoke every session on a device and remove the device itself (with
     /// any devices merged into it). An empty device is dead weight the moment
     /// its last session is gone, so the sign-out also cleans up the entry
-    /// rather than leaving a zero-session row behind.
+    /// rather than leaving a zero-session row behind. One atomic write-actor
+    /// command performs both deletes.
     pub async fn revoke(
         &self,
         id: &DeviceId,
@@ -228,9 +229,7 @@ impl DeviceService {
         is_admin: bool,
     ) -> Result<u64, ServiceError> {
         self.get_owned(id, owner, is_admin).await?;
-        let removed = device::revoke_sessions(self.wa()?, id).await?;
-        device::delete_tree(self.wa()?, id).await?;
-        Ok(removed)
+        Ok(device::revoke(self.wa()?, id).await?)
     }
 
     /// Merge `from` into `into` — both must belong to the caller. Sessions on

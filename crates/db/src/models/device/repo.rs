@@ -221,21 +221,6 @@ pub async fn merge(
     Ok(())
 }
 
-/// Delete a device and every device merged into it (one atomic statement).
-pub async fn delete_tree(write_actor: &WriteActorHandle, id: &DeviceId) -> Result<(), ModelError> {
-    let (tx, rx) = oneshot::channel();
-    write_actor
-        .send_high(WriteCommand::DeleteDeviceTree {
-            id: id.clone(),
-            reply: tx,
-        })
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(())
-}
-
 /// Delete a device. Sessions keep their history but their `device_id` is set
 /// NULL by the FK (`ON DELETE SET NULL`).
 pub async fn delete(write_actor: &WriteActorHandle, id: &DeviceId) -> Result<(), ModelError> {
@@ -251,18 +236,19 @@ pub async fn delete(write_actor: &WriteActorHandle, id: &DeviceId) -> Result<(),
     Ok(())
 }
 
-/// Revoke every session on a device. Returns the number of sessions removed.
-pub async fn revoke_sessions(
-    write_actor: &WriteActorHandle,
-    id: &DeviceId,
-) -> Result<u64, ModelError> {
+/// Revoke a device: end every session on it and delete the device together
+/// with every device merged into it. Returns the number of sessions removed.
+/// The session delete and the device delete share one command, so a partial
+/// failure can never leave an emptied device behind.
+pub async fn revoke(write_actor: &WriteActorHandle, id: &DeviceId) -> Result<u64, ModelError> {
+    let (tx, rx) = oneshot::channel();
     write_actor
-        .delete(
-            WritePriority::High,
-            TableName::Sessions,
-            vec!["device_id"],
-            vec![SqlValue::text(id.to_string())],
-        )
-        .await
+        .send_high(WriteCommand::RevokeDevice {
+            id: id.clone(),
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
