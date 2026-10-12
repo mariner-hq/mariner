@@ -55,5 +55,7 @@ This also sets the seam for the deferred **background queue**: the `Job` catalog
 is the shared resolver a queue will dispatch through, and `JobContext::config`
 is the payload slot (`Job` gains `retry`/`concurrency`/`priority` when that
 lands). The queue engine and a leaf `mariner-jobs` crate (holding the pure
-primitives) are the follow-up, per ADR-073's earning-a-crate bar.
+primitives) are the follow-up, per ADR-073's earning-a-crate bar. The queue
+engine is tracked as **MAR-160**; the downloads redesign that consumes it is
+**MAR-161**.
 

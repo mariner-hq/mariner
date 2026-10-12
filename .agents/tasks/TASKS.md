@@ -22,6 +22,8 @@
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
 - MAR-142 — Remux webm output target for av1/vp9
 - MAR-144 — HLS seek can lose audio until pause/resume (client-side repro needed, hls.js)
+- MAR-160 — Background-job queue (on-demand jobs): the ADR-079 scheduler dispatches only periodic tasks — add an on-demand queue engine that resolves the *same* `Job` catalog, backed by a one-off jobs store carrying progress + cancel, with `Job` gaining `retry`/`concurrency`/`priority` and progress pushed over SSE. Fills the `JobContext::config` payload slot the scheduler reserved. Generic: trickplay, marker analysis, subtitle warm, and the downloads redesign (MAR-161) all want it; a leaf `mariner-jobs` crate for the pure primitives is the likely shape (ADR-073's crate bar).
+- MAR-161 — Downloads overhaul (adaptive + async): today's download is a synchronous server-side transcode — no progress or cancel, a server-cached rendition, the manager empty while it runs, and the CPU pinned. Phase 1: instant original-file passthrough (`Content-Disposition`, Range) with an adaptive "can this device play it?" fallback to a compatible copy. Phase 2: the compatible-copy transcode moved onto the MAR-160 queue — async, `ffmpeg -progress`, cancellable, hardware-accelerated (mirror the HLS `LadderEncoder`), with progress in the dialog and the manager. Split out of MAR-046.
 
 ## Lane 2 — Trust & Transparency
 - MAR-076 — Metadata match-confidence UI
