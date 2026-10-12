@@ -6,6 +6,7 @@
 //! are the only public entry point for most callers.
 
 pub mod db;
+pub mod maintenance;
 pub mod models;
 pub mod profile;
 pub mod util;

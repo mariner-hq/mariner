@@ -37,3 +37,23 @@ scan-only `scan_schedules` table with one persisted, admin-visible scheduler.
   concern, not part of this engine — they share only time primitives.
 - **Arbitrary cron** — typed schedules first; a cron crate needs its own
   justification (ADR-062).
+
+### Amendment (2026-10-12)
+
+Point 3's "`main.rs` registers the executors" is refined: a job is now a
+declarative `Job` value (metadata + handler in one place, built with
+`.interval()/.daily()/.subject()/.on()`), and every built-in lives in
+`services/ops/scheduler/builtins.rs` behind a single `builtin_jobs(JobDeps)`
+catalog. `main.rs` registers the catalog:
+`ExecutorRegistry::from_jobs(builtin_jobs(JobDeps { … }))`. Adding a job is a
+factory plus one line in `builtin_jobs` — no change to `scheduler/mod.rs`,
+`services/mod.rs`, or `main.rs`. The module was split (ADR-075) into
+`job.rs` (the descriptor + `JobExecutor` trait), `registry.rs`, `engine.rs`
+(ticks/dispatch/CRUD), and `builtins.rs`.
+
+This also sets the seam for the deferred **background queue**: the `Job` catalog
+is the shared resolver a queue will dispatch through, and `JobContext::config`
+is the payload slot (`Job` gains `retry`/`concurrency`/`priority` when that
+lands). The queue engine and a leaf `mariner-jobs` crate (holding the pure
+primitives) are the follow-up, per ADR-073's earning-a-crate bar.
+

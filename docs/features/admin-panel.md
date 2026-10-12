@@ -98,15 +98,19 @@ that card's restart-required options — fields themselves never show it.
 - **Media health.** Missing files + `needs_review` items (each capped at
   50) plus per-library pipeline status; `summary` is `ok` when both buckets
   are empty.
-- **Scheduled tasks (`models/scheduled_task/` + `services/ops/scheduler.rs`,
+- **Scheduled tasks (`models/scheduled_task/` + `services/ops/scheduler/`,
   ADR-078).** One generic store runs every periodic task — scans
   (`kind="scan"`, subject = library id, interval ≥ 15 min), image
-  maintenance, activity prune, download/HLS/remux cleanup, and subtitle
-  pre-extraction. The engine ticks every 60 s, single-flights, and backs off
-  failing tasks. `GET/POST/PATCH/DELETE /admin/scheduled-tasks`,
-  `POST …/{id}/run`, `GET /admin/job-kinds`. The per-library schedule API
-  (`GET /scan-schedules`, `GET/PUT/DELETE /libraries/{id}/schedule`) is a thin
-  view over `kind="scan"` tasks.
+  maintenance, activity prune, expired-session cleanup, database maintenance,
+  download/HLS/remux cleanup, and subtitle pre-extraction. The engine
+  (`scheduler/engine.rs`) ticks every 60 s, single-flights, and backs off
+  failing tasks; each job is a declarative `Job` value (metadata + handler) and
+  every built-in lives in `scheduler/builtins.rs` — the single registration
+  point (a new job is a factory + one line in `builtin_jobs`). `GET/POST/PATCH/
+  DELETE /admin/scheduled-tasks`, `POST …/{id}/run`, `GET /admin/job-kinds`. The
+  per-library schedule API (`GET /scan-schedules`,
+  `GET/PUT/DELETE /libraries/{id}/schedule`) is a thin view over `kind="scan"`
+  tasks.
 - **Watch stats.** `GET /users/{id}/stats` returns lifetime totals (watched
   time, completed titles) plus in-progress count, a per-library breakdown, the
   six most-watched titles, and zero-padded monthly buckets (last 6 months), all

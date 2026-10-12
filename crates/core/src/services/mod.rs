@@ -25,8 +25,8 @@ pub use media::{
     download, hls, markers, playback, probe, remux, stream, subtitle, transcode, trickplay,
 };
 pub use ops::{
-    activity_feed, backup, cache_cleaner, maintenance, schedule, scheduler, settings, system,
-    webhook,
+    activity_feed, backup, cache_cleaner, db_maintenance, maintenance, schedule, scheduler,
+    settings, system, webhook,
 };
 pub use social::{party, share};
 
@@ -43,6 +43,7 @@ pub use browse::{
 };
 pub use cache_cleaner::CacheCleaner;
 pub use collection::{CollectionService, CollectionWithCount};
+pub use db_maintenance::DbMaintenance;
 pub use device::{parse_user_agent, DeviceLabel, DeviceService};
 pub use download::{DownloadService, DownloadServiceError, ServedDownload};
 pub use enrichment::{
@@ -84,9 +85,8 @@ pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
 pub use remux::{GrowingRemux, RemuxError, RemuxRunError, RemuxRunner, RemuxService, RemuxTarget};
 pub use schedule::{ScanSchedule, ScheduleError, ScheduleService, SCAN_KIND};
 pub use scheduler::{
-    next_run_after, ActivityPruneExecutor, DownloadCleanupExecutor, ExecutorRegistry,
-    HlsCleanupExecutor, ImageMaintenanceExecutor, JobContext, JobError, JobExecutor, JobKindInfo,
-    JobOutcome, RemuxCleanupExecutor, ScanLibraryExecutor, SchedulerService, SubtitleWarmExecutor,
+    builtin_jobs, next_run_after, ExecutorRegistry, Job, JobContext, JobDeps, JobError,
+    JobExecutor, JobKindInfo, JobOutcome, ScanLibraryExecutor, SchedulerService,
 };
 pub use search::{SearchResult, SearchService};
 pub use settings::{

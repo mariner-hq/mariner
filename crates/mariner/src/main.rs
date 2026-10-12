@@ -839,9 +839,8 @@ async fn main() {
     // due while the server was down runs within seconds.
     {
         use mariner_core::services::{
-            ActivityPruneExecutor, DownloadCleanupExecutor, ExecutorRegistry, HlsCleanupExecutor,
-            ImageMaintenance, ImageMaintenanceExecutor, RemuxCleanupExecutor, ScanLibraryExecutor,
-            ScheduleService, SchedulerService, SubtitleWarmExecutor,
+            builtin_jobs, DbMaintenance, ExecutorRegistry, ImageMaintenance, JobDeps,
+            ScheduleService, SchedulerService,
         };
 
         let schedule_service = ScheduleService::new(pool.clone())
@@ -849,31 +848,28 @@ async fn main() {
             .with_events(state.events.clone());
         state = state.with_schedule_service(schedule_service);
 
-        let mut registry = ExecutorRegistry::new();
-        registry.register(Arc::new(ScanLibraryExecutor::new(orch)));
-        registry.register(Arc::new(ActivityPruneExecutor::new(
-            state.activity_feed_service.clone(),
-        )));
-        registry.register(Arc::new(DownloadCleanupExecutor::new(
-            state.download_service.clone(),
-        )));
-        registry.register(Arc::new(HlsCleanupExecutor::new(state.hls_service.clone())));
-        registry.register(Arc::new(RemuxCleanupExecutor::new(
-            state.remux_service.clone(),
-        )));
-        registry.register(Arc::new(ImageMaintenanceExecutor::new(
-            ImageMaintenance::new(
+        // Every built-in job is registered from the catalog — see
+        // `core::services::ops::scheduler::builtins`. Adding a job touches only
+        // that module.
+        let registry = ExecutorRegistry::from_jobs(builtin_jobs(JobDeps {
+            scanner: orch,
+            auth: state.auth_service.clone(),
+            activity_feed: state.activity_feed_service.clone(),
+            downloads: state.download_service.clone(),
+            hls: state.hls_service.clone(),
+            remux: state.remux_service.clone(),
+            images: ImageMaintenance::new(
                 pool.clone(),
                 config.images.cache_dir.clone(),
                 config.images.max_cache_mb,
             )
             .with_write_actor(write_actor_handle.clone()),
-        )));
-        if config.subtitles.pre_extract {
-            registry.register(Arc::new(SubtitleWarmExecutor::new(
-                state.subtitle_service.clone(),
-            )));
-        }
+            db: DbMaintenance::new(write_actor_handle.clone()),
+            subtitles: config
+                .subtitles
+                .pre_extract
+                .then(|| state.subtitle_service.clone()),
+        }));
 
         let scheduler = SchedulerService::new(pool.clone(), registry)
             .with_write_actor(write_actor_handle.clone())

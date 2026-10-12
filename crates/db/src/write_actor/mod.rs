@@ -469,6 +469,11 @@ pub enum WriteCommand {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
+    /// Refresh SQLite query-planner statistics (`PRAGMA optimize`).
+    OptimizeDatabase {
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+
     // ── Generic single-table commands (for repo migration) ────────────────
     GenericInsert {
         table: TableName,
@@ -1186,6 +1191,10 @@ impl WriteActor {
                 .execute_revoke_device(id)
                 .await
                 .map(CommandOutcome::Rows),
+            WriteCommand::OptimizeDatabase { .. } => self
+                .execute_optimize_database()
+                .await
+                .map(CommandOutcome::Rows),
             #[cfg(any(test, feature = "test-utils"))]
             WriteCommand::TestPanic { .. } => {
                 panic!("intentional test panic in WriteActor");
@@ -1294,6 +1303,7 @@ impl WriteActor {
             | WriteCommand::UpsertPlaybackState { reply, .. }
             | WriteCommand::MergeDevices { reply, .. }
             | WriteCommand::RevokeDevice { reply, .. }
+            | WriteCommand::OptimizeDatabase { reply, .. }
             | WriteCommand::ReplaceMarkers { reply, .. }
             | WriteCommand::ClearManualMarkers { reply, .. }
             | WriteCommand::UpsertMarkerAnalysis { reply, .. } => ReplyChannel::Rows(reply),
@@ -1308,6 +1318,7 @@ mod devices;
 mod enrich;
 mod generic;
 mod linkage;
+mod maintenance;
 mod markers;
 mod playback;
 mod probe;
