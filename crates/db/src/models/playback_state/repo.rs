@@ -69,12 +69,7 @@ pub async fn upsert(
     write_actor
         .send_high(WriteCommand::UpsertPlaybackState {
             id: PlaybackStateId::new(),
-            user_id: params.user_id.clone(),
-            media_item_id: params.media_item_id.clone(),
-            position_seconds: params.position_seconds,
-            duration_seconds: params.duration_seconds,
-            completed: params.completed,
-            updated_at: params.updated_at,
+            params: params.clone(),
             reply: tx,
         })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;

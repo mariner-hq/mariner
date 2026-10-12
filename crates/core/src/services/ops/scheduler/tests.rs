@@ -96,6 +96,14 @@ async fn job_descriptor_exposes_metadata_and_runs() {
 }
 
 #[tokio::test]
+async fn job_without_a_handler_errors_instead_of_silently_succeeding() {
+    // A job registered without `.on()` is a bug, not a no-op.
+    let job = Job::new("noop", "No handler").interval(60).executor();
+    let err = job.run(ctx(0)).await.expect_err("must error");
+    assert!(err.to_string().contains("no handler"), "got: {err}");
+}
+
+#[tokio::test]
 async fn session_cleanup_removes_only_expired_sessions() {
     let db = test_db().await;
     let user = seed_user(&db.handle, "viewer", false).await;

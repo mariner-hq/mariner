@@ -85,8 +85,8 @@ pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
 pub use remux::{GrowingRemux, RemuxError, RemuxRunError, RemuxRunner, RemuxService, RemuxTarget};
 pub use schedule::{ScanSchedule, ScheduleError, ScheduleService, SCAN_KIND};
 pub use scheduler::{
-    builtin_jobs, next_run_after, ExecutorRegistry, Job, JobContext, JobDeps, JobError,
-    JobExecutor, JobKindInfo, JobOutcome, ScanLibraryExecutor, SchedulerService,
+    builtin_jobs, ExecutorRegistry, Job, JobContext, JobDeps, JobError, JobExecutor, JobKindInfo,
+    JobOutcome, ScanLibraryExecutor, SchedulerService,
 };
 pub use search::{SearchResult, SearchService};
 pub use settings::{

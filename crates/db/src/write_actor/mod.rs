@@ -13,7 +13,7 @@ use crate::models::{
     tv_season::{self, TvSeason},
     tv_show::{self, TvShow},
     user::NewUser,
-    LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker,
+    LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker, UpsertPlaybackState,
 };
 use crate::util::normalize_genre_name;
 use crate::{
@@ -442,12 +442,7 @@ pub enum WriteCommand {
     /// clobber a completion or its `play_count` increment.
     UpsertPlaybackState {
         id: PlaybackStateId,
-        user_id: UserId,
-        media_item_id: ItemId,
-        position_seconds: f64,
-        duration_seconds: f64,
-        completed: bool,
-        updated_at: i64,
+        params: UpsertPlaybackState,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
@@ -1156,25 +1151,8 @@ impl WriteActor {
                 .execute_generic_upsert(*table, columns, values, conflict_columns, update_columns)
                 .await
                 .map(CommandOutcome::Rows),
-            WriteCommand::UpsertPlaybackState {
-                id,
-                user_id,
-                media_item_id,
-                position_seconds,
-                duration_seconds,
-                completed,
-                updated_at,
-                ..
-            } => self
-                .execute_upsert_playback_state(
-                    id,
-                    user_id,
-                    media_item_id,
-                    *position_seconds,
-                    *duration_seconds,
-                    *completed,
-                    *updated_at,
-                )
+            WriteCommand::UpsertPlaybackState { id, params, .. } => self
+                .execute_upsert_playback_state(id, params)
                 .await
                 .map(CommandOutcome::Rows),
             WriteCommand::MergeDevices {

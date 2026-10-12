@@ -86,7 +86,7 @@ pub struct Job {
     label: &'static str,
     requires_subject: bool,
     default_spec: Option<ScheduleSpec>,
-    handler: Arc<Handler>,
+    handler: Option<Arc<Handler>>,
 }
 
 impl Job {
@@ -96,7 +96,7 @@ impl Job {
             label,
             requires_subject: false,
             default_spec: None,
-            handler: Arc::new(|_ctx| Box::pin(async { Ok(JobOutcome::default()) })),
+            handler: None,
         }
     }
 
@@ -134,7 +134,7 @@ impl Job {
         F: Fn(JobContext) -> Fut + Send + Sync + 'static,
         Fut: std::future::Future<Output = Result<JobOutcome, JobError>> + Send + 'static,
     {
-        self.handler = Arc::new(move |ctx| Box::pin(f(ctx)));
+        self.handler = Some(Arc::new(move |ctx| Box::pin(f(ctx))));
         self
     }
 
@@ -163,6 +163,14 @@ impl JobExecutor for Job {
     }
 
     async fn run(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
-        (self.handler)(ctx).await
+        match &self.handler {
+            Some(handler) => handler(ctx).await,
+            // A `Job` registered without `.on()` is a bug, not a no-op — surface
+            // it in the run history instead of silently "succeeding".
+            None => Err(JobError::new(format!(
+                "job '{}' has no handler registered",
+                self.kind
+            ))),
+        }
     }
 }
