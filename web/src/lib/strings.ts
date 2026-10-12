@@ -1116,21 +1116,28 @@ export const strings = {
       cancel: "Cancel",
       error: "Couldn't update the task.",
       intervalEvery: (seconds: number) => {
-        const h = Math.floor(seconds / 3600);
+        const plural = (n: number, name: string) => `${n} ${name}${n === 1 ? "" : "s"}`;
+        const d = Math.floor(seconds / 86400);
+        const h = Math.floor((seconds % 86400) / 3600);
         const m = Math.floor((seconds % 3600) / 60);
-        const s = seconds % 60;
-        const parts = [h ? `${h}h` : "", m ? `${m}m` : "", s ? `${s}s` : ""].filter(Boolean);
-        return `Every ${parts.join(" ") || "0s"}`;
+        const parts = [d ? plural(d, "day") : "", h ? plural(h, "hour") : "", m ? plural(m, "minute") : ""]
+          .filter(Boolean);
+        return `Every ${parts.join(" ") || "0 minutes"}`;
       },
       dailyAt: (time: string) => `Daily at ${time}`,
       weeklyAt: (day: string, time: string) => `${day} at ${time}`,
-      scheduleKindInterval: "Interval",
-      scheduleKindDaily: "Daily",
-      scheduleKindWeekly: "Weekly",
-      seconds: "Seconds",
-      hour: "Hour",
-      minute: "Minute",
-      weekday: "Weekday",
+      repeats: "Repeats",
+      repeatInterval: "At an interval",
+      repeatDaily: "Every day",
+      repeatWeekly: "Every week",
+      every: "Every",
+      unit: "Unit",
+      unitMinutes: "minutes",
+      unitHours: "hours",
+      unitDays: "days",
+      atTime: "At",
+      onWeekday: "On",
+      timezoneNote: "Times are in UTC.",
       weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
       subjectPlaceholder: "Library id",
     },

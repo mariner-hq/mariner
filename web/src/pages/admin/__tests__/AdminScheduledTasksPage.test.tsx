@@ -13,32 +13,31 @@ import { strings } from "@/lib/strings";
 
 const mutate = vi.fn();
 
+const refs = vi.hoisted(() => ({
+  tasks: [] as unknown[],
+  kinds: [] as unknown[],
+}));
+
+const SCAN_TASK = {
+  id: "t-1",
+  kind: "scan",
+  subject: "lib-1",
+  schedule: { kind: "interval", seconds: 3600 },
+  enabled: true,
+  next_run_at: 1_800_000_000,
+  last_run_at: 1_700_000_000,
+  last_status: "succeeded",
+  last_error: null,
+  last_duration_ms: 12,
+  consecutive_failures: 0,
+  created_at: 1_600_000_000,
+  updated_at: 1_700_000_000,
+};
+const SCAN_KIND = { kind: "scan", label: "Library scan", requires_subject: true, default_spec: null };
+
 vi.mock("@/hooks/use-scheduled-tasks", () => ({
-  useScheduledTasks: () => ({
-    data: [
-      {
-        id: "t-1",
-        kind: "scan",
-        subject: "lib-1",
-        schedule: { kind: "interval", seconds: 3600 },
-        enabled: true,
-        next_run_at: 1_800_000_000,
-        last_run_at: 1_700_000_000,
-        last_status: "succeeded",
-        last_error: null,
-        last_duration_ms: 12,
-        consecutive_failures: 0,
-        created_at: 1_600_000_000,
-        updated_at: 1_700_000_000,
-      },
-    ],
-    isPending: false,
-    isError: false,
-    refetch: vi.fn(),
-  }),
-  useJobKinds: () => ({
-    data: [{ kind: "scan", label: "Library scan", requires_subject: true, default_spec: null }],
-  }),
+  useScheduledTasks: () => ({ data: refs.tasks, isPending: false, isError: false, refetch: vi.fn() }),
+  useJobKinds: () => ({ data: refs.kinds }),
   useCreateScheduledTask: () => ({ mutate, isPending: false, error: null }),
   useUpdateScheduledTask: () => ({ mutate, isPending: false, error: null }),
   useRunScheduledTask: () => ({ mutate, isPending: false, error: null }),
@@ -70,7 +69,11 @@ function renderPage() {
   return renderWithProvider(<RouterProvider router={router} />);
 }
 
-beforeEach(() => mutate.mockReset());
+beforeEach(() => {
+  mutate.mockReset();
+  refs.tasks = [SCAN_TASK];
+  refs.kinds = [SCAN_KIND];
+});
 
 describe("AdminScheduledTasksPage", () => {
   it("lists tasks with a human schedule description and the library name as scope", async () => {
@@ -92,7 +95,38 @@ describe("AdminScheduledTasksPage", () => {
     expect(screen.getByText(strings.admin.tasks.allScheduled)).toBeInTheDocument();
   });
 
-  it("confirms before deleting a task (ADR-011/074)", async () => {
+  it("guides a daily schedule with a labelled time picker, not bare number boxes", async () => {
+    refs.tasks = [];
+    refs.kinds = [
+      {
+        kind: "image_maintenance",
+        label: "Artwork cache maintenance",
+        requires_subject: false,
+        default_spec: { kind: "daily", hour: 4, minute: 0 },
+      },
+    ];
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.admin.tasks.create }));
+    const dialog = await screen.findByRole("dialog", { name: strings.admin.tasks.createTitle });
+
+    // Frequency is visibly labelled and defaults to the kind's schedule.
+    const repeats = within(dialog).getByLabelText(strings.admin.tasks.repeats);
+    expect(repeats).toHaveValue("daily");
+
+    // Daily → one native time input (not two unexplained number boxes).
+    expect(dialog.querySelector('input[type="time"]')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(strings.admin.tasks.atTime)).toBeInTheDocument();
+    // The UTC caveat is shown.
+    expect(within(dialog).getByText(strings.admin.tasks.timezoneNote)).toBeInTheDocument();
+
+    // Switching to an interval swaps in a labelled number + unit select.
+    fireEvent.change(repeats, { target: { value: "interval" } });
+    expect(within(dialog).getByLabelText(strings.admin.tasks.every)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(strings.admin.tasks.unit)).toBeInTheDocument();
+  });
+
+  it("confirms before deleting a task (ADR-074)", async () => {
     renderPage();
 
     fireEvent.click(

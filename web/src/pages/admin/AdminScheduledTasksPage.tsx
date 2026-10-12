@@ -51,7 +51,79 @@ function describeSchedule(spec: ScheduleSpec): string {
   }
 }
 
-/** Typed schedule editor shared by the create and edit dialogs. */
+/** Largest whole unit for the interval editor (days → hours → minutes) so the
+ *  value the user sees matches the value they set. */
+type IntervalUnit = "minutes" | "hours" | "days";
+const UNIT_SECONDS: Record<IntervalUnit, number> = { minutes: 60, hours: 3600, days: 86400 };
+
+function splitInterval(seconds: number): { amount: number; unit: IntervalUnit } {
+  if (seconds % UNIT_SECONDS.days === 0) {
+    return { amount: seconds / UNIT_SECONDS.days, unit: "days" };
+  }
+  if (seconds % UNIT_SECONDS.hours === 0) {
+    return { amount: seconds / UNIT_SECONDS.hours, unit: "hours" };
+  }
+  return { amount: Math.max(1, Math.round(seconds / UNIT_SECONDS.minutes)), unit: "minutes" };
+}
+
+/** "HH:MM" for a native time input. */
+const toTime = (hour: number, minute: number) => `${pad(hour)}:${pad(minute)}`;
+
+/** Parse a native time input ("HH:MM"); bad input falls back to midnight. */
+function fromTime(value: string): { hour: number; minute: number } {
+  const [hour, minute] = value.split(":").map(Number);
+  return {
+    hour: Number.isFinite(hour) ? hour : 0,
+    minute: Number.isFinite(minute) ? minute : 0,
+  };
+}
+
+/** Interval row: a number plus a unit select, so the user never thinks in raw
+ *  seconds. The backend floor (60 s) is applied as they type. */
+function IntervalEditor({
+  seconds,
+  onChange,
+}: {
+  seconds: number;
+  onChange: (next: ScheduleSpec) => void;
+}) {
+  const { amount, unit } = splitInterval(seconds);
+  const emit = (nextAmount: number, nextUnit: IntervalUnit) =>
+    onChange({
+      kind: "interval",
+      seconds: Math.max(60, Math.round(nextAmount) * UNIT_SECONDS[nextUnit]),
+    });
+  return (
+    <div className="flex items-end gap-2">
+      <label className="block w-24 text-xs text-on-surface-variant">
+        {strings.admin.tasks.every}
+        <Input
+          type="number"
+          min={1}
+          value={amount}
+          onChange={(event) => emit(Number(event.target.value) || 1, unit)}
+        />
+      </label>
+      <label className="block flex-1 text-xs text-on-surface-variant">
+        {strings.admin.tasks.unit}
+        <Select
+          value={unit}
+          onChange={(event) => emit(amount, event.target.value as IntervalUnit)}
+          options={[
+            { value: "minutes", label: strings.admin.tasks.unitMinutes },
+            { value: "hours", label: strings.admin.tasks.unitHours },
+            { value: "days", label: strings.admin.tasks.unitDays },
+          ]}
+          className="w-full"
+        />
+      </label>
+    </div>
+  );
+}
+
+/** Typed schedule editor shared by the create and edit dialogs. Each frequency
+ *  shows only the fields it needs, with visible labels — "every day" is a time
+ *  picker, not two unexplained number boxes. */
 function ScheduleEditor({
   value,
   onChange,
@@ -59,78 +131,83 @@ function ScheduleEditor({
   value: ScheduleSpec;
   onChange: (spec: ScheduleSpec) => void;
 }) {
-  const kindOptions = [
-    { value: "interval", label: strings.admin.tasks.scheduleKindInterval },
-    { value: "daily", label: strings.admin.tasks.scheduleKindDaily },
-    { value: "weekly", label: strings.admin.tasks.scheduleKindWeekly },
-  ];
+  const weekdayOptions = strings.admin.tasks.weekdays.map((label, index) => ({
+    value: String(index),
+    label,
+  }));
   return (
-    <div className="space-y-2">
-      <Select
-        id="schedule-kind"
-        value={value.kind}
-        onChange={(event) => {
-          const kind = event.target.value;
-          if (kind === "interval") onChange({ kind: "interval", seconds: 3600 });
-          else if (kind === "daily") onChange({ kind: "daily", hour: 4, minute: 0 });
-          else onChange({ kind: "weekly", weekday: 0, hour: 4, minute: 0 });
-        }}
-        options={kindOptions}
-        className="w-full"
-      />
+    <div className="space-y-3">
+      <label className="block text-xs text-on-surface-variant">
+        {strings.admin.tasks.repeats}
+        <Select
+          id="schedule-kind"
+          value={value.kind}
+          onChange={(event) => {
+            const kind = event.target.value;
+            if (kind === "interval") onChange({ kind: "interval", seconds: 3600 });
+            else if (kind === "daily") onChange({ kind: "daily", hour: 4, minute: 0 });
+            else onChange({ kind: "weekly", weekday: 0, hour: 4, minute: 0 });
+          }}
+          options={[
+            { value: "interval", label: strings.admin.tasks.repeatInterval },
+            { value: "daily", label: strings.admin.tasks.repeatDaily },
+            { value: "weekly", label: strings.admin.tasks.repeatWeekly },
+          ]}
+          className="w-full"
+        />
+      </label>
+
       {value.kind === "interval" && (
+        <IntervalEditor seconds={value.seconds} onChange={onChange} />
+      )}
+
+      {value.kind === "daily" && (
         <label className="block text-xs text-on-surface-variant">
-          {strings.admin.tasks.seconds}
+          {strings.admin.tasks.atTime}
           <Input
-            type="number"
-            min={60}
-            value={value.seconds}
-            onChange={(event) =>
-              onChange({ kind: "interval", seconds: Number(event.target.value) || 60 })
-            }
+            type="time"
+            value={toTime(value.hour, value.minute)}
+            onChange={(event) => {
+              const { hour, minute } = fromTime(event.target.value);
+              onChange({ kind: "daily", hour, minute });
+            }}
           />
         </label>
       )}
-      {value.kind !== "interval" && (
-        <div className="flex gap-2">
-          {value.kind === "weekly" && (
+
+      {value.kind === "weekly" && (
+        <div className="flex items-end gap-2">
+          <label className="block flex-1 text-xs text-on-surface-variant">
+            {strings.admin.tasks.onWeekday}
             <Select
               value={String(value.weekday)}
               onChange={(event) =>
-                onChange({ kind: "weekly", weekday: Number(event.target.value), hour: value.hour, minute: value.minute })
+                onChange({
+                  kind: "weekly",
+                  weekday: Number(event.target.value),
+                  hour: value.hour,
+                  minute: value.minute,
+                })
               }
-              options={strings.admin.tasks.weekdays.map((label, index) => ({ value: String(index), label }))}
-              className="flex-1"
+              options={weekdayOptions}
+              className="w-full"
             />
-          )}
-          <Input
-            type="number"
-            min={0}
-            max={23}
-            aria-label={strings.admin.tasks.hour}
-            value={value.hour}
-            onChange={(event) =>
-              onChange({
-                ...value,
-                hour: Number(event.target.value) || 0,
-              })
-            }
-          />
-          <Input
-            type="number"
-            min={0}
-            max={59}
-            aria-label={strings.admin.tasks.minute}
-            value={value.minute}
-            onChange={(event) =>
-              onChange({
-                ...value,
-                minute: Number(event.target.value) || 0,
-              })
-            }
-          />
+          </label>
+          <label className="block flex-1 text-xs text-on-surface-variant">
+            {strings.admin.tasks.atTime}
+            <Input
+              type="time"
+              value={toTime(value.hour, value.minute)}
+              onChange={(event) => {
+                const { hour, minute } = fromTime(event.target.value);
+                onChange({ kind: "weekly", weekday: value.weekday, hour, minute });
+              }}
+            />
+          </label>
         </div>
       )}
+
+      <p className="text-[11px] text-on-surface-variant">{strings.admin.tasks.timezoneNote}</p>
     </div>
   );
 }
