@@ -1,4 +1,4 @@
--- Fuzzy-suggestion vocabulary view over the full-text index (ADR-077).
+-- Fuzzy-suggestion vocabulary view over the full-text index (ADR-081).
 --
 -- `fts5vocab` exposes one row per indexed term; the scarce-result fuzzy
 -- fallback scans it bounded by term length and shared character bigrams, then

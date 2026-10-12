@@ -1,4 +1,4 @@
--- Search-index sync hardening (ADR-077 amendment).
+-- Search-index sync hardening (ADR-081 amendment).
 --
 -- Two fixes to the FTS5 sync introduced in 20261009000002:
 --
@@ -15,7 +15,7 @@
 --
 -- Also drops person indexing: no production predicate ever queried
 -- `entity_type='person'` (people search remains the credit-gated `LIKE` path),
--- so those rows were write-only bloat (ADR-077 amendment).
+-- so those rows were write-only bloat (ADR-081 amendment).
 
 DROP TRIGGER IF EXISTS search_index_metadata_insert;
 DROP TRIGGER IF EXISTS search_index_metadata_update;

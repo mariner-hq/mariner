@@ -1,4 +1,4 @@
--- Local full-text search index (ADR-077).
+-- Local full-text search index (ADR-081).
 --
 -- A standalone FTS5 table over effective titles + overviews (items and shows)
 -- and person names, kept in sync by triggers on the source tables. The search

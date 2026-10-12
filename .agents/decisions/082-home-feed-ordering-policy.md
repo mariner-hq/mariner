@@ -1,4 +1,4 @@
-# ADR-078: Home feed ordering policy (deterministic cold start, permanent fallback)
+# ADR-082: Home feed ordering policy (deterministic cold start, permanent fallback)
 
 The home feed composes its rails in `HomeService::compose`
 (`crates/core/src/services/catalog/home.rs:144-281`), but the ordering is
@@ -15,7 +15,7 @@ the cold start deterministically and names the seam the AI lane replaces.
   truncated list. The ranker is pure and unit-tested without a database
   (ADR-056); `HomeService` only fetches candidates and applies it.
 - **Cold-start rank.** A candidate's score blends the normalized Mariner score
-  (ADR-076) and Mariner popularity, recency (decayed), and a library-diversity
+  (ADR-080) and Mariner popularity, recency (decayed), and a library-diversity
   penalty so one huge library cannot fill the hero. Art presence is still a
   hard filter applied before ranking, so the ranker only orders presentable
   content. The exact weights live with the policy and are covered by tests

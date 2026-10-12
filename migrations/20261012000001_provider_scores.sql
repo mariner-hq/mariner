@@ -1,4 +1,4 @@
--- Cross-provider score registry (ADR-076).
+-- Cross-provider score registry (ADR-080).
 --
 -- One row per (entity_type, entity_id, provider, metric): the provider's
 -- NATIVE value plus the scale it lives on and the value normalized to 0..100.
@@ -48,7 +48,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_scores_entity
 CREATE INDEX IF NOT EXISTS idx_provider_scores_lookup
     ON provider_scores(provider, metric, normalized);
 
--- Normalized aggregates on the content rows (ADR-076). 0..100; NULL when no
+-- Normalized aggregates on the content rows (ADR-080). 0..100; NULL when no
 -- provider supplied the signal. These are the sort/filter columns the browse
 -- engine reads, so they are indexed.
 ALTER TABLE media_metadata ADD COLUMN mariner_score REAL;

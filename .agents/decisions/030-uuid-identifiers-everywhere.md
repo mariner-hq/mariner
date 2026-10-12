@@ -112,7 +112,7 @@ added by MAR-155). The rule itself is unchanged.
 `crates/types/src/domain.rs` (`mariner-types`), not `crates/core/src/domain.rs`
 (ADR-073).
 
-**Amendment (2026-10-09):** `search_index_rows` (ADR-077's FTS rowid map) is a
+**Amendment (2026-10-09):** `search_index_rows` (ADR-081's FTS rowid map) is a
 sanctioned composite-PK exception. It is a pure internal mapping table
 `(entity_type, entity_id) → doc_rowid`, holds no entity identity of its own, is
 never exposed, and exists solely so the FTS sync deletes by rowid; a synthetic

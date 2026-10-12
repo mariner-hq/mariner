@@ -1,4 +1,4 @@
-# ADR-077: Local full-text search — SQLite FTS5 with a fuzzy fallback
+# ADR-081: Local full-text search — SQLite FTS5 with a fuzzy fallback
 
 Global search is the one content surface that is not a listing predicate: it
 spans non-episode items, TV shows, and people, and it must *rank* rather than

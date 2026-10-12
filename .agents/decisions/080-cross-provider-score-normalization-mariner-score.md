@@ -1,4 +1,4 @@
-# ADR-076: Cross-provider score normalization and the Mariner score
+# ADR-080: Cross-provider score normalization and the Mariner score
 
 Every metadata provider reports quality/attention on its own scale — TMDb
 `vote_average` (0–10), IMDb (0–10), Rotten Tomatoes (0–100), Metacritic
@@ -56,7 +56,7 @@ Rotten Tomatoes score" is impossible today. This ADR introduces one normalized
 A single match-provider rating cannot be compared across entities, and a
 provider-specific column per source does not scale to "ten more providers".
 One normalized registry plus one aggregate makes sorting, filtering, and the
-home ranker (ADR-078) speak the same language, while keeping the raw provider
+home ranker (ADR-082) speak the same language, while keeping the raw provider
 truth queryable.
 
 **Amendment (2026-10-09):** two clarifications the sweep recorded. (1) `votes`

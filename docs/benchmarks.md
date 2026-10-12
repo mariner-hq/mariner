@@ -169,7 +169,7 @@ method.
 
 ---
 
-## 4. Search — FTS5 spike (2026-10-09, ADR-077)
+## 4. Search — FTS5 spike (2026-10-09, ADR-081)
 
 Scratch validation of SQLite FTS5 behavior before committing the search
 architecture. Executed against SQLite **3.46.1** CLI; the bundled engine is
@@ -189,7 +189,7 @@ so the feature set is the same one sqlx links.
 
 Conclusion: FTS5 `unicode61` + prefix is the ranked backbone; `trigram` is at
 most a substring accelerator; typo tolerance requires the bigram-candidate +
-Damerau-Levenshtein rerank fallback (ADR-077).
+Damerau-Levenshtein rerank fallback (ADR-081).
 
 ### Real dev dataset (2026-10-09)
 
