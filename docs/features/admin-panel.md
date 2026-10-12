@@ -99,7 +99,7 @@ that card's restart-required options — fields themselves never show it.
   50) plus per-library pipeline status; `summary` is `ok` when both buckets
   are empty.
 - **Scheduled tasks (`models/scheduled_task/` + `services/ops/scheduler/`,
-  ADR-078).** One generic store runs every periodic task — scans
+  ADR-079).** One generic store runs every periodic task — scans
   (`kind="scan"`, subject = library id, interval ≥ 15 min), image
   maintenance, activity prune, expired-session cleanup, database maintenance,
   download/HLS/remux cleanup, and subtitle pre-extraction. The engine

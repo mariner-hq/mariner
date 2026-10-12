@@ -1,4 +1,4 @@
-# ADR-078: One generic background-job scheduler
+# ADR-079: One generic background-job scheduler
 MAR-067 replaced the pile of ad-hoc `tokio` loops (scan tick, image
 maintenance, download/HLS/remux cleanup, activity prune, subtitle warm) and the
 scan-only `scan_schedules` table with one persisted, admin-visible scheduler.

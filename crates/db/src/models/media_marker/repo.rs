@@ -11,7 +11,7 @@ pub async fn find_by_item(
     media_item_id: ItemId,
 ) -> Result<Vec<MediaMarker>, ModelError> {
     sqlx::query_as::<_, MediaMarker>(
-        "SELECT id, media_item_id, kind, start_seconds, end_seconds, source, \
+        "SELECT id, media_item_id, kind, start_seconds, end_seconds, title, source, \
                 confidence, derived_from_chapter_id, detection_method, created_at, updated_at \
              FROM media_markers \
              WHERE media_item_id = ?1 \

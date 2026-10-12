@@ -1,4 +1,4 @@
-# ADR-076: Client devices are browser installations, not physical machines
+# ADR-077: Client devices are browser installations, not physical machines
 MAR-096 added a **device** as the unit the device list shows. A device groups
 the sessions from one client installation so six logins from the same browser
 render as one entry, not six.

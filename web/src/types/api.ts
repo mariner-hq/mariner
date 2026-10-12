@@ -3867,6 +3867,11 @@ export interface components {
              * @description Absolute start time in seconds.
              */
             start_seconds: number;
+            /**
+             * @description Embedded chapter title, when the file carries one; null otherwise
+             *     (derived intro/credits rows and chapter rows without a title tag).
+             */
+            title?: string | null;
         };
         /**
          * @description Marker analysis worker pool status — the
@@ -4284,6 +4289,11 @@ export interface components {
         };
         /** @description One profile preference with its effective value and provenance. */
         PreferenceValueResponse: {
+            /**
+             * @description Hidden preferences carry product state the client reads but must never
+             *     render as a settings control.
+             */
+            hidden: boolean;
             key: string;
             /** @description "bool" | "percent" | "int" | "language" | "oneof". */
             kind: string;
@@ -4303,7 +4313,7 @@ export interface components {
              *     from the registry so the client never hardcodes the option list.
              */
             options: string[];
-            /** @description "playback" | "subtitles" | "accessibility". */
+            /** @description "playback" | "subtitles" | "accessibility" | "onboarding". */
             section: string;
             /** @description "default" | "profile". */
             source: string;

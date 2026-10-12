@@ -7,7 +7,9 @@ import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { SettingsQualitySection } from "@/features/player/components/SettingsQualitySection";
 import { SettingsSubtitlesSection } from "@/features/player/components/SettingsSubtitlesSection";
-import type { PlaybackMode } from "@/features/player/lib/direct-play";
+import { SettingsChaptersSection } from "@/features/player/components/SettingsChaptersSection";
+import type { PlaybackExplanation } from "@/features/player/lib/direct-play";
+import type { Chapter } from "@/features/player/lib/chapters";
 import type { AudioTrackOption, SubtitleTrackOption } from "@/features/player/lib/settings-options";
 
 export type { AudioTrackOption, SubtitleTrackOption } from "@/features/player/lib/settings-options";
@@ -23,10 +25,10 @@ export interface SettingsPanelProps {
   onQualityChange: (id: string) => void;
   /** False on direct and Safari-native HLS — the ladder renders disabled. */
   qualityControllable: boolean;
-  /** How this item is playing — decided under the hood; the quality tab
-   *  reads it to describe the experience honestly without exposing the
-   *  direct/remux/HLS mechanics. */
-  mode: PlaybackMode;
+  /** How this item is playing and why — decided under the hood; the quality
+   *  tab reads it to describe the experience honestly without exposing the
+   *  direct/remux/HLS mechanics. `null` = undecided. */
+  explanation: PlaybackExplanation | null;
   audioTracks: AudioTrackOption[];
   activeAudio: string | null;
   onAudioChange: (id: string) => void;
@@ -39,6 +41,9 @@ export interface SettingsPanelProps {
   /** Subtitle appearance (settings → subtitles → style). */
   subtitleStyle: SubtitleStyle;
   onSubtitleStyleChange: (style: SubtitleStyle) => void;
+  /** Embedded chapters — the Chapters tab renders only when non-empty. */
+  chapters: Chapter[];
+  onChapterSelect: (startSeconds: number) => void;
 }
 
 /** Player settings drawer — Quality / Audio / Subtitles tabs (07). */
@@ -50,7 +55,7 @@ export const SettingsPanel = memo(function SettingsPanel({
   activeQuality,
   onQualityChange,
   qualityControllable,
-  mode,
+  explanation,
   audioTracks,
   activeAudio,
   onAudioChange,
@@ -61,6 +66,8 @@ export const SettingsPanel = memo(function SettingsPanel({
   onSubtitleOffsetChange,
   subtitleStyle,
   onSubtitleStyleChange,
+  chapters,
+  onChapterSelect,
 }: SettingsPanelProps) {
   // The drawer renders `null` while closed but stays mounted, so local tab
   // state would otherwise survive close/reopen and the requested tab
@@ -79,6 +86,7 @@ export const SettingsPanel = memo(function SettingsPanel({
           // audio stream) — hide the tab instead of shipping a dead section.
           ...(audioTracks.length > 0 ? [{ id: "audio" as const, label: strings.player.audio }] : []),
           { id: "subtitles", label: strings.player.subtitles },
+          ...(chapters.length > 0 ? [{ id: "chapters" as const, label: strings.player.chapters }] : []),
         ]}
         onValueChange={setTab}
       />
@@ -86,7 +94,7 @@ export const SettingsPanel = memo(function SettingsPanel({
       <div className="flex-1 space-y-6 overflow-y-auto p-4">
         {tab === "quality" && (
           <SettingsQualitySection
-            mode={mode}
+            explanation={explanation}
             qualities={qualities}
             activeQuality={activeQuality}
             onQualityChange={onQualityChange}
@@ -136,6 +144,10 @@ export const SettingsPanel = memo(function SettingsPanel({
             subtitleStyle={subtitleStyle}
             onSubtitleStyleChange={onSubtitleStyleChange}
           />
+        )}
+
+        {tab === "chapters" && (
+          <SettingsChaptersSection chapters={chapters} onSelect={onChapterSelect} />
         )}
       </div>
     </PlayerDrawer>

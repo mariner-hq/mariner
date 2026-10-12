@@ -18,6 +18,7 @@ import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { GenreChips } from "./components/GenreChips";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
+import { PlaybackModeBadge } from "./components/PlaybackModeBadge";
 import { TrailersSection } from "./components/TrailersSection";
 import { WatchTogetherButton } from "@/features/party/components/WatchTogetherButton";
 import { usePersonaCapabilities } from "@/features/personas/hooks/use-persona";
@@ -104,6 +105,14 @@ export function ItemDetailPage() {
       </button>
     ) : null;
 
+  // Pre-play playback hint — video items only, and only once the item is
+  // probed; null otherwise so an empty chips row is never rendered.
+  const playbackBadge =
+    item.album_id == null && technical?.summary ? (
+      <PlaybackModeBadge summary={technical.summary} />
+    ) : null;
+  const hasChips = Boolean(playbackBadge) || item.genres.length > 0;
+
   return (
     <div className="pb-8">
       <DetailHero
@@ -122,7 +131,14 @@ export function ItemDetailPage() {
           .filter(Boolean)
           .join(" · ")}
         badge={item.has_overrides ? <Badge variant="outline">{strings.detail.customized}</Badge> : undefined}
-        chips={<GenreChips genres={item.genres} />}
+        chips={
+          hasChips ? (
+            <>
+              {playbackBadge}
+              <GenreChips genres={item.genres} />
+            </>
+          ) : undefined
+        }
         actions={
           <>
             <Button

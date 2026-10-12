@@ -81,7 +81,7 @@ pub struct PreferenceValueResponse {
     pub source: String,
     /// "bool" | "percent" | "int" | "language" | "oneof".
     pub kind: String,
-    /// "playback" | "subtitles" | "accessibility".
+    /// "playback" | "subtitles" | "accessibility" | "onboarding".
     pub section: String,
     /// Allowed tokens for a `oneof` preference (empty otherwise) — sourced
     /// from the registry so the client never hardcodes the option list.
@@ -91,6 +91,9 @@ pub struct PreferenceValueResponse {
     pub min: Option<i64>,
     /// Inclusive upper bound for an `int` preference (`null` otherwise).
     pub max: Option<i64>,
+    /// Hidden preferences carry product state the client reads but must never
+    /// render as a settings control.
+    pub hidden: bool,
 }
 
 /// Every registered preference for the caller's profile.
@@ -146,6 +149,7 @@ impl PreferenceValueResponse {
                 .collect(),
             min: v.def.kind.bounds().map(|(min, _)| min),
             max: v.def.kind.bounds().map(|(_, max)| max),
+            hidden: v.def.hidden,
         }
     }
 }

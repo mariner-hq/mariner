@@ -146,6 +146,7 @@ export const strings = {
         "playback.next_up_wait": "Wait before next episode",
         "playback.resume_behaviour": "When resuming",
         "playback.default_volume": "Default volume",
+        "playback.on_finish": "When a title finishes",
         "subtitles.default_mode": "Subtitle mode",
         "subtitles.preferred_language": "Preferred subtitle language",
         "subtitles.prefer_forced": "Prefer forced subtitles",
@@ -155,6 +156,7 @@ export const strings = {
         "playback.next_up_wait": "Seconds before the next episode starts. At 0 it plays right away.",
         "playback.resume_behaviour": "What to do when you open something you've already started.",
         "playback.default_volume": "The volume the player starts at.",
+        "playback.on_finish": "What happens when a movie or the last episode of a show ends.",
         "subtitles.default_mode": "When subtitles turn on automatically.",
         "subtitles.preferred_language": "Used to pick a subtitle track when one is available.",
         "subtitles.prefer_forced": "Prefer forced tracks for foreign-language dialogue.",
@@ -168,6 +170,9 @@ export const strings = {
         ask: "Ask every time",
         resume: "Resume automatically",
         restart: "Restart from the beginning",
+        stay: "Do nothing",
+        home: "Go to home",
+        details: "Go to details",
         off: "Off",
         always: "Always on",
         foreign_audio: "For foreign audio only",
@@ -177,6 +182,7 @@ export const strings = {
         playback: "Playback",
         subtitles: "Subtitles",
         accessibility: "Accessibility",
+        onboarding: "Onboarding",
       },
     },
     /** Preferred-subtitle-language option labels, keyed by ISO 639-1 code. */
@@ -516,6 +522,27 @@ export const strings = {
     // Direct Stream (remux) repackages the file without re-encoding — same
     // quality, container switched for the browser. Honest, plain language.
     remuxNote: "Playing in original quality — repackaged without re-encoding.",
+    // Playback transparency: the mode badge/label and the item-specific
+    // "Why?" reason (client-derived from the browser's codec support).
+    playbackDirect: "Direct play",
+    playbackRemux: "Direct stream",
+    playbackTranscode: "Transcode",
+    why: "Why?",
+    reasonDirectSupported: "Your device can play this file directly — no conversion needed.",
+    reasonRemuxContainer:
+      "Your device can play the video and audio, but not the file's container — it's repackaged without re-encoding.",
+    reasonHighBitDepth:
+      "This title uses 10-bit video, which your device can't play reliably, so it's converted for smooth playback.",
+    reasonCodecUnsupported:
+      "Your device can't play this file's video or audio codec, so the server converts it.",
+    reasonContainerUnsupported:
+      "Your device can't play this file's format directly, so the server converts it.",
+    reasonProbeUnavailable:
+      "This file hasn't been analysed yet, so the server streams a safe conversion.",
+    reasonPartySession:
+      "Watch-together rooms stream one shared session, so this is converted for everyone.",
+    reasonPlaybackError:
+      "Direct playback failed on your device, so the server switched to a safe conversion.",
     // While a first-play remux (WI-5 v2) is still growing, seeking is
     // disabled — the hint explains the wait without promising an exact time.
     remuxPreparing: "Full quality ready in about a minute — seeking will be enabled.",
@@ -575,6 +602,8 @@ export const strings = {
     retry: "Retry",
     noSubtitles: "No subtitles available for this title",
     noAudioTracks: "No alternate audio tracks for this title",
+    chapters: "Chapters",
+    chapterNumber: (number: number) => `Chapter ${number}`,
     backToBrowse: "Back to browse",
     miniPlayer: "Mini player",
     miniRestore: "Restore full player",
@@ -1572,17 +1601,48 @@ export const strings = {
   roadmap: {
     title: "Roadmap & Changelog",
     body: "What's new in Mariner.",
-    releases: "Releases",
     version: (version: string) => `Mariner ${version}`,
+    latest: "Latest",
+    released: (date: string) => `Released ${date}`,
+    kindLabels: {
+      added: "Added",
+      improved: "Improved",
+      fixed: "Fixed",
+    },
+    empty: "No releases yet — check back after the first update.",
+    loadError: "Couldn't load the roadmap.",
+    retry: "Retry",
   },
   tour: {
     title: "Welcome to Mariner",
-    body: "Three things to get you started.",
-    step1: "Browse your library",
-    step2: "Search anything",
-    step3: "Invite the family",
-    gotIt: "Got it",
+    next: "Next",
+    back: "Back",
+    done: "Got it",
     skip: "Skip tour",
+    saveError: "Couldn't save your progress — try again.",
+    stepOf: (current: number, total: number) => `${current} of ${total}`,
+    steps: {
+      welcome: {
+        title: "Welcome to Mariner",
+        body: "Here's the tour — a quick look at how the app is laid out.",
+      },
+      browse: {
+        title: "Browse your library",
+        body: "Featured picks and recently added rows put your media front and centre.",
+      },
+      search: {
+        title: "Find anything fast",
+        body: "Search your whole library from the top bar, or press Ctrl/Cmd-K.",
+      },
+      navigate: {
+        title: "Move around",
+        body: "Jump between Home, Movies, Shows and more from the navigation.",
+      },
+      profile: {
+        title: "Make it yours",
+        body: "Your profile holds your name, avatar, and playback preferences.",
+      },
+    },
   },
   errorPages: {
     notFoundTitle: "This page drifted offshore",

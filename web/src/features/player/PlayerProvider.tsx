@@ -5,9 +5,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import type HlsType from "hls.js";
 import { client } from "@/lib/client";
 import {
-  decidePlaybackMode,
+  explainPlaybackMode,
+  type PlaybackExplanation,
   type PlaybackMode,
 } from "@/features/player/lib/direct-play";
+import { finishAction } from "@/features/player/lib/finish-routing";
 import { INITIAL_MEDIA, mediaReducer } from "@/features/player/lib/media-reducer";
 import { SESSION_KEEPALIVE_MS, HLS_END_RUNWAY_S } from "@/features/player/lib/player-constants";
 import { PARTY_SEEK_HOLD_MS } from "@/features/party/lib/party-constants";
@@ -95,8 +97,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
    *  when a near-end anchor was clamped/backed off. */
   const [startSeconds, setStartSeconds] = useState<number | null>(null);
   const [isMini, setIsMini] = useState(false);
-  /** How this item plays: decided from the browser's codec support. */
-  const [mode, setMode] = useState<PlaybackMode>(null);
+  /** How this item plays and why — one source of truth, decided from the
+   *  browser's codec support. `null` = undecided. */
+  const [playback, setPlayback] = useState<PlaybackExplanation | null>(null);
+  const mode = playback?.mode ?? null;
 
   /* ---- Server data ---- */
   const {
@@ -111,7 +115,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     subtitleTracks,
     trickplay,
     markers,
+    chapters,
     nextUp,
+    nextUpFetched,
     nextUpDurationMinutes,
     playbackState,
     playbackStateLoading,
@@ -198,6 +204,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       totalDuration: totalDurationRef.current,
       mediaWindowEnd: liveRef.current.mediaWindowEnd,
       nextUp: nextUp ?? null,
+      nextUpFetched,
     };
     unmountRef.current = {
       itemId: activeItemId,
@@ -375,7 +382,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     manualLevelRef.current = null;
     totalDurationRef.current = 0;
     liveRef.current = { ...BASE_LIVE, itemId: activeItemId };
-    setMode(null);
+    setPlayback(null);
     setStartSeconds(null);
     setRemuxFinalized(false);
     setRemuxFinalizeTick(0);
@@ -430,7 +437,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   if (party.itemMismatch) {
     partyItemRef.current = "";
     setPartyId("");
-    setMode(null);
+    setPlayback(null);
   }
   // The party session's window is the attach anchor. The tier list is
   // memoized per session id: the 1 Hz transport heartbeats carry a fresh
@@ -461,16 +468,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!activeItemId || mode !== null) return;
     if (partyActive) {
-      setMode("hls");
+      setPlayback({ mode: "hls", reason: "party_session" });
       return;
     }
     if (technicalInfoError) {
-      setMode("hls");
+      setPlayback({ mode: "hls", reason: "probe_unavailable" });
       return;
     }
     const summary = technicalInfo?.summary ?? null;
     if (summary === null) return; // probe still running
-    setMode(decidePlaybackMode(videoRef.current, summary));
+    setPlayback(explainPlaybackMode(videoRef.current, summary));
   }, [activeItemId, mode, technicalInfo, technicalInfoError, partyActive]);
 
   /* ---- Resume decision: honour the profile's resume_behaviour. `ask` (the
@@ -656,6 +663,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
      Declared here because useVideoEvents consumes them. ---- */
   const partySeekHoldRef = useRef<number | null>(null);
   const partySeekHoldUntilRef = useRef(0);
+
+  /* ---- Post-play finish routing: when playback ends with no next
+     episode (a movie or the last episode), honour the profile's on_finish
+     preference. Party mode is excluded — a room is single-item and its shared
+     transport owns the end. The latest values are primitive refs assigned
+     during render so a preference change never re-wires the media listeners
+     (useVideoEvents consumes the callback through its own ref). ---- */
+  const finishBehaviourRef = useRef(playerPrefs.onFinish);
+  const finishItemRef = useRef(activeItemId);
+  const finishPartyRef = useRef(partyActive);
+  finishBehaviourRef.current = playerPrefs.onFinish;
+  finishItemRef.current = activeItemId;
+  finishPartyRef.current = partyActive;
+  const handleFinished = useCallback(() => {
+    const action = finishAction(finishBehaviourRef.current, {
+      party: finishPartyRef.current,
+      hasItem: finishItemRef.current.length > 0,
+    });
+    if (action === "home") {
+      void navigate({ to: "/" });
+    } else if (action === "details") {
+      void navigate({ to: "/item/$id", params: { id: finishItemRef.current } });
+    }
+  }, [navigate]);
+
   useVideoEvents({
     videoRef,
     activeItemId,
@@ -670,6 +702,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     pendingSeekRef,
     autoPlayRef,
     setNextUpVisible,
+    onFinished: handleFinished,
     seekHoldRef: partySeekHoldRef,
     seekHoldUntilRef: partySeekHoldUntilRef,
   });
@@ -742,6 +775,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     videoRef,
     setActiveQuality,
   });
+  /** Retry fallback: a failed direct/remux attempt re-mints through the
+   *  transcode pipeline, which always works. */
+  const fallbackToHls = useCallback(
+    () => setPlayback({ mode: "hls", reason: "playback_error" }),
+    [],
+  );
+
   const { resumeFromPosition, dismissError, open, close, leave, enterMini, exitMini } = usePlayerSession({
     isMini,
     setIsMini,
@@ -755,7 +795,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     autoPlayRef,
     pendingSeekRef,
     mode,
-    setMode,
+    fallbackToHls,
     refetchHls,
   });
 
@@ -952,6 +992,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       subtitleTracks: subtitleTracks ?? [],
       trickplay: trickplay ?? null,
       markers: markers ?? null,
+      chapters,
       nextUp: nextUp ?? null,
       nextUpSeason: nextUpSeason ?? null,
       nextUpDurationMinutes,
@@ -987,7 +1028,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         loading,
         isHlsReady,
         isMini,
-        mode,
+        playback,
       },
       derived: { showChrome },
       party: partyActive
@@ -1061,7 +1102,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playing, volume, muted, isFullscreen,
       buffering, preparingStream, offline, idle, videoError, settingsOpen,
       settingsTab, chatOpen, nextUpVisible, resumeOpen, autoplayNext, playerPrefs.nextUpWait, subtitle,
-      subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, mode, showChrome, poke,
+      subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, playback, chapters, showChrome, poke,
       togglePlayAction, seekAction, seekExactAction, seekByAction, replayAction, forwardAction,
       setVolume, changeVolume,
       toggleMute, toggleFullscreen, enterMini, openSettings, openSubtitles,

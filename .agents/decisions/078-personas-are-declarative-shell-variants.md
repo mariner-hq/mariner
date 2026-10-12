@@ -1,4 +1,4 @@
-# ADR-077: Personas are declarative shell variants, not forked components
+# ADR-078: Personas are declarative shell variants, not forked components
 MAR-089 (grandparent) and MAR-081 (kid) render different shells from the
 profile `kind` declared in ADR-072. An earlier attempt during MAR-155 forked
 per-persona components (`KidShell`, `GrandparentShell`) and duplicated tokens,
