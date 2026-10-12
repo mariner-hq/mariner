@@ -45,7 +45,7 @@ pub use cache_cleaner::CacheCleaner;
 pub use collection::{CollectionService, CollectionWithCount};
 pub use db_maintenance::DbMaintenance;
 pub use device::{parse_user_agent, DeviceLabel, DeviceService};
-pub use download::{DownloadService, DownloadServiceError, ServedDownload};
+pub use download::{DownloadRequest, DownloadService, DownloadServiceError, ServedDownload};
 pub use enrichment::{
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
     EnrichmentTask, EnrichmentWorkerPool,

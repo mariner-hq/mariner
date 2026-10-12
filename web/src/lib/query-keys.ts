@@ -115,7 +115,8 @@ export const activityKeys = {
 
 export const downloadKeys = {
   all: ["downloads"] as const,
-  options: ["downloads", "options"] as const,
+  /** Available quality tiers for one item (source-aware). */
+  tiers: (itemId: string) => ["downloads", "tiers", itemId] as const,
 };
 
 export const partyKeys = {

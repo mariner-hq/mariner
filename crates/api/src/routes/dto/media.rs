@@ -551,23 +551,72 @@ pub struct DownloadResponse {
     pub id: String,
     pub user_id: String,
     pub media_item_id: String,
+    /// The media item's effective display title.
+    pub title: String,
     pub device_id: String,
     pub file_size: i64,
+    /// Quality tier name from the shared HLS ladder (e.g. `"720p"`), if chosen.
+    pub tier_name: Option<String>,
+    /// Subtitle track burned into the video, if one was selected.
+    pub subtitle_track_id: Option<String>,
     pub created_at: i64,
     pub expires_at: i64,
 }
 
 impl DownloadResponse {
-    /// Build a `DownloadResponse` from a domain download row.
-    pub fn from_download(d: &mariner_core::Download) -> Self {
+    /// Build a `DownloadResponse` from a domain download row and its item's
+    /// effective title (resolved by the handler in one batched lookup).
+    pub fn from_download(d: &mariner_core::Download, title: &str) -> Self {
         DownloadResponse {
             id: d.id.to_string(),
             user_id: d.user_id.to_string(),
             media_item_id: d.media_item_id.to_string(),
+            title: title.to_owned(),
             device_id: d.device_id.clone(),
             file_size: d.file_size,
+            tier_name: d.tier_name.clone(),
+            subtitle_track_id: d.subtitle_track_id.as_ref().map(ToString::to_string),
             created_at: d.created_at,
             expires_at: d.expires_at,
+        }
+    }
+}
+
+/// One selectable download quality tier.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DownloadTierResponse {
+    /// Tier label, e.g. `"720p"` (or `"source"` for below-ladder content).
+    pub name: String,
+    pub width: i64,
+    pub height: i64,
+    pub video_bitrate_kbps: i64,
+}
+
+/// The download options for an item — the quality tiers available given the
+/// source resolution.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DownloadOptionsResponse {
+    #[schema(required)]
+    pub tiers: Vec<DownloadTierResponse>,
+}
+
+impl DownloadOptionsResponse {
+    /// Build from the resolved rendition ladder.
+    pub fn from_tiers(tiers: &[mariner_core::RenditionTier]) -> Self {
+        Self {
+            tiers: tiers.iter().map(DownloadTierResponse::from_tier).collect(),
+        }
+    }
+}
+
+impl DownloadTierResponse {
+    /// Build one tier DTO from the domain rendition tier.
+    pub fn from_tier(tier: &mariner_core::RenditionTier) -> Self {
+        Self {
+            name: tier.name.to_owned(),
+            width: i64::from(tier.width),
+            height: i64::from(tier.height),
+            video_bitrate_kbps: i64::from(tier.video_bitrate_kbps),
         }
     }
 }

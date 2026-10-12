@@ -1483,6 +1483,8 @@ mod tests {
                     device_id: "test".to_string(),
                     file_path: download_file.to_string_lossy().to_string(),
                     file_size: 4,
+                    tier_name: None,
+                    subtitle_track_id: None,
                     created_at: now_secs(),
                     expires_at: now_secs(),
                 },

@@ -74,8 +74,8 @@ use std::path::{Path, PathBuf};
 // `crate::config::HlsConfig` and friends keep resolving inside core.
 pub use mariner_media::config::default_hls_audio_passthrough_codecs;
 pub use mariner_media::config::{
-    HardwareAccelSelection, HardwareConfig, HlsConfig, RemuxConfig, SubtitlesConfig,
-    TrickplayConfig,
+    HardwareAccelSelection, HardwareConfig, HlsConfig, RemuxConfig, SubtitleDownloadConfig,
+    SubtitleProviderConfig, SubtitlesConfig, TrickplayConfig,
 };
 
 /// Serialises access to environment variables so that parallel test threads
@@ -488,11 +488,13 @@ impl Config {
             }
             "subtitles.pre_extract" => serde_json::json!(self.subtitles.pre_extract),
             "subtitles.opensubtitles.enabled" => {
-                serde_json::json!(self.subtitles.download.enabled)
+                serde_json::json!(self.subtitles.download.opensubtitles.enabled)
             }
             "subtitles.opensubtitles.api_key" => {
-                serde_json::json!(self.subtitles.download.api_key)
+                serde_json::json!(self.subtitles.download.opensubtitles.api_key)
             }
+            "subtitles.subdl.enabled" => serde_json::json!(self.subtitles.download.subdl.enabled),
+            "subtitles.subdl.api_key" => serde_json::json!(self.subtitles.download.subdl.api_key),
             "subtitles.download.languages" => {
                 serde_json::json!(self.subtitles.download.languages)
             }
@@ -702,10 +704,17 @@ impl Config {
                 self.subtitles.pre_extract = value.as_bool().unwrap_or(true);
             }
             "subtitles.opensubtitles.enabled" => {
-                self.subtitles.download.enabled = value.as_bool().unwrap_or(false);
+                self.subtitles.download.opensubtitles.enabled = value.as_bool().unwrap_or(false);
             }
             "subtitles.opensubtitles.api_key" => {
-                self.subtitles.download.api_key = value.as_str().unwrap_or("").to_owned();
+                self.subtitles.download.opensubtitles.api_key =
+                    value.as_str().unwrap_or("").to_owned();
+            }
+            "subtitles.subdl.enabled" => {
+                self.subtitles.download.subdl.enabled = value.as_bool().unwrap_or(false);
+            }
+            "subtitles.subdl.api_key" => {
+                self.subtitles.download.subdl.api_key = value.as_str().unwrap_or("").to_owned();
             }
             "subtitles.download.languages" => {
                 let mut codes: Vec<String> = Vec::new();
@@ -890,17 +899,31 @@ impl Config {
             self.subtitles.pre_extract = parse_env_bool("MARINER_SUBTITLES__PRE_EXTRACT", &val)?;
         }
         if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__ENABLED") {
-            self.subtitles.download.enabled =
+            self.subtitles.download.opensubtitles.enabled =
                 parse_env_bool("MARINER_SUBTITLES__DOWNLOAD__ENABLED", &val)?;
         }
-        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__PROVIDER") {
-            self.subtitles.download.provider = val;
-        }
         if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__API_KEY") {
-            self.subtitles.download.api_key = val;
+            self.subtitles.download.opensubtitles.api_key = val;
         }
         if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__BASE_URL") {
-            self.subtitles.download.base_url = Some(val);
+            self.subtitles.download.opensubtitles.base_url = Some(val);
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__SUBDL__ENABLED") {
+            self.subtitles.download.subdl.enabled =
+                parse_env_bool("MARINER_SUBTITLES__DOWNLOAD__SUBDL__ENABLED", &val)?;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__SUBDL__API_KEY") {
+            self.subtitles.download.subdl.api_key = val;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__SUBDL__BASE_URL") {
+            self.subtitles.download.subdl.base_url = Some(val);
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__ENABLED") {
+            self.subtitles.download.podnapisi.enabled =
+                parse_env_bool("MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__ENABLED", &val)?;
+        }
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__BASE_URL") {
+            self.subtitles.download.podnapisi.base_url = Some(val);
         }
         if let Ok(val) = std::env::var("MARINER_SUBTITLES__DOWNLOAD__LANGUAGES") {
             self.subtitles.download.languages = val

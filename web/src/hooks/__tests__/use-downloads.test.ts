@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
-import { useDownloadOptions, useDownloads } from "@/hooks/use-downloads";
+import { useDownloadTiers, useDownloads } from "@/hooks/use-downloads";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -15,15 +15,19 @@ vi.mock("@/lib/client", () => {
 const mocks = createClientMocksFromRef(clientRef);
 
 const downloadsListMock = mocks("downloads.list.get");
+const tiersMock = mocks("downloads.items.download.options.get");
 
-/** Real `DownloadResponse` rows: id / file_size / expires_at. */
+/** Real `DownloadResponse` rows: id / title / tier_name / file_size / expires_at. */
 const DOWNLOADS = [
   {
     id: "dl-1",
     user_id: "u-1",
     media_item_id: "item-1",
+    title: "Example Title",
     device_id: "dev-1",
     file_size: 1_230_000_000,
+    tier_name: "1080p",
+    subtitle_track_id: "sub-1",
     created_at: 1_700_000_000,
     expires_at: 1_700_086_400,
   },
@@ -31,10 +35,11 @@ const DOWNLOADS = [
 
 beforeEach(() => {
   downloadsListMock.mockReset();
+  tiersMock.mockReset();
 });
 
 describe("use-download hooks", () => {
-  it("useDownloads requests the active downloads and maps them to the page's row shape", async () => {
+  it("useDownloads maps rows to the page shape with the real title and tier", async () => {
     downloadsListMock.mockResolvedValue(apiOk(DOWNLOADS));
 
     const { result } = renderHookWithProvider(() => useDownloads());
@@ -44,19 +49,24 @@ describe("use-download hooks", () => {
     expect(result.current.data).toEqual([
       {
         id: "dl-1",
-        title: "",
-        quality: "720p",
+        title: "Example Title",
+        quality: "1080p",
         sizeBytes: 1_230_000_000,
-        progress: 100,
-        status: "done",
         expiresAt: 1_700_086_400,
+        subtitleTrackId: "sub-1",
       },
     ]);
   });
 
-  it("useDownloadOptions returns quality and device choices", () => {
-    const { result } = renderHookWithProvider(() => useDownloadOptions());
-    expect(result.current.data?.qualities.length).toBeGreaterThan(0);
-    expect(result.current.data?.devices).toBeDefined();
+  it("useDownloadTiers fetches the item's available tiers", async () => {
+    tiersMock.mockResolvedValue(
+      apiOk({ tiers: [{ name: "720p", width: 1280, height: 720, video_bitrate_kbps: 2800 }] }),
+    );
+
+    const { result } = renderHookWithProvider(() => useDownloadTiers("item-1"));
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(tiersMock).toHaveBeenCalledWith("item-1");
+    expect(result.current.data?.tiers[0]?.name).toBe("720p");
   });
 });

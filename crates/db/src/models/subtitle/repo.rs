@@ -72,6 +72,32 @@ pub async fn insert_or_ignore(
     }
 }
 
+/// Delete a subtitle track row, scoped to its owning media item. Returns true
+/// when a row was removed.
+pub async fn delete(
+    write_actor: &WriteActorHandle,
+    id: SubtitleId,
+    media_item_id: ItemId,
+) -> Result<bool, ModelError> {
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericDelete {
+            table: TableName::Subtitles,
+            filter_columns: vec!["id", "media_item_id"],
+            filter_values: vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(media_item_id.to_string()),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let rows = rx
+        .await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows > 0)
+}
+
 /// Find all subtitle tracks for a media item — embedded first (by track
 /// index), then sidecars (by path).
 pub async fn find_by_media_item_id(
@@ -109,6 +135,59 @@ pub async fn find_embedded_by_media_item_id(
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find all subtitle tracks for a set of media items in one query, keyed by
+/// item. Batched counterpart of [`find_by_media_item_id`] — used by the
+/// background pre-extraction pass so it does not issue one query per item.
+pub async fn find_by_media_item_ids(
+    pool: &sqlx::SqlitePool,
+    media_item_ids: &[ItemId],
+) -> Result<std::collections::HashMap<ItemId, Vec<Subtitle>>, ModelError> {
+    if media_item_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, media_item_id, language, title, format, source, forced, is_default, \
+                hearing_impaired, track_index, file_path, converted_path, provider, \
+                provider_file_id, created_at, updated_at \
+         FROM subtitles WHERE media_item_id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in media_item_ids {
+        separated.push_bind(id.clone());
+    }
+    separated.push_unseparated(")");
+    let rows: Vec<Subtitle> = builder
+        .build_query_as::<Subtitle>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let mut by_item: std::collections::HashMap<ItemId, Vec<Subtitle>> =
+        std::collections::HashMap::new();
+    for row in rows {
+        by_item
+            .entry(row.media_item_id.clone())
+            .or_default()
+            .push(row);
+    }
+    Ok(by_item)
+}
+
+/// Count the provider-`downloaded` subtitle rows for an item. Bounds how many
+/// provider fetches a single item can accumulate (cache/abuse guard).
+pub async fn count_downloaded_by_item(
+    pool: &sqlx::SqlitePool,
+    media_item_id: ItemId,
+) -> Result<i64, ModelError> {
+    let row = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM subtitles WHERE media_item_id = ?1 AND source = 'downloaded'",
+    )
+    .bind(media_item_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row)
 }
 
 /// Find a single subtitle track, scoped to its owning media item.

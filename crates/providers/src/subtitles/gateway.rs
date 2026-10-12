@@ -56,9 +56,13 @@ impl SubtitleGateway {
         }
     }
 
-    /// Search every provider in order, returning the union of candidates
-    /// (deduped by provider + file id). Falls through on `NotFound`; aborts on
-    /// a hard provider failure.
+    /// Search every provider, returning the union of candidates (deduped by
+    /// provider + file id, preserving first-seen order). Providers are queried
+    /// **concurrently** — each is independently paced — so the search latency
+    /// is the slowest provider, not the sum. Falls through on `NotFound`. A
+    /// hard failure in one provider is logged and skipped when another provider
+    /// returns results (fail-open to the union); only when every provider fails
+    /// without results is the error surfaced.
     pub async fn search(
         &self,
         query: &SubtitleQuery,
@@ -66,19 +70,38 @@ impl SubtitleGateway {
         if self.providers.is_empty() {
             return Err(SubtitleGatewayError::NoProvider);
         }
-        let mut candidates: Vec<SubtitleCandidate> = Vec::new();
-        for provider in &self.providers {
+        let results = futures_util::future::join_all(self.providers.iter().map(|provider| async {
             self.pace(provider.name()).await;
-            match provider.search(query).await {
+            provider.search(query).await
+        }))
+        .await;
+
+        let mut candidates: Vec<SubtitleCandidate> = Vec::new();
+        let mut hard_error: Option<SubtitleProviderError> = None;
+        for result in results {
+            match result {
                 Ok(mut found) => candidates.append(&mut found),
                 Err(SubtitleProviderError::NotFound(_)) => continue,
-                Err(e) => return Err(SubtitleGatewayError::from(e)),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        "subtitle provider failed — continuing with any other results"
+                    );
+                    hard_error = Some(e);
+                }
             }
         }
-        candidates
-            .dedup_by(|a, b| a.provider == b.provider && a.provider_file_id == b.provider_file_id);
+        // Order-preserving dedupe by (provider, file id). A plain `dedup_by`
+        // only removes *adjacent* duplicates, and sorting first would destroy
+        // the provider-ranked order the caller may rely on.
+        let mut seen: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
+        candidates.retain(|c| seen.insert((c.provider.clone(), c.provider_file_id.clone())));
         if candidates.is_empty() {
-            return Err(SubtitleGatewayError::Exhausted);
+            return match hard_error {
+                Some(e) => Err(SubtitleGatewayError::from(e)),
+                None => Err(SubtitleGatewayError::Exhausted),
+            };
         }
         Ok(candidates)
     }
@@ -165,6 +188,22 @@ mod tests {
         )]);
         let bytes = gateway.download(&candidate("7")).await.expect("download");
         assert!(!bytes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn dedupes_non_adjacent_duplicates() {
+        let gateway = SubtitleGateway::new().with_providers(vec![Arc::new(
+            StubSubtitleProvider::with_candidates(vec![
+                candidate("7"),
+                candidate("9"),
+                candidate("7"),
+            ]),
+        )]);
+        let results = gateway
+            .search(&SubtitleQuery::default())
+            .await
+            .expect("search");
+        assert_eq!(results.len(), 2, "the repeated file id is removed");
     }
 
     #[tokio::test]

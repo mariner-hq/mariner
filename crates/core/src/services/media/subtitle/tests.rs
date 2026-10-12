@@ -736,3 +736,345 @@ async fn serve_rejects_missing_item() {
         .expect_err("must fail");
     assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
 }
+
+/// Episodes search on their **show anchor** (show title/year + season/episode
+/// + the show's remote ids), never the bare episode title — that starved
+/// provider results (a "Example Title S02E05" search was being sent as
+/// the episode title "Children of the Forrest 2014").
+#[tokio::test]
+async fn search_uses_the_show_anchor_for_episodes() {
+    use mariner_db::models::media_metadata::NewMediaMetadata;
+    use mariner_db::models::provider_id::{self, NewProviderId, ProviderIdEntity};
+    use mariner_db::models::{tv_season, tv_show};
+    use mariner_providers::subtitles::{RecordingSubtitleProvider, SubtitleGateway};
+
+    let ctx = setup().await;
+    let lib = test_support::seed_library(&ctx.handle, "SubAnchorLib", LibraryType::Tv, "").await;
+    let show = test_support::insert_tv_show(
+        &ctx.handle,
+        &tv_show::NewTvShow {
+            library_id: lib.id.clone(),
+            title: "Example Title".to_owned(),
+            provider_id: Some("tmdb-tv-48891".to_owned()),
+            provider: Some("tmdb".to_owned()),
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert show");
+    provider_id::upsert_many(
+        &ctx.handle,
+        &[
+            NewProviderId {
+                entity_type: ProviderIdEntity::Show,
+                entity_id: show.id.to_string(),
+                provider: "imdb".to_owned(),
+                provider_key: "tt0108731".to_owned(),
+            },
+            NewProviderId {
+                entity_type: ProviderIdEntity::Show,
+                entity_id: show.id.to_string(),
+                provider: "tmdb".to_owned(),
+                provider_key: "tmdb-tv-48891".to_owned(),
+            },
+        ],
+    )
+    .await
+    .expect("show provider ids");
+    let season = test_support::insert_tv_season(
+        &ctx.handle,
+        &tv_season::NewTvSeason {
+            show_id: show.id.clone(),
+            season_number: 2,
+            provider_id: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert season");
+    let item = media_item::insert(
+        &ctx.handle,
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/tv/bb99/S02E05.mkv".to_owned())
+            .size(1)
+            .mtime(ctx.t)
+            .season_id(Some(season.id.clone()))
+            .episode_number(Some(5))
+            .album_id(None)
+            .track_number(None)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid episode"),
+    )
+    .await
+    .expect("insert episode")
+    .id;
+    // The episode's own metadata row must NOT drive the provider query.
+    test_support::insert_media_metadata(
+        &ctx.handle,
+        &NewMediaMetadata::builder()
+            .media_item_id(item.clone())
+            .title("Children of the Forrest")
+            .year(Some(2014))
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid metadata"),
+    )
+    .await
+    .expect("insert metadata");
+
+    let provider = Arc::new(RecordingSubtitleProvider::new());
+    let gateway = SubtitleGateway::new().with_providers(vec![provider.clone()]);
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner)).with_gateway(gateway);
+
+    // The recording provider always reports NotFound, so the walk errors —
+    // what matters is the query it captured.
+    let _ = service.search(item, None, None).await;
+    let query = provider.last_query().expect("query recorded");
+    assert_eq!(query.title.as_deref(), Some("Example Title"));
+    assert_eq!(query.season, Some(2));
+    assert_eq!(query.episode, Some(5));
+    assert_eq!(query.imdb_id.as_deref(), Some("tt0108731"));
+    assert_eq!(query.tmdb_id.as_deref(), Some("48891"));
+}
+
+/// `materialize_for_burn` returns a sidecar path directly, extracts an embedded
+/// text track to a cached native file, and rejects bitmap tracks.
+#[tokio::test]
+async fn materialize_for_burn_sidecar_embedded_and_bitmap() {
+    let ctx = setup().await;
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
+    let media_dir = tempfile::tempdir().expect("tempdir");
+    let item_id = insert_movie_with_dir(&ctx, media_dir.path(), "Burn.mkv").await;
+
+    let sidecar = media_dir.path().join("Burn.en.srt");
+    std::fs::write(&sidecar, b"1\n00:00:01,000 --> 00:00:03,000\nhi\n\n").expect("write sidecar");
+    let base = NewSubtitle {
+        media_item_id: item_id.clone(),
+        language: Some("eng".to_owned()),
+        title: None,
+        format: "srt".to_owned(),
+        source: SubtitleSource::External,
+        forced: false,
+        is_default: false,
+        hearing_impaired: false,
+        track_index: None,
+        file_path: Some(sidecar.to_string_lossy().into_owned()),
+        converted_path: None,
+        provider: None,
+        provider_file_id: None,
+        created_at: ctx.t,
+        updated_at: ctx.t,
+    };
+    subtitle::insert_or_ignore(&ctx.handle, &base)
+        .await
+        .expect("sidecar row");
+    subtitle::insert_or_ignore(
+        &ctx.handle,
+        &NewSubtitle {
+            source: SubtitleSource::Embedded,
+            track_index: Some(1),
+            file_path: None,
+            ..base.clone()
+        },
+    )
+    .await
+    .expect("embedded row");
+    subtitle::insert_or_ignore(
+        &ctx.handle,
+        &NewSubtitle {
+            format: "hdmv_pgs_subtitle".to_owned(),
+            source: SubtitleSource::Embedded,
+            track_index: Some(2),
+            file_path: None,
+            ..base.clone()
+        },
+    )
+    .await
+    .expect("bitmap row");
+
+    let rows = subtitle::find_by_media_item_id(&ctx.pool, item_id.clone())
+        .await
+        .expect("rows");
+    let external = rows
+        .iter()
+        .find(|r| r.source == SubtitleSource::External)
+        .expect("external row")
+        .id
+        .clone();
+    let embedded = rows
+        .iter()
+        .find(|r| r.source == SubtitleSource::Embedded && r.format == "srt")
+        .expect("embedded row")
+        .id
+        .clone();
+    let bitmap = rows
+        .iter()
+        .find(|r| r.format == "hdmv_pgs_subtitle")
+        .expect("bitmap row")
+        .id
+        .clone();
+
+    let path = service
+        .materialize_for_burn(item_id.clone(), external)
+        .await
+        .expect("sidecar");
+    assert_eq!(path, sidecar);
+
+    let path = service
+        .materialize_for_burn(item_id.clone(), embedded)
+        .await
+        .expect("embedded");
+    assert!(
+        path.to_string_lossy().ends_with("-native.srt"),
+        "unexpected native path {path:?}"
+    );
+    assert!(path.exists(), "native file should be written");
+
+    let err = service
+        .materialize_for_burn(item_id, bitmap)
+        .await
+        .expect_err("bitmap must be rejected");
+    assert!(matches!(err, SubtitleServiceError::UnsupportedFormat(_)));
+}
+
+/// A standard user with no grant on the item's library cannot list its tracks
+/// (same 404 surface as a missing item).
+#[tokio::test]
+async fn list_rejects_ungranted_standard_user() {
+    let ctx = setup().await;
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
+    let item_id = insert_movie(&ctx, "ungranted_list").await;
+    let user = test_support::seed_user(&ctx.handle, "std-subs", false).await;
+    let err = service
+        .list(item_id, None, Some((&user.id, false)))
+        .await
+        .expect_err("ungranted standard user must be rejected");
+    assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
+}
+
+/// A standard user with no grant cannot serve a track by id (404, not 403).
+#[tokio::test]
+async fn serve_rejects_ungranted_standard_user() {
+    let ctx = setup().await;
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
+    let item_id = insert_movie(&ctx, "ungranted_serve").await;
+    let user = test_support::seed_user(&ctx.handle, "std-serve", false).await;
+    let err = service
+        .serve(item_id, SubtitleId::new(), None, Some((&user.id, false)))
+        .await
+        .expect_err("ungranted standard user must be rejected");
+    assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
+}
+
+/// A standard user with no grant cannot search providers for the item.
+#[tokio::test]
+async fn search_rejects_ungranted_standard_user() {
+    use mariner_providers::subtitles::{RecordingSubtitleProvider, SubtitleGateway};
+    let ctx = setup().await;
+    let provider = Arc::new(RecordingSubtitleProvider::new());
+    let gateway = SubtitleGateway::new().with_providers(vec![provider]);
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner)).with_gateway(gateway);
+    let item_id = insert_movie(&ctx, "ungranted_search").await;
+    let user = test_support::seed_user(&ctx.handle, "std-search", false).await;
+    let err = service
+        .search(item_id, None, Some((&user.id, false)))
+        .await
+        .expect_err("ungranted standard user must be rejected");
+    assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
+}
+
+/// Deleting a provider-downloaded track removes both the row and its file.
+#[tokio::test]
+async fn delete_removes_a_downloaded_track_and_its_file() {
+    let ctx = setup().await;
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
+    let media_dir = tempfile::tempdir().expect("tempdir");
+    let item_id = insert_movie_with_dir(&ctx, media_dir.path(), "Del.mkv").await;
+    let file = ctx.cache.path().join("downloaded.srt");
+    std::fs::write(&file, b"1\n00:00:01,000 --> 00:00:02,000\nhi\n\n").expect("write");
+    subtitle::insert_or_ignore(
+        &ctx.handle,
+        &NewSubtitle {
+            media_item_id: item_id.clone(),
+            language: Some("en".to_owned()),
+            title: Some("Some.Release".to_owned()),
+            format: "srt".to_owned(),
+            source: SubtitleSource::Downloaded,
+            forced: false,
+            is_default: false,
+            hearing_impaired: false,
+            track_index: None,
+            file_path: Some(file.to_string_lossy().into_owned()),
+            converted_path: None,
+            provider: Some("subdl".to_owned()),
+            provider_file_id: Some("1".to_owned()),
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert downloaded row");
+    let track_id = subtitle::find_by_media_item_id(&ctx.pool, item_id.clone())
+        .await
+        .expect("rows")[0]
+        .id
+        .clone();
+
+    service
+        .delete(item_id.clone(), track_id, None, None)
+        .await
+        .expect("delete");
+    assert!(subtitle::find_by_media_item_id(&ctx.pool, item_id)
+        .await
+        .expect("rows")
+        .is_empty());
+    assert!(!file.exists(), "cached downloaded file removed");
+}
+
+/// Embedded/sidecar tracks are owned by the probe/scanner and are not
+/// deletable through the subtitle API.
+#[tokio::test]
+async fn delete_rejects_non_downloaded_track() {
+    let ctx = setup().await;
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
+    let item_id = insert_movie(&ctx, "del_external").await;
+    subtitle::insert_or_ignore(
+        &ctx.handle,
+        &NewSubtitle {
+            media_item_id: item_id.clone(),
+            language: Some("en".to_owned()),
+            title: None,
+            format: "srt".to_owned(),
+            source: SubtitleSource::External,
+            forced: false,
+            is_default: false,
+            hearing_impaired: false,
+            track_index: None,
+            file_path: Some("/movies/side.srt".to_owned()),
+            converted_path: None,
+            provider: None,
+            provider_file_id: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert external row");
+    let track_id = subtitle::find_by_media_item_id(&ctx.pool, item_id.clone())
+        .await
+        .expect("rows")[0]
+        .id
+        .clone();
+
+    let err = service
+        .delete(item_id, track_id, None, None)
+        .await
+        .expect_err("external track must not be deletable");
+    assert!(matches!(err, SubtitleServiceError::NotDeletable(_)));
+}
