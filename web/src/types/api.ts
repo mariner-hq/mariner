@@ -1139,10 +1139,32 @@ export interface paths {
         put?: never;
         /**
          * Request a download for a media item.
-         * @description Transcodes the source file to a 720p h264+AAC mp4, caches the result,
-         *     and returns download metadata.
+         * @description Transcodes the source file to the selected quality tier (from
+         *     `GET /items/{id}/download/options`; defaults to 720p) as h264+AAC mp4,
+         *     optionally burning in one of the item's existing subtitle tracks, caches the
+         *     result, and returns download metadata.
          */
         post: operations["request_download"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{id}/download/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The quality tiers available for an item's download, given its source
+         *     resolution.
+         */
+        get: operations["download_options"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1463,7 +1485,12 @@ export interface paths {
         get: operations["serve_subtitle"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a provider-downloaded subtitle track (row + cached file).
+         * @description Embedded streams and sidecar files cannot be deleted here — they are owned
+         *     by the probe/scanner and would just be re-discovered.
+         */
+        delete: operations["delete_subtitle"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2964,6 +2991,10 @@ export interface components {
             item_id: string;
             /** Format: int64 */
             size: number;
+            /** @description Subtitle track burned into the video, if one was selected. */
+            subtitle_track_id?: string | null;
+            /** @description Quality tier name from the shared HLS ladder, if chosen. */
+            tier_name?: string | null;
             title: string;
             user_id: string;
             username: string;
@@ -3328,8 +3359,25 @@ export interface components {
             /** Format: int64 */
             used_bytes: number;
         };
+        /**
+         * @description The download options for an item — the quality tiers available given the
+         *     source resolution.
+         */
+        DownloadOptionsResponse: {
+            tiers: components["schemas"]["DownloadTierResponse"][];
+        };
         DownloadRequest: {
             device_id: string;
+            /**
+             * @description A subtitle track to burn into the video, from the item's existing
+             *     tracks. Omitted = no burned subtitles.
+             */
+            subtitle_track_id?: string | null;
+            /**
+             * @description Quality tier name (from `GET /items/{id}/download/options`). Omitted =
+             *     720p (or the best rung for below-ladder sources).
+             */
+            tier?: string | null;
         };
         /** @description A download record as exposed over the API. */
         DownloadResponse: {
@@ -3342,7 +3390,24 @@ export interface components {
             file_size: number;
             id: string;
             media_item_id: string;
+            /** @description Subtitle track burned into the video, if one was selected. */
+            subtitle_track_id?: string | null;
+            /** @description Quality tier name from the shared HLS ladder (e.g. `"720p"`), if chosen. */
+            tier_name?: string | null;
+            /** @description The media item's effective display title. */
+            title: string;
             user_id: string;
+        };
+        /** @description One selectable download quality tier. */
+        DownloadTierResponse: {
+            /** Format: int64 */
+            height: number;
+            /** @description Tier label, e.g. `"720p"` (or `"source"` for below-ladder content). */
+            name: string;
+            /** Format: int64 */
+            video_bitrate_kbps: number;
+            /** Format: int64 */
+            width: number;
         };
         /** @description A group of probable duplicate files (same size + duration). */
         DuplicateGroupResponse: {
@@ -8250,12 +8315,62 @@ export interface operations {
                     "application/json": components["schemas"]["DownloadResponse"];
                 };
             };
-            /** @description Item not found */
+            /** @description Item or subtitle track not found */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Invalid id, unknown tier, or unburnable subtitle */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available download quality tiers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadOptionsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Invalid id */
             422: {
@@ -9075,6 +9190,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Per-item downloaded-subtitle quota exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Internal server error */
             500: {
                 headers: {
@@ -9233,6 +9357,47 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_subtitle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+                /** @description Subtitle track id */
+                track_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subtitle track deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item or track not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Track is not a downloaded subtitle */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

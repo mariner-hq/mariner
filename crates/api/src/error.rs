@@ -237,6 +237,12 @@ impl From<SubtitleServiceError> for ApiError {
             | SubtitleServiceError::Provider(mariner_core::SubtitleProviderError::NotFound(_)) => {
                 ApiError::NotFound("no subtitles found".into())
             }
+            SubtitleServiceError::DownloadQuotaExceeded => {
+                ApiError::TooManyRequests("too many downloaded subtitles for this item".into())
+            }
+            SubtitleServiceError::NotDeletable(kind) => ApiError::UnprocessableEntity(format!(
+                "only downloaded subtitle tracks can be deleted (this track is {kind})"
+            )),
             SubtitleServiceError::DownloadFailed(_)
             | SubtitleServiceError::Provider(_)
             | SubtitleServiceError::Gateway(_) => ApiError::Internal(e.to_string()),
@@ -345,6 +351,15 @@ impl From<DownloadServiceError> for ApiError {
             DownloadServiceError::DownloadExpired(id) => {
                 ApiError::Model(ModelError::DownloadNotFound(id))
             }
+            DownloadServiceError::InvalidTier(name) => ApiError::UnprocessableEntity(format!(
+                "download quality is not available for this item: {name}"
+            )),
+            DownloadServiceError::SubtitleTrackNotFound(id) => {
+                ApiError::Model(ModelError::SubtitleNotFound(id))
+            }
+            DownloadServiceError::SubtitleUnsupported(format) => ApiError::UnprocessableEntity(
+                format!("subtitle track cannot be burned into the video: {format}"),
+            ),
             DownloadServiceError::TranscodeFailed(_)
             | DownloadServiceError::TranscoderNotFound
             | DownloadServiceError::IoError(_)

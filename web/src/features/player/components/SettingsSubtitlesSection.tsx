@@ -92,9 +92,8 @@ export function SettingsSubtitlesSection({
             // whose label is a human-readable language name.
             const secondary = !track.servable
               ? strings.player.subtitleNotSupported
-              : track.language && track.label !== track.language
-                ? track.language
-                : null;
+              : (track.detail ??
+                (track.language && track.label !== track.language ? track.language : null));
             return (
               <li key={track.id}>
                 <button

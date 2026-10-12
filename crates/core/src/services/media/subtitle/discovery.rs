@@ -30,19 +30,9 @@ impl SubtitleService {
         restriction: Option<&ContentRestriction>,
         viewer: Option<(&UserId, bool)>,
     ) -> Result<Vec<Subtitle>, SubtitleServiceError> {
-        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
-        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        if let Some((viewer, is_admin)) = viewer {
-            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id)
-                .await
-                .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
-            {
-                return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
-            }
-        }
-        if item.missing_since.is_some() {
-            return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
-        }
+        let item = self
+            .authorize_present_item(&item_id, restriction, viewer)
+            .await?;
 
         // Serialize first-request discovery per item (see
         // `acquire_discovery_lock`). Without this, concurrent list calls for

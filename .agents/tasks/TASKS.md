@@ -22,6 +22,8 @@
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
 - MAR-142 — Remux webm output target for av1/vp9
 - MAR-144 — HLS seek can lose audio until pause/resume (client-side repro needed, hls.js)
+- MAR-160 — Background-job queue (on-demand jobs): the ADR-079 scheduler dispatches only periodic tasks — add an on-demand queue engine that resolves the *same* `Job` catalog, backed by a one-off jobs store carrying progress + cancel, with `Job` gaining `retry`/`concurrency`/`priority` and progress pushed over SSE. Fills the `JobContext::config` payload slot the scheduler reserved. Generic: trickplay, marker analysis, subtitle warm, and the downloads redesign (MAR-161) all want it; a leaf `mariner-jobs` crate for the pure primitives is the likely shape (ADR-073's crate bar).
+- MAR-161 — Downloads overhaul (adaptive + async): today's download is a synchronous server-side transcode — no progress or cancel, a server-cached rendition, the manager empty while it runs, and the CPU pinned. Phase 1: instant original-file passthrough (`Content-Disposition`, Range) with an adaptive "can this device play it?" fallback to a compatible copy. Phase 2: the compatible-copy transcode moved onto the MAR-160 queue — async, `ffmpeg -progress`, cancellable, hardware-accelerated (mirror the HLS `LadderEncoder`), with progress in the dialog and the manager. Split out of MAR-046.
 
 ## Lane 2 — Trust & Transparency
 - MAR-076 — Metadata match-confidence UI
@@ -36,7 +38,7 @@
 - MAR-066 — Parental screen-time limits (separate from content rating; overlaps MAR-109)
 - MAR-052 — QR-code device pairing
 - MAR-057 — Send-to-TV handoff
-- MAR-075 — Chromecast casting (needs HLS subtitle renditions — `#EXT-X-MEDIA:TYPE=SUBTITLES` in the master playlist / an out-of-band wrapped master — so native/cast players get subtitles; the web player uses a JS WebVTT overlay and is unaffected)
+- MAR-075 — Chromecast casting (needs HLS subtitle renditions — `#EXT-X-MEDIA:TYPE=SUBTITLES` in the master playlist / an out-of-band wrapped master — so native/cast players get subtitles; the web player uses a JS WebVTT overlay and is unaffected). Burn-in rendering is tracked separately in MAR-159.
 - MAR-065 — Local network auto-discovery for mobile app
 - MAR-083 — Gesture-based mobile remote control
 - MAR-096 — Client device management screen (phase 1 ships: device grouping, token, last-seen, rename/revoke/merge; phase 2 merge polish + stale cleanup, phase 3 native true id remain)
@@ -45,6 +47,7 @@
 - MAR-135 — Decide-don't-recommend: household-rhythm-aware autoplay with one-line reasoning shown (builds on MAR-085)
 - MAR-136 — Living archive of people: on-device face recognition over the home-video library, browsable by person (merges MAR-055 + MAR-086)
 - MAR-137 — Digest with a voice: local-model weekly note, styled not algorithmic (re-scoped MAR-080)
+- MAR-158 — Bitmap subtitle OCR (PGS/VobSub → text): decode bitmap subtitle frames, OCR each cue, reassemble a timed text track, cache it like any other text track. Runs on-device; adds an OCR runtime dependency (opt-in), which is why it lives in the AI lane rather than core extraction. Split out of MAR-111.
 - Suggested: start as an opt-in experimental track in parallel with Lane 1, not gated behind it
 
 ## Lane 5 — Platform Maturity
@@ -57,8 +60,9 @@
 - MAR-110 — Metadata editor depth
 - MAR-156 — Per-library metadata language (split out of MAR-155: metadata language is a library attribute, not a profile preference; provider client bound per library at scan time)
 - MAR-134 — Alternate-title / script search
-- MAR-111 — Subtitle ecosystem: provider download (OpenSubtitles, user-action only) shipped; remaining — verify the OpenSubtitles request/response shape against live docs with a real key (the provider ships unverified, off by default), additional providers (SubDL/Podnapisi/…), bitmap OCR / HW ASS burn-in (deferred; bitmap direction undecided)
+- MAR-111 — Subtitle ecosystem: provider download shipped and hardened — OpenSubtitles (live-validated; episode searches anchor on the show's parent ids), SubDL (official API, keyed), Podnapisi (keyless, shape from a reference client), per-provider config + admin settings, the episode-anchor fix in the provider query and on the item-detail / continue-watching / mini-player surfaces, and provider round-trip tests. Remaining — Podnapisi live-service verification (⚠️ unverified). Bitmap OCR / HW ASS burn-in split to MAR-158 / MAR-159.
 - MAR-112 — Real-time library watching (inotify)
+- MAR-159 — ASS subtitle burn-in (libass / GPU overlay): render styled ASS subtitles into the streamed/downloaded video instead of the lossy WebVTT conversion. Filter-graph integration after scale and the existing hardware upload tail; session/cache keys must include the selected track. The download subtitle burn-in in MAR-046 is the first slice. Split out of MAR-111.
 - MAR-113 — Embedded metadata + local media assets
 - MAR-133 — Scan-time artwork discovery + client upload
 - MAR-114 — Full-text search (FTS5) + advanced filters

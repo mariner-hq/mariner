@@ -23,8 +23,8 @@ pub use mariner_providers::providers::{
     TvdbProvider, WikipediaEnricher,
 };
 pub use mariner_providers::subtitles::{
-    OpenSubtitlesProvider, SubtitleCandidate, SubtitleGateway, SubtitleGatewayError,
-    SubtitleProviderError,
+    OpenSubtitlesProvider, PodnapisiProvider, SubdlProvider, SubtitleCandidate, SubtitleGateway,
+    SubtitleGatewayError, SubtitleProvider, SubtitleProviderError,
 };
 pub use mariner_providers::traits::{ArtworkFetcher, FieldEnricher, MatchProvider};
 pub use mariner_providers::{
@@ -93,6 +93,7 @@ pub use mariner_media::hardware::{
     AUTO_DETECT_CANDIDATES,
 };
 pub use mariner_media::hls::touch_session_dir;
+pub use mariner_media::hls::RenditionTier;
 pub use mariner_media::probe::{
     ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo,
 };

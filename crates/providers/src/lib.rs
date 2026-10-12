@@ -16,7 +16,11 @@
 //! ## Subtitles ([`subtitles`])
 //!
 //! - [`subtitles::OpenSubtitlesProvider`] — OpenSubtitles REST v1
-//! - [`subtitles::StubSubtitleProvider`] / [`subtitles::NotFoundSubtitleProvider`]
+//! - [`subtitles::SubdlProvider`] — SubDL API v1
+//! - [`subtitles::PodnapisiProvider`] — Podnapisi (unverified)
+//!
+//! Test doubles (`StubSubtitleProvider` / `NotFoundSubtitleProvider` /
+//! `RecordingSubtitleProvider`) are gated behind the `test-utils` feature.
 
 pub mod error;
 pub mod gateway;

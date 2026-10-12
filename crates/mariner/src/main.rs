@@ -609,14 +609,6 @@ async fn main() {
         }
     }
 
-    // Wire the download service with configured cache dir + TTL.
-    state = state.with_downloads(wire_download_service(
-        pool.clone(),
-        &config,
-        config_store.clone(),
-        write_actor_handle.clone(),
-    ));
-
     // Wire the subtitle service with the configured cache dir — the AppState
     // default hardcodes `./data/subtitles` and would silently ignore
     // `config.subtitles.cache_dir` (and thus MARINER_SUBTITLES__CACHE_DIR).
@@ -629,37 +621,19 @@ async fn main() {
                 .with_write_actor(write_actor_handle.clone())
                 .with_pre_extract(config.subtitles.pre_extract)
                 .with_download_languages(config.subtitles.download.languages.clone());
-        if config.subtitles.download.enabled && !config.subtitles.download.api_key.is_empty() {
-            use mariner_core::{OpenSubtitlesProvider, SubtitleGateway, SubtitleProviderError};
-            let provider_name = config.subtitles.download.provider.as_str();
-            if !provider_name.eq_ignore_ascii_case("opensubtitles") {
-                tracing::warn!(
-                    provider = %provider_name,
-                    "unknown subtitle provider — download disabled (only \"opensubtitles\" is implemented)"
-                );
-            } else {
-                match OpenSubtitlesProvider::new(config.subtitles.download.api_key.clone()) {
-                    Ok(mut provider) => {
-                        if let Some(base) = &config.subtitles.download.base_url {
-                            provider = provider.with_base_url(base.clone());
-                        }
-                        let gateway = SubtitleGateway::new()
-                            .with_providers(vec![std::sync::Arc::new(provider)]);
-                        subtitle_service = subtitle_service.with_gateway(gateway);
-                        tracing::info!(
-                            provider = %provider_name,
-                            languages = ?config.subtitles.download.languages,
-                            "subtitle provider download enabled"
-                        );
-                    }
-                    Err(SubtitleProviderError::ProviderFailure(e)) => {
-                        tracing::warn!(error = %e, "subtitle provider client failed to build — download disabled");
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "subtitle provider setup failed — download disabled");
-                    }
-                }
-            }
+        // Build every enabled+configured provider, in priority order. The
+        // gateway is only attached when at least one provider is usable;
+        // otherwise search/download stays disabled (422).
+        let provider_config = &config.subtitles.download;
+        let providers = build_subtitle_providers(provider_config);
+        if !providers.is_empty() {
+            let gateway = mariner_core::SubtitleGateway::new().with_providers(providers);
+            tracing::info!(
+                providers = ?gateway.provider_names(),
+                languages = ?provider_config.languages,
+                "subtitle provider download enabled"
+            );
+            subtitle_service = subtitle_service.with_gateway(gateway);
         }
         if let Some(probe_pool) = state.probe_pool.clone() {
             subtitle_service = subtitle_service.with_probe_pool(probe_pool);
@@ -668,6 +642,20 @@ async fn main() {
         // registered below when `[subtitles] pre_extract` is on.
         state = state.with_subtitles(subtitle_service);
     }
+
+    // Wire the download service with configured cache dir + TTL, and hand it
+    // the subtitle service so a requested track can be burned into the
+    // offline rendition.
+    let subtitle_service = state.subtitle_service.clone();
+    state = state.with_downloads(
+        wire_download_service(
+            pool.clone(),
+            &config,
+            config_store.clone(),
+            write_actor_handle.clone(),
+        )
+        .with_subtitle_service(subtitle_service),
+    );
 
     // Wire the HLS service with the configured cache dir + TTL and the
     // resolved `[hardware]` encoder (the AppState default is./data/hls,
@@ -1459,6 +1447,93 @@ fn wire_download_service(
     DownloadService::new(pool, cache_dir, config.downloads.ttl_seconds)
         .with_config_store(config_store)
         .with_write_actor(write_actor)
+}
+
+/// Build one OpenSubtitles provider from its config.
+fn opensubtitles_provider(
+    cfg: &mariner_core::config::SubtitleProviderConfig,
+) -> Result<Box<dyn mariner_core::SubtitleProvider>, mariner_core::SubtitleProviderError> {
+    let mut provider = mariner_core::OpenSubtitlesProvider::new(cfg.api_key.clone())?;
+    if let Some(base) = &cfg.base_url {
+        provider = provider.with_base_url(base.clone());
+    }
+    Ok(Box::new(provider))
+}
+
+/// Build one SubDL provider from its config.
+fn subdl_provider(
+    cfg: &mariner_core::config::SubtitleProviderConfig,
+) -> Result<Box<dyn mariner_core::SubtitleProvider>, mariner_core::SubtitleProviderError> {
+    let mut provider = mariner_core::SubdlProvider::new(cfg.api_key.clone())?;
+    if let Some(base) = &cfg.base_url {
+        provider = provider.with_base_url(base.clone());
+    }
+    Ok(Box::new(provider))
+}
+
+/// Build the configured subtitle providers, in priority order.
+///
+/// Adding a provider is a new row in the spec table — the bin never
+/// special-cases a concrete provider's shape beyond its constructor. A provider
+/// is included only when enabled; keyed providers additionally need a non-empty
+/// key. A provider whose HTTP client fails to build is warned and skipped — one
+/// broken provider must never disable the others.
+///
+/// Podnapisi is intentionally **not** wired: it is unverified against the live
+/// service (non-standard TLS), so it stays out of the selectable set. Its
+/// implementation lives on in `mariner-providers` for a future verification
+/// pass.
+fn build_subtitle_providers(
+    config: &mariner_core::config::SubtitleDownloadConfig,
+) -> Vec<std::sync::Arc<dyn mariner_core::SubtitleProvider>> {
+    use mariner_core::config::SubtitleProviderConfig;
+
+    type Builder =
+        fn(
+            &SubtitleProviderConfig,
+        )
+            -> Result<Box<dyn mariner_core::SubtitleProvider>, mariner_core::SubtitleProviderError>;
+
+    /// One provider's identity, whether it needs a key, its config accessor,
+    /// and its constructor.
+    struct Spec {
+        name: &'static str,
+        keyed: bool,
+        config: fn(&mariner_core::config::SubtitleDownloadConfig) -> &SubtitleProviderConfig,
+        build: Builder,
+    }
+
+    let specs = [
+        Spec {
+            name: "opensubtitles",
+            keyed: true,
+            config: |c| &c.opensubtitles,
+            build: opensubtitles_provider,
+        },
+        Spec {
+            name: "subdl",
+            keyed: true,
+            config: |c| &c.subdl,
+            build: subdl_provider,
+        },
+    ];
+
+    let mut providers: Vec<std::sync::Arc<dyn mariner_core::SubtitleProvider>> = Vec::new();
+    for spec in &specs {
+        let provider_config = (spec.config)(config);
+        if !provider_config.enabled || (spec.keyed && provider_config.api_key.is_empty()) {
+            continue;
+        }
+        match (spec.build)(provider_config) {
+            Ok(provider) => providers.push(std::sync::Arc::from(provider)),
+            Err(e) => tracing::warn!(
+                provider = spec.name,
+                error = %e,
+                "subtitle provider disabled — client build failed"
+            ),
+        }
+    }
+    providers
 }
 
 /// HLS service with the configured cache dir + TTL, upgraded to the

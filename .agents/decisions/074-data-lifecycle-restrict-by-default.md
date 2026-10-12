@@ -15,6 +15,12 @@ policy its real home.
   rows that have no identity of their own and whose lifetime is strictly
   bounded by their parent -- for example a per-user `playback_state` row or a
   `user_favorites` row. Each exception is named here as it is introduced.
+  - **No-FK provenance exception:** `downloads.subtitle_track_id` records which
+    subtitle track was burned into a cached offline rendition. It carries no
+    foreign key by design — the column is provenance for an already-rendered
+    artifact, and the referenced track may be re-discovered or removed
+    independently of the file. Neither `RESTRICT` (blocks legitimate track
+    deletion) nor `SET NULL` (loses the provenance) is the right behaviour.
 - **Retention is explicit.** Append-only logs state their window and cap;
   the background prune task enforces them, not the write path. The activity
    feed keeps the newest 10,000 rows or 30 days, whichever is smaller. The

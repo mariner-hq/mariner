@@ -287,6 +287,10 @@ pub struct AdminDownloadResponse {
     pub user_id: String,
     pub username: String,
     pub device_id: String,
+    /// Quality tier name from the shared HLS ladder, if chosen.
+    pub tier_name: Option<String>,
+    /// Subtitle track burned into the video, if one was selected.
+    pub subtitle_track_id: Option<String>,
 }
 
 impl AdminDownloadResponse {
@@ -308,6 +312,8 @@ impl AdminDownloadResponse {
             user_id: d.user_id.to_string(),
             username: d.username.clone(),
             device_id: d.device_id.clone(),
+            tier_name: d.tier_name.clone(),
+            subtitle_track_id: d.subtitle_track_id.as_ref().map(ToString::to_string),
         }
     }
 }

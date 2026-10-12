@@ -31,6 +31,8 @@ pub async fn insert(
                 "device_id",
                 "file_path",
                 "file_size",
+                "tier_name",
+                "subtitle_track_id",
                 "created_at",
                 "expires_at",
             ],
@@ -41,6 +43,13 @@ pub async fn insert(
                 SqlValue::text(&download.device_id),
                 SqlValue::text(&download.file_path),
                 SqlValue::integer(download.file_size),
+                SqlValue::opt_text(download.tier_name.as_deref()),
+                SqlValue::opt_text(
+                    download
+                        .subtitle_track_id
+                        .as_ref()
+                        .map(crate::SubtitleId::as_str),
+                ),
                 SqlValue::integer(download.created_at),
                 SqlValue::integer(download.expires_at),
             ],
@@ -58,6 +67,8 @@ pub async fn insert(
         device_id: download.device_id.clone(),
         file_path: download.file_path.clone(),
         file_size: download.file_size,
+        tier_name: download.tier_name.clone(),
+        subtitle_track_id: download.subtitle_track_id.clone(),
         created_at: download.created_at,
         expires_at: download.expires_at,
     })
@@ -70,7 +81,7 @@ pub async fn find_by_id(
 ) -> Result<Download, ModelError> {
     sqlx::query_as::<_, Download>(
         "SELECT id, user_id, media_item_id, device_id, file_path,
-                file_size, created_at, expires_at
+                file_size, tier_name, subtitle_track_id, created_at, expires_at
          FROM downloads WHERE id = ?1",
     )
     .bind(&id)
@@ -89,7 +100,7 @@ pub async fn find_active_by_user_and_device(
 ) -> Result<Vec<Download>, ModelError> {
     sqlx::query_as::<_, Download>(
         "SELECT id, user_id, media_item_id, device_id, file_path,
-                file_size, created_at, expires_at
+                file_size, tier_name, subtitle_track_id, created_at, expires_at
          FROM downloads
          WHERE user_id = ?1 AND device_id = ?2 AND expires_at > ?3
          ORDER BY created_at DESC",
@@ -110,7 +121,7 @@ pub async fn find_active_by_user(
 ) -> Result<Vec<Download>, ModelError> {
     sqlx::query_as::<_, Download>(
         "SELECT id, user_id, media_item_id, device_id, file_path,
-                file_size, created_at, expires_at
+                file_size, tier_name, subtitle_track_id, created_at, expires_at
          FROM downloads
          WHERE user_id = ?1 AND expires_at > ?2
          ORDER BY created_at DESC",
@@ -171,7 +182,7 @@ pub async fn find_expired(
 ) -> Result<Vec<Download>, ModelError> {
     sqlx::query_as::<_, Download>(
         "SELECT id, user_id, media_item_id, device_id, file_path,
-                file_size, created_at, expires_at
+                file_size, tier_name, subtitle_track_id, created_at, expires_at
          FROM downloads WHERE expires_at <= ?1",
     )
     .bind(now)
@@ -189,7 +200,7 @@ pub async fn list_all(
 ) -> Result<Vec<DownloadWithUser>, ModelError> {
     sqlx::query_as::<_, DownloadWithUser>(
         "SELECT d.id, d.user_id, d.media_item_id, d.device_id, d.file_path,\n\
-                d.file_size, d.created_at, d.expires_at, u.username\n\
+                d.file_size, d.tier_name, d.subtitle_track_id, d.created_at, d.expires_at, u.username\n\
          FROM downloads d JOIN users u ON u.id = d.user_id\n\
          ORDER BY d.created_at DESC",
     )
@@ -219,7 +230,7 @@ pub async fn find_by_item_id(
 ) -> Result<Vec<Download>, ModelError> {
     sqlx::query_as::<_, Download>(
         "SELECT id, user_id, media_item_id, device_id, file_path,
-                file_size, created_at, expires_at
+                file_size, tier_name, subtitle_track_id, created_at, expires_at
          FROM downloads WHERE media_item_id = ?1",
     )
     .bind(item_id)
@@ -239,7 +250,7 @@ pub async fn find_by_item_ids(
     }
     let mut builder = sqlx::QueryBuilder::<Sqlite>::new(
         "SELECT id, user_id, media_item_id, device_id, file_path, \
-                file_size, created_at, expires_at \
+                file_size, tier_name, subtitle_track_id, created_at, expires_at \
          FROM downloads WHERE media_item_id IN (",
     );
     let mut separated = builder.separated(", ");
@@ -262,7 +273,7 @@ pub async fn find_by_user_id(
 ) -> Result<Vec<Download>, ModelError> {
     sqlx::query_as::<_, Download>(
         "SELECT id, user_id, media_item_id, device_id, file_path,
-                file_size, created_at, expires_at
+                file_size, tier_name, subtitle_track_id, created_at, expires_at
          FROM downloads WHERE user_id = ?1",
     )
     .bind(user_id)

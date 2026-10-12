@@ -3,93 +3,141 @@ import { CheckCircle2, Download } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Select } from "@/components/ui/Select";
-import { BROWSER_DEVICE_ID } from "@/lib/constants";
+import { useDownloadTiers, useRequestDownload } from "@/hooks/use-downloads";
+import { useSubtitleTracks } from "@/features/subtitles/hooks/use-subtitles";
+import { displayLanguage } from "@/lib/format";
 import { itemDisplayTitle } from "@/lib/item-title";
-import type { components } from "@/types/api";
 import { strings } from "@/lib/strings";
+import type { components } from "@/types/api";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 
 export interface DownloadDialogProps {
-  /** The target item — required, so the dialog can never render title-less
-   *  . */
+  /** The target item — required, so the dialog can never render title-less. */
   item: ItemResponse;
   onClose: () => void;
-  qualities: { value: string; size: string }[];
-  devices: string[];
   onStarted?: () => void;
 }
 
-/** Download dialog — quality + device, then starts the cache job (14). The
- *  parent mounts it conditionally per item, so selections reset on remount. */
-export function DownloadDialog({ item, onClose, qualities, devices, onStarted }: DownloadDialogProps) {
-  const [quality, setQuality] = useState("720p");
-  // Stable id for local playback — never a localized string, so the value
-  // can't change meaning under i18n.
-  const [device, setDevice] = useState(BROWSER_DEVICE_ID);
-  const [started, setStarted] = useState(false);
+/**
+ * Download dialog — pick a quality tier (from the item's source-aware ladder)
+ * and, optionally, one of the item's existing subtitle tracks to burn in. The
+ * subtitle is chosen from tracks already available for the item — never
+ * fetched from a provider here. The request transcodes and caches server-side.
+ */
+export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps) {
+  const tiers = useDownloadTiers(item.id);
+  const tracks = useSubtitleTracks(item.id, true);
+  const request = useRequestDownload(item.id);
+  const [tier, setTier] = useState<string | null>(null);
+  const [subtitleTrackId, setSubtitleTrackId] = useState<string | null>(null);
 
-  // Latest-callback ref so the completion timer below never depends on the
-  // caller's inline onClose identity.
+  const tierOptions = (tiers.data?.tiers ?? []).map((available) => ({
+    value: available.name,
+    label: strings.downloads.tierOption(
+      available.name,
+      available.width,
+      available.height,
+      available.video_bitrate_kbps,
+    ),
+  }));
+
+  // The effective tier is derived: the user's pick when still valid, else 720p,
+  // else the first available rung — never synchronized via an effect.
+  const effectiveTier =
+    tier != null && tierOptions.some((option) => option.value === tier)
+      ? tier
+      : (tierOptions.find((option) => option.value === "720p")?.value ?? tierOptions.at(0)?.value ?? "");
+
+  const subtitleOptions = [
+    { value: "", label: strings.downloads.subtitlesNone },
+    ...(tracks.data ?? [])
+      .filter((track) => track.servable)
+      .map((track) => ({
+        value: track.id,
+        label: track.language
+          ? (displayLanguage(track.language) ?? track.language)
+          : (track.title ?? track.format),
+      })),
+  ];
+
+  // On success, hold the check briefly then close. Latest-callback refs keep
+  // the timer from restarting on every parent render.
+  const done = request.isSuccess;
   const onCloseRef = useRef(onClose);
+  const onStartedRef = useRef(onStarted);
   useEffect(() => {
     onCloseRef.current = onClose;
+    onStartedRef.current = onStarted;
   });
-
-  // Effect-owned timer: clears on unmount and when `started` flips back.
   useEffect(() => {
-    if (!started) return;
-    const timeout = window.setTimeout(() => {
-      setStarted(false);
-      onCloseRef.current();
-    }, 1_400);
+    if (!done) return;
+    onStartedRef.current?.();
+    const timeout = window.setTimeout(() => onCloseRef.current(), 1_400);
     return () => window.clearTimeout(timeout);
-  }, [started]);
+  }, [done]);
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={strings.downloads.dialogTitle}>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={strings.downloads.dialogTitle}
+    >
       <p className="text-sm font-medium text-on-surface">{itemDisplayTitle(item)}</p>
       <p className="mt-1 text-xs text-on-surface-variant">{strings.downloads.dialogBody}</p>
 
       <div className="mt-5 space-y-4">
         <div className="space-y-2">
-          <label htmlFor="dl-quality" className="block text-label-md uppercase tracking-wider text-on-surface-variant">
+          <label
+            htmlFor="dl-quality"
+            className="block text-label-md uppercase tracking-wider text-on-surface-variant"
+          >
             {strings.downloads.quality}
           </label>
           <Select
             id="dl-quality"
-            value={quality}
-            onChange={(event) => setQuality(event.target.value)}
-            options={qualities.map((option) => ({ value: option.value, label: strings.downloads.qualityOption(option.value, option.size) }))}
+            value={effectiveTier}
+            onChange={(event) => setTier(event.target.value)}
+            options={tierOptions}
+            disabled={tiers.isLoading || done}
             className="w-full"
           />
         </div>
-        <div className="space-y-2">
-          <label htmlFor="dl-device" className="block text-label-md uppercase tracking-wider text-on-surface-variant">
-            {strings.downloads.device}
-          </label>
-          <Select
-            id="dl-device"
-            value={device}
-            onChange={(event) => setDevice(event.target.value)}
-            options={[{ value: BROWSER_DEVICE_ID, label: strings.player.thisBrowser }, ...devices.map((name) => ({ value: name, label: name }))]}
-            className="w-full"
-          />
-        </div>
+
+        {subtitleOptions.length > 1 && (
+          <div className="space-y-2">
+            <label
+              htmlFor="dl-subtitles"
+              className="block text-label-md uppercase tracking-wider text-on-surface-variant"
+            >
+              {strings.downloads.subtitleTrack}
+            </label>
+            <Select
+              id="dl-subtitles"
+              value={subtitleTrackId ?? ""}
+              onChange={(event) => setSubtitleTrackId(event.target.value || null)}
+              options={subtitleOptions}
+              disabled={done}
+              className="w-full"
+            />
+          </div>
+        )}
+
         <Button
           variant="accent"
           className="w-full gap-2"
-          onClick={() => {
-            setStarted(true);
-            onStarted?.();
-          }}
-          disabled={started}
+          onClick={() => request.mutate({ tier: effectiveTier, subtitleTrackId })}
+          disabled={request.isPending || done || tierOptions.length === 0}
         >
-          {started ? (
+          {done ? (
             <>
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              {strings.downloads.downloading}
+              {strings.downloads.complete}
             </>
+          ) : request.isPending ? (
+            strings.downloads.downloading
           ) : (
             <>
               <Download className="h-4 w-4" aria-hidden="true" />
@@ -97,6 +145,21 @@ export function DownloadDialog({ item, onClose, qualities, devices, onStarted }:
             </>
           )}
         </Button>
+        {tiers.isError && (
+          <p role="alert" className="text-label-md text-error">
+            {strings.downloads.optionsFailed}
+          </p>
+        )}
+        {tracks.isError && (
+          <p role="alert" className="text-label-md text-error">
+            {strings.downloads.tracksFailed}
+          </p>
+        )}
+        {request.isError && (
+          <p role="alert" className="text-label-md text-error">
+            {strings.downloads.failed}
+          </p>
+        )}
       </div>
     </Dialog>
   );

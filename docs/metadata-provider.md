@@ -214,10 +214,15 @@ future provider task. A task is crafted from them: **MAR-038**.
   client_credentials for a Bearer token. **4 req/s, max 8 in-flight**; tokens
   expire in 60 days; max 25 active tokens per app. Apicalypse query language;
   no browser/CORS (server-side only). Docs: <https://api-docs.igdb.com>
-- **OpenSubtitles** -- ⚠️ **NOT VERIFIED** -- every official docs source was
-  unreachable on 2026-08-01 (404s, Cloudflare challenge, dead spec repo).
-  Relevant to MAR-030 (subtitle extraction) -- needs a human browser to confirm
-  the current docs location and free-tier terms before any integration work.
+- **OpenSubtitles** -- `https://api.opensubtitles.com/api/v1`. Search/download
+  (happy path) manually validated against the live service; request/response
+  shape cross-checked against a reference client. Episode searches use
+  `parent_imdb_id`/`parent_tmdb_id` + `season_number`/`episode_number`.
+  Documented docs are JS-rendered; exact error codes/quota tuning still need
+  confirmation. Also: **SubDL** (`https://api.subdl.com/api/v1`, official API
+  docs, free 2,000 req/day) and **Podnapisi** (`https://www.podnapisi.net`,
+  keyless, shape from a reference client, unverified). Relevant to
+  MAR-030/MAR-111 (subtitle extraction + ecosystem).
 
 ---
 
@@ -265,7 +270,10 @@ user keys only; no bundled keys** (see Decisions, 2026-08-01).
 The following could not be verified from official sources on 2026-08-01:
 
 - **Fanart.tv** -- Cloudflare-gated; key process and rate limits unconfirmed.
-- **OpenSubtitles** -- all docs unreachable; free tier, key, and quotas unknown.
+- **OpenSubtitles** -- search/download manually validated (happy path); the
+  official docs are JS-rendered; error codes/quota tuning unconfirmed.
+- **Podnapisi** -- API shape taken from a reference client; unverified against
+  the live service, and its TLS configuration is non-standard.
 - **AniDB** -- Cloudflare-blocked, no archived docs.
 - **MyAnimeList v2** -- docs login-gated; rate limits unknown.
 - **Douban** -- unreachable from research environment (geo-blocked).
