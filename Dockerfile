@@ -71,6 +71,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 COPY crates/ ./crates/
 COPY migrations/ ./migrations/
 
+# BuildKit may cache the `COPY crates/` layer and the /build/target cargo cache
+# in a way that leaves a stale workspace-crate artifact (cargo's freshness
+# check is mtime-based, and COPY does not always advance mtimes past the cached
+# fingerprint — especially when the same builder also builds another checkout).
+# Touch the copied sources so cargo re-hashes/recompiles the workspace crates;
+# the dependency crates remain cached.
+RUN find crates -type f -exec touch {} +
+
 # --locked: Cargo.lock is committed — reproducible builds.
 # --bin mariner: only the server binary, not the bench harness.
 # The /build/target cache mount is the big one: cargo only recompiles the
