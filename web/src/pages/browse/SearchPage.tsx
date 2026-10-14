@@ -137,7 +137,7 @@ export function SearchPage() {
         tabIndex={-1}
         className="relative flex max-h-dialog w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-outline-variant bg-surface-container-high shadow-2xl focus:outline-none"
       >
-        <div className="border-b border-outline-variant/30 p-4">
+        <div className="p-4">
           <form onSubmit={onSubmit} className="relative" role="search">
             <button
               type="submit"
@@ -158,7 +158,7 @@ export function SearchPage() {
           </form>
 
           <div className="mt-4">
-            <Tabs tabs={FILTER_TABS} value={filter} onValueChange={onFilterChange} />
+            <Tabs tabs={FILTER_TABS} value={filter} onValueChange={onFilterChange} className="border-b-0" />
           </div>
         </div>
 

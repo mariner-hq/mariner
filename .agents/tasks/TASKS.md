@@ -133,3 +133,18 @@
   "skip for now" (no re-entry point once skipped); polish wizard copy, layout,
   and empty/error states. UI/UX only — the wizard's behavior is verified and
   closed.
+- MAR-162 — ADR-075 decomposition debt (crate-agnostic, pure moves): the
+  browse/search/home work shrank `write_actor/enrich.rs` (1129 → 857) by
+  splitting out `scores.rs`/`artwork.rs`, but several units still sit at or
+  past the ADR-075 trigger. (1) `crates/db/src/write_actor/mod.rs` (~1308
+  non-test) is a façade that grew logic — split the `WriteActor` core
+  (connection, dispatch loop, `WriteError`) from the handler re-exports it
+  currently carries. (2) `crates/api/src/routes/dto/catalog.rs` (~1748) →
+  `dto/catalog/` submodules (items/shows/people/…), parent re-exports the
+  names. (3) `crates/db/src/test_support.rs` (~2171) → `test_support/`
+  directory. (4) Two flat directories past ~10 modules — `core/services/
+  catalog/` (15) and `api/routes/catalog/` (18) — group into bounded-context
+  subdirs, parent re-exporting the historical flat names. (5) `linkage.rs`
+  (~904) and `browse_query/repo.rs` (~946) are approaching the line; regroup
+  them when the next change touches them. Every step is a pure move: no public
+  path changes (ADR-075 façade rule).

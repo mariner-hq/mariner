@@ -63,6 +63,17 @@ export function sortFieldLabel(field: SortField): string {
   return SORT_FIELD_LABELS[field];
 }
 
+/** One-line help for the sort fields whose meaning is not self-evident. */
+const SORT_FIELD_HINTS: Partial<Record<SortField, string>> = {
+  rating: strings.browse.sortRatingHint,
+  popularity: strings.browse.sortPopularityHint,
+  mariner_score: strings.browse.sortMarinerScoreHint,
+};
+
+export function sortFieldHint(field: string): string | undefined {
+  return SORT_FIELD_HINTS[field as SortField];
+}
+
 export const SORT_FIELD_OPTIONS = SORT_FIELDS.map((field) => ({
   value: field,
   label: SORT_FIELD_LABELS[field],

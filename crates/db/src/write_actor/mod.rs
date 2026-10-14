@@ -1293,6 +1293,7 @@ impl WriteActor {
     }
 }
 
+mod artwork;
 mod batch;
 mod devices;
 mod enrich;
@@ -1302,6 +1303,7 @@ mod maintenance;
 mod markers;
 mod playback;
 mod probe;
+mod scores;
 mod sessions;
 
 #[cfg(test)]
