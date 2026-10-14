@@ -4,12 +4,17 @@
 use super::*;
 use crate::test_support::test_db;
 
-fn sample(provider: &str, metric: ScoreMetric, normalized: f64, votes: Option<i64>) -> ScoreSample {
+fn sample(
+    provider: &str,
+    metric: ScoreMetric,
+    normalized: f64,
+    sample_size: Option<i64>,
+) -> ScoreSample {
     ScoreSample {
         provider: provider.to_owned(),
         metric,
         normalized,
-        sample_size: votes,
+        sample_size,
     }
 }
 
@@ -64,14 +69,14 @@ fn aggregate_returns_none_without_samples() {
 }
 
 #[test]
-fn votes_is_a_sample_size_not_an_attention_signal() {
-    assert!(!ScoreMetric::Votes.is_attention());
-    let (score, popularity) = aggregate(&[
-        sample("tmdb", ScoreMetric::UserRating, 80.0, Some(1000)),
-        sample("tmdb", ScoreMetric::Votes, 50.0, None),
-    ]);
-    assert!(score.is_some());
-    assert_eq!(popularity, None, "votes must never feed mariner_popularity");
+fn only_popularity_is_an_attention_signal() {
+    // Quality feeds `mariner_score`; popularity alone feeds `mariner_popularity`.
+    assert!(ScoreMetric::Popularity.is_attention());
+    assert!(!ScoreMetric::UserRating.is_attention());
+    assert!(!ScoreMetric::CriticRating.is_attention());
+    assert!(ScoreMetric::UserRating.is_quality());
+    assert!(ScoreMetric::CriticRating.is_quality());
+    assert!(!ScoreMetric::Popularity.is_quality());
 }
 
 #[test]

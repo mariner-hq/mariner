@@ -44,15 +44,16 @@ impl ScoreEntity {
 /// A provider score metric.
 ///
 /// `user_rating`/`critic_rating` are quality signals that feed the Mariner
-/// score; `popularity`/`votes` are attention signals that feed the Mariner
+/// score; `popularity` is the attention signal that feeds the Mariner
 /// popularity. A provider contributes only the metrics it actually reports.
+/// A rating's vote count is a sample size, carried on that row's
+/// [`sample_size`](NewProviderScore::sample_size), never a metric of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScoreMetric {
     UserRating,
     CriticRating,
     Popularity,
-    Votes,
 }
 
 impl ScoreMetric {
@@ -61,7 +62,6 @@ impl ScoreMetric {
             ScoreMetric::UserRating => "user_rating",
             ScoreMetric::CriticRating => "critic_rating",
             ScoreMetric::Popularity => "popularity",
-            ScoreMetric::Votes => "votes",
         }
     }
 
@@ -70,7 +70,6 @@ impl ScoreMetric {
             "user_rating" => Some(ScoreMetric::UserRating),
             "critic_rating" => Some(ScoreMetric::CriticRating),
             "popularity" => Some(ScoreMetric::Popularity),
-            "votes" => Some(ScoreMetric::Votes),
             _ => None,
         }
     }
@@ -81,7 +80,6 @@ impl ScoreMetric {
     }
 
     /// Whether this metric is an attention signal (feeds `mariner_popularity`).
-    /// `Votes` is a sample size, never a blended signal.
     pub fn is_attention(self) -> bool {
         matches!(self, ScoreMetric::Popularity)
     }
@@ -141,23 +139,12 @@ pub struct ScoreSample {
     pub sample_size: Option<i64>,
 }
 
-impl From<&ProviderScore> for ScoreSample {
-    fn from(score: &ProviderScore) -> Self {
-        Self {
-            provider: score.provider.clone(),
-            metric: score.metric,
-            normalized: score.normalized,
-            sample_size: score.sample_size,
-        }
-    }
-}
-
 /// Map a provider-native value onto 0..100.
 ///
 /// Ratings scale linearly across the declared `[scale_min, scale_max]`.
-/// Attention signals (`popularity`/`votes`) are unbounded and heavy-tailed, so
-/// they use `log1p` compression with `scale_max` as the 100 anchor. The result
-/// is always clamped to 0..100.
+/// The attention signal (`popularity`) is unbounded and heavy-tailed, so it
+/// uses `log1p` compression with `scale_max` as the 100 anchor. The result is
+/// always clamped to 0..100.
 pub fn normalize(metric: ScoreMetric, value: f64, scale_min: f64, scale_max: f64) -> f64 {
     match metric {
         ScoreMetric::UserRating | ScoreMetric::CriticRating => {
@@ -167,7 +154,7 @@ pub fn normalize(metric: ScoreMetric, value: f64, scale_min: f64, scale_max: f64
             }
             ((value - scale_min) / span * 100.0).clamp(0.0, 100.0)
         }
-        ScoreMetric::Popularity | ScoreMetric::Votes => {
+        ScoreMetric::Popularity => {
             let floor = scale_min.max(0.0);
             let ceiling = scale_max.max(floor);
             if ceiling <= 0.0 {
@@ -197,7 +184,6 @@ pub fn provider_scale(provider: &str, metric: ScoreMetric) -> (f64, f64) {
             "tvdb" => (0.0, 100_000.0),
             _ => (0.0, 1_000.0),
         },
-        ScoreMetric::Votes => (0.0, 1_000_000.0),
     }
 }
 

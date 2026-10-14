@@ -26,10 +26,11 @@ the cold start deterministically and names the seam the AI lane replaces.
   stopgap.
 - **User-action rails are untouched.** Continue-watching, up-next, and
   favorites are ownership/recency lists driven by playback and account state;
-  the policy orders only the *discovery* surfaces (featured, and any
-  top-rated/popular rail). Their gating and semantics stay exactly as they are.
+  the policy orders only the *discovery* surface — today the featured hero, and
+  any future top-rated/popular rail. Their gating and semantics stay exactly as
+  they are.
 - **Opt-out is explicit.** A per-profile preference selects the ordering
-  (smart vs recency) with a global default, using the existing preference
+  (smart vs recency), defaulting to smart, using the existing preference
   registry (ADR-072). A self-hosted device that wants plain recency says so;
   nothing is inferred about "AI capability".
 - **Replaceable, not disposable.** `HomeOrdering` is the seam MAR-135 will

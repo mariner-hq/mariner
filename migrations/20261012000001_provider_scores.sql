@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS provider_scores (
     entity_id    TEXT NOT NULL,
     provider     TEXT NOT NULL,
     metric       TEXT NOT NULL CHECK(metric IN
-                   ('user_rating','critic_rating','popularity','votes')),
+                   ('user_rating','critic_rating','popularity')),
     value        REAL NOT NULL,
     scale_min    REAL NOT NULL,
     scale_max    REAL NOT NULL,
@@ -39,14 +39,10 @@ CREATE TABLE IF NOT EXISTS provider_scores (
     UNIQUE(entity_type, entity_id, provider, metric)
 );
 
--- "Every score for one entity" (the detail page's source list).
-CREATE INDEX IF NOT EXISTS idx_provider_scores_entity
-    ON provider_scores(entity_type, entity_id);
-
--- Per-provider filtering in the browse engine: WHERE provider=? AND metric=?
--- AND normalized <op> ?.
-CREATE INDEX IF NOT EXISTS idx_provider_scores_lookup
-    ON provider_scores(provider, metric, normalized);
+-- No secondary index: the probe shapes are either the per-entity EXISTS used by
+-- the browse engine (`WHERE entity_type = ? AND entity_id = ? AND ...`) or the
+-- per-entity `find_for_entity`, and the UNIQUE (entity_type, entity_id, ...)
+-- autoindex already serves both. Nothing filters by (provider, metric) alone.
 
 -- Normalized aggregates on the content rows (ADR-080). 0..100; NULL when no
 -- provider supplied the signal. These are the sort/filter columns the browse

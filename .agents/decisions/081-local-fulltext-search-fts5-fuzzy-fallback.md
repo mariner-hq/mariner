@@ -14,14 +14,21 @@ This ADR removes the deferral.
   spike confirmed `unicode61 remove_diacritics 2`, prefix queries, and `bm25`
   ranking through the same engine sqlx uses.
 - **One standalone index, triggers keep it exact.** A regular (content-storing)
-  FTS5 table over effective titles, overviews, and person names, with
-  `entity_type` / `entity_id` / `library_id` stored `UNINDEXED`.
-  `AFTER INSERT/UPDATE/DELETE` triggers on `media_metadata`, `tv_shows`, and
-  `people` (and the credit join tables for the denormalized credit text) keep
-  it in sync inside the WriteActor's serialized writes — no raw write outside
-  the actor. A `rebuild` routine covers recovery and tests. External-content
+  FTS5 table over effective (override-aware) non-episode item titles/overviews
+  and show titles/overviews, with `entity_type` / `entity_id` / `library_id`
+  stored `UNINDEXED`. `AFTER INSERT/UPDATE/DELETE` triggers on `media_metadata`,
+  `tv_shows`, and `metadata_overrides` keep it in sync inside the WriteActor's
+  serialized writes — no raw write outside the actor. Each FTS row is addressed
+  by its integer `rowid` through a `search_index_rows` map, so a sync delete
+  seeks the row instead of scanning the whole FTS index (enrichment upserts
+  `media_metadata` on the hot path). The index is built by the migration's
+  initial `INSERT`; there is no separate rebuild entry point. External-content
   FTS5 is rejected because the content tables carry UUID TEXT primary keys, so
-  the rowid mapping would be an extra indirection with no benefit.
+  the rowid mapping would be an extra indirection with no benefit. Episodes are
+  not indexed (the items branch requires `season_id IS NULL`, and shows match
+  episode titles via the existing `LIKE`), and people are not indexed (no
+  production predicate queries `entity_type='person'`, so those rows were
+  write-only bloat — people search remains the credit-gated `LIKE` path).
 - **As-you-type ranking.** The query is tokenized, quoted for safety, and the
   final token gets a `*` prefix, so partial typing and multi-word queries work.
   Results rank by `bm25(fts)` with weights favouring title over overview over
@@ -34,10 +41,16 @@ This ADR removes the deferral.
   credit count.
 - **Fuzzy is a scarce-result fallback, never the primary path.** When the
   ranked result set is below a threshold, a fuzzy pass runs on the token:
-  candidate terms are pulled from a character-bigram index (bigram overlap
-  survives transpositions — the spike showed `aavtra`/`avatar` share the `av`
-  bigram), then reranked by Damerau-Levenshtein distance. The top candidate
-  becomes a **"Did you mean"** suggestion and its matches are appended. The
+  candidate terms are pulled from `search_vocab` — an `fts5vocab` view over
+  `search_index` (a live view of the index, nothing to keep in sync) — bounded
+  by term length and kept when they share a character bigram with the typo
+  (bigram overlap survives transpositions — the spike showed
+  `aavtra`/`avatar` share the `av` bigram). Bigram filtering and reranking by
+  Damerau-Levenshtein distance are pure-Rust; there is no bigram index, and the
+  candidate set is capped. The top candidate becomes a **"Did you mean"**
+  suggestion and its matches are appended, but only when the corrected term
+  matches content the requesting viewer may see, so a near-miss typo cannot
+  reveal a restricted title. The query is bounded at the request boundary. The
   spike proved `trigram` cannot do this (`aavtra` and `avatar` share no
   trigram), so trigram is used at most as a substring accelerator, never as the
   fuzzy mechanism. The fallback is pure-Rust and in-repo; a heavyweight search
@@ -55,18 +68,3 @@ This ADR removes the deferral.
 three copies of it guarantee the count and the list drift. One FTS5 predicate
 with bm25 and an optional fuzzy tail gives relevance and typo tolerance while
 staying entirely inside the database the project already ships.
-
-**Amendment (2026-10-09):** the sweep hardened the shipped shape to match these
-words. (1) Sync triggers address each FTS row by its integer `rowid` through a
-`search_index_rows` map instead of deleting by the UNINDEXED `entity_type`/
-`entity_id` payload columns, which scanned the whole FTS index on every source
-write (enrichment is on the hot path). (2) The index stores the **effective**
-(override-aware) title/overview, with triggers on `metadata_overrides`, so a
-manually edited title is searchable. (3) Person rows are **not** indexed: no
-production predicate queried `entity_type='person'`, and people search remains
-the credit-gated `LIKE` path, so the write-only rows were removed. (4) Episode
-metadata is not indexed (episodes never surface; shows match episode titles via
-the existing `LIKE`). (5) The fuzzy fallback's suggestion is only surfaced when
-the corrected term matches content the requesting viewer may see, so a near-miss
-typo cannot reveal a restricted title. (6) The query is bounded at the request
-boundary and the fuzzy candidate set is capped.

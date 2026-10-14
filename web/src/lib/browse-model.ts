@@ -261,7 +261,7 @@ function parseParam(key: string, raw: string): Omit<FilterClause, "id"> | null {
 export const DEFAULT_PROVIDER_SCORE = { provider: "tmdb", metric: "user_rating" } as const;
 
 /** The metric tokens the API's `ScoreMetric` accepts (validated at decode). */
-const SCORE_METRICS = ["user_rating", "critic_rating", "popularity", "votes"] as const;
+const SCORE_METRICS = ["user_rating", "critic_rating", "popularity"] as const;
 
 /** Decode one param payload; `null` when it cannot be a value for the field. */
 function parseValue(field: FilterField, operator: FilterOperator, raw: string): FilterValue | null {

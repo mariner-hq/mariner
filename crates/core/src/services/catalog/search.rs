@@ -80,7 +80,6 @@ impl SearchService {
 
     /// The raw query execution, shared by the initial search and the corrected
     /// retry so both paths cannot drift.
-    #[allow(clippy::too_many_arguments)]
     async fn run_query(
         &self,
         query: &str,
