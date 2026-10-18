@@ -8,6 +8,7 @@ import {
   parseSortToken,
   setListParam,
   setNumberParam,
+  setProviderScoreParam,
   setTextParam,
   serializeSortList,
   sortToken,
@@ -176,6 +177,11 @@ describe("param setters", () => {
     expect(setListParam(empty, "genre", ["g1", "g2"])).toEqual({ genre_in: "g1,g2" });
     expect(setTextParam(empty, "company", "contains", "  A24  ")).toEqual({ company_contains: "A24" });
   });
+
+  it("clamps the Mariner score to the 0–100 axis the API validates", () => {
+    expect(setNumberParam(empty, "mariner_score", "gte", "150")).toEqual({ mariner_score_gte: "100" });
+    expect(setNumberParam(empty, "mariner_score", "lte", "-5")).toEqual({ mariner_score_lte: "0" });
+  });
 });
 
 describe("chip labels", () => {
@@ -186,6 +192,17 @@ describe("chip labels", () => {
     );
     // Without a lookup the stored token is the honest fallback.
     expect(clauseLabel(genre)).toBe("Genre: g1");
+  });
+
+  it("resolves library and person ids to names", () => {
+    const [library] = filterClauses({ library_in: "lib-1" });
+    const [person] = filterClauses({ person_in: "p-1" });
+    expect(
+      clauseLabel(library, { libraryName: (id) => (id === "lib-1" ? "Movies" : undefined) }),
+    ).toBe("Library: Movies");
+    expect(
+      clauseLabel(person, { personName: (id) => (id === "p-1" ? "Keanu Reeves" : undefined) }),
+    ).toBe("Person: Keanu Reeves");
   });
 
   it("labels the range and text fields the sheet can build", () => {
@@ -213,5 +230,31 @@ describe("chip labels", () => {
   it("falls back to a field/value summary for vocabulary the sheet does not build", () => {
     const [runtime] = filterClauses({ runtime_gte: "90" });
     expect(clauseLabel(runtime)).toBe("runtime: 90");
+  });
+});
+
+describe("per-provider score clauses", () => {
+  it("round-trips a provider score clause through the URL", () => {
+    const params = setProviderScoreParam({}, "gte", "rottentomatoes", "critic_rating", "80");
+    expect(params).toEqual({ provider_score_gte: "rottentomatoes:critic_rating:80" });
+
+    const [clause] = filterClauses(params);
+    expect(clause.field).toBe("provider_score");
+    expect(clause.value).toEqual({
+      type: "provider_score",
+      value: { provider: "rottentomatoes", metric: "critic_rating", threshold: 80 },
+    });
+    expect(clauseLabel(clause)).toContain("80");
+  });
+
+  it("drops an incomplete provider score param", () => {
+    expect(filterClauses({ provider_score_gte: "rottentomatoes:critic_rating" })).toEqual([]);
+    expect(setProviderScoreParam({}, "gte", "rottentomatoes", "critic_rating", "")).toEqual({});
+  });
+
+  it("clamps the threshold to 0–100 so the URL cannot 422", () => {
+    expect(setProviderScoreParam({}, "gte", "tmdb", "user_rating", "150")).toEqual({
+      provider_score_gte: "tmdb:user_rating:100",
+    });
   });
 });

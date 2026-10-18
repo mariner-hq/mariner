@@ -1,5 +1,7 @@
+import { Info } from "lucide-react";
 import { displayLanguage, displayRegion, fileExtension, formatCodec, formatCurrency, formatProvider } from "@/lib/format";
 import { strings } from "@/lib/strings";
+import { Tooltip } from "@/components/ui/Tooltip";
 import type { components } from "@/types/api";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
@@ -24,10 +26,13 @@ export function ItemDetailSidebar({
         ? `${strings.detail.ratingValue(item.vote_average)} (${strings.detail.voteCount(item.vote_count)})`
         : strings.detail.ratingValue(item.vote_average)
       : null;
-  const rows = [
+  const marinerValue =
+    item.mariner_score != null ? strings.detail.marinerScoreValue(item.mariner_score) : null;
+  const rows: { label: string; value: string | null | undefined; hint?: string }[] = [
     { label: strings.detail.year, value: year ? String(year) : null },
     { label: strings.detail.runtimeLabel, value: runtimeMinutes ? strings.detail.runtime(runtimeMinutes) : null },
-    { label: strings.detail.rating, value: ratingValue },
+    { label: strings.detail.rating, value: ratingValue, hint: strings.browse.sortRatingHint },
+    { label: strings.detail.marinerScore, value: marinerValue, hint: strings.detail.marinerScoreHint },
     ...(technical
       ? [
           {
@@ -58,7 +63,20 @@ export function ItemDetailSidebar({
     <aside className="space-y-4">
       {rows.map((entry) => (
         <div key={entry.label} className="flex items-center justify-between border-b border-outline-variant/20 pb-3">
-          <span className="text-label-md uppercase tracking-wider text-on-surface-variant">{entry.label}</span>
+          <span className="flex items-center gap-1 text-label-md uppercase tracking-wider text-on-surface-variant">
+            {entry.label}
+            {entry.hint && (
+              <Tooltip content={entry.hint}>
+                <button
+                  type="button"
+                  aria-label={entry.hint}
+                  className="text-on-surface-variant transition-colors hover:text-on-surface"
+                >
+                  <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </Tooltip>
+            )}
+          </span>
           <span className="text-body-md text-on-surface">{entry.value}</span>
         </div>
       ))}

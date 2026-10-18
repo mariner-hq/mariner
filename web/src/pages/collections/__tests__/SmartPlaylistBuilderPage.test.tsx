@@ -29,6 +29,7 @@ import { SmartPlaylistBuilderPage } from "../SmartPlaylistBuilderPage";
 
 const mocks = createClientMocks(clientRef.current!);
 const listPostMock = mocks("smart_playlists.list.post");
+const updatePutMock = mocks("smart_playlists.update.put");
 const browseMock = mocks("browse.list.post");
 const genresMock = mocks("genres.list.get");
 
@@ -37,6 +38,7 @@ const GENRE = { id: "g-1", name: "Sci-Fi", item_count: 3, image_url: null, creat
 beforeEach(() => {
   navigate.mockReset();
   listPostMock.mockReset();
+  updatePutMock.mockReset();
   browseMock.mockReset();
   genresMock.mockReset();
   genresMock.mockResolvedValue(apiOk([GENRE]));
@@ -164,5 +166,77 @@ describe("SmartPlaylistBuilderPage", () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({ to: "/smart-playlists/$id", params: { id: "pl-1" } }),
     );
+  });
+
+  it("hydrates an existing playlist and PUTs the edited definition", async () => {
+    updatePutMock.mockResolvedValue(
+      apiOk({ id: "pl-9", name: "Renamed", rules: null, sorts: null, created_at: 1, updated_at: 2 }),
+    );
+    const playlist = {
+      id: "pl-9",
+      name: "Weekend Sci-Fi",
+      rules: {
+        kind: "group",
+        conjunction: "and",
+        children: [
+          {
+            kind: "group",
+            conjunction: "and",
+            children: [
+              { kind: "clause", field: "watched", operator: "eq", value: { type: "bool", value: true } },
+            ],
+          },
+        ],
+      },
+      sorts: "rating_desc",
+      created_at: 1,
+      updated_at: 2,
+    };
+    renderWithProvider(<SmartPlaylistBuilderPage playlist={playlist} />);
+
+    expect(
+      screen.getByRole("heading", { name: strings.collections.editPlaylistTitle }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(strings.collections.nameLabel)).toHaveValue("Weekend Sci-Fi");
+    expect(screen.getByLabelText(strings.collections.ruleField(1))).toHaveValue("watched");
+
+    fireEvent.change(screen.getByLabelText(strings.collections.nameLabel), {
+      target: { value: "Renamed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: strings.collections.savePlaylist }));
+
+    await waitFor(() => expect(updatePutMock).toHaveBeenCalled());
+    const [id, body] = updatePutMock.mock.calls[0];
+    expect(id).toBe("pl-9");
+    expect(body.name).toBe("Renamed");
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "/smart-playlists/$id", params: { id: "pl-9" } }),
+    );
+  });
+
+  it("preserves the engine default sort when editing a playlist with no stored sort", async () => {
+    updatePutMock.mockResolvedValue(
+      apiOk({ id: "pl-2", name: "Cozy", rules: null, sorts: null, created_at: 1, updated_at: 2 }),
+    );
+    const playlist = {
+      id: "pl-2",
+      name: "Cozy",
+      rules: { kind: "group", conjunction: "and", children: [] },
+      sorts: null,
+      created_at: 1,
+      updated_at: 2,
+    };
+    renderWithProvider(<SmartPlaylistBuilderPage playlist={playlist} />);
+
+    // A stored null means title ascending; the builder must not silently switch
+    // the playlist to "date added" on an untouched save.
+    expect(screen.getByRole("button", { name: strings.library.sortBy })).toHaveTextContent(
+      strings.library.title,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: strings.collections.savePlaylist }));
+    await waitFor(() => expect(updatePutMock).toHaveBeenCalled());
+    const [, body] = updatePutMock.mock.calls[0];
+    expect(body.sorts).toEqual(["title_asc"]);
   });
 });

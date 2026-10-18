@@ -349,6 +349,26 @@ async fn enrich_item_full_persists_movie_no_waste_fields() {
             .expect("status column");
     assert_eq!(status.as_deref(), Some("Released"));
 
+    // Cross-provider score registry + the normalized Mariner aggregate: the
+    // stub's 7.5/10 rating normalizes to 75 on the 0..100 axis.
+    let scores = mariner_db::models::provider_score::find_for_entity(
+        &pool,
+        mariner_db::models::provider_score::ScoreEntity::Movie,
+        &item.id.to_string(),
+    )
+    .await
+    .expect("provider scores");
+    assert_eq!(scores.len(), 1);
+    assert_eq!(scores[0].provider, "stub");
+    assert_eq!(scores[0].normalized, 75.0);
+    let mariner: Option<f64> =
+        sqlx::query_scalar("SELECT mariner_score FROM media_metadata WHERE media_item_id = ?1")
+            .bind(item.id.clone())
+            .fetch_one(&pool)
+            .await
+            .expect("mariner column");
+    assert_eq!(mariner, Some(75.0));
+
     // Remote int/side-capture → provider_ids.
     let ids = mariner_db::models::provider_id::find_ids_for_entity(
         &pool,

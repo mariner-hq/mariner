@@ -11,7 +11,7 @@ use sqlx::SqlitePool;
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<TvShow>, ModelError> {
     sqlx::query_as::<_, TvShow>(
         "SELECT id, library_id, title, provider_id, provider, \
-             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, created_at, updated_at \
+             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, mariner_score, mariner_popularity, created_at, updated_at \
              FROM tv_shows ORDER BY title",
     )
     .fetch_all(pool)
@@ -24,7 +24,7 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<TvShow>, ModelError> {
 pub async fn find_all_limited(pool: &SqlitePool, limit: i64) -> Result<Vec<TvShow>, ModelError> {
     sqlx::query_as::<_, TvShow>(
         "SELECT id, library_id, title, provider_id, provider, \
-             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, created_at, updated_at \
+             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, mariner_score, mariner_popularity, created_at, updated_at \
              FROM tv_shows ORDER BY title LIMIT ?1",
     )
     .bind(limit)
@@ -37,7 +37,7 @@ pub async fn find_all_limited(pool: &SqlitePool, limit: i64) -> Result<Vec<TvSho
 pub async fn find_by_id(pool: &SqlitePool, id: ShowId) -> Result<TvShow, ModelError> {
     sqlx::query_as::<_, TvShow>(
         "SELECT id, library_id, title, provider_id, provider, \
-             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, created_at, updated_at \
+             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, mariner_score, mariner_popularity, created_at, updated_at \
              FROM tv_shows WHERE id = ?1",
     )
     .bind(&id)
@@ -54,7 +54,7 @@ pub async fn find_by_library_id(
 ) -> Result<Vec<TvShow>, ModelError> {
     sqlx::query_as::<_, TvShow>(
         "SELECT id, library_id, title, provider_id, provider, \
-             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, created_at, updated_at \
+             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, mariner_score, mariner_popularity, created_at, updated_at \
              FROM tv_shows WHERE library_id = ?1 ORDER BY title",
     )
     .bind(library_id)
@@ -71,7 +71,7 @@ pub async fn find_by_title_and_library(
 ) -> Result<Option<TvShow>, ModelError> {
     sqlx::query_as::<_, TvShow>(
         "SELECT id, library_id, title, provider_id, provider, \
-             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, created_at, updated_at \
+             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, mariner_score, mariner_popularity, created_at, updated_at \
              FROM tv_shows WHERE LOWER(title) = LOWER(?1) AND library_id = ?2",
     )
     .bind(title)
@@ -92,7 +92,7 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[ShowId]) -> Result<Vec<TvShow
 
     let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "SELECT id, library_id, title, provider_id, provider, \
-             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, \
+             poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, mariner_score, mariner_popularity, \
              created_at, updated_at \
              FROM tv_shows WHERE id IN (",
     );
@@ -133,12 +133,16 @@ pub async fn count_search_shows(
     restriction: Option<&ContentRestriction>,
     allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
+    let Some(match_query) = crate::models::media_item::fts_query(query) else {
+        return Ok(0);
+    };
     let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT COUNT(*) FROM tv_shows ts WHERE (ts.title LIKE '%' || ",
+        "SELECT COUNT(*) FROM tv_shows ts WHERE ((ts.id IN \
+             (SELECT entity_id FROM search_index WHERE entity_type = 'show' AND search_index MATCH ",
     );
-    builder.push_bind(query);
+    builder.push_bind(match_query);
     builder.push(
-        " || '%' OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+        ")) OR EXISTS (SELECT 1 FROM tv_seasons tvs \
               JOIN media_items mi ON mi.season_id = tvs.id \
               JOIN media_metadata mm ON mm.media_item_id = mi.id \
               WHERE tvs.show_id = ts.id AND mm.title LIKE '%' || ",
@@ -183,7 +187,7 @@ pub async fn find_shows_needing_enrichment(
 ) -> Result<Vec<TvShow>, ModelError> {
     sqlx::query_as::<_, TvShow>(
         "SELECT DISTINCT s.id, s.library_id, s.title, s.provider_id, s.provider, \
-             s.poster_url, s.backdrop_url, s.overview, s.year, s.content_rating, s.status, s.original_language, s.original_country, s.original_network, s.first_aired, s.last_aired, s.next_aired, s.average_runtime, s.score, \
+             s.poster_url, s.backdrop_url, s.overview, s.year, s.content_rating, s.status, s.original_language, s.original_country, s.original_network, s.first_aired, s.last_aired, s.next_aired, s.average_runtime, s.score, s.mariner_score, s.mariner_popularity, \
              s.created_at, s.updated_at \
              FROM tv_shows s \
              WHERE s.library_id = ?1 \
@@ -233,7 +237,7 @@ pub async fn find_shows_needing_enrichment_since(
 ) -> Result<Vec<TvShow>, ModelError> {
     sqlx::query_as::<_, TvShow>(
         "SELECT DISTINCT s.id, s.library_id, s.title, s.provider_id, s.provider, \
-             s.poster_url, s.backdrop_url, s.overview, s.year, s.content_rating, s.status, s.original_language, s.original_country, s.original_network, s.first_aired, s.last_aired, s.next_aired, s.average_runtime, s.score, \
+             s.poster_url, s.backdrop_url, s.overview, s.year, s.content_rating, s.status, s.original_language, s.original_country, s.original_network, s.first_aired, s.last_aired, s.next_aired, s.average_runtime, s.score, s.mariner_score, s.mariner_popularity, \
              s.created_at, s.updated_at \
              FROM tv_shows s \
              WHERE s.library_id = ?1 \
@@ -291,6 +295,12 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), Mo
     crate::models::provider_id::delete_for_entity(
         write_actor,
         crate::models::provider_id::ProviderIdEntity::Show,
+        &crate::models::provider_id::show_ref(&id),
+    )
+    .await?;
+    crate::models::provider_score::delete_for_entity(
+        write_actor,
+        crate::models::provider_score::ScoreEntity::Show,
         &crate::models::provider_id::show_ref(&id),
     )
     .await?;

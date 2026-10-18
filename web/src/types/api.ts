@@ -3706,6 +3706,16 @@ export interface components {
             has_overrides: boolean;
             id: string;
             library_id: string;
+            /**
+             * Format: double
+             * @description Normalized Mariner attention score (0–100) aggregated across all sources.
+             */
+            mariner_popularity?: number | null;
+            /**
+             * Format: double
+             * @description Normalized Mariner quality score (0–100) aggregated across all sources.
+             */
+            mariner_score?: number | null;
             /** Format: int64 */
             missing_since?: number | null;
             /** Format: int64 */
@@ -4577,6 +4587,12 @@ export interface components {
             /** @description People whose name matches the query — capped, not paginated. */
             people: components["schemas"]["PersonResponse"][];
             /**
+             * @description A "did you mean" correction when the raw query matched nothing (single
+             *     token typos only); the `items`/`people` above are already the corrected
+             *     results, so the client can render the suggestion as a one-tap retry.
+             */
+            suggestion?: string | null;
+            /**
              * Format: int64
              * @description Total number of matching entries (for pagination).
              */
@@ -4788,6 +4804,16 @@ export interface components {
              */
             last_aired?: number | null;
             library_id: string;
+            /**
+             * Format: double
+             * @description Normalized Mariner attention score (0–100) aggregated across all sources.
+             */
+            mariner_popularity?: number | null;
+            /**
+             * Format: double
+             * @description Normalized Mariner quality score (0–100) aggregated across all sources.
+             */
+            mariner_score?: number | null;
             /**
              * Format: int64
              * @description Next air date (unix seconds).
@@ -11678,7 +11704,7 @@ export interface operations {
     global_search: {
         parameters: {
             query: {
-                /** @description Search query — substring match against effective metadata title or cast/crew name */
+                /** @description Ranked full-text query over effective titles/overviews and cast/crew names (max 256 chars) */
                 q: string;
                 /** @description Optional media type filter (e.g. 'movie', 'tv', 'music') */
                 type?: string;
@@ -11700,6 +11726,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResponse"];
+                };
+            };
+            /** @description Search query is too long */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Internal server error */

@@ -14,7 +14,6 @@
 - MAR-068 — Bulk metadata edit
 - MAR-079 — "Request something" inbox for non-admin users
 - MAR-060 — Duplicate-file detection with merge prompts
-- MAR-054 — Smart unconfigured home screen ordering
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
 - MAR-063 — "Add via URL/barcode" media request
 - MAR-099 — Custom home screen row builder
@@ -51,7 +50,6 @@
 - Suggested: start as an opt-in experimental track in parallel with Lane 1, not gated behind it
 
 ## Lane 5 — Platform Maturity
-- MAR-148 — Advanced smart playlists
 - MAR-149 — Theming and layouts
 - MAR-150 — Turtle mode
 - MAR-108 — HDR tone mapping (zscale/tonemap chain)
@@ -65,7 +63,6 @@
 - MAR-159 — ASS subtitle burn-in (libass / GPU overlay): render styled ASS subtitles into the streamed/downloaded video instead of the lossy WebVTT conversion. Filter-graph integration after scale and the existing hardware upload tail; session/cache keys must include the selected track. The download subtitle burn-in in MAR-046 is the first slice. Split out of MAR-111.
 - MAR-113 — Embedded metadata + local media assets
 - MAR-133 — Scan-time artwork discovery + client upload
-- MAR-114 — Full-text search (FTS5) + advanced filters
 - MAR-115 — Music depth (lyrics, bios, gapless)
 - MAR-116 — Push/email notifications
 - MAR-132 — Settings profiles (energy saver/balanced/performance)
@@ -136,3 +133,18 @@
   "skip for now" (no re-entry point once skipped); polish wizard copy, layout,
   and empty/error states. UI/UX only — the wizard's behavior is verified and
   closed.
+- MAR-162 — ADR-075 decomposition debt (crate-agnostic, pure moves): the
+  browse/search/home work shrank `write_actor/enrich.rs` (1129 → 857) by
+  splitting out `scores.rs`/`artwork.rs`, but several units still sit at or
+  past the ADR-075 trigger. (1) `crates/db/src/write_actor/mod.rs` (~1308
+  non-test) is a façade that grew logic — split the `WriteActor` core
+  (connection, dispatch loop, `WriteError`) from the handler re-exports it
+  currently carries. (2) `crates/api/src/routes/dto/catalog.rs` (~1748) →
+  `dto/catalog/` submodules (items/shows/people/…), parent re-exports the
+  names. (3) `crates/db/src/test_support.rs` (~2171) → `test_support/`
+  directory. (4) Two flat directories past ~10 modules — `core/services/
+  catalog/` (15) and `api/routes/catalog/` (18) — group into bounded-context
+  subdirs, parent re-exporting the historical flat names. (5) `linkage.rs`
+  (~904) and `browse_query/repo.rs` (~946) are approaching the line; regroup
+  them when the next change touches them. Every step is a pure move: no public
+  path changes (ADR-075 façade rule).

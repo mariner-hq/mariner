@@ -122,6 +122,9 @@ struct TmdbMovieDetail {
     vote_average: Option<f64>,
     #[serde(default)]
     vote_count: Option<i32>,
+    /// TMDb attention signal, normalized into the Mariner popularity aggregate.
+    #[serde(default)]
+    popularity: Option<f64>,
     #[serde(default)]
     genres: Vec<TmdbGenre>,
     #[serde(default)]
@@ -172,6 +175,9 @@ struct TmdbTvDetail {
     vote_average: Option<f64>,
     #[serde(default)]
     vote_count: Option<i32>,
+    /// TMDb attention signal, normalized into the Mariner popularity aggregate.
+    #[serde(default)]
+    popularity: Option<f64>,
     #[serde(default)]
     genres: Vec<TmdbGenre>,
     #[serde(default)]
@@ -1090,6 +1096,7 @@ impl MatchProvider for TmdbProvider {
                     release_date: detail.release_date,
                     vote_average: detail.vote_average,
                     vote_count: detail.vote_count.map(|c| c as i64),
+                    score: detail.popularity,
                     content_rating,
                     genres,
                     cast,
@@ -1351,6 +1358,7 @@ impl MatchProvider for TmdbProvider {
                     release_date: detail.first_air_date.as_deref().map(str::to_owned),
                     vote_average: detail.vote_average,
                     vote_count: detail.vote_count.map(|c| c as i64),
+                    score: detail.popularity,
                     content_rating,
                     genres,
                     cast,

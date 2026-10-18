@@ -41,6 +41,10 @@ pub struct MediaMetadata {
     pub budget: Option<i64>,
     /// Movie revenue in USD (movie-only).
     pub revenue: Option<i64>,
+    /// Normalized Mariner quality score (0–100) aggregated across providers.
+    pub mariner_score: Option<f64>,
+    /// Normalized Mariner attention score (0–100) aggregated across providers.
+    pub mariner_popularity: Option<f64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -80,6 +84,8 @@ pub struct MediaMetadataBuilder {
     original_country: Option<String>,
     budget: Option<i64>,
     revenue: Option<i64>,
+    mariner_score: Option<f64>,
+    mariner_popularity: Option<f64>,
     created_at: Option<i64>,
     updated_at: Option<i64>,
 }
@@ -169,6 +175,14 @@ impl MediaMetadataBuilder {
         self.revenue = value;
         self
     }
+    pub fn mariner_score(mut self, value: Option<f64>) -> Self {
+        self.mariner_score = value;
+        self
+    }
+    pub fn mariner_popularity(mut self, value: Option<f64>) -> Self {
+        self.mariner_popularity = value;
+        self
+    }
     pub fn created_at(mut self, value: i64) -> Self {
         self.created_at = Some(value);
         self
@@ -212,6 +226,8 @@ impl MediaMetadataBuilder {
             original_country: self.original_country,
             budget: self.budget,
             revenue: self.revenue,
+            mariner_score: self.mariner_score,
+            mariner_popularity: self.mariner_popularity,
             created_at: self.created_at.ok_or(ModelError::InvalidModel(
                 "missing required field: created_at",
             ))?,

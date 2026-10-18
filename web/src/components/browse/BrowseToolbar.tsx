@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import {
   isSortField,
   SORT_FIELD_OPTIONS,
+  sortFieldHint,
   sortFieldLabel,
   type FilterParams,
 } from "@/lib/browse-model";
@@ -67,6 +68,7 @@ export function BrowseToolbar({
             fields={SORT_FIELD_OPTIONS}
             isField={isSortField}
             fieldLabel={(field) => (isSortField(field) ? sortFieldLabel(field) : field)}
+            fieldHint={sortFieldHint}
             defaultField="title"
             tiebreakerField="year"
             label={strings.library.sortBy}

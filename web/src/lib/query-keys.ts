@@ -68,6 +68,8 @@ export const personKeys = {
   detail: (id: string) => ["people", id] as const,
   /** The people list, keyed by its sort and role filter. */
   list: (sort: string, roles: readonly string[]) => ["people", "list", sort, roles] as const,
+  /** People-search options for the filter picker, keyed by the query term. */
+  search: (query: string) => ["people", "search", query] as const,
 };
 
 export const genreKeys = {
