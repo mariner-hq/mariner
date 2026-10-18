@@ -922,3 +922,117 @@ fn filter_tree_depth_and_width_are_bounded() {
     };
     assert!(validate_filter_node(&wide).is_err());
 }
+
+#[test]
+fn mariner_score_sort_tokens_parse() {
+    assert_eq!(
+        parse_sort_key("mariner_score_desc"),
+        Some(SortKey {
+            field: SortField::MarinerScore,
+            direction: SortDirection::Desc,
+        })
+    );
+    // The legacy popularity token and the explicit mariner alias are one key.
+    assert_eq!(
+        parse_sort_key("mariner_popularity_asc").map(|k| k.field),
+        Some(SortField::MarinerPopularity)
+    );
+    assert_eq!(
+        sort_token(SortKey {
+            field: SortField::MarinerScore,
+            direction: SortDirection::Desc,
+        }),
+        "mariner_score_desc"
+    );
+}
+
+#[test]
+fn provider_score_clause_requires_a_valid_threshold() {
+    use crate::models::provider_score::ScoreMetric;
+    // A valid threshold passes.
+    assert!(validate_clause(
+        FilterField::ProviderScore,
+        FilterOperator::Gte,
+        &FilterValue::ProviderScore {
+            provider: "rottentomatoes".to_owned(),
+            metric: ScoreMetric::CriticRating,
+            threshold: 80.0,
+        },
+    )
+    .is_ok());
+    // Out-of-range threshold and non-matching operator are rejected.
+    assert!(validate_clause(
+        FilterField::ProviderScore,
+        FilterOperator::Gte,
+        &FilterValue::ProviderScore {
+            provider: "rottentomatoes".to_owned(),
+            metric: ScoreMetric::CriticRating,
+            threshold: 120.0,
+        },
+    )
+    .is_err());
+    assert!(validate_clause(
+        FilterField::ProviderScore,
+        FilterOperator::Eq,
+        &FilterValue::ProviderScore {
+            provider: "rottentomatoes".to_owned(),
+            metric: ScoreMetric::CriticRating,
+            threshold: 80.0,
+        },
+    )
+    .is_err());
+}
+
+#[tokio::test]
+async fn provider_score_filter_reads_the_normalized_registry() {
+    use crate::models::provider_score::{NewProviderScore, ScoreEntity, ScoreMetric};
+
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let high = seed_movie(&db, &lib.id, "/movies/high.mkv", "High", Some(2020), None).await;
+    let low = seed_movie(&db, &lib.id, "/movies/low.mkv", "Low", Some(2021), None).await;
+
+    for (entity_id, value) in [(high.to_string(), 92.0), (low.to_string(), 30.0)] {
+        test_support::seed_provider_score(
+            &db.handle,
+            &NewProviderScore {
+                entity: ScoreEntity::Movie,
+                entity_id,
+                provider: "rottentomatoes".to_owned(),
+                metric: ScoreMetric::CriticRating,
+                value,
+                scale_min: 0.0,
+                scale_max: 100.0,
+                sample_size: None,
+            },
+        )
+        .await;
+    }
+
+    let query = BrowseQuery {
+        scope: BrowseScope::All,
+        filter: Some(FilterNode::clause(
+            FilterField::ProviderScore,
+            FilterOperator::Gte,
+            FilterValue::ProviderScore {
+                provider: "rottentomatoes".to_owned(),
+                metric: ScoreMetric::CriticRating,
+                threshold: 80.0,
+            },
+        )),
+        sorts: Vec::new(),
+        offset: 0,
+        limit: 20,
+    };
+    let params = BrowseParams {
+        query: &query,
+        restriction: None,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    };
+    let hits = browse_matches(&db.pool, &params).await.expect("browse");
+    assert_eq!(hits.len(), 1, "only the 92-score movie clears the 80 bound");
+    assert_eq!(hits[0].id(), high.to_string());
+    let _ = low;
+}

@@ -315,6 +315,11 @@ mod tests {
 
         let body = get_home_body(state, &token).await;
         assert_eq!(body["continue_watching"].as_array().unwrap().len(), 1);
+        // Continue-watching episodes carry their show anchor so the card labels
+        // them with the show, not a bare episode title.
+        let row = &body["continue_watching"][0];
+        assert_eq!(row["show_title"], "The Show");
+        assert_eq!(row["season_number"], 1);
         assert!(
             body["up_next"].as_array().unwrap().is_empty(),
             "an unfinished episode seeds no up-next row"

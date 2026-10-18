@@ -86,7 +86,7 @@ export function AdminLibrariesPage() {
                 variant="ghost"
                 size="sm"
                 className="w-full gap-1.5 border border-outline-variant/30 bg-surface-container-high text-on-surface hover:bg-surface-container-highest hover:text-on-surface"
-                onClick={() => void navigate({ to: "/admin/scan", search: { library: library.id, schedule: true } })}
+                onClick={() => void navigate({ to: "/admin/tasks" })}
               >
                 <CalendarClock className="h-4 w-4" aria-hidden="true" />
                 {strings.admin.schedules.add}

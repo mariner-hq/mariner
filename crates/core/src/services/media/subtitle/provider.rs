@@ -1,12 +1,31 @@
 use super::*;
+use mariner_db::models::provider_id::{self, ProviderIdEntity};
+use mariner_db::models::tv_season;
+use mariner_db::models::tv_show;
+
+/// The show-level search anchor for an episode.
+///
+/// A subtitle provider searches a *series* — show title, show year, season and
+/// episode, plus the show's remote ids. Searching with the bare episode title
+/// (what the episode's own metadata row carries) starves results, so episodes
+/// are always resolved up to their show before a provider query is built.
+struct EpisodeAnchor {
+    show_title: String,
+    show_year: Option<i64>,
+    season_number: i64,
+    imdb_id: Option<String>,
+    tmdb_id: Option<String>,
+}
 
 impl SubtitleService {
     /// Search the configured subtitle providers for an item.
     ///
-    /// The query prefers authoritative remote ids (IMDb/TMDb from the
-    /// `provider_ids` registry) and falls back to title/year. The file hash is
-    /// not sent — it is a strict provider-side filter and starves results.
-    /// Candidates are returned best-match first (download count desc).
+    /// Movies search on their own remote ids (IMDb/TMDb) with a title/year
+    /// fallback. Episodes search on their **show's** anchor — show title/year,
+    /// season/episode, and the show's remote ids — never the bare episode
+    /// title. The file hash is not sent — it is a strict provider-side filter
+    /// and starves results. Candidates are returned best-match first (download
+    /// count desc).
     pub async fn search(
         &self,
         item_id: ItemId,
@@ -17,36 +36,37 @@ impl SubtitleService {
             .gateway
             .as_ref()
             .ok_or(SubtitleServiceError::DownloadDisabled)?;
-        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
-        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        if let Some((viewer, is_admin)) = viewer {
-            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id)
-                .await
-                .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
-            {
-                return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
-            }
-        }
-        if item.missing_since.is_some() {
-            return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
-        }
+        let item = self
+            .authorize_present_item(&item_id, restriction, viewer)
+            .await?;
 
-        let (imdb_id, tmdb_id) = self.remote_ids(&item_id).await;
         let mut query = mariner_providers::subtitles::SubtitleQuery {
             languages: self.download_languages.clone(),
-            imdb_id,
-            tmdb_id,
             ..Default::default()
         };
-        if let Ok(Some(metadata)) =
-            mariner_db::models::media_metadata::find_optional_by_media_item_id(
-                &self.pool,
-                item_id.clone(),
-            )
-            .await
-        {
-            query.title = Some(metadata.title.clone());
-            query.year = metadata.year;
+        if let Some(anchor) = self.episode_anchor(&item).await? {
+            query.title = Some(anchor.show_title);
+            query.year = anchor.show_year;
+            query.season = Some(anchor.season_number);
+            query.episode = item.episode_number;
+            query.imdb_id = anchor.imdb_id;
+            query.tmdb_id = anchor.tmdb_id;
+        } else {
+            let (imdb_id, tmdb_id) = self
+                .remote_ids(ProviderIdEntity::Movie, &item_id.to_string())
+                .await;
+            query.imdb_id = imdb_id;
+            query.tmdb_id = tmdb_id;
+            if let Ok(Some(metadata)) =
+                mariner_db::models::media_metadata::find_optional_by_media_item_id(
+                    &self.pool,
+                    item_id.clone(),
+                )
+                .await
+            {
+                query.title = Some(metadata.title.clone());
+                query.year = metadata.year;
+            }
         }
 
         let mut candidates = gateway.search(&query).await?;
@@ -54,23 +74,57 @@ impl SubtitleService {
         Ok(candidates)
     }
 
-    /// Resolve the item's IMDb/TMDb ids from the `provider_ids` registry
-    /// (movies and episodes both carry them).
-    async fn remote_ids(&self, item_id: &ItemId) -> (Option<String>, Option<String>) {
-        use mariner_db::models::provider_id::{self, ProviderIdEntity};
-        let id = item_id.to_string();
+    /// Resolve an episode item up to its show anchor (season → show +
+    /// the show's remote ids). Returns `None` for non-episodes and for
+    /// episodes whose season/show row is missing.
+    async fn episode_anchor(
+        &self,
+        item: &media_item::MediaItem,
+    ) -> Result<Option<EpisodeAnchor>, SubtitleServiceError> {
+        let Some(season_id) = item.season_id.clone() else {
+            return Ok(None);
+        };
+        let season = match tv_season::find_by_id(&self.pool, season_id).await {
+            Ok(season) => season,
+            Err(ModelError::TvSeasonNotFound(_)) => return Ok(None),
+            Err(e) => return Err(SubtitleServiceError::from(e)),
+        };
+        let show = match tv_show::find_by_id(&self.pool, season.show_id.clone()).await {
+            Ok(show) => show,
+            Err(ModelError::TvShowNotFound(_)) => return Ok(None),
+            Err(e) => return Err(SubtitleServiceError::from(e)),
+        };
+        let (imdb_id, tmdb_id) = self
+            .remote_ids(ProviderIdEntity::Show, &season.show_id.to_string())
+            .await;
+        Ok(Some(EpisodeAnchor {
+            show_title: show.title,
+            show_year: show.year,
+            season_number: season.season_number,
+            imdb_id,
+            tmdb_id,
+        }))
+    }
+
+    /// Resolve an entity's IMDb/TMDb ids from the `provider_ids` registry.
+    /// Callers pass [`ProviderIdEntity::Movie`] for movies and
+    /// [`ProviderIdEntity::Show`] for a series (an episode searches with the
+    /// show's ids, not its own).
+    async fn remote_ids(
+        &self,
+        entity: ProviderIdEntity,
+        entity_id: &str,
+    ) -> (Option<String>, Option<String>) {
         let mut imdb = None;
         let mut tmdb = None;
-        for entity in [ProviderIdEntity::Movie, ProviderIdEntity::Episode] {
-            let Ok(rows) = provider_id::find_ids_for_entity(&self.pool, entity, &id).await else {
-                continue;
-            };
-            for row in rows {
-                match row.provider.as_str() {
-                    "imdb" if imdb.is_none() => imdb = strip_imdb(&row.provider_key),
-                    "tmdb" if tmdb.is_none() => tmdb = strip_tmdb(&row.provider_key),
-                    _ => {}
-                }
+        let Ok(rows) = provider_id::find_ids_for_entity(&self.pool, entity, entity_id).await else {
+            return (None, None);
+        };
+        for row in rows {
+            match row.provider.as_str() {
+                "imdb" if imdb.is_none() => imdb = strip_imdb(&row.provider_key),
+                "tmdb" if tmdb.is_none() => tmdb = strip_tmdb(&row.provider_key),
+                _ => {}
             }
         }
         (imdb, tmdb)
@@ -88,18 +142,14 @@ impl SubtitleService {
             .gateway
             .as_ref()
             .ok_or(SubtitleServiceError::DownloadDisabled)?;
-        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
-        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        if let Some((viewer, is_admin)) = viewer {
-            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id)
-                .await
-                .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
-            {
-                return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
-            }
-        }
-        if item.missing_since.is_some() {
-            return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
+        self.authorize_present_item(&item_id, restriction, viewer)
+            .await?;
+
+        // Bound provider fetches per item — a client-supplied candidate must
+        // not fill the cache or exhaust the shared provider quota unboundedly.
+        let downloaded = subtitle::count_downloaded_by_item(&self.pool, item_id.clone()).await?;
+        if downloaded >= MAX_DOWNLOADED_SUBTITLES_PER_ITEM {
+            return Err(SubtitleServiceError::DownloadQuotaExceeded);
         }
 
         let bytes = gateway.download(candidate).await?;
@@ -179,19 +229,8 @@ impl SubtitleService {
             .gateway
             .as_ref()
             .ok_or(SubtitleServiceError::DownloadDisabled)?;
-        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
-        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        if let Some((viewer, is_admin)) = viewer {
-            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id)
-                .await
-                .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
-            {
-                return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
-            }
-        }
-        if item.missing_since.is_some() {
-            return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
-        }
+        self.authorize_present_item(&item_id, restriction, viewer)
+            .await?;
 
         let bytes = gateway.download(candidate).await?;
         if bytes.is_empty() {
@@ -214,5 +253,38 @@ impl SubtitleService {
                 "unrecognized subtitle format".into(),
             )),
         }
+    }
+
+    /// Delete a provider-**downloaded** subtitle track (its row and cached
+    /// file). Embedded streams and sidecar files are owned by the probe/scanner
+    /// and are rejected — removing those rows would just make discovery
+    /// recreate them.
+    pub async fn delete(
+        &self,
+        item_id: ItemId,
+        track_id: SubtitleId,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<(&UserId, bool)>,
+    ) -> Result<(), SubtitleServiceError> {
+        self.authorize_item(&item_id, restriction, viewer).await?;
+
+        let track = subtitle::find_by_id_and_item(&self.pool, track_id.clone(), item_id.clone())
+            .await?
+            .ok_or_else(|| SubtitleServiceError::TrackNotFound(track_id.to_string()))?;
+        if track.source != SubtitleSource::Downloaded {
+            return Err(SubtitleServiceError::NotDeletable(
+                track.source.as_str().to_owned(),
+            ));
+        }
+
+        // Remove the cached source and any converted WebVTT (best-effort).
+        for path in [track.file_path.as_deref(), track.converted_path.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        subtitle::delete(self.wa()?, track_id, item_id).await?;
+        Ok(())
     }
 }

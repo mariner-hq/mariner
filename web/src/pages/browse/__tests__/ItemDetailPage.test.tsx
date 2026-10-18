@@ -528,8 +528,12 @@ describe("ItemDetailPage", () => {
 
     expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
     expect(screen.getAllByText("Other Show").length).toBeGreaterThan(0);
-    // The current show is excluded.
-    expect(screen.queryByText("This Show")).not.toBeInTheDocument();
+    // The episode hero leads with its show anchor: the show name is present.
+    expect(screen.getByRole("heading", { name: "This Show" })).toBeInTheDocument();
+    // The current show is still excluded from the related row (no detail link).
+    expect(
+      screen.queryByRole("button", { name: strings.itemActions.openDetails("This Show") }),
+    ).not.toBeInTheDocument();
     expect(showsListMock).toHaveBeenCalledWith({ library_id: "lib-tv", limit: 21 });
 
     // Selecting a related show navigates to the show page.

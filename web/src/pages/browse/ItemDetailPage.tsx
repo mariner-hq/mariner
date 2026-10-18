@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Captions, Image, Pencil, Play } from "lucide-react";
+import { ArrowLeft, Captions, Download, Image, Pencil, Play } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
+import { DownloadDialog } from "@/components/downloads/DownloadDialog";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useEpisodeArt } from "@/hooks/use-episode-poster";
@@ -22,6 +23,7 @@ import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
 import { PlaybackModeBadge } from "./components/PlaybackModeBadge";
 import { TrailersSection } from "./components/TrailersSection";
 import { WatchTogetherButton } from "@/features/party/components/WatchTogetherButton";
+import { usePersonaCapabilities } from "@/features/personas/hooks/use-persona";
 import { SubtitlePickerDialog } from "@/features/subtitles/components/SubtitlePickerDialog";
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
@@ -39,6 +41,7 @@ export function ItemDetailPage() {
   const { data: library } = useLibrary(item?.library_id ?? "");
   const canHaveSubtitles = library?.type === "movie" || library?.type === "tv";
   const { data: currentUser } = useCurrentUser();
+  const { canSeeRatingText } = usePersonaCapabilities();
   // Art curation and per-field metadata overrides are admin-only (the server
   // refuses both for non-admins).
   const isAdmin = currentUser?.is_admin === true;
@@ -57,6 +60,7 @@ export function ItemDetailPage() {
   const [artOpen, setArtOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
+  const [downloadOpen, setDownloadOpen] = useState(false);
   const pinPoster = usePosterPin();
   // The continue-watching row (if any) — powers the Resume button's launch
   // hint. Called unconditionally (hooks must not follow early returns).
@@ -93,6 +97,19 @@ export function ItemDetailPage() {
     ? relatedShows
     : relatedItems.map(entryPosterCard);
   const seasonId = item.season_id;
+  // Episodes lead with the show anchor (`Brooklyn Nine-Nine (S2E5): …`),
+  // matching the player — never a bare episode title. Movies keep their title.
+  const episodeLabel =
+    seasonData && item.episode_number != null
+      ? strings.detail.episodeNumber(seasonData.season.season_number, item.episode_number)
+      : "";
+  const itemTitle = itemDisplayTitle(item);
+  const heroTitle =
+    isEpisode && seasonData
+      ? episodeLabel
+        ? strings.player.episodeTitle(seasonData.show.title, episodeLabel, itemTitle ?? undefined)
+        : seasonData.show.title
+      : (itemTitle ?? item.id);
   const backLink =
     seasonId && seasonData ? (
       <button
@@ -119,10 +136,14 @@ export function ItemDetailPage() {
       <DetailHero
         posterUrl={heroPoster}
         backdropUrl={heroBackdrop}
-        title={itemDisplayTitle(item) ?? item.id}
+        title={heroTitle}
         tagline={item.tagline}
         meta={[
-          strings.detail.yearAndRating(effectiveYear, item.content_rating),
+          canSeeRatingText
+            ? strings.detail.yearAndRating(effectiveYear, item.content_rating)
+            : effectiveYear !== null
+              ? String(effectiveYear)
+              : null,
           runtimeMinutes ? strings.detail.runtime(runtimeMinutes) : null,
         ]
           .filter(Boolean)
@@ -179,13 +200,24 @@ export function ItemDetailPage() {
                   <Captions className="h-4 w-4" aria-hidden="true" />
                   {strings.subtitles.heading}
                 </Button>
+                <Button
+                  variant="outline"
+                  className="gap-2"
+                  onClick={() => setDownloadOpen(true)}
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  {strings.downloads.title}
+                </Button>
                 <SubtitlePickerDialog
                   itemId={item.id}
-                  itemTitle={itemDisplayTitle(item) ?? item.id}
+                  itemTitle={heroTitle}
                   itemFps={technical?.summary?.video_frame_rate ?? null}
                   open={subtitlesOpen}
                   onClose={() => setSubtitlesOpen(false)}
                 />
+                {downloadOpen && (
+                  <DownloadDialog item={item} onClose={() => setDownloadOpen(false)} />
+                )}
               </>
             )}
             <FavoriteButton item={item} />

@@ -73,6 +73,8 @@ fn build_effective(
             .original_country(provider.original_country)
             .budget(provider.budget)
             .revenue(provider.revenue)
+            .mariner_score(provider.mariner_score)
+            .mariner_popularity(provider.mariner_popularity)
             .has_overrides(false)
             .build();
     }
@@ -133,6 +135,8 @@ fn build_effective(
         .original_country(provider.original_country)
         .budget(provider.budget)
         .revenue(provider.revenue)
+        .mariner_score(provider.mariner_score)
+        .mariner_popularity(provider.mariner_popularity)
         .has_overrides(true)
         .build()
 }

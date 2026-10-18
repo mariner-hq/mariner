@@ -41,6 +41,8 @@ interface SortMenuProps {
   /** Guards a parsed field token against the caller's vocabulary. */
   isField: (field: string) => boolean;
   fieldLabel: (field: string) => string;
+  /** Optional one-line help shown under a sort level. */
+  fieldHint?: (field: string) => string | undefined;
   /** The field added as the first key when the list is empty. */
   defaultField: string;
   /** The field added as a tiebreaker level. */
@@ -60,6 +62,7 @@ export function SortMenu({
   fields,
   isField,
   fieldLabel,
+  fieldHint,
   defaultField,
   tiebreakerField,
   label,
@@ -109,42 +112,48 @@ export function SortMenu({
       contentClassName="w-80 p-3"
     >
       <div className="space-y-3">
-        {active.map((key, index) => (
-          <div key={index} className="flex items-center gap-2">
-            <label className="sr-only" htmlFor={`sort-field-${index}`}>
-              {index === 0 ? strings.browse.sortPrimary : strings.browse.sortThenBy}
-            </label>
-            <Select
-              id={`sort-field-${index}`}
-              value={key.field}
-              options={fields}
-              onChange={(event) => setField(index, event.target.value)}
-              className="flex-1"
-            />
-            <button
-              type="button"
-              aria-label={key.direction === "asc" ? strings.browse.sortAscending : strings.browse.sortDescending}
-              onClick={() => setDirection(index)}
-              className="rounded-md border border-outline-variant p-2 text-on-surface-variant transition-colors hover:text-on-surface"
-            >
-              {key.direction === "asc" ? (
-                <ArrowUp className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <ArrowDown className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
-            {active.length > 1 && (
-              <button
-                type="button"
-                aria-label={strings.browse.removeSort}
-                onClick={() => removeLevel(index)}
-                className="rounded-md p-2 text-on-surface-variant transition-colors hover:text-error"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        ))}
+        {active.map((key, index) => {
+          const hint = fieldHint?.(key.field);
+          return (
+            <div key={index}>
+              <div className="flex items-center gap-2">
+                <label className="sr-only" htmlFor={`sort-field-${index}`}>
+                  {index === 0 ? strings.browse.sortPrimary : strings.browse.sortThenBy}
+                </label>
+                <Select
+                  id={`sort-field-${index}`}
+                  value={key.field}
+                  options={fields}
+                  onChange={(event) => setField(index, event.target.value)}
+                  className="flex-1"
+                />
+                <button
+                  type="button"
+                  aria-label={key.direction === "asc" ? strings.browse.sortAscending : strings.browse.sortDescending}
+                  onClick={() => setDirection(index)}
+                  className="rounded-md border border-outline-variant p-2 text-on-surface-variant transition-colors hover:text-on-surface"
+                >
+                  {key.direction === "asc" ? (
+                    <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+                {active.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={strings.browse.removeSort}
+                    onClick={() => removeLevel(index)}
+                    className="rounded-md p-2 text-on-surface-variant transition-colors hover:text-error"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              {hint && <p className="mt-1 pl-1 text-xs text-on-surface-variant">{hint}</p>}
+            </div>
+          );
+        })}
         <button
           type="button"
           onClick={addLevel}

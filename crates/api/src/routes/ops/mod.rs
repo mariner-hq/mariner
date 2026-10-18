@@ -5,6 +5,7 @@ pub mod activity_feed;
 pub mod admin;
 pub mod backups;
 pub mod events;
+pub mod scheduled_tasks;
 pub mod settings;
 pub mod system;
 pub mod webhooks;

@@ -1,6 +1,7 @@
-import { useCallback } from "react";
 import { X } from "lucide-react";
 import { useGenres } from "@/hooks/use-genres";
+import { useLibraries } from "@/hooks/use-libraries";
+import { usePersonNames } from "@/hooks/use-people";
 import { strings } from "@/lib/strings";
 import {
   clauseLabel,
@@ -24,18 +25,25 @@ export function FilterChips({
   filters: FilterParams;
   onChange: (next: FilterParams) => void;
 }) {
-  const { data: genres = [] } = useGenres();
-  const genreName = useCallback(
-    (id: string) => genres.find((genre) => genre.id === id)?.name,
-    [genres],
-  );
   const clauses = filterClauses(filters);
+  const personIds = clauses.flatMap((clause) =>
+    clause.field === "person" && clause.value.type === "text_list" ? clause.value.value : [],
+  );
+  const { data: genres = [] } = useGenres();
+  const { data: libraries = [] } = useLibraries();
+  const personNames = usePersonNames(personIds);
   if (clauses.length === 0) return null;
+
+  const lookups = {
+    genreName: (id: string) => genres.find((genre) => genre.id === id)?.name,
+    libraryName: (id: string) => libraries.find((library) => library.id === id)?.name,
+    personName: (id: string) => personNames.get(id),
+  };
 
   return (
     <div className="flex flex-wrap items-center gap-2">
       {clauses.map((clause) => {
-        const label = clauseLabel(clause, { genreName });
+        const label = clauseLabel(clause, lookups);
         return (
           <span
             key={paramKey(clause.field, clause.operator)}

@@ -808,6 +808,80 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rewatch_completions_increment_play_count_but_duplicates_do_not() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "rewatch").await;
+
+        let complete = |state: PositionUpdate| match state {
+            PositionUpdate::Saved(state) => state,
+            PositionUpdate::BelowFloor => panic!("95% is above the floor"),
+        };
+
+        // First completion.
+        let first = complete(
+            service
+                .update_position(
+                    ctx.user_id.clone(),
+                    item_id.clone(),
+                    950.0,
+                    DURATION,
+                    true,
+                    None,
+                )
+                .await
+                .expect("first completion"),
+        );
+        assert_eq!(first.play_count, 1);
+
+        // A duplicate end-of-item report while still completed is not a new play.
+        let duplicate = complete(
+            service
+                .update_position(
+                    ctx.user_id.clone(),
+                    item_id.clone(),
+                    960.0,
+                    DURATION,
+                    true,
+                    None,
+                )
+                .await
+                .expect("duplicate report"),
+        );
+        assert_eq!(
+            duplicate.play_count, 1,
+            "a duplicate report must not double count"
+        );
+
+        // Rewatch: progress restarts (below the threshold), then completes again.
+        service
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                100.0,
+                DURATION,
+                true,
+                None,
+            )
+            .await
+            .expect("restart");
+        let rewatch = complete(
+            service
+                .update_position(
+                    ctx.user_id.clone(),
+                    item_id.clone(),
+                    950.0,
+                    DURATION,
+                    true,
+                    None,
+                )
+                .await
+                .expect("rewatch completion"),
+        );
+        assert_eq!(rewatch.play_count, 2, "a rewatch counts as a second play");
+    }
+
+    #[tokio::test]
     async fn update_position_upserts_a_single_row() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());

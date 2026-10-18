@@ -36,6 +36,10 @@ pub struct TvShow {
     pub average_runtime: Option<i64>,
     /// Provider popularity/score signal.
     pub score: Option<f64>,
+    /// Normalized Mariner quality score (0–100) aggregated across providers.
+    pub mariner_score: Option<f64>,
+    /// Normalized Mariner attention score (0–100) aggregated across providers.
+    pub mariner_popularity: Option<f64>,
     pub created_at: i64,
     pub updated_at: i64,
 }

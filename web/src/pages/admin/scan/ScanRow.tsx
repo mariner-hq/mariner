@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertCircle, CalendarClock, Image, Loader2, Play } from "lucide-react";
+import { AlertCircle, Image, Loader2, Play } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { TableCell, TableRow } from "@/components/ui/Table";
 import { useStartScan, useScanProgress } from "@/hooks/use-scan";
@@ -12,24 +12,14 @@ import {
 import { useGenerateTrickplay } from "@/hooks/use-trickplay-generate";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
-import { intervalLabel } from "@/pages/admin/scan/schedule-options";
 import type { components } from "@/types/api";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
-type ScanScheduleResponse = components["schemas"]["ScanScheduleResponse"];
 
 /** One library's scan row: live per-phase status (counters from the SSE
- *  ticker refined by the API status), schedule summary, the manual thumbnail
- *  generate action, and Run Now / Schedule buttons. */
-export function ScanRow({
-  library,
-  schedule,
-  onOpenSchedule,
-}: {
-  library: LibraryResponse;
-  schedule: ScanScheduleResponse | undefined;
-  onOpenSchedule: () => void;
-}) {
+ *  ticker refined by the API status), the manual thumbnail generate action,
+ *  and Run Now. Schedule editing lives on the Scheduled-tasks page. */
+export function ScanRow({ library }: { library: LibraryResponse }) {
   const startScan = useStartScan();
   const generateTrickplay = useGenerateTrickplay(library.id);
   const ticker = useScanProgress(library.id);
@@ -58,13 +48,6 @@ export function ScanRow({
           ticker={ticker}
           scanning={scanning}
         />
-      </TableCell>
-      <TableCell>
-        <span className="text-sm text-on-surface-variant">
-          {schedule
-            ? strings.admin.schedules.everyLabel(intervalLabel(schedule.interval_minutes))
-            : strings.admin.schedules.never}
-        </span>
       </TableCell>
       <TableCell className="text-right">
         <div className="flex items-center justify-end gap-2">
@@ -105,10 +88,6 @@ export function ScanRow({
               {strings.admin.scan.generateThumbnails}
             </Button>
           )}
-          <Button variant="ghost" size="sm" className="gap-1.5" onClick={onOpenSchedule}>
-            <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-            {strings.admin.schedules.title}
-          </Button>
           <Button
             variant="outline"
             size="sm"

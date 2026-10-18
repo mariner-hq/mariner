@@ -78,6 +78,13 @@ header:
 Cookie: mariner_session=<token>
 ```
 
+Login, registration, and the OIDC callback also set a second, long-lived
+cookie, `mariner_device` (same flags). It is **not** a credential — it only
+groups the caller's sessions under one device for the device list
+(`GET /api/v1/me/devices`). Persist it like the session cookie so repeated
+logins from the same client map to one device; native clients may send it as
+the `X-Mariner-Device` header instead.
+
 ### Logout
 
 ```http
@@ -514,8 +521,21 @@ change under you.
   on first serve** (a one-time cost — can take tens of seconds for large
   files); the result is cached, so later requests are instant. Bitmap
   formats (PGS/VobSub) are listed but rejected at serve time (422) —
-  they cannot be converted to WebVTT.
-- **Search**: `GET /api/v1/search?q=inception&type=movie` -- case-
-  insensitive substring matching across the scanned library.
+  they cannot be converted to WebVTT. Provider-downloaded tracks can be
+  removed with `DELETE /api/v1/items/{id}/subtitles/{track_id}` (embedded
+  and sidecar tracks cannot).
+- **Offline downloads**: `GET /api/v1/items/{id}/download/options` lists the
+  quality tiers available for the item (the source-aware ladder);
+  `POST /api/v1/items/{id}/download` with `{ device_id, tier,
+  subtitle_track_id }` transcodes and caches an offline copy, optionally
+  burning in one of the item's existing subtitle tracks. `GET
+  /api/v1/downloads` lists the caller's active downloads and `GET
+  /api/v1/downloads/{id}/file` serves the cached file.
+- **Search**: `GET /api/v1/search?q=inception&type=movie` -- ranked
+  full-text search over effective titles and overviews, plus cast/crew
+  names. Token and prefix matching (the last word is treated as a prefix),
+  diacritic-insensitive (`amelie` finds `Amélie`), results ordered by
+  relevance; library grants and the content-rating ceiling gate both the
+  list and its total.
 - **Favorites, collections, smart playlists**: all available under the
   tags listed in the OpenAPI spec.

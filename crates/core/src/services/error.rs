@@ -75,4 +75,8 @@ pub enum ServiceError {
     /// attaches the pool via `TrickplayService::with_pool`.
     #[error("trickplay worker pool is not configured")]
     TrickplayPoolNotConfigured,
+
+    /// A caller-supplied value failed a service-level validation. Maps to 422.
+    #[error("{0}")]
+    InvalidInput(String),
 }

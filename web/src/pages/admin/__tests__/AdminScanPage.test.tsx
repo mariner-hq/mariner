@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -15,9 +15,6 @@ import { apiOk } from "@/test/api";
 import { makeLibrary } from "@/test/factories";
 import { FakeEventSource } from "@/test/mocks/event-source";
 import { AdminScanPage } from "@/pages/admin/AdminScanPage";
-import type { components } from "@/types/api";
-
-type ScanScheduleResponse = components["schemas"]["ScanScheduleResponse"];
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -33,38 +30,18 @@ const mocks = createClientMocksFromRef(clientRef);
 
 const listGetMock = mocks("libraries.list.get");
 const scanMock = mocks("libraries.scan.post");
-const schedulesGetMock = mocks("libraries.scan_schedules.get");
-const schedulePutMock = mocks("libraries.schedule.put");
 const trickplayStatusMock = mocks("libraries.trickplay_status.get");
 const trickplayGenerateMock = mocks("admin.trickplay.generate.post");
 
 const IDLE_TRICKPLAY = { queue_depth: 0, total_processed: 0, generated: 0, already_fresh: 0, failed: 0 };
 
-const SCHEDULE: ScanScheduleResponse = {
-  id: "sched-1",
-  library_id: "lib-1",
-  enabled: true,
-  interval_minutes: 60,
-  created_at: 0,
-  updated_at: 0,
-};
-
 function renderAdminScan(initialEntry = "/admin/scan") {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
-  // Mirrors admin.routes.ts — the route validates the deep-link search so
-  // `useSearch({ from:... })` resolves typed params.
   const scanRoute = createRoute({
     getParentRoute: () => shellRoute,
     path: "/admin/scan",
-    validateSearch: (search: Record<string, unknown>) => ({
-      library: typeof search.library === "string" ? search.library : undefined,
-      // The default search parser turns `?schedule=1` into the number 1, and
-      // validateSearch runs twice (raw then already-validated) — accept all
-      // three forms so the validator is idempotent.
-      schedule: search.schedule === 1 || search.schedule === "1" || search.schedule === true,
-    }),
     component: AdminScanPage,
   });
   const router = createRouter({
@@ -79,11 +56,8 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeEventSource);
   listGetMock.mockReset();
   scanMock.mockReset();
-  schedulesGetMock.mockReset();
-  schedulePutMock.mockReset();
   trickplayStatusMock.mockReset();
   trickplayGenerateMock.mockReset();
-  schedulesGetMock.mockResolvedValue(apiOk([]));
   trickplayStatusMock.mockResolvedValue(apiOk(IDLE_TRICKPLAY));
 });
 
@@ -147,45 +121,11 @@ describe("AdminScanPage", () => {
 
     renderAdminScan();
 
-    expect(await screen.findByText(strings.admin.schedules.never)).toBeInTheDocument();
-  });
-
-  it("shows the interval label when a schedule exists", async () => {
-    listGetMock.mockResolvedValue(apiOk([makeLibrary({})]));
-    schedulesGetMock.mockResolvedValue(apiOk([SCHEDULE]));
-
-    renderAdminScan();
-
+    // Scan page no longer renders schedules — it links to the tasks page.
     expect(
-      await screen.findByText(strings.admin.schedules.everyLabel(strings.admin.schedules.hour1)),
+      await screen.findByRole("button", { name: strings.admin.scan.runNow }),
     ).toBeInTheDocument();
-    expect(screen.queryByText(strings.admin.schedules.never)).not.toBeInTheDocument();
-  });
-
-  it("saves a schedule through the dialog", async () => {
-    listGetMock.mockResolvedValue(apiOk([makeLibrary({})]));
-    schedulePutMock.mockResolvedValue(apiOk(SCHEDULE));
-
-    renderAdminScan();
-
-    fireEvent.click(await screen.findByRole("button", { name: strings.admin.schedules.title }));
-    const dialog = screen.getByRole("dialog", { name: /Schedule/ });
-
-    fireEvent.change(within(dialog).getByLabelText(strings.admin.schedules.every), { target: { value: "60" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: strings.admin.schedules.save }));
-
-    await waitFor(() =>
-      expect(schedulePutMock).toHaveBeenCalledWith("lib-1", { interval_minutes: 60, enabled: true }),
-    );
-  });
-
-  it("auto-opens the schedule dialog from the libraries deep link", async () => {
-    listGetMock.mockResolvedValue(apiOk([makeLibrary({})]));
-    schedulesGetMock.mockResolvedValue(apiOk([]));
-
-    renderAdminScan("/admin/scan?library=lib-1&schedule=1");
-
-    expect(await screen.findByRole("dialog", { name: /Schedule/ })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("generates missing thumbnails across every library via the global action", async () => {

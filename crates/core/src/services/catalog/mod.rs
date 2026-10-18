@@ -8,6 +8,7 @@ pub mod enrichment;
 pub mod favorite;
 pub mod genre;
 pub mod home;
+pub mod home_ordering;
 pub mod image;
 pub mod item;
 pub mod library;

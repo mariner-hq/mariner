@@ -56,6 +56,7 @@ pub trait MaintenanceTask: Send + Sync {
 ///   deletions of rows) are removed, along with now-empty per-subject dirs.
 /// - **Self-healing:** rows whose `cached_at` is set but whose file is gone
 ///   get their cache state cleared so the next request refetches cleanly.
+#[derive(Clone)]
 pub struct ImageMaintenance {
     pool: SqlitePool,
     cache_dir: PathBuf,

@@ -69,6 +69,12 @@ impl WriteActor {
                  OR entity_id IN (SELECT id FROM tv_shows WHERE library_id = ?1) \
                  OR entity_id IN (SELECT id FROM tv_seasons \
                     WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1))",
+            // provider_scores is likewise polymorphic (no SQL FK).
+            "DELETE FROM provider_scores WHERE entity_id IN \
+                 (SELECT id FROM media_items WHERE library_id = ?1) \
+                 OR entity_id IN (SELECT id FROM tv_shows WHERE library_id = ?1) \
+                 OR entity_id IN (SELECT id FROM tv_seasons \
+                    WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1))",
             "DELETE FROM share_tokens WHERE library_id = ?1 \
                  OR item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
             "DELETE FROM metadata_overrides \
@@ -93,6 +99,10 @@ impl WriteActor {
             "DELETE FROM tv_show_images \
                  WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1)",
             "DELETE FROM tv_shows WHERE library_id = ?1",
+            // scheduled_tasks.subject has no FK, so the library's scan task is
+            // removed here — otherwise it would outlive the library and fail
+            // every tick.
+            "DELETE FROM scheduled_tasks WHERE kind = 'scan' AND subject = ?1",
             "DELETE FROM libraries WHERE id = ?1",
         ];
 
@@ -104,6 +114,24 @@ impl WriteActor {
         }
         Ok(())
     }
+    /// Keep only the newest `keep` run rows for one scheduled task.
+    pub(super) async fn execute_prune_task_runs(
+        &mut self,
+        task_id: &str,
+        keep: i64,
+    ) -> Result<u64, WriteError> {
+        let result = sqlx::query(
+            "DELETE FROM task_runs WHERE task_id = ?1 AND id NOT IN \
+                 (SELECT id FROM task_runs WHERE task_id = ?1 \
+                  ORDER BY started_at DESC LIMIT ?2)",
+        )
+        .bind(task_id)
+        .bind(keep)
+        .execute(&mut self.conn)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
     /// Delete a single media item and every database row that references it,
     /// in FK order, inside one transaction.
     ///
@@ -120,6 +148,7 @@ impl WriteActor {
             // provider_ids is polymorphic (no FK): an item is a movie or an
             // episode, so clear both entity types.
             "DELETE FROM provider_ids WHERE entity_type IN ('movie','episode') AND entity_id = ?1",
+            "DELETE FROM provider_scores WHERE entity_type IN ('movie','episode') AND entity_id = ?1",
             "DELETE FROM share_tokens WHERE item_id = ?1",
             "DELETE FROM metadata_overrides WHERE media_item_id = ?1",
             "DELETE FROM media_item_trailers WHERE media_item_id = ?1",

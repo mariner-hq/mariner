@@ -128,6 +128,27 @@ describe("SearchPage", () => {
     expect((await screen.findAllByText("The Matrix")).length).toBeGreaterThan(0);
   });
 
+  it("surfaces a did-you-mean suggestion and retries with it on click", async () => {
+    searchMock.mockResolvedValue(
+      apiOk({
+        items: [makeMovieEntry({ id: "item-1", title: "Avatar" })],
+        total: 1,
+        offset: 0,
+        limit: 20,
+        people: [],
+        suggestion: "avatar",
+      }),
+    );
+
+    renderSearchPage("/search?q=aavtra");
+    expect((await screen.findAllByText("Avatar")).length).toBeGreaterThan(0);
+
+    const suggestion = await screen.findByRole("button", { name: "avatar" });
+    fireEvent.click(suggestion);
+
+    await waitFor(() => expect(searchMock).toHaveBeenCalledWith({ q: "avatar", limit: 20, offset: 0 }));
+  });
+
   it("shows the empty state when nothing matches", async () => {
     searchMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20, people: [] }));
 

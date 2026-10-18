@@ -43,6 +43,23 @@ pub fn anchored_input(input: &Path) -> String {
     }
 }
 
+/// Escape a filesystem path for use as an ffmpeg filtergraph option value
+/// (the `subtitles=` burn-in filter). The filtergraph parser splits on `,`,
+/// `:`, `[`, `]`, `;` and uses `\` as an escape — so a literal path must
+/// backslash-escape those characters. Spaces need no escaping (the argument is
+/// passed as a single argv element, never shell-split).
+fn escape_filter_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if matches!(c, '\\' | '\'' | ':' | ',' | '[' | ']' | ';' | '=') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Transcode runner abstraction
 // ---------------------------------------------------------------------------
@@ -316,7 +333,13 @@ pub fn audio_encoder_for(codec: &str) -> Option<&'static str> {
 /// Map a profile container name to ffmpeg's `-f` value + extra flags.
 pub fn container_args(container: &str) -> Option<(&'static str, &'static [&'static str])> {
     match container.to_lowercase().as_str() {
-        "mp4" => Some(("mp4", &["-movflags", "frag_keyframe+empty_moov"])),
+        // Matches the remux path's proven MP4 mux flags (`+` set-semantics +
+        // default_base_moof) so downloads and Direct Stream write the same
+        // fragmented-MP4 shape the bundled ffmpeg accepts.
+        "mp4" => Some((
+            "mp4",
+            &["-movflags", "+frag_keyframe+empty_moov+default_base_moof"],
+        )),
         "webm" => Some(("webm", &[])),
         "mkv" => Some(("matroska", &[])),
         "ogg" => Some(("ogg", &[])),
@@ -382,24 +405,24 @@ pub fn build_extra_flags<'a>(
 }
 
 // ---------------------------------------------------------------------------
-// Offline download rendition (fixed 720p H.264/AAC fMP4)
+// Offline download rendition (H.264/AAC fMP4)
 // ---------------------------------------------------------------------------
 
-/// Fixed download rendition width.
-const DOWNLOAD_WIDTH: u32 = 1280;
-/// Fixed download rendition height.
-const DOWNLOAD_HEIGHT: u32 = 720;
-/// Download render rendition video bitrate.
-const DOWNLOAD_VIDEO_BITRATE: &str = "2800k";
 /// Download rendition audio bitrate.
 const DOWNLOAD_AUDIO_BITRATE: &str = "128k";
 
-/// Transcode `input` into a fixed 720p H.264/AAC fragmented MP4 at `output`,
-/// returning the output file size in bytes. Concurrency/permit handling is the
-/// caller's concern; this is the process half only.
+/// Transcode `input` into an H.264/AAC fragmented MP4 at `output`, returning
+/// the output file size in bytes. The target resolution and video bitrate come
+/// from the shared HLS [`RenditionTier`](crate::hls::RenditionTier) ladder so
+/// downloads and streaming never drift. When `burn_in` is set, the subtitle
+/// file is rendered onto the video with libass (`subtitles=` after the scale).
+/// Concurrency/permit handling is the caller's concern; this is the process
+/// half only.
 pub async fn transcode_download_rendition(
     input: &Path,
     output: &Path,
+    tier: &crate::hls::RenditionTier,
+    burn_in: Option<&Path>,
 ) -> Result<i64, TranscodeError> {
     let video_enc = video_encoder_for("h264")
         .ok_or_else(|| TranscodeError::SpawnError("no encoder for h264".to_owned()))?;
@@ -408,25 +431,30 @@ pub async fn transcode_download_rendition(
     let (container_fmt, base_flags) = container_args("mp4")
         .ok_or_else(|| TranscodeError::SpawnError("no container for mp4".to_owned()))?;
 
+    let mut filter = format!(
+        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2",
+        tier.width, tier.height, tier.width, tier.height
+    );
+    if let Some(subtitle) = burn_in {
+        filter.push_str(&format!(",subtitles={}", escape_filter_path(subtitle)));
+    }
+
     let mut cmd = tokio::process::Command::new(TRANSCODER);
     cmd.arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")
         .arg("-i")
-        .arg(input)
+        .arg(anchored_input(input))
         .arg("-c:v")
         .arg(video_enc)
         .arg("-b:v")
-        .arg(DOWNLOAD_VIDEO_BITRATE)
+        .arg(format!("{}k", tier.video_bitrate_kbps))
         .arg("-c:a")
         .arg(audio_enc)
         .arg("-b:a")
         .arg(DOWNLOAD_AUDIO_BITRATE)
         .arg("-vf")
-        .arg(format!(
-            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2",
-            DOWNLOAD_WIDTH, DOWNLOAD_HEIGHT, DOWNLOAD_WIDTH, DOWNLOAD_HEIGHT
-        ))
+        .arg(filter)
         .arg("-f")
         .arg(container_fmt)
         .args(base_flags)
@@ -450,13 +478,13 @@ pub async fn transcode_download_rendition(
     if !output_result.status.success() {
         let stderr = String::from_utf8_lossy(&output_result.stderr);
         let _ = tokio::fs::remove_file(output).await;
+        // Surface the *whole* tail of ffmpeg's stderr, not just the last line —
+        // a lone "Error opening output files" hides the underlying cause.
+        let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+        let start = lines.len().saturating_sub(15);
         return Err(TranscodeError::TranscodeFailed {
             status: output_result.status.to_string(),
-            stderr: stderr
-                .lines()
-                .last()
-                .unwrap_or("no stderr output")
-                .to_owned(),
+            stderr: lines[start..].join(" | "),
         });
     }
 
@@ -469,6 +497,21 @@ pub async fn transcode_download_rendition(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anchor_escapes_and_download_input() {
+        // The burn-in filter path must escape every filtergraph metacharacter.
+        assert_eq!(escape_filter_path(Path::new("/a/b.srt")), "/a/b.srt");
+        assert_eq!(
+            escape_filter_path(Path::new("/a:b,c.srt")),
+            "/a\\:b\\,c.srt"
+        );
+        assert_eq!(
+            escape_filter_path(Path::new("/a'b[s];d.srt")),
+            "/a\\'b\\[s\\]\\;d.srt"
+        );
+        assert_eq!(escape_filter_path(Path::new("/a\\b.srt")), "/a\\\\b.srt");
+    }
 
     #[test]
     fn anchored_input_prefixes_only_relative_dash_paths() {
@@ -539,7 +582,7 @@ mod tests {
         let (fmt, flags) = container_args("mp4").unwrap();
         assert_eq!(fmt, "mp4");
         assert!(flags.contains(&"-movflags"));
-        assert!(flags.contains(&"frag_keyframe+empty_moov"));
+        assert!(flags.contains(&"+frag_keyframe+empty_moov+default_base_moof"));
     }
 
     #[test]

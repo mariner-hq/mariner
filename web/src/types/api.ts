@@ -150,6 +150,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/job-kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The registered task kinds (for the create/edit dropdown). */
+        get: operations["list_job_kinds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/markers/analyze": {
         parameters: {
             query?: never;
@@ -247,6 +264,76 @@ export interface paths {
          *     into one section, split by library type, real pagination). Admin only.
          */
         get: operations["get_needs_review"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/scheduled-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every scheduled task. */
+        get: operations["list_tasks"];
+        put?: never;
+        /** Create a scheduled task. */
+        post: operations["create_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/scheduled-tasks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a scheduled task. */
+        delete: operations["delete_task"];
+        options?: never;
+        head?: never;
+        /** Edit a scheduled task's schedule and enabled flag. */
+        patch: operations["update_task"];
+        trace?: never;
+    };
+    "/api/v1/admin/scheduled-tasks/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a scheduled task immediately. */
+        post: operations["run_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/scheduled-tasks/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The most recent runs of a task. */
+        get: operations["list_runs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -768,6 +855,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every device with its owner. Admin only. */
+        get: operations["list_all_devices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke every session on a device. Admin only. */
+        post: operations["revoke_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/downloads": {
         parameters: {
             query?: never;
@@ -1072,10 +1193,32 @@ export interface paths {
         put?: never;
         /**
          * Request a download for a media item.
-         * @description Transcodes the source file to a 720p h264+AAC mp4, caches the result,
-         *     and returns download metadata.
+         * @description Transcodes the source file to the selected quality tier (from
+         *     `GET /items/{id}/download/options`; defaults to 720p) as h264+AAC mp4,
+         *     optionally burning in one of the item's existing subtitle tracks, caches the
+         *     result, and returns download metadata.
          */
         post: operations["request_download"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{id}/download/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The quality tiers available for an item's download, given its source
+         *     resolution.
+         */
+        get: operations["download_options"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1396,7 +1539,12 @@ export interface paths {
         get: operations["serve_subtitle"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a provider-downloaded subtitle track (row + cached file).
+         * @description Embedded streams and sidecar files cannot be deleted here — they are owned
+         *     by the probe/scanner and would just be re-discovered.
+         */
+        delete: operations["delete_subtitle"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1693,6 +1841,74 @@ export interface paths {
         get: operations["get_trickplay_status"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's own devices, newest-seen first. */
+        get: operations["list_own_devices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/devices/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename one of the caller's devices. */
+        patch: operations["rename_own_device"];
+        trace?: never;
+    };
+    "/api/v1/me/devices/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge one of the caller's devices into another (same account). */
+        post: operations["merge_own_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/devices/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke every session on one of the caller's devices. */
+        post: operations["revoke_own_device"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2719,7 +2935,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Aggregate watch stats for one user — the user-detail Stats tab. Admin only. */
+        /** Rich watch stats for one user — the user-detail Stats tab. Admin only. */
         get: operations["get_user_stats"];
         put?: never;
         post?: never;
@@ -2829,9 +3045,30 @@ export interface components {
             item_id: string;
             /** Format: int64 */
             size: number;
+            /** @description Subtitle track burned into the video, if one was selected. */
+            subtitle_track_id?: string | null;
+            /** @description Quality tier name from the shared HLS ladder, if chosen. */
+            tier_name?: string | null;
             title: string;
             user_id: string;
             username: string;
+        };
+        /** @description Rich watch stats for one user — the admin user-detail Stats tab. */
+        AdminUserStatsResponse: {
+            /** Format: int64 */
+            in_progress_items: number;
+            library_breakdown: components["schemas"]["LibraryStatResponse"][];
+            monthly: components["schemas"]["MonthlyStatResponse"][];
+            top_titles: components["schemas"]["TopTitleResponse"][];
+            /** Format: int64 */
+            total_completed_items: number;
+            /**
+             * Format: int64
+             * @description Total completed viewings, rewatches included.
+             */
+            total_plays: number;
+            /** Format: int64 */
+            total_watched_seconds: number;
         };
         /** @description An album with its artist attached — the album-detail response. */
         AlbumDetailResponse: {
@@ -3078,6 +3315,12 @@ export interface components {
         CreatePartyRequest: {
             item_id: string;
         };
+        CreateScheduledTaskRequest: {
+            enabled?: boolean;
+            kind: string;
+            schedule: components["schemas"]["ScheduleSpecDto"];
+            subject?: string | null;
+        };
         /** @description Body for `POST /api/v1/share-tokens`. */
         CreateShareTokenRequest: {
             /**
@@ -3136,6 +3379,30 @@ export interface components {
             /** @description Guessed library type (`movie`/`tv`/`music`/`other`). */
             type: string;
         };
+        /**
+         * @description One client device as exposed to the device list. The owner identity fields
+         *     are present on the admin list and absent (`null`) on the self list.
+         */
+        DeviceResponse: {
+            /** Format: int64 */
+            active_session_count: number;
+            browser?: string | null;
+            display_name?: string | null;
+            /** Format: int64 */
+            first_seen_at: number;
+            id: string;
+            kind: string;
+            label?: string | null;
+            /** Format: int64 */
+            last_seen_at: number;
+            model?: string | null;
+            name?: string | null;
+            platform?: string | null;
+            /** Format: int64 */
+            session_count: number;
+            user_id: string;
+            username?: string | null;
+        };
         /** @description Disk usage of a mounted filesystem. */
         DiskUsageResponse: {
             /** Format: int64 */
@@ -3146,8 +3413,25 @@ export interface components {
             /** Format: int64 */
             used_bytes: number;
         };
+        /**
+         * @description The download options for an item — the quality tiers available given the
+         *     source resolution.
+         */
+        DownloadOptionsResponse: {
+            tiers: components["schemas"]["DownloadTierResponse"][];
+        };
         DownloadRequest: {
             device_id: string;
+            /**
+             * @description A subtitle track to burn into the video, from the item's existing
+             *     tracks. Omitted = no burned subtitles.
+             */
+            subtitle_track_id?: string | null;
+            /**
+             * @description Quality tier name (from `GET /items/{id}/download/options`). Omitted =
+             *     720p (or the best rung for below-ladder sources).
+             */
+            tier?: string | null;
         };
         /** @description A download record as exposed over the API. */
         DownloadResponse: {
@@ -3160,7 +3444,24 @@ export interface components {
             file_size: number;
             id: string;
             media_item_id: string;
+            /** @description Subtitle track burned into the video, if one was selected. */
+            subtitle_track_id?: string | null;
+            /** @description Quality tier name from the shared HLS ladder (e.g. `"720p"`), if chosen. */
+            tier_name?: string | null;
+            /** @description The media item's effective display title. */
+            title: string;
             user_id: string;
+        };
+        /** @description One selectable download quality tier. */
+        DownloadTierResponse: {
+            /** Format: int64 */
+            height: number;
+            /** @description Tier label, e.g. `"720p"` (or `"source"` for below-ladder content). */
+            name: string;
+            /** Format: int64 */
+            video_bitrate_kbps: number;
+            /** Format: int64 */
+            width: number;
         };
         /** @description A group of probable duplicate files. */
         DuplicateGroupResponse: {
@@ -3212,8 +3513,8 @@ export interface components {
          *
          *     ```json
          *     {
-         *        "code": "not_found",
-         *        "message": "library not found: movies"
+         *         "code": "not_found",
+         *         "message": "library not found: movies"
          *     }
          *     ```
          */
@@ -3483,6 +3784,16 @@ export interface components {
             has_overrides: boolean;
             id: string;
             library_id: string;
+            /**
+             * Format: double
+             * @description Normalized Mariner attention score (0–100) aggregated across all sources.
+             */
+            mariner_popularity?: number | null;
+            /**
+             * Format: double
+             * @description Normalized Mariner quality score (0–100) aggregated across all sources.
+             */
+            mariner_score?: number | null;
             /** Format: int64 */
             missing_since?: number | null;
             /** Format: int64 */
@@ -3553,6 +3864,13 @@ export interface components {
             vote_count?: number | null;
             /** Format: int64 */
             year?: number | null;
+        };
+        /** @description A registered task kind (the admin UI's dropdown). */
+        JobKindResponse: {
+            default_spec?: null | components["schemas"]["ScheduleSpecDto"];
+            kind: string;
+            label: string;
+            requires_subject: boolean;
         };
         /**
          * @description A structured, type-tagged library entry — the only shape browse/listing
@@ -3646,6 +3964,20 @@ export interface components {
             type: string;
             /** Format: int64 */
             updated_at: number;
+        };
+        /** @description Per-library slice of the admin watch-stats breakdown. */
+        LibraryStatResponse: {
+            /** Format: int64 */
+            completed_items: number;
+            library_id: string;
+            library_name: string;
+            /**
+             * Format: int64
+             * @description Total completed viewings in this library, rewatches included.
+             */
+            plays: number;
+            /** Format: int64 */
+            watched_seconds: number;
         };
         /** @description Per-library storage footprint. */
         LibraryStorageResponse: {
@@ -3749,6 +4081,10 @@ export interface components {
              *     embedded), then by start time.
              */
             markers: components["schemas"]["MarkerDto"][];
+        };
+        MergeDeviceRequest: {
+            /** @description The device to merge this one into (both must belong to the caller). */
+            target_id: string;
         };
         /**
          * @description One candidate returned by a provider search (the manual-resolve modal's
@@ -4111,6 +4447,11 @@ export interface components {
         };
         /** @description One profile preference with its effective value and provenance. */
         PreferenceValueResponse: {
+            /**
+             * @description Hidden preferences carry product state the client reads but must never
+             *     render as a settings control.
+             */
+            hidden: boolean;
             key: string;
             /** @description "bool" | "percent" | "int" | "language" | "oneof". */
             kind: string;
@@ -4130,7 +4471,7 @@ export interface components {
              *     from the registry so the client never hardcodes the option list.
              */
             options: string[];
-            /** @description "playback" | "subtitles" | "accessibility". */
+            /** @description "playback" | "subtitles" | "accessibility" | "onboarding". */
             section: string;
             /** @description "default" | "profile". */
             source: string;
@@ -4219,6 +4560,10 @@ export interface components {
             password: string;
             username: string;
         };
+        RenameDeviceRequest: {
+            /** @description New user-facing name; `null` clears it. */
+            name?: string | null;
+        };
         /** @description Body for `POST /admin/duplicates/resolve`. */
         ResolveDuplicatesRequest: {
             action: components["schemas"]["DuplicateResolutionAction"];
@@ -4261,6 +4606,63 @@ export interface components {
              */
             interval_minutes: number;
         };
+        /** @description A typed recurrence, mirrored for the API so the generated client is typed. */
+        ScheduleSpecDto: {
+            /** @enum {string} */
+            kind: "interval";
+            /** Format: int64 */
+            seconds: number;
+        } | {
+            /** Format: int32 */
+            hour: number;
+            /** @enum {string} */
+            kind: "daily";
+            /** Format: int32 */
+            minute: number;
+        } | {
+            /** Format: int32 */
+            hour: number;
+            /** @enum {string} */
+            kind: "weekly";
+            /** Format: int32 */
+            minute: number;
+            /** Format: int32 */
+            weekday: number;
+        };
+        /** @description One scheduled task. */
+        ScheduledTaskResponse: {
+            /** Format: int64 */
+            consecutive_failures: number;
+            /** Format: int64 */
+            created_at: number;
+            enabled: boolean;
+            id: string;
+            kind: string;
+            /** Format: int64 */
+            last_duration_ms?: number | null;
+            last_error?: string | null;
+            /** Format: int64 */
+            last_run_at?: number | null;
+            last_status?: string | null;
+            /** Format: int64 */
+            next_run_at?: number | null;
+            schedule: components["schemas"]["ScheduleSpecDto"];
+            subject?: string | null;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        /** @description One execution of a scheduled task. */
+        ScheduledTaskRunResponse: {
+            error?: string | null;
+            /** Format: int64 */
+            finished_at?: number | null;
+            id: string;
+            /** Format: int64 */
+            started_at: number;
+            status: string;
+            summary?: string | null;
+            task_id: string;
+        };
         /** @description Search response: structured library entries plus a capped people list. */
         SearchResponse: {
             /**
@@ -4274,6 +4676,12 @@ export interface components {
             offset: number;
             /** @description People whose name matches the query — capped, not paginated. */
             people: components["schemas"]["PersonResponse"][];
+            /**
+             * @description A "did you mean" correction when the raw query matched nothing (single
+             *     token typos only); the `items`/`people` above are already the corrected
+             *     results, so the client can render the suggestion as a one-tap retry.
+             */
+            suggestion?: string | null;
             /**
              * Format: int64
              * @description Total number of matching entries (for pagination).
@@ -4334,8 +4742,15 @@ export interface components {
          *     server-side table.
          */
         SessionResponse: {
+            browser?: string | null;
             /** Format: int64 */
             created_at: number;
+            /** @description The device this session belongs to, when known. */
+            device_id?: string | null;
+            /** @description Auto-derived device label ("Chrome on macOS"); null when unrecognised. */
+            device_label?: string | null;
+            /** @description User-set device name, when the owner renamed it. */
+            device_name?: string | null;
             display_name?: string | null;
             /** Format: int64 */
             expires_at: number;
@@ -4343,6 +4758,12 @@ export interface components {
             id: string;
             /** @description True when this is the requesting admin's own session. */
             is_current: boolean;
+            /**
+             * Format: int64
+             * @description Unix seconds of the session's last recorded activity.
+             */
+            last_seen_at: number;
+            platform?: string | null;
             user_id: string;
             username: string;
         };
@@ -4475,6 +4896,16 @@ export interface components {
              */
             last_aired?: number | null;
             library_id: string;
+            /**
+             * Format: double
+             * @description Normalized Mariner attention score (0–100) aggregated across all sources.
+             */
+            mariner_popularity?: number | null;
+            /**
+             * Format: double
+             * @description Normalized Mariner quality score (0–100) aggregated across all sources.
+             */
+            mariner_score?: number | null;
             /** @description True when any present episode still needs human review. */
             needs_review: boolean;
             /**
@@ -4748,6 +5179,19 @@ export interface components {
             video_pix_fmt?: string | null;
             video_profile?: string | null;
         };
+        /** @description One most-watched title in the admin watch-stats breakdown. */
+        TopTitleResponse: {
+            media_item_id: string;
+            /**
+             * Format: int64
+             * @description Completed viewings of this title, rewatches included.
+             */
+            plays: number;
+            poster_url?: string | null;
+            title: string;
+            /** Format: int64 */
+            watched_seconds: number;
+        };
         /**
          * @description A trailer/video link as exposed to the UI — enough to render a "watch
          *     trailer" button (open the resolved URL) without leaking provider ids.
@@ -4909,6 +5353,10 @@ export interface components {
             avatar_key?: string | null;
             display_name: string;
         };
+        UpdateScheduledTaskRequest: {
+            enabled: boolean;
+            schedule: components["schemas"]["ScheduleSpecDto"];
+        };
         /** @description The body for `PUT /api/v1/settings/{key}`. */
         UpdateSettingRequest: {
             value: unknown;
@@ -4964,6 +5412,11 @@ export interface components {
             monthly: components["schemas"]["MonthlyStatResponse"][];
             /** Format: int64 */
             total_completed_items: number;
+            /**
+             * Format: int64
+             * @description Total completed viewings, rewatches included.
+             */
+            total_plays: number;
             /** Format: int64 */
             total_watched_seconds: number;
         };
@@ -5291,6 +5744,40 @@ export interface operations {
             };
         };
     };
+    list_job_kinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registered task kinds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobKindResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     analyze_markers: {
         parameters: {
             query?: never;
@@ -5556,6 +6043,265 @@ export interface operations {
                 content?: never;
             };
             /** @description Invalid type / page / limit */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_tasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All scheduled tasks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledTaskResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateScheduledTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description Task created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledTaskResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown kind, missing subject, or duplicate */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Task deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateScheduledTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description Task updated */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    run_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Task triggered */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_runs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Recent runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledTaskRunResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7081,6 +7827,83 @@ export interface operations {
             };
         };
     };
+    list_all_devices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All devices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revoke_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Device sessions revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Device not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_downloads: {
         parameters: {
             query?: {
@@ -7731,12 +8554,62 @@ export interface operations {
                     "application/json": components["schemas"]["DownloadResponse"];
                 };
             };
-            /** @description Item not found */
+            /** @description Item or subtitle track not found */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Invalid id, unknown tier, or unburnable subtitle */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available download quality tiers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadOptionsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Invalid id */
             422: {
@@ -8556,6 +9429,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Per-item downloaded-subtitle quota exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Internal server error */
             500: {
                 headers: {
@@ -8714,6 +9596,47 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_subtitle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+                /** @description Subtitle track id */
+                track_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subtitle track deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item or track not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Track is not a downloaded subtitle */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9818,6 +10741,149 @@ export interface operations {
             };
         };
     };
+    list_own_devices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's devices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rename_own_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameDeviceRequest"];
+            };
+        };
+        responses: {
+            /** @description Device renamed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Device not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    merge_own_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeDeviceRequest"];
+            };
+        };
+        responses: {
+            /** @description Device merged */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Device not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_own_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Device sessions revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Device not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     change_password: {
         parameters: {
             query?: never;
@@ -10851,7 +11917,7 @@ export interface operations {
     global_search: {
         parameters: {
             query: {
-                /** @description Search query — substring match against effective metadata title or cast/crew name */
+                /** @description Ranked full-text query over effective titles/overviews and cast/crew names (max 256 chars) */
                 q: string;
                 /** @description Optional media type filter (e.g. 'movie', 'tv', 'music') */
                 type?: string;
@@ -10873,6 +11939,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResponse"];
+                };
+            };
+            /** @description Search query is too long */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Internal server error */
@@ -12716,7 +13791,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserStatsResponse"];
+                    "application/json": components["schemas"]["AdminUserStatsResponse"];
                 };
             };
             /** @description Authentication required */

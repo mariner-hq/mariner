@@ -3,6 +3,7 @@ import { CollectionDetailPage } from "@/pages/collections/CollectionDetailPage";
 import { CollectionsPage } from "@/pages/collections/CollectionsPage";
 import { SmartPlaylistBuilderPage } from "@/pages/collections/SmartPlaylistBuilderPage";
 import { SmartPlaylistDetailPage } from "@/pages/collections/SmartPlaylistDetailPage";
+import { SmartPlaylistEditPage } from "@/pages/collections/SmartPlaylistEditPage";
 import { shellRoute } from "./layout.routes";
 import { isViewMode } from "@/lib/constants";
 import { browseSearchDefaults, validateBrowseSearch } from "@/lib/browse-search";
@@ -56,4 +57,12 @@ export const smartPlaylistDetailRoute = createRoute({
   }),
   search: { middlewares: [stripSearchParams({ view: "grid" })] },
   component: SmartPlaylistDetailPage,
+});
+
+// Edit reuses the builder; a static segment under `$id` cannot shadow the
+// detail route.
+export const smartPlaylistEditRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/smart-playlists/$id/edit",
+  component: SmartPlaylistEditPage,
 });

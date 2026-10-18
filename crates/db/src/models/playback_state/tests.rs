@@ -169,6 +169,99 @@ async fn upsert_updates_existing_row_and_preserves_created_at() {
 }
 
 #[tokio::test]
+async fn upsert_counts_each_completed_viewing_once() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.handle, ctx.t, "plays").await;
+
+    // A fresh completed insert is one play.
+    let first = upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item_id.clone(),
+        980.0,
+        1000.0,
+        true,
+        ctx.t,
+    )
+    .await;
+    assert_eq!(first.play_count, 1);
+
+    // A duplicate end-of-item report while still completed is not a new play.
+    let duplicate = upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item_id.clone(),
+        990.0,
+        1000.0,
+        true,
+        ctx.t + 10,
+    )
+    .await;
+    assert_eq!(duplicate.play_count, 1);
+
+    // Rewatch: reset to in-progress, then complete again → two plays.
+    upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item_id.clone(),
+        50.0,
+        1000.0,
+        false,
+        ctx.t + 20,
+    )
+    .await;
+    let rewatch = upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item_id,
+        980.0,
+        1000.0,
+        true,
+        ctx.t + 30,
+    )
+    .await;
+    assert_eq!(rewatch.play_count, 2);
+}
+
+#[tokio::test]
+async fn upsert_does_not_count_in_progress_updates() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.handle, ctx.t, "in-progress").await;
+
+    upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item_id.clone(),
+        100.0,
+        1000.0,
+        false,
+        ctx.t,
+    )
+    .await;
+    let row = upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item_id,
+        200.0,
+        1000.0,
+        false,
+        ctx.t + 10,
+    )
+    .await;
+    assert!(!row.completed);
+    assert_eq!(
+        row.play_count, 0,
+        "in-progress updates never count as a play"
+    );
+}
+
+#[tokio::test]
 async fn find_by_user_and_item_returns_none_when_absent() {
     let ctx = setup().await;
     let item_id = insert_test_media_item(&ctx.handle, ctx.t, "absent").await;

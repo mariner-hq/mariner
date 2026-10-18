@@ -436,6 +436,8 @@ pub async fn seed_media_metadata_with(
         original_country: None,
         budget: None,
         revenue: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: now,
         updated_at: now,
     }
@@ -490,8 +492,57 @@ pub async fn seed_metadata_override(
     .expect("seed_metadata_override: insert must succeed")
 }
 
+/// Seed a provider score row through the WriteActor (test factory).
+pub async fn seed_provider_score(
+    handle: &crate::write_actor::WriteActorHandle,
+    score: &crate::models::provider_score::NewProviderScore,
+) {
+    let now = now_secs();
+    handle
+        .upsert(
+            WritePriority::Low,
+            TableName::ProviderScores,
+            vec![
+                "id",
+                "entity_type",
+                "entity_id",
+                "provider",
+                "metric",
+                "value",
+                "scale_min",
+                "scale_max",
+                "sample_size",
+                "normalized",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(crate::ProviderScoreRowId::new().to_string()),
+                SqlValue::text(score.entity.as_str()),
+                SqlValue::text(score.entity_id.clone()),
+                SqlValue::text(score.provider.to_ascii_lowercase()),
+                SqlValue::text(score.metric.as_str()),
+                SqlValue::real(score.value),
+                SqlValue::real(score.scale_min),
+                SqlValue::real(score.scale_max),
+                SqlValue::opt_integer(score.sample_size),
+                SqlValue::real(score.normalized()),
+                SqlValue::integer(now),
+            ],
+            vec!["entity_type", "entity_id", "provider", "metric"],
+            vec![
+                "value",
+                "scale_min",
+                "scale_max",
+                "sample_size",
+                "normalized",
+                "updated_at",
+            ],
+        )
+        .await
+        .expect("seed_provider_score: upsert must succeed");
+}
+
 /// Seed a person with sensible defaults.
-///
 /// `provider_id` and `headshot_url` default to `None`.
 pub async fn seed_person(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Person {
     let now = now_secs();
@@ -870,6 +921,8 @@ pub async fn seed_tv_show(
         next_aired: None,
         average_runtime: None,
         score: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: now,
         updated_at: now,
     }
@@ -1095,6 +1148,58 @@ pub async fn seed_session(
     .expect("seed_session: insert must succeed")
 }
 
+/// Seed a client device for a user (fresh token + a neutral label).
+pub async fn seed_device(
+    handle: &crate::write_actor::WriteActorHandle,
+    user_id: &UserId,
+) -> crate::models::Device {
+    let now = now_secs();
+    crate::models::device::insert(
+        handle,
+        &crate::models::NewDevice {
+            id: crate::DeviceId::new(),
+            user_id: user_id.clone(),
+            token: uuid::Uuid::new_v4().to_string(),
+            kind: "web".to_owned(),
+            label: Some("Test device".to_owned()),
+            platform: Some("Test".to_owned()),
+            browser: Some("Test".to_owned()),
+            model: None,
+            first_seen_at: now,
+            last_seen_at: now,
+        },
+    )
+    .await
+    .expect("seed_device: insert must succeed")
+}
+
+/// Seed a scheduled task with an hourly interval.
+pub async fn seed_scheduled_task(
+    handle: &crate::write_actor::WriteActorHandle,
+    kind: &str,
+    subject: Option<&str>,
+) -> crate::models::ScheduledTask {
+    let now = now_secs();
+    let schedule = serde_json::to_string(&crate::models::ScheduleSpec::Interval { seconds: 3600 })
+        .expect("seed_scheduled_task: schedule serializes");
+    crate::models::scheduled_task::insert(
+        handle,
+        &crate::models::NewScheduledTask {
+            id: crate::ScheduledTaskId::new(),
+            kind: kind.to_owned(),
+            subject: subject.map(str::to_owned),
+            config: "{}".to_owned(),
+            schedule,
+            enabled: true,
+            next_run_at: Some(now + 3600),
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .await
+    .expect("seed_scheduled_task: insert must succeed")
+}
+
 /// Seed a library-scoped share token.
 ///
 /// `token` defaults to a fresh UUID v4 string. `expires_at` and `revoked_at`
@@ -1313,6 +1418,8 @@ pub async fn seed_download(
             device_id: device_id.to_owned(),
             file_path: file_path.to_owned(),
             file_size,
+            tier_name: None,
+            subtitle_track_id: None,
             created_at: now,
             expires_at,
         },
@@ -1442,6 +1549,8 @@ pub async fn insert_media_metadata(
         original_country: None,
         budget: None,
         revenue: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: new.created_at(),
         updated_at: new.updated_at(),
     })
@@ -1632,6 +1741,8 @@ pub async fn insert_tv_show(
         next_aired: None,
         average_runtime: None,
         score: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: new.created_at,
         updated_at: new.updated_at,
     })

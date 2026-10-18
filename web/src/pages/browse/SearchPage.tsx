@@ -1,5 +1,5 @@
 import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useRef, type FormEvent } from "react";
 import { useNavigate, useRouter, useSearch, useCanGoBack } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { PosterCard } from "@/components/media/PosterCard";
@@ -7,6 +7,7 @@ import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { PersonCard } from "@/components/media/PersonCard";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { useModalFocus } from "@/hooks/use-modal-focus";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { Button } from "@/components/ui/Button";
 import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -68,14 +69,9 @@ export function SearchPage() {
   // Tabs filter the single response client-side, so switching tabs never
   // touches the debounced value — the first render already initializes it.
   const trimmed = query.trim();
-  const [debouncedQuery, setDebouncedQuery] = useState(trimmed);
+  const debouncedQuery = useDebouncedValue(trimmed);
 
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(trimmed), 300);
-    return () => clearTimeout(timer);
-  }, [trimmed]);
-
-  const { items, people, isLoading, isFetching, isError, hasMore, loadMore, data: page } =
+  const { items, people, suggestion, isLoading, isFetching, isError, hasMore, loadMore, data: page } =
     useSearchResults(debouncedQuery);
 
   // Tabs filter the single response client-side — switching never refetches.
@@ -88,6 +84,12 @@ export function SearchPage() {
 
   // The ambient backdrop echoes the first result with art.
   usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
+
+  // `usePaginatedQuery` keeps the previous page while the next request runs, so
+  // the suggestion and count must be tied to the current, settled query — never
+  // to results the user is no longer looking at.
+  const metaReady = trimmed !== "" && trimmed === debouncedQuery && !isFetching && !isError;
+  const announcedCount = filter === "people" ? people.length : visibleItems.length;
 
   function onQueryChange(value: string) {
     // replace, not push: as-you-type URL sync must not pile up history entries.
@@ -141,7 +143,7 @@ export function SearchPage() {
         tabIndex={-1}
         className="relative flex max-h-dialog w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-outline-variant bg-surface-container-high shadow-2xl focus:outline-none"
       >
-        <div className="border-b border-outline-variant/30 p-4">
+        <div className="p-4">
           <form onSubmit={onSubmit} className="relative" role="search">
             <button
               type="submit"
@@ -162,11 +164,28 @@ export function SearchPage() {
           </form>
 
           <div className="mt-4">
-            <Tabs tabs={FILTER_TABS} value={filter} onValueChange={onFilterChange} />
+            <Tabs tabs={FILTER_TABS} value={filter} onValueChange={onFilterChange} className="border-b-0" />
           </div>
         </div>
 
         <div className="overflow-y-auto p-4">
+          {metaReady && suggestion && (
+            <p className="mb-3 text-body-md text-on-surface-variant">
+              {strings.search.didYouMean}{" "}
+              <button
+                type="button"
+                onClick={() => onQueryChange(suggestion)}
+                className="font-medium text-accent-sea-glass underline underline-offset-2"
+              >
+                {suggestion}
+              </button>
+            </p>
+          )}
+          {metaReady && (
+            <span role="status" aria-live="polite" className="sr-only">
+              {strings.search.resultCount(announcedCount)}
+            </span>
+          )}
           {trimmed === "" ? (
             <EmptyState title={strings.search.promptTitle} body={strings.search.promptBody} />
           ) : isError ? (

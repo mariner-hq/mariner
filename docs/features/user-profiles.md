@@ -10,7 +10,7 @@ OpenAPI spec and the ADR is ADR-072.
 |---|---|
 | Account (`users`) | username, password/PIN hash, admin flag, sessions |
 | Profile (`profiles`) | display name, persona `kind`, avatar, content ceiling, preferences |
-| Device (session) | an active login; revocable per device |
+| Device | a client installation (browser/app), identified by a server-issued opaque token; groups its sessions and is revocable/renameable/mergeable |
 
 The relationship is **strict 1:1, with no switching**. Every account is born
 with its profile in one atomic write, so an account without a profile cannot
@@ -22,10 +22,12 @@ JOIN it already needed.
 ## Personas (`kind`)
 
 `kind` is **admin-set** and recorded on the profile: `standard | kid |
-grandparent`. MAR-155 **declares the type and the admin ability to set it
-only** — it does not change how the app renders for a kid or grandparent
-profile. Persona-specific rendering (kid shell, grandparent accessible
-shell, hidden rating text) is deferred to its own tickets (MAR-081 / MAR-089).
+grandparent`. It drives a **declarative shell variant** (ADR-078): the shell
+picks a rail or tile navigation and a set of capability flags
+(`canSeeRatingText`, `forcedReadingMode`, `largeTargets`), and the grandparent
+persona forces the readable type scale. Components read the capability flags,
+never the persona id. The kid's over-limit PIN gate is the server-side session
+override (ADR-061).
 
 It is **never an authorization input** — access is the library grants plus
 the content ceiling, exactly as before. Over-limit items stay hidden by the
