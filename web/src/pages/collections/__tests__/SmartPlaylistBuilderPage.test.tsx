@@ -213,4 +213,30 @@ describe("SmartPlaylistBuilderPage", () => {
       expect.objectContaining({ to: "/smart-playlists/$id", params: { id: "pl-9" } }),
     );
   });
+
+  it("preserves the engine default sort when editing a playlist with no stored sort", async () => {
+    updatePutMock.mockResolvedValue(
+      apiOk({ id: "pl-2", name: "Cozy", rules: null, sorts: null, created_at: 1, updated_at: 2 }),
+    );
+    const playlist = {
+      id: "pl-2",
+      name: "Cozy",
+      rules: { kind: "group", conjunction: "and", children: [] },
+      sorts: null,
+      created_at: 1,
+      updated_at: 2,
+    };
+    renderWithProvider(<SmartPlaylistBuilderPage playlist={playlist} />);
+
+    // A stored null means title ascending; the builder must not silently switch
+    // the playlist to "date added" on an untouched save.
+    expect(screen.getByRole("button", { name: strings.library.sortBy })).toHaveTextContent(
+      strings.library.title,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: strings.collections.savePlaylist }));
+    await waitFor(() => expect(updatePutMock).toHaveBeenCalled());
+    const [, body] = updatePutMock.mock.calls[0];
+    expect(body.sorts).toEqual(["title_asc"]);
+  });
 });

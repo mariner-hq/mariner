@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { personKeys } from "@/lib/query-keys";
@@ -15,6 +15,26 @@ export function usePerson(id: string) {
     queryFn: async () => assertOk(await client.people.getById.get(id)),
     enabled: id.length > 0,
   });
+}
+
+/** Resolve person ids to names for display (filter chips, playlist summaries).
+ *  One cached detail query per distinct id, shared with [`usePerson`]. */
+export function usePersonNames(ids: string[]) {
+  const unique = [...new Set(ids)].filter((id) => id.length > 0);
+  const queries = useQueries({
+    queries: unique.map((id) => ({
+      queryKey: personKeys.detail(id),
+      queryFn: async () => assertOk(await client.people.getById.get(id)),
+      enabled: true,
+      staleTime: 5 * 60_000,
+    })),
+  });
+  const names = new Map<string, string>();
+  unique.forEach((id, index) => {
+    const name = queries[index]?.data?.name;
+    if (name) names.set(id, name);
+  });
+  return names;
 }
 
 /** People matching a search term — the person-filter picker's option source.

@@ -108,9 +108,8 @@ impl WriteActor {
         let (score, popularity) = aggregate(&samples);
         match entity {
             ScoreEntity::Movie | ScoreEntity::Episode => {
-                // Guarded: a no-op UPDATE would still fire the search-index
-                // sync trigger, so only write when the aggregate actually
-                // changes (`IS NOT` handles NULLs).
+                // Guarded: only write when the aggregate actually changes
+                // (`IS NOT` handles NULLs), so a no-op refresh is free.
                 sqlx::query(
                     "UPDATE media_metadata SET mariner_score = ?1, mariner_popularity = ?2 \
                      WHERE media_item_id = ?3 \

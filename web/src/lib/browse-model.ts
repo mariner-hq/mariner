@@ -283,7 +283,7 @@ function parseValue(field: FilterField, operator: FilterOperator, raw: string): 
     if (!provider || !SCORE_METRICS.includes(metric as (typeof SCORE_METRICS)[number])) {
       return null;
     }
-    if (!Number.isFinite(threshold)) return null;
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) return null;
     return { type: "provider_score", value: { provider, metric, threshold } };
   }
   if (operator === "in" || operator === "not_in") {
@@ -306,7 +306,11 @@ function parseValue(field: FilterField, operator: FilterOperator, raw: string): 
   // 0-10 score and keeps its fraction.
   const amount = Number(raw);
   if (!Number.isFinite(amount)) return null;
-  if (field === "rating" || field === "mariner_score") return { type: "float", value: amount };
+  if (field === "rating") return { type: "float", value: amount };
+  if (field === "mariner_score") {
+    // The engine bounds this axis at 0–100 and rejects anything else.
+    return amount >= 0 && amount <= 100 ? { type: "float", value: amount } : null;
+  }
   return Number.isInteger(amount) ? { type: "number", value: amount } : null;
 }
 
@@ -366,10 +370,16 @@ export function setNumberParam(
 ): FilterParams {
   const trimmed = raw.trim();
   const amount = Number(trimmed);
-  const valid =
-    trimmed.length > 0 &&
-    Number.isFinite(amount) &&
-    (field === "rating" || field === "mariner_score" || Number.isInteger(amount));
+  if (trimmed.length === 0 || !Number.isFinite(amount)) {
+    return withParam(params, paramKey(field, operator), null);
+  }
+  // The Mariner score axis is 0–100; clamp so the URL never carries a value the
+  // API rejects with a 422.
+  if (field === "mariner_score") {
+    const clamped = Math.min(100, Math.max(0, amount));
+    return withParam(params, paramKey(field, operator), String(clamped));
+  }
+  const valid = field === "rating" || Number.isInteger(amount);
   return withParam(params, paramKey(field, operator), valid ? trimmed : null);
 }
 
@@ -395,15 +405,20 @@ export function setProviderScoreParam(
 ): FilterParams {
   const trimmed = threshold.trim();
   const amount = Number(trimmed);
-  const valid =
-    provider.trim().length > 0 &&
-    metric.trim().length > 0 &&
-    trimmed.length > 0 &&
-    Number.isFinite(amount);
+  if (
+    provider.trim().length === 0 ||
+    metric.trim().length === 0 ||
+    trimmed.length === 0 ||
+    !Number.isFinite(amount)
+  ) {
+    return withParam(params, paramKey("provider_score", operator), null);
+  }
+  // Clamp to the normalized 0–100 axis the API validates.
+  const clamped = Math.min(100, Math.max(0, amount));
   return withParam(
     params,
     paramKey("provider_score", operator),
-    valid ? `${provider.trim()}:${metric.trim()}:${trimmed}` : null,
+    `${provider.trim()}:${metric.trim()}:${clamped}`,
   );
 }
 
@@ -418,6 +433,8 @@ export function withoutParam(params: FilterParams, key: string): FilterParams {
  *  genre list, not in the URL, so the caller supplies the lookup. */
 export interface FilterLookups {
   genreName?: (id: string) => string | undefined;
+  libraryName?: (id: string) => string | undefined;
+  personName?: (id: string) => string | undefined;
 }
 
 function scalarText(value: FilterValue): string {
@@ -500,6 +517,14 @@ export function clauseLabel(clause: FilterClause, lookups: FilterLookups = {}): 
       return strings.browse.filterLanguageChip(scalarText(value));
     case "country":
       return strings.browse.filterCountryChip(scalarText(value));
+    case "library":
+      return strings.browse.filterLibraryChip(
+        listed.map((id) => lookups.libraryName?.(id) ?? id).join(", "),
+      );
+    case "person":
+      return strings.browse.filterPersonChip(
+        listed.map((id) => lookups.personName?.(id) ?? id).join(", "),
+      );
     case "provider_score": {
       if (value.type !== "provider_score") break;
       const { provider, metric, threshold } = value.value;

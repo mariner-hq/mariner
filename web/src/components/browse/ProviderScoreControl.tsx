@@ -32,24 +32,34 @@ export interface ProviderScoreValue {
 export function ProviderScoreControl({
   value,
   onChange,
+  operator = "gte",
 }: {
   value: ProviderScoreValue;
   onChange: (next: ProviderScoreValue) => void;
+  /** The clause's comparison operator — decides the threshold label. */
+  operator?: "gt" | "gte" | "lt" | "lte";
 }) {
   const provider = value.provider || SCORE_PROVIDERS[0].value;
+  const providerOptions = SCORE_PROVIDERS.some((option) => option.value === provider)
+    ? [...SCORE_PROVIDERS]
+    : [...SCORE_PROVIDERS, { value: provider, label: provider }];
   const baseMetrics = METRICS_BY_PROVIDER[provider] ?? [];
   const metrics = baseMetrics.some((metric) => metric.value === value.metric)
     ? baseMetrics
     : value.metric
       ? [...baseMetrics, { value: value.metric, label: value.metric }]
       : baseMetrics;
+  const thresholdLabel =
+    operator === "lt" || operator === "lte"
+      ? strings.browse.scoreThresholdMaxLabel
+      : strings.browse.scoreThresholdLabel;
 
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Select
         aria-label={strings.browse.filterProviderScore}
         value={provider}
-        options={[...SCORE_PROVIDERS]}
+        options={providerOptions}
         onChange={(event) => {
           const nextProvider = event.target.value;
           const nextMetric = METRICS_BY_PROVIDER[nextProvider]?.[0]?.value ?? value.metric;
@@ -67,9 +77,9 @@ export function ProviderScoreControl({
         inputMode="numeric"
         min={0}
         max={100}
-        aria-label={strings.browse.scoreThresholdLabel}
+        aria-label={thresholdLabel}
         value={value.threshold}
-        placeholder={strings.browse.scoreThresholdLabel}
+        placeholder={thresholdLabel}
         onChange={(event) => onChange({ ...value, threshold: event.target.value })}
         className={cn(FIELD_INPUT_CLASSES, "min-w-24 flex-1")}
       />

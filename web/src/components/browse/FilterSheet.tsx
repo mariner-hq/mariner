@@ -247,8 +247,8 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
           <RangeInputs
             fromValue={marinerMin}
             toValue={marinerMax}
-            fromLabel={strings.browse.min}
-            toLabel={strings.browse.max}
+            fromLabel={strings.browse.marinerScoreMin}
+            toLabel={strings.browse.marinerScoreMax}
             step="5"
             onFromChange={(raw) => setRange("mariner_score", "gte", raw)}
             onToChange={(raw) => setRange("mariner_score", "lte", raw)}

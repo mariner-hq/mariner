@@ -74,7 +74,7 @@ pub struct HomeFeed {
     pub libraries: Vec<LibraryWithCount>,
     /// One recently-added row per library with presentable content.
     pub rows: Vec<HomeRow>,
-    /// Featured (hero) entries — newest first, metadata + poster + backdrop
+    /// Featured (hero) entries — ordered by the viewer's home-ordering policy
     /// only, capped at [`FEATURED_LIMIT`].
     pub featured: Vec<LibraryItem>,
     /// In-progress items in resume order (most recent first). Never
@@ -139,6 +139,22 @@ enum HomeOrderingChoice {
     Recent,
 }
 
+/// The default declared by the preference registry — the single source of
+/// truth for it. Never hardcode a second default here.
+fn default_home_ordering() -> String {
+    crate::profile::preferences::find_preference_def(crate::profile::preferences::HOME_ORDERING_KEY)
+        .map(crate::profile::preferences::default_value)
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn ordering_from(value: Option<&str>) -> HomeOrderingChoice {
+    match value {
+        Some("recent") => HomeOrderingChoice::Recent,
+        _ => HomeOrderingChoice::Smart,
+    }
+}
+
 impl HomeService {
     /// Create the home service over the capability services it composes.
     pub fn new(
@@ -157,13 +173,14 @@ impl HomeService {
         }
     }
 
-    /// The viewer profile's home-ordering choice (defaults to smart).
+    /// The viewer profile's home-ordering choice, defaulting to the preference
+    /// registry's default.
     async fn ordering_choice(&self, user_id: &UserId) -> HomeOrderingChoice {
         let profile = match profile::find_by_user_id(&self.pool, user_id.clone()).await {
             Ok(profile) => profile,
             Err(error) => {
                 tracing::warn!(%error, "home ordering: profile lookup failed, using default");
-                return HomeOrderingChoice::Smart;
+                return ordering_from(Some(default_home_ordering().as_str()));
             }
         };
         let stored = match profile_preference::find_by_key(
@@ -176,16 +193,14 @@ impl HomeService {
             Ok(stored) => stored,
             Err(error) => {
                 tracing::warn!(%error, "home ordering: preference read failed, using default");
-                return HomeOrderingChoice::Smart;
+                return ordering_from(Some(default_home_ordering().as_str()));
             }
         };
         let value = stored
             .and_then(|stored| serde_json::from_str::<serde_json::Value>(&stored.value).ok())
-            .and_then(|v| v.as_str().map(str::to_owned));
-        match value.as_deref() {
-            Some("recent") => HomeOrderingChoice::Recent,
-            _ => HomeOrderingChoice::Smart,
-        }
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(default_home_ordering);
+        ordering_from(Some(value.as_str()))
     }
 
     /// Compose the full home feed for a viewer.

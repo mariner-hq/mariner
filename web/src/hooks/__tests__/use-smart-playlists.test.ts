@@ -13,6 +13,7 @@ import {
   useSmartPlaylistItems,
   useSmartPlaylists,
   useSmartPlaylistPreview,
+  useUpdateSmartPlaylist,
 } from "@/hooks/use-smart-playlists";
 import { smartPlaylistKeys } from "@/lib/query-keys";
 import { entryId } from "@/lib/library-item";
@@ -32,6 +33,7 @@ const listPostMock = mocks("smart_playlists.list.post");
 const getByIdMock = mocks("smart_playlists.getById.get");
 const itemsGetMock = mocks("smart_playlists.items.get");
 const deleteMock = mocks("smart_playlists.deleteById.delete");
+const updatePutMock = mocks("smart_playlists.update.put");
 
 const PAGE_SIZE = 24;
 const PLAYLIST = { id: "pl-1", name: "Sci-Fi", rules: null, sorts: null, created_at: 1, updated_at: 1 };
@@ -42,6 +44,7 @@ beforeEach(() => {
   getByIdMock.mockReset();
   itemsGetMock.mockReset();
   deleteMock.mockReset();
+  updatePutMock.mockReset();
 });
 
 /** Wrapper exposing the QueryClient so cache behavior can be asserted. */
@@ -123,6 +126,32 @@ describe("useCreateSmartPlaylist", () => {
     expect(listPostMock).toHaveBeenCalledWith(payload);
     expect(created).toEqual(PLAYLIST);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: smartPlaylistKeys.all });
+  });
+});
+
+describe("useUpdateSmartPlaylist", () => {
+  it("PUTs the definition and invalidates the list, detail, and items", async () => {
+    updatePutMock.mockResolvedValue(apiOk(PLAYLIST));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const { result } = renderHook(() => useUpdateSmartPlaylist(), { wrapper: createWrapper(queryClient) });
+    const updated = await result.current.mutateAsync({
+      id: "pl-1",
+      name: "Sci-Fi",
+      rules: null,
+      sorts: ["added_desc"],
+    });
+
+    expect(updatePutMock).toHaveBeenCalledWith("pl-1", {
+      name: "Sci-Fi",
+      rules: null,
+      sorts: ["added_desc"],
+    });
+    expect(updated).toEqual(PLAYLIST);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: smartPlaylistKeys.all });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: smartPlaylistKeys.detail("pl-1") });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: smartPlaylistKeys.items("pl-1") });
   });
 });
 

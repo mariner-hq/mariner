@@ -354,15 +354,18 @@ pub async fn search_matches(
     let Some(match_query) = fts_query(query) else {
         return Ok(Vec::new());
     };
+    // bm25 column weights: title 8, overview 2 — a title hit outranks an
+    // overview hit. The UNINDEXED payload columns keep the default 1.0 and
+    // contribute nothing. A stable id tiebreak follows the rank.
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT * FROM (WITH item_fts AS \
-             (SELECT entity_id, bm25(search_index) AS rank FROM search_index \
+             (SELECT entity_id, bm25(search_index, 8.0, 2.0) AS rank FROM search_index \
               WHERE entity_type = 'item' AND search_index MATCH ",
     );
     builder.push_bind(match_query.clone());
     builder.push(
         "), show_fts AS \
-             (SELECT entity_id, bm25(search_index) AS rank FROM search_index \
+             (SELECT entity_id, bm25(search_index, 8.0, 2.0) AS rank FROM search_index \
               WHERE entity_type = 'show' AND search_index MATCH ",
     );
     builder.push_bind(match_query);

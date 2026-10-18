@@ -79,7 +79,11 @@ function PersonChip({ id, onRemove }: { id: string; onRemove: () => void }) {
   return (
     <span className="inline-flex items-center gap-1 rounded-full border border-accent-sea-glass bg-accent-sea-glass/15 px-2.5 py-1 text-label-md text-accent-sea-glass">
       {person?.name ?? id}
-      <button type="button" aria-label={strings.collections.removePerson} onClick={onRemove}>
+      <button
+        type="button"
+        aria-label={strings.collections.removePersonNamed(person?.name ?? id)}
+        onClick={onRemove}
+      >
         <X className="h-3 w-3" aria-hidden="true" />
       </button>
     </span>

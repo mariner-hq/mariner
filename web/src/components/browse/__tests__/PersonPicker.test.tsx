@@ -52,7 +52,9 @@ describe("PersonPicker", () => {
 
     // The chip resolves the id to a name, then its remove control removes it.
     expect(await screen.findByText("Keanu Reeves")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: strings.collections.removePerson }));
+    fireEvent.click(
+      screen.getByRole("button", { name: strings.collections.removePersonNamed("Keanu Reeves") }),
+    );
     await waitFor(() => expect(onChange).toHaveBeenCalledWith([]));
   });
 });

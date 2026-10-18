@@ -280,6 +280,8 @@ function storedFieldLabel(field: string): string {
  */
 function storedListValues(field: string, values: string[], lookups: FilterLookups): string[] {
   if (field === "genre") return values.map((id) => lookups.genreName?.(id) ?? id);
+  if (field === "library") return values.map((id) => lookups.libraryName?.(id) ?? id);
+  if (field === "person") return values.map((id) => lookups.personName?.(id) ?? id);
   const typeLabels: Record<string, string | undefined> = LIBRARY_TYPE_LABELS;
   if (field === "kind") return values.map((kind) => typeLabels[kind] ?? kind);
   return values;
@@ -425,14 +427,44 @@ function toClauses(value: unknown): FilterClause[] {
  */
 export function isEditableFilterNode(node: SmartPlaylistRules): boolean {
   const root = asRecord(node);
-  if (!root || root.kind !== "group") return true;
+  if (!root || root.kind !== "group") return false;
   const children = Array.isArray(root.children) ? root.children : [];
   return children.every((child) => {
     const record = asRecord(child);
-    if (!record || record.kind !== "group") return true;
+    if (!record) return false;
+    // A root-level clause is representable (the builder wraps it in a group),
+    // but only when it parses — otherwise `filterNodeToDraft` would drop it and
+    // a save would silently truncate the stored rule set.
+    if (record.kind === "clause") return toClause(record) !== null;
+    if (record.kind !== "group") return false;
     const grandchildren = Array.isArray(record.children) ? record.children : [];
-    return grandchildren.every((grandchild) => asRecord(grandchild)?.kind !== "group");
+    return grandchildren.every((grandchild) => {
+      const clause = asRecord(grandchild);
+      return clause !== null && clause.kind === "clause" && toClause(clause) !== null;
+    });
   });
+}
+
+/** The person ids a stored rule tree references — resolved to names for display
+ *  by the summary and the edit builder. */
+export function personIdsInFilterNode(node: unknown): string[] {
+  const ids = new Set<string>();
+  const walk = (value: unknown): void => {
+    const record = asRecord(value);
+    if (!record) return;
+    if (record.kind === "clause" && record.field === "person") {
+      const tagged = asRecord(record.value);
+      if (tagged?.type === "text_list" && Array.isArray(tagged.value)) {
+        for (const id of tagged.value) {
+          if (typeof id === "string") ids.add(id);
+        }
+      }
+      return;
+    }
+    if (Array.isArray(record.children)) record.children.forEach(walk);
+  };
+  walk(node);
+  return [...ids];
 }
 
 function toClause(record: Record<string, unknown>): FilterClause | null {

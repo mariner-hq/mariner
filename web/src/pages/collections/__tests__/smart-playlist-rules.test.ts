@@ -5,6 +5,7 @@ import {
   changeClauseField,
   draftToFilterNode,
   filterNodeToDraft,
+  isEditableFilterNode,
   summarizeFilterNode,
   RULE_FIELD_OPTIONS,
   type RuleDraft,
@@ -241,5 +242,63 @@ describe("filterNodeToDraft", () => {
   it("returns a fresh draft for a null or unreadable tree", () => {
     expect(filterNodeToDraft(null).groups).toHaveLength(1);
     expect(filterNodeToDraft({ kind: "clause" }).groups).toHaveLength(1);
+  });
+});
+
+describe("isEditableFilterNode", () => {
+  it("accepts the two-level tree the builder can render", () => {
+    expect(
+      isEditableFilterNode({
+        kind: "group",
+        conjunction: "and",
+        children: [
+          {
+            kind: "group",
+            conjunction: "and",
+            children: [
+              { kind: "clause", field: "company", operator: "contains", value: { type: "text", value: "A24" } },
+            ],
+          },
+          { kind: "clause", field: "year", operator: "gte", value: { type: "number", value: 2010 } },
+        ],
+      }),
+    ).toBe(true);
+  });
+
+  it("refuses a root clause the builder would flatten to an empty tree", () => {
+    expect(
+      isEditableFilterNode({
+        kind: "clause",
+        field: "year",
+        operator: "gte",
+        value: { type: "number", value: 2010 },
+      }),
+    ).toBe(false);
+  });
+
+  it("refuses a clause it cannot round-trip", () => {
+    expect(
+      isEditableFilterNode({
+        kind: "group",
+        conjunction: "and",
+        children: [
+          { kind: "clause", field: "not_a_field", operator: "gte", value: { type: "number", value: 1 } },
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it("refuses a deeper tree than the two-level builder", () => {
+    expect(
+      isEditableFilterNode({
+        kind: "group",
+        children: [
+          {
+            kind: "group",
+            children: [{ kind: "group", children: [] }],
+          },
+        ],
+      }),
+    ).toBe(false);
   });
 });

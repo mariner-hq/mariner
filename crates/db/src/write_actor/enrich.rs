@@ -494,6 +494,17 @@ impl WriteActor {
                     result.episodes_written += 1;
                 }
 
+                // Episode ratings feed the same score registry as movies and
+                // shows — the episode's own vote sample, no attention signal.
+                let episode_scores = ProviderMetadata {
+                    provider: metadata.provider.clone(),
+                    vote_average: ep.vote_average,
+                    vote_count: ep.vote_count,
+                    ..Default::default()
+                };
+                self.persist_scores(ScoreEntity::Episode, item_id.as_str(), &episode_scores)
+                    .await?;
+
                 // Record episode provider ids (provider_id + any remote ids).
                 self.insert_entity_provider_ids(
                     "episode",

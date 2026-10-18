@@ -9,7 +9,16 @@ import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { SortMenu } from "@/components/browse/SortMenu";
 import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
-import { isSortField, parseSortList, serializeSortList, SORT_FIELD_OPTIONS, sortFieldLabel, sortToken } from "@/lib/browse-model";
+import {
+  DEFAULT_SORT,
+  isSortField,
+  parseSortList,
+  serializeSortList,
+  SORT_FIELD_OPTIONS,
+  sortFieldHint,
+  sortFieldLabel,
+  sortToken,
+} from "@/lib/browse-model";
 import { RuleEditor } from "./RuleEditor";
 import {
   draftToFilterNode,
@@ -37,7 +46,11 @@ export function SmartPlaylistBuilderPage({
   const updatePlaylist = useUpdateSmartPlaylist();
   const isEdit = playlist !== undefined;
   const [name, setName] = useState(playlist?.name ?? "");
-  const [sort, setSort] = useState(playlist?.sorts ?? NEW_PLAYLIST_SORT);
+  // A stored null `sorts` means the engine default (title ascending), so edit
+  // mode must start there rather than with the new-playlist convenience sort.
+  const [sort, setSort] = useState(
+    playlist ? (playlist.sorts ?? serializeSortList(DEFAULT_SORT)) : NEW_PLAYLIST_SORT,
+  );
   const [draft, setDraft] = useState<RuleDraft>(() =>
     playlist ? filterNodeToDraft(playlist.rules) : emptyDraft(),
   );
@@ -138,6 +151,7 @@ export function SmartPlaylistBuilderPage({
               fields={SORT_FIELD_OPTIONS}
               isField={isSortField}
               fieldLabel={(field) => (isSortField(field) ? sortFieldLabel(field) : field)}
+              fieldHint={sortFieldHint}
               defaultField="added"
               tiebreakerField="title"
               label={strings.library.sortBy}

@@ -187,9 +187,9 @@ pub fn provider_scale(provider: &str, metric: ScoreMetric) -> (f64, f64) {
     }
 }
 
-/// Provider credibility weight. All providers currently weigh equally; the
-/// hook exists so a known-noisy source can be down-weighted without touching
-/// call sites.
+/// Provider credibility weight. TVDb's relevance-derived signals are
+/// down-weighted to 0.8; every other source weighs 1.0. The hook exists so a
+/// known-noisy source can be tuned without touching call sites.
 pub fn provider_weight(provider: &str) -> f64 {
     match provider.to_ascii_lowercase().as_str() {
         "tvdb" => 0.8,

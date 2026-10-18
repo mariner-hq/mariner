@@ -85,6 +85,12 @@ export function SearchPage() {
   // The ambient backdrop echoes the first result with art.
   usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
+  // `usePaginatedQuery` keeps the previous page while the next request runs, so
+  // the suggestion and count must be tied to the current, settled query — never
+  // to results the user is no longer looking at.
+  const metaReady = trimmed !== "" && trimmed === debouncedQuery && !isFetching && !isError;
+  const announcedCount = filter === "people" ? people.length : visibleItems.length;
+
   function onQueryChange(value: string) {
     // replace, not push: as-you-type URL sync must not pile up history entries.
     void navigate({ to: "/search", search: { q: value, filter }, replace: true });
@@ -163,7 +169,7 @@ export function SearchPage() {
         </div>
 
         <div className="overflow-y-auto p-4">
-          {suggestion && page && (
+          {metaReady && suggestion && (
             <p className="mb-3 text-body-md text-on-surface-variant">
               {strings.search.didYouMean}{" "}
               <button
@@ -175,9 +181,9 @@ export function SearchPage() {
               </button>
             </p>
           )}
-          {page && (
+          {metaReady && (
             <span role="status" aria-live="polite" className="sr-only">
-              {strings.search.resultCount(page.total)}
+              {strings.search.resultCount(announcedCount)}
             </span>
           )}
           {trimmed === "" ? (

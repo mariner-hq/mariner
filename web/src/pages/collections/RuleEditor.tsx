@@ -155,6 +155,7 @@ function ValueControl({
           metric: current.metric,
           threshold: Number.isFinite(current.threshold) ? String(current.threshold) : "",
         }}
+        operator={clause.operator === "lt" || clause.operator === "lte" ? clause.operator : "gte"}
         onChange={(next) =>
           onChange({
             type: "provider_score",
