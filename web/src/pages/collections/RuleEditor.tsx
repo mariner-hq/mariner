@@ -1,6 +1,9 @@
 import { Trash2 } from "lucide-react";
 import { Select } from "@/components/ui/Select";
+import { PersonPicker } from "@/components/browse/PersonPicker";
+import { ProviderScoreControl } from "@/components/browse/ProviderScoreControl";
 import { useGenres } from "@/hooks/use-genres";
+import { useLibraries } from "@/hooks/use-libraries";
 import {
   CONTENT_RATINGS,
   FIELD_INPUT_CLASSES,
@@ -9,7 +12,7 @@ import {
 } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
-import type { FilterClause, FilterValue } from "@/lib/browse-model";
+import { DEFAULT_PROVIDER_SCORE, type FilterClause, type FilterValue } from "@/lib/browse-model";
 import {
   changeClauseField,
   fieldSpec,
@@ -99,6 +102,7 @@ function ValueControl({
   onChange: (value: FilterValue) => void;
 }) {
   const { data: genres = [] } = useGenres();
+  const { data: libraries = [] } = useLibraries();
   const label = strings.collections.ruleValue(index + 1);
 
   if (control === "bool") {
@@ -128,6 +132,44 @@ function ValueControl({
     );
   }
 
+  if (control === "person") {
+    const values = clause.value.type === "text_list" ? clause.value.value : [];
+    return (
+      <PersonPicker
+        selected={values}
+        label={label}
+        onChange={(ids) => onChange({ type: "text_list", value: ids })}
+      />
+    );
+  }
+
+  if (control === "provider_score") {
+    const current =
+      clause.value.type === "provider_score"
+        ? clause.value.value
+        : { ...DEFAULT_PROVIDER_SCORE, threshold: Number.NaN };
+    return (
+      <ProviderScoreControl
+        value={{
+          provider: current.provider,
+          metric: current.metric,
+          threshold: Number.isFinite(current.threshold) ? String(current.threshold) : "",
+        }}
+        operator={clause.operator === "lt" || clause.operator === "lte" ? clause.operator : "gte"}
+        onChange={(next) =>
+          onChange({
+            type: "provider_score",
+            value: {
+              provider: next.provider,
+              metric: next.metric,
+              threshold: next.threshold === "" ? Number.NaN : Number(next.threshold),
+            },
+          })
+        }
+      />
+    );
+  }
+
   if (control === "list") {
     const values = clause.value.type === "text_list" ? clause.value.value : [];
     const options =
@@ -135,7 +177,9 @@ function ValueControl({
         ? LIBRARY_TYPES.map((kind) => ({ value: kind, label: LIBRARY_TYPE_LABELS[kind] }))
         : clause.field === "genre"
           ? genres.map((genre) => ({ value: genre.id, label: genre.name }))
-          : CONTENT_RATINGS.map((rating) => ({ value: rating, label: rating }));
+          : clause.field === "library"
+            ? libraries.map((library) => ({ value: library.id, label: library.name }))
+            : CONTENT_RATINGS.map((rating) => ({ value: rating, label: rating }));
     return (
       <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
         {options.map((option) => {

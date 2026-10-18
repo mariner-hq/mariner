@@ -3,6 +3,12 @@
 > Shipped work, regrouped into ROADMAP.md's five lanes for continuity.
 > Same MAR-IDs as the original Done list — no renumbering, just resorted.
 
+## Browse, Search & Home Discovery wrap-up (2026-10-09)
+- Cross-provider score normalization + the Mariner score (ADR-080): `provider_scores` registry + normalized `mariner_score`/`mariner_popularity`, persisted on the enrich path (items + shows) and exposed on the API; browse engine gained the `mariner_score` sort and `mariner_score`/per-provider `provider_score` filters.
+- MAR-148 — Advanced smart playlists: the builder now exposes the full engine vocabulary (person, company, network, original_language, country, library, mariner_score, provider_score) with a shared person picker; editing an existing playlist reuses the builder (PUT); the live filter sheet reached parity; the builder carries a one-line hint explaining rule-driven updates.
+- MAR-054 — Smart unconfigured home ordering: a pure, deterministic cold-start ranker (normalized quality + popularity + recency + library diversity) now orders the featured union, with a per-profile `home.ordering` preference (smart vs newest-first) as the explicit opt-out (ADR-082).
+- MAR-114 — Full-text search + advanced filters: ranked SQLite FTS5 (`search_index` over item/show titles+overviews and person names, trigger-synced, `unicode61` + diacritic folding) with bm25 ordering and prefix tokens, plus a scarce-result fuzzy "did you mean" fallback (`fts5vocab` vocabulary + Damerau-Levenshtein) surfaced in the palette (ADR-081). The advanced-filters half shipped earlier via ADR-070.
+
 ## Lane 1 — Table Stakes
 - MAR-067 — Generic background-job scheduler (ADR-079): `scheduled_tasks`/`task_runs`, `SchedulerService` + executor registry, one 60s tick replacing the ad-hoc loops, scan scheduling migrated off `scan_schedules`, admin CRUD + Scheduled tasks page
 - MAR-089 — Grandparent mode (ADR-078): declarative shell variants — tile nav, large targets, forced easy reading via `data-persona`

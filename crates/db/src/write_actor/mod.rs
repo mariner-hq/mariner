@@ -546,6 +546,7 @@ pub enum TableName {
     ScheduledTasks,
     TaskRuns,
     ProviderIds,
+    ProviderScores,
     MediaItemTrailers,
     TvShowTrailers,
     TvSeasonTrailers,
@@ -596,6 +597,7 @@ impl TableName {
             TableName::ScheduledTasks => "scheduled_tasks",
             TableName::TaskRuns => "task_runs",
             TableName::ProviderIds => "provider_ids",
+            TableName::ProviderScores => "provider_scores",
             TableName::MediaItemTrailers => "media_item_trailers",
             TableName::TvShowTrailers => "tv_show_trailers",
             TableName::TvSeasonTrailers => "tv_season_trailers",
@@ -1291,6 +1293,7 @@ impl WriteActor {
     }
 }
 
+mod artwork;
 mod batch;
 mod devices;
 mod enrich;
@@ -1300,6 +1303,7 @@ mod maintenance;
 mod markers;
 mod playback;
 mod probe;
+mod scores;
 mod sessions;
 
 #[cfg(test)]

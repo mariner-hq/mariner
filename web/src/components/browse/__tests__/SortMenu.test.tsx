@@ -13,7 +13,11 @@ const isField = (field: string) => FIELDS.some((option) => option.value === fiel
 const fieldLabel = (field: string) =>
   FIELDS.find((option) => option.value === field)?.label ?? field;
 
-function renderMenu(value: string, onChange = vi.fn()) {
+function renderMenu(
+  value: string,
+  onChange = vi.fn(),
+  fieldHint?: (field: string) => string | undefined,
+) {
   render(
     <SortMenu
       label={strings.library.sortBy}
@@ -22,6 +26,7 @@ function renderMenu(value: string, onChange = vi.fn()) {
       fields={FIELDS}
       isField={isField}
       fieldLabel={fieldLabel}
+      fieldHint={fieldHint}
       defaultField="title"
       tiebreakerField="year"
     />,
@@ -82,5 +87,15 @@ describe("SortMenu", () => {
     fireEvent.click(screen.getAllByRole("button", { name: strings.browse.removeSort })[0]);
 
     expect(onChange).toHaveBeenCalledWith("year_desc");
+  });
+
+  it("shows a field's help text under its level", () => {
+    renderMenu("rating_desc", vi.fn(), (field) =>
+      field === "rating" ? "Single-source rating" : undefined,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: strings.library.sortBy }));
+
+    expect(screen.getByText("Single-source rating")).toBeInTheDocument();
   });
 });

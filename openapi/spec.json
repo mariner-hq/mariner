@@ -7415,7 +7415,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Search query — substring match against effective metadata title or cast/crew name",
+            "description": "Ranked full-text query over effective titles/overviews and cast/crew names (max 256 chars)",
             "required": true,
             "schema": {
               "type": "string"
@@ -7458,6 +7458,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Search query is too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -11602,6 +11612,22 @@
           "library_id": {
             "type": "string"
           },
+          "mariner_popularity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner attention score (0–100) aggregated across all sources."
+          },
+          "mariner_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner quality score (0–100) aggregated across all sources."
+          },
           "missing_since": {
             "type": [
               "integer",
@@ -13749,6 +13775,13 @@
             },
             "description": "People whose name matches the query — capped, not paginated."
           },
+          "suggestion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A \"did you mean\" correction when the raw query matched nothing (single\ntoken typos only); the `items`/`people` above are already the corrected\nresults, so the client can render the suggestion as a one-tap retry."
+          },
           "total": {
             "type": "integer",
             "format": "int64",
@@ -14265,6 +14298,22 @@
           },
           "library_id": {
             "type": "string"
+          },
+          "mariner_popularity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner attention score (0–100) aggregated across all sources."
+          },
+          "mariner_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner quality score (0–100) aggregated across all sources."
           },
           "next_aired": {
             "type": [

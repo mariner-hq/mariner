@@ -61,6 +61,7 @@ pub enum PreferenceSection {
     Playback,
     Subtitles,
     Accessibility,
+    Discovery,
     /// Product/onboarding state the viewer does not tune directly.
     Onboarding,
 }
@@ -72,6 +73,7 @@ impl PreferenceSection {
             PreferenceSection::Playback => "playback",
             PreferenceSection::Subtitles => "subtitles",
             PreferenceSection::Accessibility => "accessibility",
+            PreferenceSection::Discovery => "discovery",
             PreferenceSection::Onboarding => "onboarding",
         }
     }
@@ -97,6 +99,10 @@ pub enum PreferenceSource {
     Default,
     Profile,
 }
+
+/// The profile preference key that selects the home discovery ordering.
+/// Consumers read it by this constant so the key has one owner.
+pub const HOME_ORDERING_KEY: &str = "home.ordering";
 
 /// Every preference a profile may store. Order drives UI rendering.
 pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
@@ -162,6 +168,13 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
         default_json: "false",
         section: PreferenceSection::Onboarding,
         hidden: true,
+    },
+    PreferenceDef {
+        key: HOME_ORDERING_KEY,
+        kind: PreferenceKind::OneOf(&["smart", "recent"]),
+        default_json: "\"smart\"",
+        section: PreferenceSection::Discovery,
+        hidden: false,
     },
 ];
 

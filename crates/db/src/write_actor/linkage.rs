@@ -58,6 +58,8 @@ impl WriteActor {
                     next_aired: None,
                     average_runtime: None,
                     score: None,
+                    mariner_score: None,
+                    mariner_popularity: None,
                     created_at: now,
                     updated_at: now,
                 }

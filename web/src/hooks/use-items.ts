@@ -172,7 +172,7 @@ export function useSearchResults(query: string) {
     },
   });
 
-  return { ...result, people: result.page?.people ?? [] };
+  return { ...result, people: result.page?.people ?? [], suggestion: result.page?.suggestion ?? null };
 }
 
 /**

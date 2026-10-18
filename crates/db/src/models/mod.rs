@@ -29,6 +29,7 @@ pub mod playback_state;
 pub mod profile;
 pub mod profile_preference;
 pub mod provider_id;
+pub mod provider_score;
 pub mod scheduled_task;
 pub mod session;
 pub mod share_token;
@@ -87,6 +88,7 @@ pub use playback_state::{
 pub use profile::{NewProfile, Profile, UpdateAdminProfile, UpdateProfile};
 pub use profile_preference::ProfilePreference;
 pub use provider_id::{NewProviderId, ProviderId, ProviderIdEntity};
+pub use provider_score::{NewProviderScore, ProviderScore, ScoreEntity, ScoreMetric, ScoreSample};
 pub use scheduled_task::{
     NewScheduledTask, NewTaskRun, RunOutcome, ScheduleSpec, ScheduledTask, TaskRun,
 };

@@ -531,7 +531,11 @@ change under you.
   burning in one of the item's existing subtitle tracks. `GET
   /api/v1/downloads` lists the caller's active downloads and `GET
   /api/v1/downloads/{id}/file` serves the cached file.
-- **Search**: `GET /api/v1/search?q=inception&type=movie` -- case-
-  insensitive substring matching across the scanned library.
+- **Search**: `GET /api/v1/search?q=inception&type=movie` -- ranked
+  full-text search over effective titles and overviews, plus cast/crew
+  names. Token and prefix matching (the last word is treated as a prefix),
+  diacritic-insensitive (`amelie` finds `Amélie`), results ordered by
+  relevance; library grants and the content-rating ceiling gate both the
+  list and its total.
 - **Favorites, collections, smart playlists**: all available under the
   tags listed in the OpenAPI spec.

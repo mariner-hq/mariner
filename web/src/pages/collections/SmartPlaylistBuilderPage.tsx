@@ -4,30 +4,56 @@ import { useNavigate } from "@tanstack/react-router";
 import { Plus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { FIELD_INPUT_CLASSES } from "@/lib/constants";
-import { useCreateSmartPlaylist, useSmartPlaylistPreview } from "@/hooks/use-smart-playlists";
+import { useCreateSmartPlaylist, useSmartPlaylistPreview, useUpdateSmartPlaylist } from "@/hooks/use-smart-playlists";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { SortMenu } from "@/components/browse/SortMenu";
 import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
-import { isSortField, parseSortList, serializeSortList, SORT_FIELD_OPTIONS, sortFieldLabel, sortToken } from "@/lib/browse-model";
+import {
+  DEFAULT_SORT,
+  isSortField,
+  parseSortList,
+  serializeSortList,
+  SORT_FIELD_OPTIONS,
+  sortFieldHint,
+  sortFieldLabel,
+  sortToken,
+} from "@/lib/browse-model";
 import { RuleEditor } from "./RuleEditor";
 import {
   draftToFilterNode,
   emptyDraft,
+  filterNodeToDraft,
   groupId,
   makeClause,
   type Conjunction,
   type RuleDraft,
 } from "./smart-playlist-rules";
+import type { components } from "@/types/api";
+
+const NEW_PLAYLIST_SORT = serializeSortList([{ field: "added", direction: "desc" }]);
 
 /** Smart playlist builder — a named filter tree (nested AND/OR groups) plus a
- *  multi-key sort, with a live match count (08, P8.4). */
-export function SmartPlaylistBuilderPage() {
+ *  multi-key sort, with a live match count (08, P8.4). Pass an existing
+ *  `playlist` to edit it (PUT) instead of creating a new one. */
+export function SmartPlaylistBuilderPage({
+  playlist,
+}: {
+  playlist?: components["schemas"]["SmartPlaylistResponse"];
+}) {
   const navigate = useNavigate();
   const createPlaylist = useCreateSmartPlaylist();
-  const [name, setName] = useState("");
-  const [sort, setSort] = useState(serializeSortList([{ field: "added", direction: "desc" }]));
-  const [draft, setDraft] = useState<RuleDraft>(emptyDraft);
+  const updatePlaylist = useUpdateSmartPlaylist();
+  const isEdit = playlist !== undefined;
+  const [name, setName] = useState(playlist?.name ?? "");
+  // A stored null `sorts` means the engine default (title ascending), so edit
+  // mode must start there rather than with the new-playlist convenience sort.
+  const [sort, setSort] = useState(
+    playlist ? (playlist.sorts ?? serializeSortList(DEFAULT_SORT)) : NEW_PLAYLIST_SORT,
+  );
+  const [draft, setDraft] = useState<RuleDraft>(() =>
+    playlist ? filterNodeToDraft(playlist.rules) : emptyDraft(),
+  );
 
   const filterNode = useMemo(() => draftToFilterNode(draft), [draft]);
   const sorts = useMemo(() => parseSortList(sort).map(sortToken), [sort]);
@@ -49,10 +75,25 @@ export function SmartPlaylistBuilderPage() {
   }
 
   const invalid = name.trim().length === 0;
+  const pending = isEdit ? updatePlaylist.isPending : createPlaylist.isPending;
 
   async function save() {
-    if (invalid || createPlaylist.isPending) return;
+    if (invalid || pending) return;
     try {
+      if (playlist) {
+        await updatePlaylist.mutateAsync({
+          id: playlist.id,
+          name: name.trim(),
+          rules: filterNode,
+          sorts,
+        });
+        void navigate({
+          to: "/smart-playlists/$id",
+          params: { id: playlist.id },
+          search: DEFAULT_BROWSE_SEARCH,
+        });
+        return;
+      }
       const created = await createPlaylist.mutateAsync({ name: name.trim(), rules: filterNode, sorts });
       void navigate({
         to: "/smart-playlists/$id",
@@ -60,7 +101,7 @@ export function SmartPlaylistBuilderPage() {
         search: DEFAULT_BROWSE_SEARCH,
       });
     } catch {
-      // createPlaylist.isError renders the inline note below.
+      // The mutation's isError renders the inline note below.
     }
   }
 
@@ -73,7 +114,10 @@ export function SmartPlaylistBuilderPage() {
   return (
     <div className="mx-auto max-w-3xl py-4">
       <div className="mb-8 border-b border-outline-variant/30 pb-4">
-        <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.collections.newPlaylistTitle}</h1>
+        <h1 className="text-headline-lg font-headline-lg text-on-surface">
+          {isEdit ? strings.collections.editPlaylistTitle : strings.collections.newPlaylistTitle}
+        </h1>
+        <p className="mt-1 text-body-md text-on-surface-variant">{strings.collections.builderHint}</p>
       </div>
 
       <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
@@ -107,6 +151,7 @@ export function SmartPlaylistBuilderPage() {
               fields={SORT_FIELD_OPTIONS}
               isField={isSortField}
               fieldLabel={(field) => (isSortField(field) ? sortFieldLabel(field) : field)}
+              fieldHint={sortFieldHint}
               defaultField="added"
               tiebreakerField="title"
               label={strings.library.sortBy}
@@ -200,17 +245,30 @@ export function SmartPlaylistBuilderPage() {
         </button>
       </section>
 
-      {createPlaylist.isError && (
+      {(createPlaylist.isError || updatePlaylist.isError) && (
         <p role="alert" className="mt-4 text-label-md text-error">
           {strings.collections.saveFailed}
         </p>
       )}
 
       <div className="mt-6 flex justify-end gap-3">
-        <Button variant="ghost" onClick={() => void navigate({ to: "/collections", search: COLLECTIONS_DEFAULT_SEARCH })}>
+        <Button
+          variant="ghost"
+          onClick={() =>
+            void navigate(
+              playlist
+                ? {
+                    to: "/smart-playlists/$id",
+                    params: { id: playlist.id },
+                    search: DEFAULT_BROWSE_SEARCH,
+                  }
+                : { to: "/collections", search: COLLECTIONS_DEFAULT_SEARCH },
+            )
+          }
+        >
           {strings.collections.back}
         </Button>
-        <Button variant="accent" onClick={() => void save()} disabled={invalid || createPlaylist.isPending}>
+        <Button variant="accent" onClick={() => void save()} disabled={invalid || pending}>
           {strings.collections.savePlaylist}
         </Button>
       </div>

@@ -205,6 +205,8 @@ erDiagram
         TEXT release_date
         REAL vote_average
         INTEGER vote_count
+        REAL mariner_score "ADR-080: normalized quality 0-100 across providers"
+        REAL mariner_popularity "ADR-080: normalized attention 0-100"
         TEXT content_rating "free text, e.g. PG-13 / TV-MA"
         INTEGER needs_review "MAR-024: auto-resolved ambiguous match flag"
         INTEGER created_at
@@ -218,6 +220,34 @@ erDiagram
         TEXT override_value
         INTEGER created_at
         INTEGER updated_at
+    }
+
+    PROVIDER_SCORES {
+        TEXT id PK "UUID v7"
+        TEXT entity_type "movie | show | season | episode (polymorphic, no FK)"
+        TEXT entity_id
+        TEXT provider "tmdb | tvdb | imdb | ..."
+        TEXT metric "user_rating | critic_rating | popularity | votes"
+        REAL value "provider-native value"
+        REAL scale_min
+        REAL scale_max
+        INTEGER sample_size
+        REAL normalized "0-100 (ADR-080)"
+        INTEGER updated_at
+    }
+
+    SEARCH_INDEX {
+        TEXT title "effective (override-aware)"
+        TEXT overview
+        TEXT entity_type UNINDEXED "item | show"
+        TEXT entity_id UNINDEXED
+        TEXT library_id UNINDEXED
+    }
+
+    SEARCH_INDEX_ROWS {
+        TEXT entity_type PK "item | show"
+        TEXT entity_id PK
+        INTEGER doc_rowid "search_index rowid (O(log N) sync)"
     }
 
     USERS {
@@ -397,6 +427,8 @@ erDiagram
         TEXT overview "from enrichment"
         INTEGER year "from enrichment"
         TEXT content_rating "from enrichment, e.g. TV-MA"
+        REAL mariner_score "ADR-080: normalized quality 0-100"
+        REAL mariner_popularity "ADR-080: normalized attention 0-100"
         INTEGER created_at
         INTEGER updated_at
     }
@@ -752,7 +784,9 @@ erDiagram
   allowed_libraries }` is the service-layer shape every read takes, and the
   grant + parental filters are part of the compiler, so a hidden row never
   reaches a count, an ordering, or a card.
-- **Smart playlists (MAR-026, rebuilt on the browse engine):** `smart_playlists` is a saved `BrowseQuery`, not a snapshot -- `rules` is a recursive `FilterNode` tree (AND/OR groups of typed clauses) and `sorts` is the ordered `field_direction` token list; both are validated on every write and evaluated against the current DB state on every read, so playlists always reflect live library state (no materialization). `owner_user_id` uses `ON DELETE RESTRICT` -- same rationale as MAR-016's collections: a playlist has identity (a name, a saved query) worth preserving; contrast favorites/playback_state which CASCADE as pure (user, item) markers. Playlists are **owner-private**: a non-owner gets the same 404 as a missing playlist, admins may manage any. Evaluation runs in `SmartPlaylistService::evaluate` → `BrowseService::query_entries`, i.e. the same predicate, ordering, and viewer gating every live listing uses, so a playlist's count can never drift from its page. The engine's `AddedWithinDays` (sliding window against a caller-supplied clock) and `Watched` (viewer-scoped completed playback) exist for exactly this. No FTS5 and no materialization are deliberate v1 decisions; rule sharing is deferred.
+- **Smart playlists (MAR-026, rebuilt on the browse engine):** `smart_playlists` is a saved `BrowseQuery`, not a snapshot -- `rules` is a recursive `FilterNode` tree (AND/OR groups of typed clauses) and `sorts` is the ordered `field_direction` token list; both are validated on every write and evaluated against the current DB state on every read, so playlists always reflect live library state (no materialization). `owner_user_id` uses `ON DELETE RESTRICT` -- same rationale as MAR-016's collections: a playlist has identity (a name, a saved query) worth preserving; contrast favorites/playback_state which CASCADE as pure (user, item) markers. Playlists are **owner-private**: a non-owner gets the same 404 as a missing playlist, admins may manage any. Evaluation runs in `SmartPlaylistService::evaluate` → `BrowseService::query_entries`, i.e. the same predicate, ordering, and viewer gating every live listing uses, so a playlist's count can never drift from its page. The engine's `AddedWithinDays` (sliding window against a caller-supplied clock) and `Watched` (viewer-scoped completed playback) exist for exactly this. No materialization is a deliberate v1 decision; rule sharing is deferred. The engine itself does not run FTS5 — global search is its own ranked path (ADR-081).
+- **Full-text search (ADR-081):** `search_index` is a standalone SQLite FTS5 table (`unicode61 remove_diacritics 2`) over **effective** (override-aware) item titles/overviews and show titles/overviews, with `entity_type`/`entity_id`/`library_id` stored `UNINDEXED`. Triggers on `media_metadata`, `tv_shows`, and `metadata_overrides` keep it exact across every write (including cascade deletes); each FTS row is addressed by its integer `rowid` via a `search_index_rows` map, so sync is a rowid seek rather than a full-index scan. Episodes and people are not indexed (episodes never surface; people search remains the credit-gated `LIKE` path). `GET /api/v1/search` runs one `MATCH` per branch (items ∪ shows) with `bm25` ranking (relevance, then title), the last query token treated as a prefix, and the same viewer gating as the counts so a page and its total cannot drift. Cast/crew name matching remains a `LIKE` subquery. When a query matches nothing, a bounded fuzzy "did you mean" fallback (`fts5vocab` vocabulary + a bigram/length prefilter + Damerau-Levenshtein rerank) corrects the single best token-level typo in place — preserving the rest of the phrase, so `can't copkmlain` becomes `can't complain` — and returns the corrected results with a `suggestion`; a token that is itself a vocabulary term is never rewritten, and the suggestion is only surfaced when the corrected query matches content the viewer may see, so a typo cannot reveal a restricted title.
+- **Home feed ordering (ADR-082):** the featured union is ordered by a pure, deterministic cold-start ranker (normalized Mariner quality + popularity + recency + a library-diversity penalty) so a fresh server looks intentional while an unscored library still falls back to recency. A per-profile `home.ordering` preference (`smart` | `recent`, default `smart`) is the explicit opt-out; continue-watching, up-next and favorites are ownership lists and are never re-ranked.
 - **Known simplification:** No disc-number support in v1. Multi-disc albums with colliding track numbers (two discs each with "track 1") are unhandled. No `UNIQUE(album_id, track_number)` constraint -- would incorrectly reject multi-disc albums.
 - `media_items` stays the single source of truth for files -- music tracks reuse the same table with `album_id`/`track_number` populated (MAR-018). No separate `tracks` table.
 - Compilation/various-artists albums are unhandled in v1.
@@ -1631,7 +1665,7 @@ build order.
 | Multi-root libraries (one library spanning several paths) | MAR-101 follow-up | Libraries have a single `path`; the detect-folders probe suggests one root per library |
 | Library path migration / move | MAR-072 | P11.9; paths lock once a library has content (409, MAR-101) |
 | Path scrubbing for scan events | Not yet assigned | SSE walk-progress carries raw filesystem paths — no PII scrubbing yet |
-| FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
+| FTS5 full-text search | MAR-114 (shipped) | Ranked `search_index` FTS5 search over effective titles/overviews shipped with bm25 ordering, prefix tokens, diacritic folding, and a bounded fuzzy "did you mean" fallback (ADR-081) |
 | Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer -- direct play when compatible, transcode when not; the unified `[hardware.encoding]` config selects the driver (by detected-device id), an init probe verifies it at startup (fail-closed to software), and the ladder tries hardware-then-software per session (wired 2026-08-17, unified `[hardware]` section 2026-08-22, encode/decode split 2026-08-27). **Direct Stream (2026-08-29, WI-5/MAR-119):** the `/stream` decision is now three-way — direct play → mkv→fMP4 remux (`-c copy`, no re-encode; the `[remux]` cache) → transcode — so h264/hevc-in-mkv sources stop transcoding purely because of the container |
 | HLS adaptive-bitrate | MAR-031 (shipped) | Fixed 1080p/720p/480p ladder, TTL-based segment cleanup, single-ffmpeg multi-rendition transcode. Software x264 encodes at the `veryfast` preset so the first segment lands in seconds; the client polls the master playlist until it appears (hls.js never retries 4xx), shows a warm-up state meanwhile, and sends a 30s keepalive. Sessions are reaped when idle (180s) and the single transcode slot is held for the session's life; the client explicitly ends its session on leave (`DELETE /api/v1/hls/{session_id}`, sent on unmount and pagehide with `keepalive`) so an abandoned transcode can't block the next playback attempt — the slot frees instantly instead of waiting out the idle window. **Position-aware transcoding (2026-08-18):** `GET /items/{id}/hls?start_seconds=N` starts the lazy transcode at N (ffmpeg `-ss` input seek), so resume and far seeks begin at the right part of the file instead of clamping to the live edge; the session response carries the probed `duration_seconds` (the UI's real seek-bar/timer total, never the growing window) and `start_seconds`. The player treats the growing playlist as VOD (`startPosition: 0`), re-mints the session at the target when a seek lands beyond the transcoded window, and keeps playback alive in a mini-player while the rest of the app is browsed. Subtitle track selection + "Off" persist without re-selecting the default. **Direct play by default + concurrency (2026-08-18):** the player probes the browser's `canPlayType` against the probed container/codecs and streams the file natively via `/api/v1/items/{id}/stream` (Range) when supported — HLS only when the browser can't play the source, decided entirely under the hood (one play path, no user choice). HLS sessions are capped by `[hls] max_concurrent_sessions` (default 1, admin-settable) **and** per user by `[hls] max_sessions_per_user` (default 1) — a single user's tabs/devices can't hold every global transcode slot (each client sends a `client_session_id` per-tab/device identity): starting a session cancels only that client's previous session before waiting for the slot (quick back/forward navigation can't stall on its own teardown; other tabs/devices keep theirs under the cap), and the client retries a 503 `service_unavailable` with backoff instead of failing outright |
 | Subtitle extraction | MAR-030 (shipped) / MAR-031 | Discovery + on-demand extraction + WebVTT conversion shipped (MAR-030); HLS track-selection UI shipped with the player (M10, 2026-08-17) |

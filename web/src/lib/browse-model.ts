@@ -1,6 +1,6 @@
 /**
  * Browse query model — the frontend's mirror of the compound query vocabulary
- * (`crates/core/src/models/browse_query/`). Sort keys serialize to the same
+ * (`crates/db/src/models/browse_query/`). Sort keys serialize to the same
  * `field_direction` tokens the API parses; filters compile to a single AND
  * group of clauses, which is what live browsing needs (nested OR is reserved
  * for smart playlists).
@@ -21,6 +21,7 @@ export const SORT_FIELDS = [
   "release_date",
   "rating",
   "popularity",
+  "mariner_score",
   "runtime",
   "size",
   "episode_count",
@@ -50,6 +51,7 @@ const SORT_FIELD_LABELS: Record<SortField, string> = {
   release_date: strings.browse.sortReleaseDate,
   rating: strings.browse.sortRating,
   popularity: strings.browse.sortPopularity,
+  mariner_score: strings.browse.sortMarinerScore,
   runtime: strings.browse.sortRuntime,
   size: strings.browse.sortSize,
   episode_count: strings.browse.sortEpisodes,
@@ -59,6 +61,17 @@ const SORT_FIELD_LABELS: Record<SortField, string> = {
 
 export function sortFieldLabel(field: SortField): string {
   return SORT_FIELD_LABELS[field];
+}
+
+/** One-line help for the sort fields whose meaning is not self-evident. */
+const SORT_FIELD_HINTS: Partial<Record<SortField, string>> = {
+  rating: strings.browse.sortRatingHint,
+  popularity: strings.browse.sortPopularityHint,
+  mariner_score: strings.browse.sortMarinerScoreHint,
+};
+
+export function sortFieldHint(field: string): string | undefined {
+  return SORT_FIELD_HINTS[field as SortField];
 }
 
 export const SORT_FIELD_OPTIONS = SORT_FIELDS.map((field) => ({
@@ -112,6 +125,7 @@ export const FILTER_FIELDS = [
   "genre",
   "year",
   "rating",
+  "mariner_score",
   "runtime",
   "release_date",
   "added_within_days",
@@ -123,6 +137,7 @@ export const FILTER_FIELDS = [
   "network",
   "original_language",
   "country",
+  "provider_score",
 ] as const;
 export type FilterField = (typeof FILTER_FIELDS)[number];
 
@@ -142,7 +157,11 @@ export type FilterValue =
   | { type: "number"; value: number }
   | { type: "float"; value: number }
   | { type: "bool"; value: boolean }
-  | { type: "text_list"; value: string[] };
+  | { type: "text_list"; value: string[] }
+  | {
+      type: "provider_score";
+      value: { provider: string; metric: string; threshold: number };
+    };
 
 /**
  * Filter params — the URL *is* the filter state, as one plain param per
@@ -172,6 +191,7 @@ const FILTER_OPERATORS: Record<FilterField, readonly FilterOperator[]> = {
   genre: ["in", "not_in"],
   year: ["gt", "gte", "lt", "lte"],
   rating: ["gt", "gte", "lt", "lte"],
+  mariner_score: ["gt", "gte", "lt", "lte"],
   runtime: ["gt", "gte", "lt", "lte"],
   release_date: ["gt", "gte", "lt", "lte"],
   added_within_days: ["eq"],
@@ -183,6 +203,7 @@ const FILTER_OPERATORS: Record<FilterField, readonly FilterOperator[]> = {
   network: ["contains"],
   original_language: ["eq", "not_eq", "in", "not_in"],
   country: ["eq", "not_eq", "in", "not_in"],
+  provider_score: ["gt", "gte", "lt", "lte"],
 };
 
 /** Whether `field` may be filtered with `operator`. */
@@ -247,8 +268,24 @@ function parseParam(key: string, raw: string): Omit<FilterClause, "id"> | null {
   return null;
 }
 
+/** The default provider/metric pair a new per-provider clause starts from. */
+export const DEFAULT_PROVIDER_SCORE = { provider: "tmdb", metric: "user_rating" } as const;
+
+/** The metric tokens the API's `ScoreMetric` accepts (validated at decode). */
+const SCORE_METRICS = ["user_rating", "critic_rating", "popularity"] as const;
+
 /** Decode one param payload; `null` when it cannot be a value for the field. */
 function parseValue(field: FilterField, operator: FilterOperator, raw: string): FilterValue | null {
+  if (field === "provider_score") {
+    // Encoded as `provider:metric:threshold` (e.g. `rt:critic_rating:80`).
+    const [provider, metric, rawThreshold] = raw.split(":");
+    const threshold = Number(rawThreshold);
+    if (!provider || !SCORE_METRICS.includes(metric as (typeof SCORE_METRICS)[number])) {
+      return null;
+    }
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) return null;
+    return { type: "provider_score", value: { provider, metric, threshold } };
+  }
   if (operator === "in" || operator === "not_in") {
     const values = raw
       .split(",")
@@ -270,6 +307,10 @@ function parseValue(field: FilterField, operator: FilterOperator, raw: string): 
   const amount = Number(raw);
   if (!Number.isFinite(amount)) return null;
   if (field === "rating") return { type: "float", value: amount };
+  if (field === "mariner_score") {
+    // The engine bounds this axis at 0–100 and rejects anything else.
+    return amount >= 0 && amount <= 100 ? { type: "float", value: amount } : null;
+  }
   return Number.isInteger(amount) ? { type: "number", value: amount } : null;
 }
 
@@ -329,10 +370,16 @@ export function setNumberParam(
 ): FilterParams {
   const trimmed = raw.trim();
   const amount = Number(trimmed);
-  const valid =
-    trimmed.length > 0 &&
-    Number.isFinite(amount) &&
-    (field === "rating" || Number.isInteger(amount));
+  if (trimmed.length === 0 || !Number.isFinite(amount)) {
+    return withParam(params, paramKey(field, operator), null);
+  }
+  // The Mariner score axis is 0–100; clamp so the URL never carries a value the
+  // API rejects with a 422.
+  if (field === "mariner_score") {
+    const clamped = Math.min(100, Math.max(0, amount));
+    return withParam(params, paramKey(field, operator), String(clamped));
+  }
+  const valid = field === "rating" || Number.isInteger(amount);
   return withParam(params, paramKey(field, operator), valid ? trimmed : null);
 }
 
@@ -347,6 +394,34 @@ export function setTextParam(
   return withParam(params, paramKey(field, operator), text.length === 0 ? null : text);
 }
 
+/** Set (blank/invalid clears) a per-provider score bound. Encoded in the URL
+ *  as `provider:metric:threshold`. */
+export function setProviderScoreParam(
+  params: FilterParams,
+  operator: "gt" | "gte" | "lt" | "lte",
+  provider: string,
+  metric: string,
+  threshold: string,
+): FilterParams {
+  const trimmed = threshold.trim();
+  const amount = Number(trimmed);
+  if (
+    provider.trim().length === 0 ||
+    metric.trim().length === 0 ||
+    trimmed.length === 0 ||
+    !Number.isFinite(amount)
+  ) {
+    return withParam(params, paramKey("provider_score", operator), null);
+  }
+  // Clamp to the normalized 0–100 axis the API validates.
+  const clamped = Math.min(100, Math.max(0, amount));
+  return withParam(
+    params,
+    paramKey("provider_score", operator),
+    `${provider.trim()}:${metric.trim()}:${clamped}`,
+  );
+}
+
 /** Drop one clause param (a chip's `×`). */
 export function withoutParam(params: FilterParams, key: string): FilterParams {
   return withParam(params, key, null);
@@ -358,6 +433,8 @@ export function withoutParam(params: FilterParams, key: string): FilterParams {
  *  genre list, not in the URL, so the caller supplies the lookup. */
 export interface FilterLookups {
   genreName?: (id: string) => string | undefined;
+  libraryName?: (id: string) => string | undefined;
+  personName?: (id: string) => string | undefined;
 }
 
 function scalarText(value: FilterValue): string {
@@ -370,6 +447,8 @@ function scalarText(value: FilterValue): string {
     case "float":
     case "bool":
       return String(value.value);
+    case "provider_score":
+      return `${value.value.provider} ${value.value.metric} ${value.value.threshold}`;
   }
 }
 
@@ -389,6 +468,8 @@ function fieldLabel(field: FilterField): string {
       return strings.browse.filterYear;
     case "rating":
       return strings.browse.filterRating;
+    case "mariner_score":
+      return strings.browse.filterMarinerScore;
     case "content_rating":
       return strings.browse.filterContentRating;
     case "company":
@@ -399,6 +480,12 @@ function fieldLabel(field: FilterField): string {
       return strings.browse.filterLanguage;
     case "country":
       return strings.browse.filterCountry;
+    case "library":
+      return strings.browse.filterLibrary;
+    case "person":
+      return strings.browse.filterPerson;
+    case "provider_score":
+      return strings.browse.filterProviderScore;
     default:
       return field;
   }
@@ -430,6 +517,21 @@ export function clauseLabel(clause: FilterClause, lookups: FilterLookups = {}): 
       return strings.browse.filterLanguageChip(scalarText(value));
     case "country":
       return strings.browse.filterCountryChip(scalarText(value));
+    case "library":
+      return strings.browse.filterLibraryChip(
+        listed.map((id) => lookups.libraryName?.(id) ?? id).join(", "),
+      );
+    case "person":
+      return strings.browse.filterPersonChip(
+        listed.map((id) => lookups.personName?.(id) ?? id).join(", "),
+      );
+    case "provider_score": {
+      if (value.type !== "provider_score") break;
+      const { provider, metric, threshold } = value.value;
+      const symbol =
+        operator === "gt" ? ">" : operator === "gte" ? "≥" : operator === "lt" ? "<" : "≤";
+      return strings.browse.filterProviderScoreChip(`${provider} ${metric} ${symbol} ${threshold}`);
+    }
     default:
       break;
   }
