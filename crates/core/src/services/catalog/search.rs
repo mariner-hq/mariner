@@ -36,8 +36,9 @@ impl SearchService {
     /// filtered by media type, paginated and enriched — plus a capped list of
     /// people whose names match the query.
     ///
-    /// When the query matches nothing, a single-token typo is corrected from
-    /// the full-text vocabulary and the corrected results are returned with a
+    /// When the query matches nothing, the single best token-level typo is
+    /// corrected in place from the full-text vocabulary (the rest of the phrase
+    /// is preserved) and the corrected results are returned with a
     /// `suggestion` the client can surface as "did you mean". An empty or
     /// whitespace-only query returns an empty result (not an error).
     /// `restriction` excludes restricted items at the query layer.

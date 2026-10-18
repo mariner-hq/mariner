@@ -8,6 +8,15 @@ use super::*;
 const MAX_FTS_TOKENS: usize = 16;
 const MAX_FUZZY_BIGRAMS: usize = 12;
 const MAX_FUZZY_CANDIDATES: i64 = 2_000;
+/// Below this length a token carries too little signal to correct.
+const MIN_FUZZY_TOKEN_CHARS: usize = 3;
+/// Cap on tokens probed per request — bounds the candidate queries on a miss.
+const MAX_FUZZY_TOKENS: usize = 6;
+/// Function words are never treated as typos; correcting them only adds noise.
+const FUZZY_STOPWORDS: &[&str] = &[
+    "the", "and", "of", "a", "an", "to", "in", "on", "for", "is", "it", "or", "as", "at", "by",
+    "with", "from",
+];
 
 /// Build a safe FTS5 `MATCH` string from free user input.
 ///
@@ -73,28 +82,34 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
     d[a.len()][b.len()]
 }
 
-/// A "did you mean" correction for a query that matched nothing.
-///
-/// Only single-token queries are corrected (the typo case); candidates are
-/// pulled from the FTS vocabulary, bounded by length and a shared bigram, then
-/// reranked by edit distance. `None` when nothing is close enough.
-pub async fn fuzzy_suggest(pool: &SqlitePool, query: &str) -> Result<Option<String>, ModelError> {
-    let tokens: Vec<&str> = query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|token| !token.is_empty())
-        .collect();
-    let [token] = tokens.as_slice() else {
-        return Ok(None);
-    };
-    let token = token.to_lowercase();
-    let length = token.chars().count();
-    if length < 3 {
-        return Ok(None);
+/// The alphanumeric runs of a query with their byte spans. The spans let a
+/// correction replace exactly one token and leave the rest of the phrase —
+/// including punctuation such as `can't` — untouched.
+fn token_spans(query: &str) -> Vec<(usize, usize, &str)> {
+    let mut spans = Vec::new();
+    let mut start = None;
+    for (index, ch) in query.char_indices() {
+        if ch.is_alphanumeric() {
+            start.get_or_insert(index);
+        } else if let Some(begin) = start.take() {
+            spans.push((begin, index, &query[begin..index]));
+        }
     }
-    let grams: Vec<String> = bigrams(&token)
-        .into_iter()
-        .take(MAX_FUZZY_BIGRAMS)
-        .collect();
+    if let Some(begin) = start {
+        spans.push((begin, query.len(), &query[begin..]));
+    }
+    spans
+}
+
+/// The closest vocabulary term to one token: length-bounded candidates sharing
+/// a bigram, reranked by edit distance. `None` when the token is itself a
+/// vocabulary term (a real word, not a typo) or nothing is close enough.
+async fn correction_for_token(
+    pool: &SqlitePool,
+    token: &str,
+) -> Result<Option<(usize, String)>, ModelError> {
+    let length = token.chars().count();
+    let grams: Vec<String> = bigrams(token).into_iter().take(MAX_FUZZY_BIGRAMS).collect();
     if grams.is_empty() {
         return Ok(None);
     }
@@ -124,22 +139,68 @@ pub async fn fuzzy_suggest(pool: &SqlitePool, query: &str) -> Result<Option<Stri
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    let max_distance = (length / 3).max(1);
-    // The rerank is pure CPU over a bounded candidate set; keep it off the
-    // async worker.
-    let token_for_rank = token.clone();
+    // A token that is itself a vocabulary term is a real word — never a typo.
+    // (Real-word mistakes like "night" for "knight" are context problems this
+    // fallback deliberately does not attempt.)
+    if terms.iter().any(|(term,)| term.as_str() == token) {
+        return Ok(None);
+    }
+
+    // Short words tolerate one edit; long words up to three, never more.
+    let max_distance = (length / 3).clamp(1, 3);
+    let owned = token.to_owned();
     let best = tokio::task::spawn_blocking(move || {
         terms
             .into_iter()
-            .map(|(term,)| (edit_distance(&token_for_rank, &term), term))
-            .filter(|(distance, term)| {
-                *distance > 0 && *distance <= max_distance && *term != token_for_rank
-            })
+            .map(|(term,)| (edit_distance(&owned, &term), term))
+            .filter(|(distance, term)| *distance > 0 && *distance <= max_distance && *term != owned)
             .min_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
     })
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(best.map(|(_, term)| term))
+    Ok(best)
+}
+
+/// A "did you mean" correction for a query that matched nothing.
+///
+/// The query is split into alphanumeric runs; each token long enough to carry
+/// signal (and not a stopword) is offered the closest vocabulary term, and the
+/// **longest** such token is rewritten in place — the rest of the phrase is
+/// preserved, so `can't copkmlain` becomes `can't complain`. Preferring the
+/// longest unknown token keeps the correction on the content word rather than
+/// a short function word that merely resembles a different word. `None` when
+/// no token is close enough.
+pub async fn fuzzy_suggest(pool: &SqlitePool, query: &str) -> Result<Option<String>, ModelError> {
+    let mut best: Option<(usize, usize, usize, usize, String)> = None;
+
+    for (start, end, raw) in token_spans(query).into_iter().take(MAX_FUZZY_TOKENS) {
+        let token = raw.to_lowercase();
+        let length = token.chars().count();
+        if length < MIN_FUZZY_TOKEN_CHARS || FUZZY_STOPWORDS.contains(&token.as_str()) {
+            continue;
+        }
+        let Some((distance, term)) = correction_for_token(pool, &token).await? else {
+            continue;
+        };
+        let better = match best {
+            None => true,
+            Some((best_length, best_distance, _, _, _)) => {
+                length > best_length || (length == best_length && distance < best_distance)
+            }
+        };
+        if better {
+            best = Some((length, distance, start, end, term));
+        }
+    }
+
+    let Some((_, _, start, end, term)) = best else {
+        return Ok(None);
+    };
+    let mut corrected = String::with_capacity(query.len() + term.len());
+    corrected.push_str(&query[..start]);
+    corrected.push_str(&term);
+    corrected.push_str(&query[end..]);
+    Ok(Some(corrected))
 }
 
 /// Matches the effective metadata title (not the raw filename) **or** any
@@ -454,7 +515,8 @@ mod tests {
                 .as_deref(),
             Some("avatar")
         );
-        // Multi-token queries and tiny tokens are not corrected.
+        // Tokens too short to carry signal are never corrected, and a phrase
+        // with no token close to the vocabulary yields nothing.
         assert!(super::fuzzy_suggest(&db.pool, "two words")
             .await
             .expect("suggest")
@@ -463,6 +525,39 @@ mod tests {
             .await
             .expect("suggest")
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn fuzzy_suggest_corrects_one_token_in_a_phrase() {
+        use crate::models::library::LibraryType;
+        use crate::models::media_metadata::NewMediaMetadata;
+        use crate::test_support;
+
+        let db = test_support::test_db().await;
+        let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = test_support::seed_media_item(&db.handle, &lib.id, "/movies/complain.mkv").await;
+        let t = test_support::now_secs();
+        test_support::insert_media_metadata(
+            &db.handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(item.id)
+                .title("Can't Complain".to_owned())
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("metadata"),
+        )
+        .await
+        .expect("insert metadata");
+
+        assert_eq!(
+            super::fuzzy_suggest(&db.pool, "can't copkmlain")
+                .await
+                .expect("suggest")
+                .as_deref(),
+            Some("can't complain"),
+            "the typo token is rewritten in place; the phrase is preserved"
+        );
     }
 
     #[tokio::test]

@@ -40,17 +40,21 @@ This ADR removes the deferral.
   cannot drift" rule as ADR-070). People remain capped and ordered by visible
   credit count.
 - **Fuzzy is a scarce-result fallback, never the primary path.** When the
-  ranked result set is below a threshold, a fuzzy pass runs on the token:
+  ranked result set is below a threshold, a fuzzy pass runs on the query's
+  tokens: for each token long enough to carry signal (never a stopword, and
+  never a token that is itself a vocabulary term — a real word is not a typo),
   candidate terms are pulled from `search_vocab` — an `fts5vocab` view over
   `search_index` (a live view of the index, nothing to keep in sync) — bounded
   by term length and kept when they share a character bigram with the typo
   (bigram overlap survives transpositions — the spike showed
   `aavtra`/`avatar` share the `av` bigram). Bigram filtering and reranking by
   Damerau-Levenshtein distance are pure-Rust; there is no bigram index, and the
-  candidate set is capped. The top candidate becomes a **"Did you mean"**
-  suggestion and its matches are appended, but only when the corrected term
-  matches content the requesting viewer may see, so a near-miss typo cannot
-  reveal a restricted title. The query is bounded at the request boundary. The
+  candidate set is capped. The best token correction is rewritten **in place**,
+  preserving the rest of the phrase (`can't copkmlain` → `can't complain`), and
+  becomes a **"Did you mean"** suggestion whose matches are returned, but only
+  when the corrected query matches content the requesting viewer may see, so a
+  near-miss typo cannot reveal a restricted title. The query is bounded at the
+  request boundary. The
   spike proved `trigram` cannot do this (`aavtra` and `avatar` share no
   trigram), so trigram is used at most as a substring accelerator, never as the
   fuzzy mechanism. The fallback is pure-Rust and in-repo; a heavyweight search
