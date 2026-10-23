@@ -26,7 +26,9 @@ misses same-title files encoded differently and cannot be resolved durably —
   rows and server caches (the teardown reuses the item delete path); the file
   on disk is never touched. Bit-perfect file deletion is a separate decision.
 - **Resolutions are undoable.** A subtle, collapsed "Resolved" list lets an
-  admin revert a resolution, which restores the group to the queue.
+  admin revert an acknowledgement, which restores the group to the queue. A
+  removal cannot be reverted: its member rows are gone (the files were never
+  touched), so the server rejects that undo and the UI disables it.
 
 ## Consequences
 
