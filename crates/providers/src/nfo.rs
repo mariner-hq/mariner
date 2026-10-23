@@ -259,7 +259,7 @@ pub fn import(nfo_path: &Path) -> Result<ProviderMetadata, NfoError> {
 ///     crew: vec![],
 ///     seasons: vec![],
 ///     artist_credits: vec![],
-///     ..Default::default()
+///   ..Default::default()
 /// };
 /// let nfo_path = nfo_path_for(Path::new("/media/movies/Example Title (2010).mkv"));
 /// export(&nfo_path, &metadata).unwrap();

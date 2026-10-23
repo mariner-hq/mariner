@@ -45,6 +45,19 @@ pub struct EnrichedItem {
     pub favorited: bool,
 }
 
+impl EnrichedItem {
+    /// Presentability: the item has usable metadata — a real provider
+    /// match or a fallback row with a non-empty title. An override-only item
+    /// is synthesized in `effective_metadata_batch`, so its title override
+    /// counts too. User-action rails (continue-watching/up-next) use this so a
+    /// fully-missing item never surfaces.
+    pub fn metadata_presentable(&self) -> bool {
+        self.metadata
+            .as_ref()
+            .is_some_and(|metadata| !metadata.title.trim().is_empty())
+    }
+}
+
 /// Where an art-less episode's poster actually lives after the episode →
 /// season → show walk. The home feed resolves this server-side so its item
 /// lists are fully self-contained: a continue-watching/favorites card must

@@ -7,13 +7,11 @@
 ## Active (in flight)
 
 ## Lane 1 — Table Stakes
-- MAR-090 — Backup/restore
 - MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory — DESCoped 2026-10-05: the subtitle global prefs shipped in MAR-155; the audio half is blocked on serving, not preferences — session playback maps only the primary audio stream (`-map 0:a:0` in `crates/media/src/hls.rs`, `0:a:0?` in `crates/media/src/remux.rs`), so selectable audio tracks need an audio-index serving design first. Per-show/per-item track memory follows that design.
 - MAR-088 — Multi-language UI + auto locale detection
 - MAR-061 — Import wizard from Plex/Jellyfin/Emby
 - MAR-068 — Bulk metadata edit
 - MAR-079 — "Request something" inbox for non-admin users
-- MAR-060 — Duplicate-file detection with merge prompts
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
 - MAR-063 — "Add via URL/barcode" media request
 - MAR-099 — Custom home screen row builder
@@ -25,7 +23,6 @@
 - MAR-161 — Downloads overhaul (adaptive + async): today's download is a synchronous server-side transcode — no progress or cancel, a server-cached rendition, the manager empty while it runs, and the CPU pinned. Phase 1: instant original-file passthrough (`Content-Disposition`, Range) with an adaptive "can this device play it?" fallback to a compatible copy. Phase 2: the compatible-copy transcode moved onto the MAR-160 queue — async, `ffmpeg -progress`, cancellable, hardware-accelerated (mirror the HLS `LadderEncoder`), with progress in the dialog and the manager. Split out of MAR-046.
 
 ## Lane 2 — Trust & Transparency
-- MAR-076 — Metadata match-confidence UI
 - MAR-118 — Live transcode dashboard
 - MAR-117 — 2FA/TOTP
 
@@ -55,7 +52,6 @@
 - MAR-108 — HDR tone mapping (zscale/tonemap chain)
 - MAR-130 — Plugin SDK / developer tooling
 - MAR-109 — Managed profiles + access schedules
-- MAR-110 — Metadata editor depth
 - MAR-156 — Per-library metadata language (split out of MAR-155: metadata language is a library attribute, not a profile preference; provider client bound per library at scan time)
 - MAR-134 — Alternate-title / script search
 - MAR-111 — Subtitle ecosystem: provider download shipped and hardened — OpenSubtitles (live-validated; episode searches anchor on the show's parent ids), SubDL (official API, keyed), Podnapisi (keyless, shape from a reference client), per-provider config + admin settings, the episode-anchor fix in the provider query and on the item-detail / continue-watching / mini-player surfaces, and provider round-trip tests. Remaining — Podnapisi live-service verification (⚠️ unverified). Bitmap OCR / HW ASS burn-in split to MAR-158 / MAR-159.
@@ -69,6 +65,7 @@
 - MAR-062 — Idle/energy shutdown scheduling
 - MAR-120 — AirPlay receiver
 - MAR-051 — Live TV / DVR
+- MAR-158 — Backup/restore depth (migration/version compatibility guard incl. downgrade protection, partial/entity backups, retention + scheduled auto-backup, restore-from-upload, persistent/global restart-required indicator, optional at-rest encryption)
 
 ## Release Prep
 - MAR-131 — Consolidate SQL migrations before 0.1.0

@@ -14,6 +14,7 @@ pub mod collection;
 pub mod company;
 pub mod device;
 pub mod download;
+pub mod duplicate_resolution;
 pub mod error;
 pub mod favorite;
 pub mod genre;
@@ -57,6 +58,7 @@ pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionIte
 pub use company::{Company, MediaItemCompany, NewCompany, NewMediaItemCompany};
 pub use device::{Device, DeviceWithCounts, DeviceWithUser, NewDevice};
 pub use download::{Download, DownloadWithUser, NewDownload};
+pub use duplicate_resolution::{DuplicateAction, DuplicateResolution};
 pub use error::ModelError;
 pub use favorite::UserFavorite;
 pub use genre::{

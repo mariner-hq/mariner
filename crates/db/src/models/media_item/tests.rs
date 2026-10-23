@@ -1322,6 +1322,118 @@ async fn find_duplicate_groups_caps_groups_and_items() {
 }
 
 #[tokio::test]
+async fn size_duration_tier_ignores_enriched_items() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    // Unenriched pair sharing size+duration → grouped.
+    let a = seed_probed_item(&db, &lib, "/movies/a.mkv", 1_000_000, 120.0).await;
+    let b = seed_probed_item(&db, &lib, "/movies/b.mkv", 1_000_000, 120.0).await;
+
+    // Enriched pair sharing the SAME size+duration but distinct identities →
+    // must NOT be pulled into the unenriched group's member list.
+    let c = seed_probed_item(&db, &lib, "/movies/c.mkv", 1_000_000, 120.0).await;
+    let d = seed_probed_item(&db, &lib, "/movies/d.mkv", 1_000_000, 120.0).await;
+    for (item_id, provider_id) in [(&c, "700"), (&d, "701")] {
+        test_support::seed_media_metadata_with(
+            &db.handle,
+            item_id,
+            "Enriched",
+            test_support::SeedMediaMetadata {
+                provider: Some("tmdb".to_owned()),
+                provider_id: Some(provider_id.to_owned()),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+
+    let groups = find_duplicate_groups(&db.pool, 100, 20)
+        .await
+        .expect("query");
+    assert_eq!(groups.len(), 1, "only the unenriched pair groups");
+    let (group, members) = &groups[0];
+    assert_eq!(group.item_count, 2, "the enriched pair is not a member");
+    let ids: Vec<ItemId> = members.iter().map(|item| item.id.clone()).collect();
+    assert!(ids.contains(&a) && ids.contains(&b));
+    assert!(!ids.contains(&c) && !ids.contains(&d));
+}
+
+#[tokio::test]
+async fn find_group_member_ids_round_trips_size_duration_key() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    // A duration whose shortest float representation exceeds SQLite's REAL→TEXT
+    // precision — parsing the key back to f64 would miss these members.
+    let a = seed_probed_item(&db, &lib, "/movies/a.mkv", 999, 12345.6789012346).await;
+    let b = seed_probed_item(&db, &lib, "/movies/b.mkv", 999, 12345.6789012346).await;
+
+    let groups = find_duplicate_groups(&db.pool, 100, 20)
+        .await
+        .expect("query");
+    assert_eq!(groups.len(), 1);
+    let key = groups[0].0.group_key.clone();
+
+    let members = find_group_member_ids(&db.pool, &key, 100)
+        .await
+        .expect("members");
+    assert_eq!(members.len(), 2, "both members resolve from the key");
+    assert!(members.contains(&a) && members.contains(&b));
+}
+
+#[tokio::test]
+async fn find_duplicate_groups_prefers_provider_identity() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    // Same provider match, different sizes — identity groups them anyway.
+    let a = test_support::seed_media_item(&db.handle, &lib.id, "/movies/a.mkv").await;
+    let b = test_support::seed_media_item(&db.handle, &lib.id, "/movies/b.mkv").await;
+    for item in [&a, &b] {
+        test_support::seed_media_metadata_with(
+            &db.handle,
+            &item.id,
+            "Same Movie",
+            test_support::SeedMediaMetadata {
+                provider: Some("tmdb".to_owned()),
+                provider_id: Some("603".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+
+    let groups = find_duplicate_groups(&db.pool, 100, 20)
+        .await
+        .expect("query");
+    assert_eq!(groups.len(), 1);
+    let (group, items) = &groups[0];
+    assert_eq!(group.reason, "identity");
+    assert_eq!(group.group_key, "identity:tmdb:603");
+    assert_eq!(items.len(), 2);
+
+    // A persisted resolution excludes the group via the anti-join.
+    crate::models::duplicate_resolution::upsert(
+        &db.handle,
+        &crate::models::DuplicateResolution {
+            id: crate::DuplicateResolutionId::new(),
+            group_key: "identity:tmdb:603".to_owned(),
+            action: "acknowledge".to_owned(),
+            resolved_by: None,
+            resolved_at: test_support::now_secs(),
+        },
+    )
+    .await
+    .expect("upsert resolution");
+
+    let excluded = find_duplicate_groups(&db.pool, 100, 20)
+        .await
+        .expect("query");
+    assert!(excluded.is_empty());
+}
+
+#[tokio::test]
 async fn find_missing_and_needs_review_feed_the_health_check() {
     let db = test_support::test_db().await;
     let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;

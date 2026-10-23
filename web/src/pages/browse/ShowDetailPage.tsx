@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Badge } from "@/components/ui/Badge";
 import { ArtImage } from "@/components/ui/ArtImage";
 import { MissingArtwork } from "@/components/media/MissingArtwork";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
@@ -48,6 +49,11 @@ export function ShowDetailPage() {
         posterUrl={show.poster_url}
         backdropUrl={show.backdrop_url}
         title={show.title}
+        badge={
+          show.needs_review ? (
+            <Badge variant="warning">{strings.detail.needsReviewBadge}</Badge>
+          ) : undefined
+        }
         meta={[
           show.year,
           canSeeRatingText ? show.content_rating : null,

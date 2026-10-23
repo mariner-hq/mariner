@@ -275,7 +275,7 @@ async fn create_requires_visibility_and_rejects_music_tracks() {
         .unwrap_err();
     assert!(matches!(err, PartyError::ItemUnavailable(_)), "got {err:?}");
 
-    // .. but not after a grant.
+    //.. but not after a grant.
     mariner_db::models::user_library::grant(&ctx.handle, standard.id.clone(), lib.id.clone())
         .await
         .expect("grant");

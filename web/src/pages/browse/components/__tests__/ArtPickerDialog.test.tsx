@@ -76,7 +76,7 @@ describe("ArtPickerDialog", () => {
     expect(await screen.findByText(strings.detail.artPickerEmpty)).toBeInTheDocument();
   });
 
-  it("renders episodes' stills as their own block under the Posters section", async () => {
+  it("does not offer stills — only poster/backdrop overrides are persisted", async () => {
     imagesGetMock.mockResolvedValue(
       apiOk([
         makeImageVariant({ id: "p1", kind: "poster", selected: true }),
@@ -86,8 +86,11 @@ describe("ArtPickerDialog", () => {
 
     renderDialog();
 
-    expect(await screen.findByRole("heading", { name: strings.detail.artPickerStills })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Select Stills 1" })).toHaveAttribute("aria-pressed", "true");
+    await screen.findByRole("heading", { name: strings.detail.artPickerPosters });
+    expect(
+      screen.queryByRole("heading", { name: strings.detail.artPickerStills }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Select Stills 1" })).not.toBeInTheDocument();
   });
 
   it("selects a variant on click — PUTs the override and refetches the highlight", async () => {

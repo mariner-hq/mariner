@@ -235,6 +235,10 @@ id_type!(
     "A webhook configuration row's unique identifier."
 );
 id_type!(PartyId, "A watch-together party's unique identifier.");
+id_type!(
+    DuplicateResolutionId,
+    "A duplicate-review resolution row's unique identifier."
+);
 
 #[cfg(test)]
 mod tests {

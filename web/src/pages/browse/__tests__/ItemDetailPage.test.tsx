@@ -41,6 +41,7 @@ const favoriteDeleteMock = resolve("favorites.deleteById.delete");
 const technicalInfoMock = resolve("items.technical_info.get");
 const genreItemsMock = resolve("genres.items.get");
 const imagesGetMock = resolve("items.images.get");
+const metadataGetMock = resolve("metadata.items.metadata.get");
 const authMeMock = resolve("auth.me.get");
 
 /** Silences the harness's "no notFoundComponent" warning when a test
@@ -54,6 +55,7 @@ beforeEach(() => {
   technicalInfoMock.mockReset();
   genreItemsMock.mockReset();
   imagesGetMock.mockReset();
+  metadataGetMock.mockReset();
   authMeMock.mockReset();
   // Defaults: an admin session (art curation is admin-only) and an unprobed
   // item (no technical block) with no related items.
@@ -140,6 +142,48 @@ describe("ItemDetailPage", () => {
     await vi.waitFor(() => {
       expect(screen.queryByRole("button", { name: strings.collections.addToCollection })).not.toBeInTheDocument();
     });
+  });
+
+  it("shows the pending-review badge for an ambiguous match", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Example Title", needs_review: true })));
+
+    renderItemDetailPage();
+
+    expect(await screen.findByText(strings.detail.needsReviewBadge)).toBeInTheDocument();
+  });
+
+  it("hides the pending-review badge for a confident match", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Example Title", needs_review: false })));
+
+    renderItemDetailPage();
+
+    await screen.findByText("Example Title");
+    expect(screen.queryByText(strings.detail.needsReviewBadge)).not.toBeInTheDocument();
+  });
+
+  it("opens the metadata editor from the hero actions row for admins", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Example Title", season_id: null })));
+    metadataGetMock.mockResolvedValue(apiOk({ overrides: [] }));
+
+    renderItemDetailPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.detail.editMetadata }));
+
+    expect(
+      await screen.findByRole("dialog", { name: strings.detail.editMetadata }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the metadata editor for non-admins", async () => {
+    authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: false })));
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Example Title", season_id: null })));
+
+    renderItemDetailPage();
+
+    await screen.findByText("Example Title");
+    expect(
+      screen.queryByRole("button", { name: strings.detail.editMetadata }),
+    ).not.toBeInTheDocument();
   });
 
   it("opens the art picker from the hero actions row", async () => {
@@ -444,7 +488,7 @@ describe("ItemDetailPage", () => {
       apiOk({
         items: [
           makeMovieEntry({ id: "item-2", title: "Related Film" }),
-          makeTvEntry({ show: { id: "show-ep", title: "An Episode", library_id: "lib-tv", created_at: 1, updated_at: 1 } }),
+          makeTvEntry({ show: { id: "show-ep", title: "An Episode", library_id: "lib-tv", needs_review: false, created_at: 1, updated_at: 1 } }),
           makeMusicEntry({ id: "tr-1", title: "A Track" }),
           makeMovieEntry({ id: "item-1", title: "Starred" }),
         ],

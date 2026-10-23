@@ -88,8 +88,7 @@ function ArtPickerSection({
 }
 
 /** The art picker: every artwork variant of one item, split
- *  into Posters and Backdrops. Episodes' stills live under the Posters
- *  section as their own block. Selecting a variant PUTs the override and the
+ *  into Posters and Backdrops. Selecting a variant PUTs the override and the
  *  dialog stays open — the refetched list moves the highlight. */
 export function ArtPickerDialog({ itemId, open, onClose, itemTitle }: ArtPickerDialogProps) {
   // The fetch is gated on `open` — a detail page that never opens the picker
@@ -99,7 +98,6 @@ export function ArtPickerDialog({ itemId, open, onClose, itemTitle }: ArtPickerD
 
   const posters = variants.filter((variant) => variant.kind === "poster");
   const backdrops = variants.filter((variant) => variant.kind === "backdrop");
-  const stills = variants.filter((variant) => variant.kind === "still");
 
   return (
     <Dialog
@@ -126,15 +124,6 @@ export function ArtPickerDialog({ itemId, open, onClose, itemTitle }: ArtPickerD
             onSelect={(imageId) => selectImage.mutate({ itemId, imageId })}
             selecting={selectImage.isPending}
           />
-          {stills.length > 0 && (
-            <ArtPickerSection
-              title={strings.detail.artPickerStills}
-              variants={stills}
-              aspect="backdrop"
-              onSelect={(imageId) => selectImage.mutate({ itemId, imageId })}
-              selecting={selectImage.isPending}
-            />
-          )}
           <ArtPickerSection
             title={strings.detail.artPickerBackdrops}
             variants={backdrops}

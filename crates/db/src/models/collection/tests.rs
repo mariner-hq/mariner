@@ -104,6 +104,17 @@ async fn insert_test_media_item(
     item.id
 }
 
+/// a media item is hidden from listings until it has usable metadata.
+/// Collection tests exercise scope/collapse, so give their items a real row.
+async fn give_metadata(
+    handle: &crate::write_actor::WriteActorHandle,
+    item_id: ItemId,
+    title: &str,
+    _t: i64,
+) {
+    test_support::seed_media_metadata(handle, &item_id, title).await;
+}
+
 // -----------------------------------------------------------------------
 // Collection tests
 // -----------------------------------------------------------------------
@@ -428,6 +439,7 @@ async fn show_membership_round_trips_and_collapses_episodes() {
     )
     .await
     .expect("insert episode");
+    give_metadata(&ctx.handle, episode.id.clone(), "Example Title S1E1", ctx.t).await;
 
     let col = insert(
         &ctx.handle,
@@ -593,6 +605,8 @@ async fn count_items_by_collection_id_works() {
     let ctx = setup().await;
     let item_a = insert_test_media_item(&ctx.handle, ctx.t, "count_a").await;
     let item_b = insert_test_media_item(&ctx.handle, ctx.t, "count_b").await;
+    give_metadata(&ctx.handle, item_a.clone(), "Count A", ctx.t).await;
+    give_metadata(&ctx.handle, item_b.clone(), "Count B", ctx.t).await;
 
     let col = insert(
         &ctx.handle,
@@ -641,6 +655,7 @@ async fn collection_items_respect_content_restriction() {
     let ctx = setup().await;
     let allowed = insert_test_media_item(&ctx.handle, ctx.t, "restrict_ok").await;
     let restricted = insert_test_media_item(&ctx.handle, ctx.t, "restrict_no").await;
+    give_metadata(&ctx.handle, allowed.clone(), "Allowed", ctx.t).await;
 
     let col = insert(
         &ctx.handle,

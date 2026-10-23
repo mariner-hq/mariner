@@ -7,6 +7,7 @@
 use crate::models::{
     album::{self, NewAlbum},
     artist::{self, Artist},
+    duplicate_resolution::DuplicateAction,
     marker_analysis::{AnalysisStatus, AttemptCountOp},
     media_item::NewMediaItem,
     profile::NewProfile,
@@ -17,10 +18,10 @@ use crate::models::{
 };
 use crate::util::normalize_genre_name;
 use crate::{
-    AlbumId, ArtistId, CompanyId, DeviceId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
-    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
-    MediaMetadataId, MediaTechnicalInfoId, PersonId, PlaybackStateId, ProfileId, ProviderIdRowId,
-    SeasonId, ShowId, SubtitleId, TrailerId, UserId,
+    AlbumId, ArtistId, CompanyId, DeviceId, DuplicateResolutionId, GenreId, ImageId, ItemId,
+    LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId, MediaItemCrewId,
+    MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaTechnicalInfoId, PersonId,
+    PlaybackStateId, ProfileId, ProviderIdRowId, SeasonId, ShowId, SubtitleId, TrailerId, UserId,
 };
 use futures_util::FutureExt;
 use mariner_types::probe::classify_chapter;
@@ -239,6 +240,18 @@ impl WriteActorHandle {
         Ok(())
     }
 
+    /// Delete duplicate members and record their resolution in one savepoint —
+    /// the DB can never be left with members removed but no resolution.
+    pub async fn resolve_duplicates(
+        &self,
+        request: ResolveDuplicatesWrite,
+    ) -> Result<(), WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_high(WriteCommand::ResolveDuplicates { request, reply: tx })?;
+        rx.await.map_err(|_| WriteError::NotRunning)??;
+        Ok(())
+    }
+
     /// Keep only the newest `keep` runs of one scheduled task. Background
     /// housekeeping, so it uses the low-priority lane.
     pub async fn prune_task_runs(&self, task_id: String, keep: i64) -> Result<u64, WriteError> {
@@ -271,6 +284,18 @@ impl WriteActorHandle {
 // ---------------------------------------------------------------------------
 // WriteCommand enum
 // ---------------------------------------------------------------------------
+
+/// Cohesive inputs for a duplicate resolution write — the delete-members +
+/// record-resolution savepoint is one command.
+#[derive(Debug)]
+pub struct ResolveDuplicatesWrite {
+    pub id: DuplicateResolutionId,
+    pub group_key: String,
+    pub action: DuplicateAction,
+    pub item_ids: Vec<ItemId>,
+    pub resolved_by: Option<String>,
+    pub resolved_at: i64,
+}
 
 /// Every write intent in the application.
 #[allow(clippy::large_enum_variant)]
@@ -403,6 +428,12 @@ pub enum WriteCommand {
     },
     DeleteItem {
         item_id: ItemId,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Delete duplicate members and record the group's resolution in one
+    /// savepoint, so the two can never diverge.
+    ResolveDuplicates {
+        request: ResolveDuplicatesWrite,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     ScaffoldTvHierarchy {
@@ -558,6 +589,7 @@ pub enum TableName {
     MediaItemCompanies,
     MediaMarkers,
     MarkerAnalysis,
+    DuplicateResolutions,
 }
 
 impl TableName {
@@ -609,6 +641,7 @@ impl TableName {
             TableName::MediaItemCompanies => "media_item_companies",
             TableName::MediaMarkers => "media_markers",
             TableName::MarkerAnalysis => "marker_analysis",
+            TableName::DuplicateResolutions => "duplicate_resolutions",
         }
     }
 }
@@ -1065,6 +1098,10 @@ impl WriteActor {
                 .execute_delete_item(item_id)
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::ResolveDuplicates { request, .. } => self
+                .execute_resolve_duplicates(request)
+                .await
+                .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::ScaffoldTvHierarchy {
                 library_id,
                 entries,
@@ -1274,6 +1311,7 @@ impl WriteActor {
             | WriteCommand::DeleteUserSessionsExcept { reply, .. }
             | WriteCommand::DeleteLibrary { reply, .. }
             | WriteCommand::DeleteItem { reply, .. }
+            | WriteCommand::ResolveDuplicates { reply, .. }
             | WriteCommand::CreateUserWithProfile { reply, .. }
             | WriteCommand::UpdateUserWithProfile { reply, .. }
             | WriteCommand::GenericInsert { reply, .. }

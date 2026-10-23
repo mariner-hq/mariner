@@ -47,6 +47,8 @@ export const itemKeys = {
   technicalInfo: (id: string) => ["items", id, "technical-info"] as const,
   /** Artwork variants (posters/backdrops/stills) — the art picker's grid. */
   images: (id: string) => ["items", id, "images"] as const,
+  /** Raw provider metadata + manual overrides — the metadata editor. */
+  metadata: (id: string) => ["items", id, "metadata"] as const,
 };
 
 export const subtitleKeys = {
@@ -190,6 +192,7 @@ export const backupKeys = {
 /** Duplicate groups (admin Duplicates page). */
 export const duplicateKeys = {
   all: ["duplicates"] as const,
+  resolved: ["duplicates", "resolved"] as const,
 };
 
 /** Media health report (admin Health page). */
