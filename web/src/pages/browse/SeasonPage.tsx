@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Badge } from "@/components/ui/Badge";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { DetailHero, FirstEpisodePlayButton } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
@@ -56,6 +57,11 @@ export function SeasonPage() {
         posterUrl={seasonArt}
         backdropUrl={seasonBackdrop}
         title={season.name ? capitalizeName(season.name) : strings.show.seasonMeta(season.season_number)}
+        badge={
+          season.needs_review ? (
+            <Badge variant="warning">{strings.detail.needsReviewBadge}</Badge>
+          ) : undefined
+        }
         meta={[season.year, episodeTotal != null ? strings.show.episodesCount(episodeTotal) : null]
           .filter(Boolean)
           .join(" · ")}

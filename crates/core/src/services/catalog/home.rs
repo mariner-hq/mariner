@@ -11,14 +11,12 @@
 //!   is sufficient for rows.
 //! - **Featured** (the hero) contains only entries with metadata, a poster AND
 //!   a backdrop — a full-bleed hero needs landscape art.
-//! - **Continue-watching** and **favorites** are user-action lists and are
-//!   deliberately NOT filtered: if the user started watching something without
-//!   artwork it must still be fetchable and resumable. Their episode → season →
-//!   show poster fallback is resolved later, at the DTO layer, so the response
-//!   stays fully self-contained (`art_chain_resolved`).
-//! - **Up next** is likewise a user-action list (what to play after a
-//!   finished episode), never artwork-filtered, and omitted entirely when the
-//!   viewer has finished nothing.
+//! - **Continue-watching**, **up-next** and **favorites** are user-action lists:
+//!   they are not artwork-filtered (an in-progress item without art must stay
+//!   resumable; the episode → season → show poster fallback is resolved later at
+//!   the DTO layer). They ARE filtered by metadata presence, though — a fully
+//!   missing item is hidden everywhere.
+//! - **Up next** is omitted entirely when the viewer has finished nothing.
 //!
 //! The composition deliberately spans several capability services — library,
 //! browse, playback, favorites — because the feed is a read-model aggregate of
@@ -294,12 +292,20 @@ impl HomeService {
             .continue_watching(user_id.clone(), is_admin, restriction)
             .await?;
         let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
-        let continue_watching = self
+        let continue_watching: Vec<EnrichedItem> = self
             .browse
             .get_items_in_order(item_ids, Some(user_id.clone()))
-            .await?;
+            .await?
+            .into_iter()
+            .filter(|entry| entry.metadata_presentable())
+            .collect();
+        let continue_ids: std::collections::HashSet<ItemId> = continue_watching
+            .iter()
+            .map(|entry| entry.item.id.clone())
+            .collect();
         let continue_states: HashMap<ItemId, PlaybackState> = states
             .into_iter()
+            .filter(|state| continue_ids.contains(&state.media_item_id))
             .map(|state| (state.media_item_id.clone(), state))
             .collect();
 
@@ -323,8 +329,9 @@ impl HomeService {
         let up_next: Vec<UpNextEntry> = recommendations
             .into_iter()
             .filter_map(|entry| {
-                Some(UpNextEntry {
-                    item: enriched.remove(&entry.item_id)?,
+                let item = enriched.remove(&entry.item_id)?;
+                item.metadata_presentable().then_some(UpNextEntry {
+                    item,
                     show_title: entry.show_title,
                     season_number: entry.season_number,
                 })
@@ -381,11 +388,11 @@ fn entry_presentable(entry: &LibraryItem, require_backdrop: bool) -> bool {
     };
     match entry {
         LibraryItem::Movie(item) | LibraryItem::Music(item) => {
-            let Some(metadata) = &item.metadata else {
-                return false;
-            };
-            !metadata.title.trim().is_empty()
-                && has_art(&metadata.poster_url, &metadata.backdrop_url)
+            item.metadata_presentable()
+                && item
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|m| has_art(&m.poster_url, &m.backdrop_url))
         }
         LibraryItem::Tv(entry) => {
             !entry.show.title.trim().is_empty()

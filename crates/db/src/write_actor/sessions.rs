@@ -165,6 +165,34 @@ impl WriteActor {
         }
         Ok(())
     }
+
+    /// Delete duplicate members and upsert their resolution inside one
+    /// savepoint, so members can never be removed without the resolution (or
+    /// vice versa) being recorded.
+    pub(super) async fn execute_resolve_duplicates(
+        &mut self,
+        request: &ResolveDuplicatesWrite,
+    ) -> Result<(), WriteError> {
+        for item_id in &request.item_ids {
+            self.execute_delete_item(item_id).await?;
+        }
+        sqlx::query(
+            "INSERT INTO duplicate_resolutions (id, group_key, action, resolved_by, resolved_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT(group_key) DO UPDATE SET \
+                 action = excluded.action, \
+                 resolved_by = excluded.resolved_by, \
+                 resolved_at = excluded.resolved_at",
+        )
+        .bind(request.id.as_str())
+        .bind(&request.group_key)
+        .bind(request.action.as_str())
+        .bind(request.resolved_by.as_deref())
+        .bind(request.resolved_at)
+        .execute(&mut self.conn)
+        .await?;
+        Ok(())
+    }
     /// Scaffold `tv_shows` and `tv_seasons` from parsed TV filenames (scan
     /// phase 1.5), returning a `(normalized_title, season_number) → SeasonId`
     /// map so the scanner can stamp `season_id` onto new media items. This is

@@ -70,18 +70,61 @@ impl ItemService {
     /// removed by a background task. `MediaItemNotFound` when the item does not
     /// exist. A later rescan re-imports the file.
     pub async fn delete(&self, item_id: ItemId) -> Result<(), ServiceError> {
-        // Existence check first — 404 for unknown ids, and the download rows
-        // must be read before the cascade removes them.
-        media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        let downloads = download::find_by_item_id(&self.pool, item_id.clone()).await?;
-        let cache_paths = self.cache_cleaner.item_paths(&item_id, &downloads);
+        let cache_paths = self
+            .collect_cache_paths(std::slice::from_ref(&item_id))
+            .await?;
 
         self.wa()?
             .delete_item(item_id)
             .await
             .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        self.cache_cleaner.spawn_cleanup(cache_paths);
+        self.cleanup_caches(cache_paths);
         Ok(())
+    }
+
+    /// Validate that every item exists and collect its server-owned cache paths
+    /// (download files + per-item subtitle/trickplay/image/remux dirs). Must be
+    /// called before deletion — the download rows are read here. Both reads are
+    /// batched (no per-item round trip).
+    pub async fn collect_cache_paths(
+        &self,
+        item_ids: &[ItemId],
+    ) -> Result<Vec<std::path::PathBuf>, ServiceError> {
+        if item_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let items = media_item::find_by_ids(&self.pool, item_ids).await?;
+        let found: std::collections::HashSet<ItemId> =
+            items.into_iter().map(|item| item.id).collect();
+        for item_id in item_ids {
+            if !found.contains(item_id) {
+                // Produce the canonical `MediaItemNotFound` error for the caller.
+                media_item::find_by_id(&self.pool, item_id.clone()).await?;
+            }
+        }
+
+        let downloads = download::find_by_item_ids(&self.pool, item_ids).await?;
+        let mut by_item: std::collections::HashMap<ItemId, Vec<mariner_db::models::Download>> =
+            std::collections::HashMap::new();
+        for download in downloads {
+            by_item
+                .entry(download.media_item_id.clone())
+                .or_default()
+                .push(download);
+        }
+
+        let mut cache_paths = Vec::new();
+        for item_id in item_ids {
+            let downloads = by_item.remove(item_id).unwrap_or_default();
+            cache_paths.extend(self.cache_cleaner.item_paths(item_id, &downloads));
+        }
+        Ok(cache_paths)
+    }
+
+    /// Spawn the detached cache cleanup collected by [`Self::collect_cache_paths`].
+    pub fn cleanup_caches(&self, cache_paths: Vec<std::path::PathBuf>) {
+        self.cache_cleaner.spawn_cleanup(cache_paths);
     }
 }

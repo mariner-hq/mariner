@@ -84,6 +84,7 @@ function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
     title: "Test Movie",
     favorited: false,
     has_overrides: false,
+    needs_review: false,
     art_chain_resolved: false,
     cast: [],
     crew: [],

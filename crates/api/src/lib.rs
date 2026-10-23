@@ -40,12 +40,12 @@ use mariner_core::events::EventBus;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
-    DeviceService, DownloadService, EnrichmentService, ExecutorRegistry, FavoriteService,
-    GenreService, HlsService, HomeService, ImageService, ItemService, LibraryService,
-    MarkerService, MusicService, OidcService, OverrideService, PartyRegistry, PartyService,
-    PersonService, PlaybackService, ProbeService, ProbeWorkerPool, ProfileService, RemuxService,
-    ScheduleService, SchedulerService, SearchService, SettingsService, ShareService, ShowService,
-    SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
+    DeviceService, DownloadService, DuplicateService, EnrichmentService, ExecutorRegistry,
+    FavoriteService, GenreService, HlsService, HomeService, ImageService, ItemService,
+    LibraryService, MarkerService, MusicService, OidcService, OverrideService, PartyRegistry,
+    PartyService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool, ProfileService,
+    RemuxService, ScheduleService, SchedulerService, SearchService, SettingsService, ShareService,
+    ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
     TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
 };
 use mariner_core::Mechanism;
@@ -226,6 +226,9 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::users::get_user_stats,
         routes::webhooks::test_webhook,
         routes::admin::get_duplicates,
+        routes::admin::resolve_duplicates,
+        routes::admin::get_resolved_duplicates,
+        routes::admin::undo_duplicate_resolution,
         routes::admin::get_health,
         routes::admin::get_needs_review,
         routes::admin::get_metadata_providers,
@@ -389,6 +392,10 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::UpdateSettingRequest,
             routes::dto::DuplicateGroupResponse,
             routes::dto::DuplicateItemResponse,
+            routes::dto::DuplicateResolutionResponse,
+            routes::dto::DuplicateResolutionAction,
+            routes::dto::ResolveDuplicatesRequest,
+            routes::dto::UndoDuplicateResolutionRequest,
             routes::dto::HealthReportResponse,
             routes::dto::HealthGroupResponse,
             routes::dto::HealthItemResponse,
@@ -585,6 +592,8 @@ pub struct AppState {
     pub system_service: SystemService,
     /// Media-item deletion (DB teardown + cache collection).
     pub item_service: ItemService,
+    /// Duplicate detection + durable resolution.
+    pub duplicate_service: DuplicateService,
     /// Runtime config store (DB overrides + provenance).
     pub config_store: std::sync::Arc<ConfigStore>,
     /// Runtime settings management (read/apply/reset).
@@ -746,6 +755,7 @@ impl AppState {
                 std::path::PathBuf::from("./data/images"),
                 std::path::PathBuf::from("./data/remux"),
             ),
+            duplicate_service: DuplicateService::new(pool.clone()),
             config_store: std::sync::Arc::new(ConfigStore::new(
                 mariner_core::config::Config::default(),
                 mariner_core::config::Config::default(),
@@ -802,6 +812,10 @@ impl AppState {
     /// cross-service delegation that can go stale.
     pub fn with_item_service(mut self, service: ItemService) -> Self {
         self.item_service = service;
+        self.duplicate_service = self
+            .duplicate_service
+            .clone()
+            .with_item_service(self.item_service.clone());
         self
     }
 
@@ -811,6 +825,11 @@ impl AppState {
     pub fn with_cleaners(mut self, cleaner: mariner_core::services::CacheCleaner) -> Self {
         self.item_service = self.item_service.with_cache_cleaner(cleaner.clone());
         self.library_service = self.library_service.with_cache_cleaner(cleaner);
+        // Keep the duplicate service's item clone on the same cache cleaner.
+        self.duplicate_service = self
+            .duplicate_service
+            .clone()
+            .with_item_service(self.item_service.clone());
         self
     }
 
@@ -849,6 +868,11 @@ impl AppState {
     pub fn with_write_actor_all(mut self, handle: &mariner_core::WriteActorHandle) -> Self {
         let h = handle.clone();
         self.item_service = self.item_service.with_write_actor(h.clone());
+        self.duplicate_service = self
+            .duplicate_service
+            .clone()
+            .with_write_actor(h.clone())
+            .with_item_service(self.item_service.clone());
         self.library_service = self.library_service.with_write_actor(h.clone());
         self.scan_orchestrator = self.scan_orchestrator.clone().with_write_actor(h.clone());
         self.webhook_service = self.webhook_service.with_write_actor(h.clone());
@@ -1230,6 +1254,12 @@ impl axum::extract::FromRef<AppState> for SystemService {
 impl axum::extract::FromRef<AppState> for ItemService {
     fn from_ref(state: &AppState) -> Self {
         state.item_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for DuplicateService {
+    fn from_ref(state: &AppState) -> Self {
+        state.duplicate_service.clone()
     }
 }
 

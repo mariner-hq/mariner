@@ -95,6 +95,24 @@ describe("ShowDetailPage", () => {
     expect(screen.getByRole("button", { name: strings.show.seasonMeta(2) })).toBeInTheDocument();
   });
 
+  it("shows the pending-review badge for an ambiguous show match", async () => {
+    showGetMock.mockResolvedValue(
+      apiOk({
+        show: { ...SHOW, needs_review: true },
+        seasons: SEASONS,
+        cast: [],
+        crew: [],
+        trailers: [],
+        companies: [],
+        genres: [],
+      }),
+    );
+
+    renderShowDetailPage();
+
+    expect(await screen.findByText(strings.detail.needsReviewBadge)).toBeInTheDocument();
+  });
+
   it("navigates to the season page when a season card is clicked", async () => {
     showGetMock.mockResolvedValue(apiOk({ show: SHOW, seasons: SEASONS, cast: [], crew: [], trailers: [], companies: [], genres: [] }));
 

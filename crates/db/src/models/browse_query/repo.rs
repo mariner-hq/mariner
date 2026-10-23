@@ -17,7 +17,8 @@ use super::model::{
 };
 use crate::models::error::ModelError;
 use crate::models::media_item::{
-    fetch_matches, push_library_filter, push_show_library_filter, SearchMatch,
+    fetch_matches, push_library_filter, push_metadata_present_item, push_metadata_present_show,
+    push_show_library_filter, SearchMatch,
 };
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_filter_on};
 use crate::{LibraryId, UserId};
@@ -275,12 +276,14 @@ fn push_union(
 fn push_visibility_item(b: &mut QueryBuilder<Sqlite>, params: &BrowseParams<'_>) {
     push_library_filter(b, params.allowed, "mi");
     push_content_rating_filter(b, params.restriction);
+    push_metadata_present_item(b);
 }
 
 /// Push the viewer's library + rating predicates for the show branch.
 fn push_visibility_show(b: &mut QueryBuilder<Sqlite>, params: &BrowseParams<'_>) {
     push_show_library_filter(b, params.allowed);
     push_content_rating_filter_on(b, params.restriction, "ts.content_rating");
+    push_metadata_present_show(b);
 }
 
 /// Which branch a sort/filter expression is being built for.

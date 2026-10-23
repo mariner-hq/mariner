@@ -316,6 +316,15 @@ pub async fn seed_user(
     .expect("seed_user: insert must succeed")
 }
 
+/// Optional provider fields for [`seed_media_metadata_with`].
+#[derive(Debug, Clone, Default)]
+pub struct SeedMediaMetadata {
+    pub provider: Option<String>,
+    pub provider_id: Option<String>,
+    pub content_rating: Option<String>,
+    pub needs_review: bool,
+}
+
 /// Seed media metadata for an item with sensible defaults.
 ///
 /// All provider-sourced optional fields default to `None`; `needs_review`
@@ -325,8 +334,24 @@ pub async fn seed_media_metadata(
     item_id: &ItemId,
     title: &str,
 ) -> MediaMetadata {
+    seed_media_metadata_with(handle, item_id, title, SeedMediaMetadata::default()).await
+}
+
+/// Seed a media metadata row with optional provider identity / rating /
+/// needs-review flags. Tests use this instead of spelling out the
+/// `NewMediaMetadata` builder (factory convention).
+pub async fn seed_media_metadata_with(
+    handle: &crate::write_actor::WriteActorHandle,
+    item_id: &ItemId,
+    title: &str,
+    extra: SeedMediaMetadata,
+) -> MediaMetadata {
     let now = now_secs();
     let id = MediaMetadataId::new();
+    let opt_text = |value: &Option<String>| match value {
+        Some(v) => SqlValue::text(v),
+        None => SqlValue::null(),
+    };
     handle
         .upsert(
             WritePriority::Low,
@@ -359,13 +384,13 @@ pub async fn seed_media_metadata(
                 SqlValue::null(),
                 SqlValue::null(),
                 SqlValue::null(),
+                opt_text(&extra.provider_id),
+                opt_text(&extra.provider),
                 SqlValue::null(),
                 SqlValue::null(),
                 SqlValue::null(),
-                SqlValue::null(),
-                SqlValue::null(),
-                SqlValue::null(),
-                SqlValue::integer(0),
+                opt_text(&extra.content_rating),
+                SqlValue::integer(i64::from(extra.needs_review)),
                 SqlValue::integer(now),
                 SqlValue::integer(now),
             ],
@@ -398,13 +423,13 @@ pub async fn seed_media_metadata(
         overview: None,
         poster_url: None,
         backdrop_url: None,
-        provider_id: None,
-        provider: None,
+        provider_id: extra.provider_id,
+        provider: extra.provider,
         release_date: None,
         vote_average: None,
         vote_count: None,
-        content_rating: None,
-        needs_review: false,
+        content_rating: extra.content_rating,
+        needs_review: extra.needs_review,
         tagline: None,
         status: None,
         original_language: None,
@@ -901,6 +926,34 @@ pub async fn seed_tv_show(
         created_at: now,
         updated_at: now,
     }
+}
+
+/// Seed a TV show carrying real provider metadata, so it passes the presentability rule
+/// presentability predicate without needing any enriched episodes.
+pub async fn seed_enriched_tv_show(
+    handle: &crate::write_actor::WriteActorHandle,
+    library_id: &LibraryId,
+    title: &str,
+    content_rating: Option<&str>,
+) -> TvShow {
+    let mut show = seed_tv_show(handle, library_id, title, content_rating).await;
+    handle
+        .update(
+            WritePriority::Low,
+            TableName::TvShows,
+            vec!["provider_id", "provider"],
+            vec![
+                SqlValue::text(format!("test-{}", title)),
+                SqlValue::text("test"),
+            ],
+            vec!["id"],
+            vec![SqlValue::text(show.id.to_string())],
+        )
+        .await
+        .expect("seed_enriched_tv_show: update must succeed");
+    show.provider_id = Some(format!("test-{title}"));
+    show.provider = Some("test".to_owned());
+    show
 }
 
 /// Seed a TV season belonging to a show with sensible defaults.

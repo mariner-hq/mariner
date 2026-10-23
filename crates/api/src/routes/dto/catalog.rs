@@ -422,6 +422,9 @@ pub struct ItemResponse {
     pub art_chain_resolved: bool,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
+    /// True when the provider match was auto-selected from ambiguous results
+    /// and still needs human review — drives the best-effort badge.
+    pub needs_review: bool,
     pub release_date: Option<String>,
     pub vote_average: Option<f64>,
     pub vote_count: Option<i64>,
@@ -759,6 +762,7 @@ impl ItemResponse {
             art_chain_resolved: false,
             provider_id: meta.and_then(|m| m.provider_id.clone()),
             provider: meta.and_then(|m| m.provider.clone()),
+            needs_review: meta.map(|m| m.needs_review).unwrap_or(false),
             release_date: meta.and_then(|m| m.release_date.clone()),
             vote_average: meta.and_then(|m| m.vote_average),
             vote_count: meta.and_then(|m| m.vote_count),
@@ -1094,6 +1098,8 @@ pub struct ShowResponse {
     pub title: String,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
+    /// True when any present episode still needs human review.
+    pub needs_review: bool,
     pub poster_url: Option<String>,
     /// Landscape artwork — the poster stays the universal fallback.
     pub backdrop_url: Option<String>,
@@ -1133,6 +1139,8 @@ pub struct SeasonResponse {
     pub show_id: String,
     pub season_number: i64,
     pub provider_id: Option<String>,
+    /// True when any present episode still needs human review.
+    pub needs_review: bool,
     pub poster_url: Option<String>,
     /// Landscape artwork — usually inherits the show's backdrop in the UI.
     pub backdrop_url: Option<String>,
@@ -1208,6 +1216,7 @@ impl ShowResponse {
             title: show.title.clone(),
             provider_id: show.provider_id.clone(),
             provider: show.provider.clone(),
+            needs_review: false,
             // Artwork is served through the local image cache; see
             // `ItemResponse::from_item` for the route contract.
             poster_url: show
@@ -1236,6 +1245,12 @@ impl ShowResponse {
             updated_at: show.updated_at,
         }
     }
+
+    /// Set the show's best-effort-review flag.
+    pub fn with_needs_review(mut self, needs_review: bool) -> Self {
+        self.needs_review = needs_review;
+        self
+    }
 }
 
 impl SeasonResponse {
@@ -1246,6 +1261,7 @@ impl SeasonResponse {
             show_id: season.show_id.to_string(),
             season_number: season.season_number,
             provider_id: season.provider_id.clone(),
+            needs_review: false,
             // Artwork is served through the local image cache; see
             // `ItemResponse::from_item` for the route contract.
             poster_url: season
@@ -1264,6 +1280,12 @@ impl SeasonResponse {
             updated_at: season.updated_at,
         }
     }
+
+    /// Set the season's best-effort-review flag.
+    pub fn with_needs_review(mut self, needs_review: bool) -> Self {
+        self.needs_review = needs_review;
+        self
+    }
 }
 
 impl ShowDetailResponse {
@@ -1271,7 +1293,7 @@ impl ShowDetailResponse {
     /// seasons + the aggregated cast/crew rollup + trailers + companies).
     pub fn from_detail(detail: &mariner_core::services::ShowDetail) -> Self {
         ShowDetailResponse {
-            show: ShowResponse::from_show(&detail.show),
+            show: ShowResponse::from_show(&detail.show).with_needs_review(detail.needs_review),
             seasons: detail
                 .seasons
                 .iter()
@@ -1308,7 +1330,8 @@ impl SeasonDetailResponse {
     /// trailers + genres).
     pub fn from_season_detail(detail: &mariner_core::services::SeasonDetail) -> Self {
         SeasonDetailResponse {
-            season: SeasonResponse::from_season(&detail.season),
+            season: SeasonResponse::from_season(&detail.season)
+                .with_needs_review(detail.needs_review),
             show: ShowSummary {
                 id: detail.show.id.to_string(),
                 title: detail.show.title.clone(),

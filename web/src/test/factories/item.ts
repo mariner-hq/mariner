@@ -13,6 +13,7 @@ const defaults: ItemResponse = {
   missing_since: null,
   created_at: 0,
   has_overrides: false,
+  needs_review: false,
   art_chain_resolved: false,
   genres: [],
   cast: [],

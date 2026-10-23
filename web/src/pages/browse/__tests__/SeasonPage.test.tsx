@@ -83,7 +83,6 @@ describe("SeasonPage", () => {
 
   it("links back to the show", async () => {
     seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY, cast: [], crew: [], trailers: [], genres: [] }));
-    seasonItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 100 }));
 
     const { router } = renderSeasonPage();
 
@@ -92,6 +91,24 @@ describe("SeasonPage", () => {
     await vi.waitFor(() => {
       expect(router.state.location.pathname).toBe("/show/show-1");
     });
+  });
+
+  it("shows the pending-review badge for an ambiguous season match", async () => {
+    seasonGetMock.mockResolvedValue(
+      apiOk({
+        season: { ...SEASON, needs_review: true },
+        show: SHOW_SUMMARY,
+        cast: [],
+        crew: [],
+        trailers: [],
+        genres: [],
+      }),
+    );
+    seasonItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 100 }));
+
+    renderSeasonPage();
+
+    expect(await screen.findByText(strings.detail.needsReviewBadge)).toBeInTheDocument();
   });
 
   it("shows the not-found state when the season is missing", async () => {

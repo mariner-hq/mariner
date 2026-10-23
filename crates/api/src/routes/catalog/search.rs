@@ -1293,10 +1293,20 @@ mod tests {
         let tv_lib =
             mariner_core::test_support::seed_library(&db.handle, "Search TV", LibraryType::Tv, "")
                 .await;
-        mariner_core::test_support::seed_tv_show(&db.handle, &tv_lib.id, "The Alpha Show", None)
-            .await;
-        mariner_core::test_support::seed_tv_show(&db.handle, &tv_lib.id, "The Beta Show", None)
-            .await;
+        mariner_core::test_support::seed_enriched_tv_show(
+            &db.handle,
+            &tv_lib.id,
+            "The Alpha Show",
+            None,
+        )
+        .await;
+        mariner_core::test_support::seed_enriched_tv_show(
+            &db.handle,
+            &tv_lib.id,
+            "The Beta Show",
+            None,
+        )
+        .await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -1365,7 +1375,7 @@ mod tests {
         let tv_lib =
             mariner_core::test_support::seed_library(&db.handle, "Search TV", LibraryType::Tv, "")
                 .await;
-        mariner_core::test_support::seed_tv_show(
+        mariner_core::test_support::seed_enriched_tv_show(
             &db.handle,
             &tv_lib.id,
             "Ahmed's R-rated Show",

@@ -62,6 +62,7 @@ fn build_effective(
             .backdrop_url(provider.backdrop_url)
             .provider_id(provider.provider_id)
             .provider(provider.provider)
+            .needs_review(provider.needs_review)
             .release_date(provider.release_date)
             .vote_average(provider.vote_average)
             .vote_count(provider.vote_count)
@@ -123,6 +124,7 @@ fn build_effective(
         .backdrop_url(backdrop_url)
         .provider_id(provider.provider_id)
         .provider(provider.provider)
+        .needs_review(provider.needs_review)
         .release_date(provider.release_date)
         .vote_average(provider.vote_average)
         .vote_count(provider.vote_count)
@@ -359,12 +361,32 @@ pub async fn clear_override(
     delete(write_actor, media_item_id, field_name).await
 }
 
+/// Build an [`EffectiveMetadata`] from overrides alone, for an item with no
+/// provider row. Only a title override makes an item presentable, so only that
+/// case synthesizes a value; other fields stay `None`.
+fn build_effective_from_overrides_only(
+    media_item_id: &ItemId,
+    overrides: &[MetadataOverride],
+) -> Option<Result<EffectiveMetadata, ModelError>> {
+    let title = overrides
+        .iter()
+        .find(|ov| ov.field_name == "title")
+        .map(|ov| ov.override_value.clone())?;
+    Some(
+        EffectiveMetadata::builder()
+            .media_item_id(media_item_id.clone())
+            .title(title)
+            .has_overrides(true)
+            .build(),
+    )
+}
+
 /// Read the effective metadata for a media item — provider values with
 /// overrides layered on top.
 ///
-/// Returns `None` when no `media_metadata` row exists for the given item.
-/// Returns effective metadata with `has_overrides = false` when no overrides
-/// exist, or with overrides applied when they do.
+/// Returns `None` when no `media_metadata` row exists and no title override
+/// rescues the item. A title override on a provider-less item is synthesized so
+/// it is presentable (the admin-editor rescue path).
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn effective_metadata(
@@ -375,12 +397,17 @@ pub async fn effective_metadata(
         crate::models::media_metadata::find_optional_by_media_item_id(pool, media_item_id.clone())
             .await?;
 
+    let overrides = find_by_media_item_id(pool, media_item_id.clone()).await?;
+
     let provider = match provider {
         Some(p) => p,
-        None => return Ok(None),
+        None => {
+            return match build_effective_from_overrides_only(&media_item_id, &overrides) {
+                Some(result) => result.map(Some),
+                None => Ok(None),
+            };
+        }
     };
-
-    let overrides = find_by_media_item_id(pool, media_item_id.clone()).await?;
 
     Ok(Some(build_effective(media_item_id, provider, &overrides)?))
 }
@@ -388,8 +415,8 @@ pub async fn effective_metadata(
 /// Read effective metadata for multiple media items in a single round-trip.
 ///
 /// Fetches all `media_metadata` rows and all `metadata_overrides` for the
-/// given IDs in 2 queries (not 2 × N). Items with no metadata row are
-/// omitted from the returned map.
+/// given IDs in 2 queries (not 2 × N). Items with neither a metadata row nor a
+/// title override are omitted from the returned map.
 ///
 /// Returns an empty `HashMap` when `ids` is empty — no queries are executed.
 pub async fn effective_metadata_batch(
@@ -419,6 +446,14 @@ pub async fn effective_metadata_batch(
         let item_overrides = overrides_by_item.remove(&item_id).unwrap_or_default();
         let effective = build_effective(item_id.clone(), meta, &item_overrides)?;
         result.insert(item_id, effective);
+    }
+
+    // Provider-less items rescued by a title override.
+    for (item_id, item_overrides) in overrides_by_item {
+        if let Some(Ok(effective)) = build_effective_from_overrides_only(&item_id, &item_overrides)
+        {
+            result.insert(item_id, effective);
+        }
     }
 
     Ok(result)

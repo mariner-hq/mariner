@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -29,10 +29,14 @@ vi.mock("@/lib/client", () => {
 const mocks = createClientMocks(clientRef.current!);
 
 const duplicatesGetMock = mocks("admin.duplicates.get");
-const removeMock = mocks("items.deleteById.delete");
+const resolvedGetMock = mocks("admin.duplicates.resolved.get");
+const resolveMock = mocks("admin.duplicates.resolve.post");
+const undoMock = mocks("admin.duplicates.undo.post");
 
 const GROUPS: DuplicateGroupResponse[] = [
   {
+    group_key: "identity:tmdb:603",
+    reason: "identity",
     duration_seconds: 3_600,
     item_count: 2,
     size: 5_000_000_000,
@@ -57,28 +61,68 @@ function renderAdminDuplicates() {
 
 beforeEach(() => {
   duplicatesGetMock.mockReset();
-  removeMock.mockReset();
+  resolvedGetMock.mockReset();
+  resolveMock.mockReset();
+  undoMock.mockReset();
+  resolvedGetMock.mockResolvedValue(apiOk([]));
 });
 
 describe("AdminDuplicatesPage", () => {
-  it("renders duplicate groups with size, item count, and per-item remove actions", async () => {
+  it("renders duplicate groups with the reason, size, and item count", async () => {
     duplicatesGetMock.mockResolvedValue(apiOk(GROUPS));
     renderAdminDuplicates();
 
     expect(await screen.findByRole("heading", { name: strings.admin.duplicates.title })).toBeInTheDocument();
-    expect(await screen.findByText(`${strings.admin.duplicatesReal.size} ${formatBytes(5_000_000_000)}`)).toBeInTheDocument();
+    expect(await screen.findByText(strings.admin.duplicatesReal.reasonIdentity)).toBeInTheDocument();
+    expect(screen.getByText(`${strings.admin.duplicatesReal.size} ${formatBytes(5_000_000_000)}`)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.duplicatesReal.items(2))).toBeInTheDocument();
     expect(screen.getAllByText("The Matrix").length).toBe(2);
-    expect(screen.getAllByRole("button", { name: strings.admin.duplicatesReal.remove }).length).toBe(2);
+    expect(screen.getByRole("button", { name: strings.admin.duplicatesReal.resolve })).toBeInTheDocument();
   });
 
-  it("dismisses a group locally with Keep", async () => {
+  it("acknowledges a group and dismisses it for good", async () => {
     duplicatesGetMock.mockResolvedValue(apiOk(GROUPS));
+    resolveMock.mockResolvedValue(
+      apiOk({ group_key: "identity:tmdb:603", action: "acknowledge", resolved_by: "admin", resolved_at: 5 }),
+    );
     renderAdminDuplicates();
 
-    fireEvent.click(await screen.findByRole("button", { name: strings.admin.duplicatesReal.keep }));
+    fireEvent.click(await screen.findByRole("button", { name: strings.admin.duplicatesReal.resolve }));
+    fireEvent.click(await screen.findByRole("button", { name: strings.admin.duplicatesReal.keepAll }));
 
-    expect(await screen.findByText(strings.admin.duplicatesReal.empty)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(resolveMock).toHaveBeenCalledWith({
+        group_key: "identity:tmdb:603",
+        action: "acknowledge",
+        item_ids: [],
+      }),
+    );
+  });
+
+  it("removes the selected members through the resolve action", async () => {
+    duplicatesGetMock.mockResolvedValue(apiOk(GROUPS));
+    resolveMock.mockResolvedValue(
+      apiOk({ group_key: "identity:tmdb:603", action: "remove", resolved_by: "admin", resolved_at: 5 }),
+    );
+    renderAdminDuplicates();
+
+    const boxes = await screen.findAllByRole("checkbox", { name: "The Matrix" });
+    fireEvent.click(boxes[0]);
+    fireEvent.click(boxes[1]);
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.duplicatesReal.resolve }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: strings.admin.duplicatesReal.removeSelected(2),
+      }),
+    );
+
+    await waitFor(() =>
+      expect(resolveMock).toHaveBeenCalledWith({
+        group_key: "identity:tmdb:603",
+        action: "remove",
+        item_ids: ["item-1", "item-2"],
+      }),
+    );
   });
 
   it("shows the empty state when no duplicate groups exist", async () => {
@@ -88,35 +132,17 @@ describe("AdminDuplicatesPage", () => {
     expect(await screen.findByText(strings.admin.duplicatesReal.empty)).toBeInTheDocument();
   });
 
-  it("confirms removing an item and calls the delete endpoint with its id", async () => {
-    duplicatesGetMock.mockResolvedValue(apiOk(GROUPS));
-    removeMock.mockResolvedValue(apiOk(undefined));
+  it("lists resolved groups and undoes one", async () => {
+    duplicatesGetMock.mockResolvedValue(apiOk([]));
+    resolvedGetMock.mockResolvedValue(
+      apiOk([{ group_key: "size:100:200", action: "acknowledge", resolved_by: "admin", resolved_at: 7 }]),
+    );
+    undoMock.mockResolvedValue(apiOk(undefined));
     renderAdminDuplicates();
 
-    fireEvent.click((await screen.findAllByRole("button", { name: strings.admin.duplicatesReal.remove }))[0]);
+    expect(await screen.findByText(/Resolved \(1\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.duplicatesReal.undo }));
 
-    const dialog = screen.getByRole("dialog", { name: strings.admin.duplicatesReal.removeTitle });
-    expect(within(dialog).getByText(strings.admin.duplicatesReal.removeBody)).toBeInTheDocument();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: strings.admin.duplicatesReal.remove }));
-
-    await waitFor(() => expect(removeMock).toHaveBeenCalledWith("item-1"));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  });
-
-  it("surfaces a remove failure in the dialog and keeps it open", async () => {
-    duplicatesGetMock.mockResolvedValue(apiOk(GROUPS));
-    removeMock.mockResolvedValue({
-      data: undefined,
-      error: { code: "not_found", message: "item not found" },
-      response: new Response(),
-    });
-    renderAdminDuplicates();
-
-    fireEvent.click((await screen.findAllByRole("button", { name: strings.admin.duplicatesReal.remove }))[0]);
-    fireEvent.click(within(screen.getByRole("dialog", { name: strings.admin.duplicatesReal.removeTitle })).getByRole("button", { name: strings.admin.duplicatesReal.remove }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("item not found");
-    expect(screen.getByRole("dialog", { name: strings.admin.duplicatesReal.removeTitle })).toBeInTheDocument();
+    await waitFor(() => expect(undoMock).toHaveBeenCalledWith({ group_key: "size:100:200" }));
   });
 });

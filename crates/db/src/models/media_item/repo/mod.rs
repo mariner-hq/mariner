@@ -20,6 +20,7 @@ use tokio::sync::oneshot;
 
 mod browse;
 mod crud;
+mod duplicates;
 mod filters;
 mod health;
 mod pipeline;
@@ -28,6 +29,7 @@ mod search;
 
 pub use browse::*;
 pub use crud::*;
+pub use duplicates::*;
 pub use filters::*;
 pub use health::*;
 pub use pipeline::*;

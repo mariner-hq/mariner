@@ -98,3 +98,5 @@ Read the founding premise first, then ADR-011 (*Human-in-the-loop*), ADR-012 (*D
 | [ADR-080](080-cross-provider-score-normalization-mariner-score.md) | Cross-provider score normalization and the Mariner score | backend |  |
 | [ADR-081](081-local-fulltext-search-fts5-fuzzy-fallback.md) | Local full-text search — SQLite FTS5 with a fuzzy fallback | backend |  |
 | [ADR-082](082-home-feed-ordering-policy.md) | Home feed ordering policy (deterministic cold start, permanent fallback) | backend |  |
+| [ADR-083](083-items-without-usable-metadata-are-hidden.md) | Items without usable metadata are hidden from user-facing listings | backend |  |
+| [ADR-084](084-duplicate-detection-and-resolution.md) | Duplicate detection is identity-first; resolutions persist and are undoable | backend |  |

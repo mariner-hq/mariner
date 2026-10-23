@@ -177,6 +177,106 @@
         }
       }
     },
+    "/api/v1/admin/duplicates/resolve": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Resolve a duplicate group — acknowledge (keep all) or remove the listed\nmembers — recording it so the group never returns. Admin only.",
+        "operationId": "resolve_duplicates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveDuplicatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Group resolved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateResolutionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "422": {
+            "description": "Invalid action or item id"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/duplicates/resolved": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Every resolved duplicate group, newest first — the admin's undo list.",
+        "operationId": "get_resolved_duplicates",
+        "responses": {
+          "200": {
+            "description": "Resolved groups",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DuplicateResolutionResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/duplicates/undo": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Undo a resolution so the group returns to the queue. Idempotent. Admin only.",
+        "operationId": "undo_duplicate_resolution",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoDuplicateResolutionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Resolution reverted (or was not set)"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          }
+        }
+      }
+    },
     "/api/v1/admin/health": {
       "get": {
         "tags": [
@@ -9760,7 +9860,7 @@
       },
       "AddCollectionItemRequest": {
         "type": "object",
-        "description": "Request body for adding an item or TV show to a collection (POST .../items).",
+        "description": "Request body for adding an item or TV show to a collection (POST.../items).",
         "properties": {
           "media_item_id": {
             "type": [
@@ -10966,8 +11066,10 @@
       },
       "DuplicateGroupResponse": {
         "type": "object",
-        "description": "A group of probable duplicate files (same size + duration).",
+        "description": "A group of probable duplicate files.",
         "required": [
+          "group_key",
+          "reason",
           "size",
           "duration_seconds",
           "item_count",
@@ -10978,6 +11080,10 @@
             "type": "number",
             "format": "double"
           },
+          "group_key": {
+            "type": "string",
+            "description": "Canonical identity of the group (`identity:<provider>:<provider_id>` or\n`size:<size>:<duration>`) — the key used to resolve/undo it."
+          },
           "item_count": {
             "type": "integer",
             "format": "int64"
@@ -10987,6 +11093,10 @@
             "items": {
               "$ref": "#/components/schemas/DuplicateItemResponse"
             }
+          },
+          "reason": {
+            "type": "string",
+            "description": "How the group was detected: `identity` (same provider match) or\n`size_duration` (same size + probed duration)."
           },
           "size": {
             "type": "integer",
@@ -11018,6 +11128,42 @@
             "format": "int64"
           },
           "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DuplicateResolutionAction": {
+        "type": "string",
+        "description": "The action an admin takes on a duplicate group.",
+        "enum": [
+          "acknowledge",
+          "remove"
+        ]
+      },
+      "DuplicateResolutionResponse": {
+        "type": "object",
+        "description": "A resolved duplicate group — the admin's undo list entry.",
+        "required": [
+          "group_key",
+          "action",
+          "resolved_at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`acknowledge` (kept everything) or `remove` (members deleted)."
+          },
+          "group_key": {
+            "type": "string"
+          },
+          "resolved_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "resolved_by": {
             "type": [
               "string",
               "null"
@@ -11509,6 +11655,7 @@
           "updated_at",
           "title",
           "art_chain_resolved",
+          "needs_review",
           "trailers",
           "companies",
           "has_overrides",
@@ -11638,6 +11785,10 @@
           "mtime": {
             "type": "integer",
             "format": "int64"
+          },
+          "needs_review": {
+            "type": "boolean",
+            "description": "True when the provider match was auto-selected from ambiguous results\nand still needs human review — drives the best-effort badge."
           },
           "original_country": {
             "type": [
@@ -13089,7 +13240,7 @@
       },
       "PlaybackUpdateRequest": {
         "type": "object",
-        "description": "Request body for a playback-position update (PUT .../playback-state).",
+        "description": "Request body for a playback-position update (PUT.../playback-state).",
         "required": [
           "position_seconds",
           "duration_seconds"
@@ -13438,6 +13589,29 @@
               "null"
             ],
             "description": "New user-facing name; `null` clears it."
+          }
+        }
+      },
+      "ResolveDuplicatesRequest": {
+        "type": "object",
+        "description": "Body for `POST /admin/duplicates/resolve`.",
+        "required": [
+          "group_key",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/DuplicateResolutionAction"
+          },
+          "group_key": {
+            "type": "string"
+          },
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Members to delete when `action` is `remove`; ignored otherwise."
           }
         }
       },
@@ -13844,6 +14018,7 @@
           "id",
           "show_id",
           "season_number",
+          "needs_review",
           "created_at",
           "updated_at"
         ],
@@ -13875,6 +14050,10 @@
               "string",
               "null"
             ]
+          },
+          "needs_review": {
+            "type": "boolean",
+            "description": "True when any present episode still needs human review."
           },
           "overview": {
             "type": [
@@ -14248,6 +14427,7 @@
           "id",
           "library_id",
           "title",
+          "needs_review",
           "created_at",
           "updated_at"
         ],
@@ -14314,6 +14494,10 @@
             ],
             "format": "double",
             "description": "Normalized Mariner quality score (0–100) aggregated across all sources."
+          },
+          "needs_review": {
+            "type": "boolean",
+            "description": "True when any present episode still needs human review."
           },
           "next_aired": {
             "type": [
@@ -15152,7 +15336,7 @@
             "description": "Total number of thumbnail frames."
           },
           "frames": {
-            "description": "Per-frame entries: `[{ \"t\": seconds, \"x\": px, \"y\": px }, ...]`."
+            "description": "Per-frame entries: `[{ \"t\": seconds, \"x\": px, \"y\": px },...]`."
           },
           "interval_seconds": {
             "type": "integer",
@@ -15252,6 +15436,18 @@
           },
           "season": {
             "$ref": "#/components/schemas/SeasonResponse"
+          }
+        }
+      },
+      "UndoDuplicateResolutionRequest": {
+        "type": "object",
+        "description": "Body for `POST /admin/duplicates/undo`.",
+        "required": [
+          "group_key"
+        ],
+        "properties": {
+          "group_key": {
+            "type": "string"
           }
         }
       },
