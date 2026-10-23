@@ -11,14 +11,12 @@
 //!   is sufficient for rows.
 //! - **Featured** (the hero) contains only entries with metadata, a poster AND
 //!   a backdrop — a full-bleed hero needs landscape art.
-//! - **Continue-watching** and **favorites** are user-action lists and are
-//!   deliberately NOT filtered: if the user started watching something without
-//!   artwork it must still be fetchable and resumable. Their episode → season →
-//!   show poster fallback is resolved later, at the DTO layer, so the response
-//!   stays fully self-contained (`art_chain_resolved`).
-//! - **Up next** is likewise a user-action list (what to play after a
-//!   finished episode), never artwork-filtered, and omitted entirely when the
-//!   viewer has finished nothing.
+//! - **Continue-watching**, **up-next** and **favorites** are user-action lists:
+//!   they are not artwork-filtered (an in-progress item without art must stay
+//!   resumable; the episode → season → show poster fallback is resolved later at
+//!   the DTO layer). They ARE filtered by metadata presence, though — a fully
+//!   missing item is hidden everywhere.
+//! - **Up next** is omitted entirely when the viewer has finished nothing.
 //!
 //! The composition deliberately spans several capability services — library,
 //! browse, playback, favorites — because the feed is a read-model aggregate of
@@ -34,8 +32,12 @@ use crate::services::library::{LibraryService, LibraryWithCount};
 use crate::services::playback::PlaybackService;
 use crate::services::viewer::Viewer;
 use crate::ItemId;
+use crate::UserId;
 use mariner_db::models::browse_query::{SortDirection, SortField, SortKey};
-use mariner_db::models::PlaybackState;
+use mariner_db::models::{profile, profile_preference, PlaybackState};
+use sqlx::SqlitePool;
+
+use super::home_ordering::{rank, RankInput};
 
 /// Entries fetched per library before the artwork filter — the rows want ≤
 /// [`ROW_LIMIT`] with art and the featured union needs backdrops on top, so
@@ -70,7 +72,7 @@ pub struct HomeFeed {
     pub libraries: Vec<LibraryWithCount>,
     /// One recently-added row per library with presentable content.
     pub rows: Vec<HomeRow>,
-    /// Featured (hero) entries — newest first, metadata + poster + backdrop
+    /// Featured (hero) entries — ordered by the viewer's home-ordering policy
     /// only, capped at [`FEATURED_LIMIT`].
     pub featured: Vec<LibraryItem>,
     /// In-progress items in resume order (most recent first). Never
@@ -80,6 +82,9 @@ pub struct HomeFeed {
     /// The saved resume state per in-progress item — matched to
     /// [`HomeFeed::continue_watching`] by id, never by position.
     pub continue_states: HashMap<ItemId, PlaybackState>,
+    /// The `(show_title, season_number)` anchor per continue-watching episode,
+    /// so the card labels it with the show instead of a bare episode title.
+    pub continue_context: HashMap<ItemId, (String, i64)>,
     /// The viewer's favorites, newest first, capped at [`FAVORITES_LIMIT`].
     /// Never artwork-filtered (user action).
     pub favorites: Vec<EnrichedItem>,
@@ -118,11 +123,40 @@ pub struct HomeService {
     browse: BrowseService,
     playback: PlaybackService,
     favorite: FavoriteService,
+    /// The profile-preference lookup reads from here directly (the composed
+    /// services keep their pools private).
+    pool: SqlitePool,
+}
+
+/// How the discovery surfaces are ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HomeOrderingChoice {
+    /// Deterministic cold-start rank (quality + popularity + recency + diversity).
+    Smart,
+    /// Plain newest-first — the opt-out for anyone who prefers it.
+    Recent,
+}
+
+/// The default declared by the preference registry — the single source of
+/// truth for it. Never hardcode a second default here.
+fn default_home_ordering() -> String {
+    crate::profile::preferences::find_preference_def(crate::profile::preferences::HOME_ORDERING_KEY)
+        .map(crate::profile::preferences::default_value)
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn ordering_from(value: Option<&str>) -> HomeOrderingChoice {
+    match value {
+        Some("recent") => HomeOrderingChoice::Recent,
+        _ => HomeOrderingChoice::Smart,
+    }
 }
 
 impl HomeService {
     /// Create the home service over the capability services it composes.
     pub fn new(
+        pool: SqlitePool,
         library: LibraryService,
         browse: BrowseService,
         playback: PlaybackService,
@@ -133,7 +167,38 @@ impl HomeService {
             browse,
             playback,
             favorite,
+            pool,
         }
+    }
+
+    /// The viewer profile's home-ordering choice, defaulting to the preference
+    /// registry's default.
+    async fn ordering_choice(&self, user_id: &UserId) -> HomeOrderingChoice {
+        let profile = match profile::find_by_user_id(&self.pool, user_id.clone()).await {
+            Ok(profile) => profile,
+            Err(error) => {
+                tracing::warn!(%error, "home ordering: profile lookup failed, using default");
+                return ordering_from(Some(default_home_ordering().as_str()));
+            }
+        };
+        let stored = match profile_preference::find_by_key(
+            &self.pool,
+            profile.id,
+            crate::profile::preferences::HOME_ORDERING_KEY,
+        )
+        .await
+        {
+            Ok(stored) => stored,
+            Err(error) => {
+                tracing::warn!(%error, "home ordering: preference read failed, using default");
+                return ordering_from(Some(default_home_ordering().as_str()));
+            }
+        };
+        let value = stored
+            .and_then(|stored| serde_json::from_str::<serde_json::Value>(&stored.value).ok())
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(default_home_ordering);
+        ordering_from(Some(value.as_str()))
     }
 
     /// Compose the full home feed for a viewer.
@@ -197,11 +262,27 @@ impl HomeService {
             );
         }
 
-        // Featured: the newest entries across every library that carry
-        // metadata + poster + backdrop.
-        featured_pool.sort_by_key(entry_updated_at);
-        featured_pool.reverse();
-        featured_pool.truncate(FEATURED_LIMIT);
+        // Featured: the best entries across every library that carry metadata
+        // + poster + backdrop, ordered by the viewer profile's chosen policy
+        // (smart cold-start rank, or plain newest-first).
+        let featured: Vec<LibraryItem> = match self.ordering_choice(&user_id).await {
+            HomeOrderingChoice::Recent => {
+                let mut newest = featured_pool;
+                newest.sort_by_key(entry_updated_at);
+                newest.reverse();
+                newest.truncate(FEATURED_LIMIT);
+                newest
+            }
+            HomeOrderingChoice::Smart => {
+                let now = crate::util::now_secs()?;
+                let inputs: Vec<RankInput> = featured_pool.iter().map(entry_rank_input).collect();
+                rank(&inputs, now)
+                    .into_iter()
+                    .take(FEATURED_LIMIT)
+                    .map(|index| featured_pool[index].clone())
+                    .collect()
+            }
+        };
 
         // Continue-watching — same join semantics as /continue-watching
         // (states to items by id, never by position; ids that no longer
@@ -211,12 +292,20 @@ impl HomeService {
             .continue_watching(user_id.clone(), is_admin, restriction)
             .await?;
         let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
-        let continue_watching = self
+        let continue_watching: Vec<EnrichedItem> = self
             .browse
             .get_items_in_order(item_ids, Some(user_id.clone()))
-            .await?;
+            .await?
+            .into_iter()
+            .filter(|entry| entry.metadata_presentable())
+            .collect();
+        let continue_ids: std::collections::HashSet<ItemId> = continue_watching
+            .iter()
+            .map(|entry| entry.item.id.clone())
+            .collect();
         let continue_states: HashMap<ItemId, PlaybackState> = states
             .into_iter()
+            .filter(|state| continue_ids.contains(&state.media_item_id))
             .map(|state| (state.media_item_id.clone(), state))
             .collect();
 
@@ -240,8 +329,9 @@ impl HomeService {
         let up_next: Vec<UpNextEntry> = recommendations
             .into_iter()
             .filter_map(|entry| {
-                Some(UpNextEntry {
-                    item: enriched.remove(&entry.item_id)?,
+                let item = enriched.remove(&entry.item_id)?;
+                item.metadata_presentable().then_some(UpNextEntry {
+                    item,
                     show_title: entry.show_title,
                     season_number: entry.season_number,
                 })
@@ -253,6 +343,10 @@ impl HomeService {
 
         // Resolve each flat rail's episode → season → show poster fallback in one
         // batched pass per rail, so the response needs no follow-up requests.
+        let continue_context = self
+            .browse
+            .resolve_episode_show_context(&continue_watching)
+            .await?;
         let artwork = HomeArtwork {
             continue_watching: self
                 .browse
@@ -271,9 +365,10 @@ impl HomeService {
         Ok(HomeFeed {
             libraries,
             rows,
-            featured: featured_pool,
+            featured,
             continue_watching,
             continue_states,
+            continue_context,
             favorites,
             up_next,
             artwork,
@@ -293,11 +388,11 @@ fn entry_presentable(entry: &LibraryItem, require_backdrop: bool) -> bool {
     };
     match entry {
         LibraryItem::Movie(item) | LibraryItem::Music(item) => {
-            let Some(metadata) = &item.metadata else {
-                return false;
-            };
-            !metadata.title.trim().is_empty()
-                && has_art(&metadata.poster_url, &metadata.backdrop_url)
+            item.metadata_presentable()
+                && item
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|m| has_art(&m.poster_url, &m.backdrop_url))
         }
         LibraryItem::Tv(entry) => {
             !entry.show.title.trim().is_empty()
@@ -306,11 +401,78 @@ fn entry_presentable(entry: &LibraryItem, require_backdrop: bool) -> bool {
     }
 }
 
-/// Newest-first recency of a domain entry — the sort key for the featured
-/// union across libraries.
+/// The cold-start ranking inputs for one domain entry — its normalized scores,
+/// recency, and library (the diversity key).
+fn entry_rank_input(entry: &LibraryItem) -> RankInput {
+    match entry {
+        LibraryItem::Movie(item) | LibraryItem::Music(item) => RankInput {
+            library_id: item.item.library_id.to_string(),
+            quality: item.metadata.as_ref().and_then(|m| m.mariner_score),
+            popularity: item.metadata.as_ref().and_then(|m| m.mariner_popularity),
+            updated_at: item.item.updated_at,
+        },
+        LibraryItem::Tv(entry) => RankInput {
+            library_id: entry.show.library_id.to_string(),
+            quality: entry.show.mariner_score,
+            popularity: entry.show.mariner_popularity,
+            updated_at: entry.show.updated_at,
+        },
+    }
+}
+
+/// Newest-first recency of a domain entry — the "recent" ordering opt-out.
 fn entry_updated_at(entry: &LibraryItem) -> i64 {
     match entry {
         LibraryItem::Movie(item) | LibraryItem::Music(item) => item.item.updated_at,
         LibraryItem::Tv(entry) => entry.show.updated_at,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::browse::BrowseService;
+    use crate::services::favorite::FavoriteService;
+    use crate::services::library::LibraryService;
+    use crate::services::playback::PlaybackService;
+    use crate::test_support::{self, TestDb};
+
+    fn service(db: &TestDb) -> HomeService {
+        HomeService::new(
+            db.pool.clone(),
+            LibraryService::new(db.pool.clone()),
+            BrowseService::new(db.pool.clone()),
+            PlaybackService::new(db.pool.clone()),
+            FavoriteService::new(db.pool.clone()),
+        )
+    }
+
+    #[tokio::test]
+    async fn ordering_defaults_to_smart_and_honours_recent() {
+        let db = test_support::test_db().await;
+        let user = test_support::seed_user(&db.handle, "viewer", false).await;
+        let home = service(&db);
+        assert_eq!(
+            home.ordering_choice(&user.id).await,
+            HomeOrderingChoice::Smart
+        );
+
+        let profile = mariner_db::models::profile::find_by_user_id(&db.pool, user.id.clone())
+            .await
+            .expect("seeded user has a profile");
+        mariner_db::models::profile_preference::upsert(
+            &db.handle,
+            profile.id,
+            crate::profile::preferences::HOME_ORDERING_KEY,
+            "\"recent\"",
+            test_support::now_secs(),
+        )
+        .await
+        .expect("set preference");
+
+        assert_eq!(
+            home.ordering_choice(&user.id).await,
+            HomeOrderingChoice::Recent
+        );
     }
 }

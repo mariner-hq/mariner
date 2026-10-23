@@ -157,6 +157,15 @@ export function createClientMockShape() {
       },
     },
     search: { list: { get: vi.fn() } },
+    metadata: {
+      items: {
+        metadata: {
+          get: vi.fn(),
+          put: vi.fn(),
+          delete: vi.fn(),
+        },
+      },
+    },
     system: {
       info: { get: vi.fn() },
       storage: { get: vi.fn() },
@@ -164,6 +173,20 @@ export function createClientMockShape() {
     sessions: {
       list: { get: vi.fn(), delete: vi.fn() },
       deleteById: { delete: vi.fn() },
+    },
+    devices: {
+      list: { get: vi.fn() },
+      revoke: { post: vi.fn() },
+    },
+    scheduled_tasks: {
+      admin: {
+        list: { get: vi.fn(), post: vi.fn() },
+        patch: { patch: vi.fn() },
+        deleteById: { delete: vi.fn() },
+        run: { post: vi.fn() },
+        runs: { get: vi.fn() },
+        job_kinds: { get: vi.fn() },
+      },
     },
     settings: {
       list: { get: vi.fn() },
@@ -177,7 +200,12 @@ export function createClientMockShape() {
       restore: { post: vi.fn() },
     },
     admin: {
-      duplicates: { get: vi.fn() },
+      duplicates: {
+        get: vi.fn(),
+        resolve: { post: vi.fn() },
+        resolved: { get: vi.fn() },
+        undo: { post: vi.fn() },
+      },
       health: { get: vi.fn() },
       needs_review: { get: vi.fn() },
       metadata: {
@@ -197,6 +225,14 @@ export function createClientMockShape() {
     },
     downloads: {
       list: { get: vi.fn() },
+      deleteById: { delete: vi.fn() },
+      file: { get: vi.fn() },
+      items: {
+        download: {
+          post: vi.fn(),
+          options: { get: vi.fn() },
+        },
+      },
       admin: {
         list: { get: vi.fn() },
         deleteById: { delete: vi.fn() },
@@ -224,6 +260,12 @@ export function createClientMockShape() {
       sessions: {
         get: vi.fn(),
         deleteById: { delete: vi.fn() },
+      },
+      devices: {
+        get: vi.fn(),
+        patch: { patch: vi.fn() },
+        revoke: { post: vi.fn() },
+        merge: { post: vi.fn() },
       },
       stats: { get: vi.fn() },
     },

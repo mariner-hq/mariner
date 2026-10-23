@@ -2,6 +2,24 @@ use super::model::TvSeason;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{SeasonId, ShowId};
+use sqlx::SqlitePool;
+
+/// Whether any present episode of the season carries a `needs_review` flag
+///  — drives the best-effort-match badge on the season-detail page.
+pub async fn needs_review(pool: &SqlitePool, season_id: SeasonId) -> Result<bool, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT EXISTS (\
+           SELECT 1 FROM media_items mi \
+           JOIN media_metadata mm ON mm.media_item_id = mi.id \
+           WHERE mi.season_id = ?1 AND mi.missing_since IS NULL AND mm.needs_review = 1\
+         )",
+    )
+    .bind(season_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0 != 0)
+}
 
 /// Find a TV season by its id.
 pub async fn find_by_id(
@@ -155,6 +173,12 @@ pub async fn delete(write_actor: &WriteActorHandle, id: SeasonId) -> Result<(), 
     crate::models::provider_id::delete_for_entity(
         write_actor,
         crate::models::provider_id::ProviderIdEntity::Season,
+        &crate::models::provider_id::season_ref(&id),
+    )
+    .await?;
+    crate::models::provider_score::delete_for_entity(
+        write_actor,
+        crate::models::provider_score::ScoreEntity::Season,
         &crate::models::provider_id::season_ref(&id),
     )
     .await?;

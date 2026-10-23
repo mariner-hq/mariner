@@ -84,6 +84,10 @@ pub struct EffectiveMetadata {
     pub provider_id: Option<String>,
     /// Non-overridable: the provider name (e.g. "tmdb", "tvdb").
     pub provider: Option<String>,
+    /// Whether the provider match was auto-selected from ambiguous results and
+    /// still needs human review. Surfaces a best-effort badge on the
+    /// detail pages rather than a broken card.
+    pub needs_review: bool,
     /// Non-overridable: release date from provider.
     pub release_date: Option<String>,
     /// Non-overridable: average vote score from provider.
@@ -104,6 +108,10 @@ pub struct EffectiveMetadata {
     pub budget: Option<i64>,
     /// Non-overridable: movie revenue in USD (movie-only).
     pub revenue: Option<i64>,
+    /// Non-overridable: normalized Mariner quality score (0–100).
+    pub mariner_score: Option<f64>,
+    /// Non-overridable: normalized Mariner attention score (0–100).
+    pub mariner_popularity: Option<f64>,
     /// Whether any manual overrides were applied (true) or the result is pure
     /// provider data (false).
     pub has_overrides: bool,
@@ -132,6 +140,7 @@ pub struct EffectiveMetadataBuilder {
     backdrop_url: Option<String>,
     provider_id: Option<String>,
     provider: Option<String>,
+    needs_review: bool,
     release_date: Option<String>,
     vote_average: Option<f64>,
     vote_count: Option<i64>,
@@ -142,6 +151,8 @@ pub struct EffectiveMetadataBuilder {
     original_country: Option<String>,
     budget: Option<i64>,
     revenue: Option<i64>,
+    mariner_score: Option<f64>,
+    mariner_popularity: Option<f64>,
     has_overrides: bool,
 }
 
@@ -180,6 +191,10 @@ impl EffectiveMetadataBuilder {
     }
     pub fn provider(mut self, value: Option<String>) -> Self {
         self.provider = value;
+        self
+    }
+    pub fn needs_review(mut self, value: bool) -> Self {
+        self.needs_review = value;
         self
     }
     pub fn release_date(mut self, value: Option<String>) -> Self {
@@ -222,6 +237,14 @@ impl EffectiveMetadataBuilder {
         self.revenue = value;
         self
     }
+    pub fn mariner_score(mut self, value: Option<f64>) -> Self {
+        self.mariner_score = value;
+        self
+    }
+    pub fn mariner_popularity(mut self, value: Option<f64>) -> Self {
+        self.mariner_popularity = value;
+        self
+    }
     pub fn has_overrides(mut self, value: bool) -> Self {
         self.has_overrides = value;
         self
@@ -257,6 +280,7 @@ impl EffectiveMetadataBuilder {
             backdrop_url: self.backdrop_url,
             provider_id: self.provider_id,
             provider: self.provider,
+            needs_review: self.needs_review,
             release_date: self.release_date,
             vote_average: self.vote_average,
             vote_count: self.vote_count,
@@ -267,6 +291,8 @@ impl EffectiveMetadataBuilder {
             original_country: self.original_country,
             budget: self.budget,
             revenue: self.revenue,
+            mariner_score: self.mariner_score,
+            mariner_popularity: self.mariner_popularity,
             has_overrides: self.has_overrides,
         })
     }

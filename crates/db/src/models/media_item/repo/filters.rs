@@ -46,3 +46,58 @@ pub fn push_show_library_filter(builder: &mut QueryBuilder<Sqlite>, allowed: Opt
     push_id_list(builder, ids);
     builder.push(")");
 }
+
+/// Presentability predicate for a media-item query: an item is presentable
+/// when its effective title is usable — a non-empty `media_metadata.title`
+/// (a real provider match or a filename-derived fallback), or a title override
+/// that rescues an otherwise-empty row. Non-presentable items are hidden from
+/// every user-facing listing. Mirrors `EnrichedItem::metadata_presentable`.
+///
+/// Self-contained — it only needs the item alias `mi`, so callers need not
+/// have joined `media_metadata` themselves. The nested `EXISTS` runs against
+/// the `media_metadata(media_item_id)` unique index.
+pub fn push_metadata_present_item(builder: &mut QueryBuilder<Sqlite>) {
+    builder.push(
+        " AND (\
+           EXISTS (\
+             SELECT 1 FROM media_metadata pmm \
+             WHERE pmm.media_item_id = mi.id \
+               AND TRIM(COALESCE(pmm.title, '')) <> '')\
+           OR EXISTS (\
+             SELECT 1 FROM metadata_overrides pmo \
+             WHERE pmo.media_item_id = mi.id \
+               AND pmo.field_name = 'title' \
+               AND TRIM(pmo.override_value) <> '')\
+         )",
+    );
+}
+
+/// Presentability predicate for a TV-show query: the show itself carries a
+/// provider match with a non-empty title, or at least one present episode has a
+/// usable effective title (a non-empty provider/fallback title, or a title
+/// override). A missing episode never hides a show that otherwise has metadata.
+///
+/// Self-contained — it only needs the show alias `ts`.
+pub fn push_metadata_present_show(builder: &mut QueryBuilder<Sqlite>) {
+    builder.push(
+        " AND (\
+           (ts.provider IS NOT NULL AND TRIM(COALESCE(ts.title, '')) <> '')\
+           OR EXISTS (\
+             SELECT 1 FROM tv_seasons tvs \
+             JOIN media_items emi ON emi.season_id = tvs.id \
+             WHERE tvs.show_id = ts.id AND emi.missing_since IS NULL \
+               AND (\
+                 EXISTS (\
+                   SELECT 1 FROM media_metadata emm \
+                   WHERE emm.media_item_id = emi.id \
+                     AND TRIM(COALESCE(emm.title, '')) <> '')\
+                 OR EXISTS (\
+                   SELECT 1 FROM metadata_overrides pmo \
+                   WHERE pmo.media_item_id = emi.id \
+                     AND pmo.field_name = 'title' \
+                     AND TRIM(pmo.override_value) <> '')\
+               )\
+           )\
+         )",
+    );
+}

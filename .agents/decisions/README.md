@@ -91,5 +91,14 @@ Read the founding premise first, then ADR-011 (*Human-in-the-loop*), ADR-012 (*D
 | [ADR-073](073-workspace-crate-boundaries.md) | Workspace crate boundaries | backend |  |
 | [ADR-074](074-data-lifecycle-restrict-by-default.md) | Data lifecycle -- RESTRICT by default, CASCADE exceptions, explicit retention | backend |  |
 | [ADR-075](075-code-organisation-boundaries-decomposition-grouping.md) | Code organisation -- boundaries, decomposition, grouping | process | central; umbrella over ADR-073 |
-| [ADR-076](076-guest-share-scopes-and-token-bound-hls.md) | Guest share scopes and token-bound HLS sessions | backend |  |
-| [ADR-077](077-share-invite-qr-uses-a-client-side-encoder.md) | The share invite QR uses a client-side encoder | frontend |  |
+| [ADR-076](076-onboarding-state-is-account-scoped.md) | Onboarding state is account-scoped and the tour is self-contained | frontend | builds on ADR-072 |
+| [ADR-077](077-client-devices-are-browser-installations.md) | Client devices are browser installations, not physical machines | backend |  |
+| [ADR-078](078-personas-are-declarative-shell-variants.md) | Personas are declarative shell variants, not forked components | frontend |  |
+| [ADR-079](079-one-generic-background-job-scheduler.md) | One generic background-job scheduler | backend |  |
+| [ADR-080](080-cross-provider-score-normalization-mariner-score.md) | Cross-provider score normalization and the Mariner score | backend |  |
+| [ADR-081](081-local-fulltext-search-fts5-fuzzy-fallback.md) | Local full-text search — SQLite FTS5 with a fuzzy fallback | backend |  |
+| [ADR-082](082-home-feed-ordering-policy.md) | Home feed ordering policy (deterministic cold start, permanent fallback) | backend |  |
+| [ADR-083](083-items-without-usable-metadata-are-hidden.md) | Items without usable metadata are hidden from user-facing listings | backend |  |
+| [ADR-084](084-duplicate-detection-and-resolution.md) | Duplicate detection is identity-first; resolutions persist and are undoable | backend |  |
+| [ADR-085](085-guest-share-scopes-and-token-bound-hls.md) | Guest share scopes and token-bound HLS sessions | backend |  |
+| [ADR-086](086-share-invite-qr-uses-a-client-side-encoder.md) | The share invite QR uses a client-side encoder | frontend |  |

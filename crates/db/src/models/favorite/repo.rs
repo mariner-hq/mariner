@@ -1,6 +1,6 @@
 use super::model::UserFavorite;
 use crate::models::error::ModelError;
-use crate::models::media_item::push_library_filter;
+use crate::models::media_item::{push_library_filter, push_metadata_present_item};
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use crate::{ItemId, LibraryId, UserFavoriteId, UserId};
@@ -167,11 +167,12 @@ pub async fn count_by_user_id(
 ) -> Result<i64, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM user_favorites f");
     push_content_rating_join(&mut builder, restriction, "f.media_item_id");
-    push_grants_join(&mut builder, allowed);
+    push_present_join(&mut builder);
     builder.push(" WHERE f.user_id = ");
     builder.push_bind(user_id);
     push_content_rating_filter(&mut builder, restriction);
     push_library_filter(&mut builder, allowed, "mi");
+    push_metadata_present_item(&mut builder);
 
     let row: (i64,) = builder
         .build_query_as()
@@ -181,13 +182,11 @@ pub async fn count_by_user_id(
     Ok(row.0)
 }
 
-/// Join the favorited item's row so the viewer's library grants can filter it.
-/// No-op for an unscoped viewer (an admin sees every library), and placed
-/// before the `WHERE` so [`push_library_filter`] applies to the join.
-fn push_grants_join(builder: &mut QueryBuilder<Sqlite>, allowed: Option<&[LibraryId]>) {
-    if allowed.is_some() {
-        builder.push(" JOIN media_items mi ON mi.id = f.media_item_id");
-    }
+/// Join the favorited item's row so the viewer's library grants and the
+/// presentability predicate can filter it. Always joined (an
+/// unscoped/admin viewer still needs `mi` for presentability).
+fn push_present_join(builder: &mut QueryBuilder<Sqlite>) {
+    builder.push(" JOIN media_items mi ON mi.id = f.media_item_id");
 }
 
 /// List a user's favorites, most recently added first, with offset/limit
@@ -206,11 +205,12 @@ pub async fn list_for_user_paginated(
          FROM user_favorites f",
     );
     push_content_rating_join(&mut builder, restriction, "f.media_item_id");
-    push_grants_join(&mut builder, allowed);
+    push_present_join(&mut builder);
     builder.push(" WHERE f.user_id = ");
     builder.push_bind(user_id);
     push_content_rating_filter(&mut builder, restriction);
     push_library_filter(&mut builder, allowed, "mi");
+    push_metadata_present_item(&mut builder);
     builder.push(" ORDER BY f.created_at DESC, f.id DESC LIMIT ");
     builder.push_bind(limit);
     builder.push(" OFFSET ");

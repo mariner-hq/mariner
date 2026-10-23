@@ -12,14 +12,15 @@
 use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::{require_admin, AuthUser};
-use crate::routes::dto::{AdminDownloadResponse, DownloadResponse};
+use crate::routes::dto::{AdminDownloadResponse, DownloadOptionsResponse, DownloadResponse};
 use crate::routes::serve::serve_file;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Json, Router};
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::DownloadService;
-use mariner_core::{DownloadId, ItemId};
+use mariner_core::{DownloadId, ItemId, SubtitleId};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -28,6 +29,10 @@ pub fn router() -> Router<crate::AppState> {
         .route(
             "/api/v1/items/:id/download",
             axum::routing::post(request_download),
+        )
+        .route(
+            "/api/v1/items/:id/download/options",
+            axum::routing::get(download_options),
         )
         .route(
             "/api/v1/downloads/:id/file",
@@ -54,6 +59,14 @@ pub fn router() -> Router<crate::AppState> {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct DownloadRequest {
     device_id: String,
+    /// Quality tier name (from `GET /items/{id}/download/options`). Omitted =
+    /// 720p (or the best rung for below-ladder sources).
+    #[serde(default)]
+    tier: Option<String>,
+    /// A subtitle track to burn into the video, from the item's existing
+    /// tracks. Omitted = no burned subtitles.
+    #[serde(default)]
+    subtitle_track_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -63,8 +76,10 @@ struct ListDownloadsQuery {
 
 /// Request a download for a media item.
 ///
-/// Transcodes the source file to a 720p h264+AAC mp4, caches the result,
-/// and returns download metadata.
+/// Transcodes the source file to the selected quality tier (from
+/// `GET /items/{id}/download/options`; defaults to 720p) as h264+AAC mp4,
+/// optionally burning in one of the item's existing subtitle tracks, caches the
+/// result, and returns download metadata.
 #[utoipa::path(
     post,
     path = "/api/v1/items/{id}/download",
@@ -75,8 +90,8 @@ struct ListDownloadsQuery {
     request_body = DownloadRequest,
     responses(
         (status = 200, description = "Download ready", body = DownloadResponse),
-        (status = 404, description = "Item not found"),
-        (status = 422, description = "Invalid id", body = ErrorBody),
+        (status = 404, description = "Item or subtitle track not found"),
+        (status = 422, description = "Invalid id, unknown tier, or unburnable subtitle", body = ErrorBody),
     )
 )]
 async fn request_download(
@@ -85,16 +100,84 @@ async fn request_download(
     Path(id): Path<String>,
     Json(body): Json<DownloadRequest>,
 ) -> Result<Json<DownloadResponse>, ApiError> {
+    // Bound the client-supplied device id (stored and echoed back).
+    if body.device_id.is_empty() || body.device_id.len() > 128 {
+        return Err(ApiError::UnprocessableEntity(
+            "device_id must be 1–128 characters".into(),
+        ));
+    }
+    if body.tier.as_ref().is_some_and(|tier| tier.len() > 32) {
+        return Err(ApiError::UnprocessableEntity(
+            "tier name must be at most 32 characters".into(),
+        ));
+    }
+    let subtitle_track_id = body
+        .subtitle_track_id
+        .as_deref()
+        .map(SubtitleId::parse_str)
+        .transpose()?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let download = service
         .request_download(
             auth.id(),
             auth.is_admin(),
             ItemId::parse_str(&id)?,
-            &body.device_id,
+            restriction.as_ref(),
+            mariner_core::services::DownloadRequest {
+                device_id: body.device_id,
+                tier: body.tier,
+                subtitle_track_id,
+            },
         )
         .await?;
 
-    Ok(Json(DownloadResponse::from_download(&download)))
+    let titles = service
+        .titles_for_item_ids(std::slice::from_ref(&download.media_item_id))
+        .await?;
+    let title = titles
+        .get(&download.media_item_id)
+        .map(String::as_str)
+        .unwrap_or("download");
+
+    Ok(Json(DownloadResponse::from_download(&download, title)))
+}
+
+/// The quality tiers available for an item's download, given its source
+/// resolution.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/download/options",
+    tag = "downloads",
+    params(("id" = String, Path, description = "Media item ID")),
+    responses(
+        (status = 200, description = "Available download quality tiers", body = DownloadOptionsResponse),
+        (status = 401, description = "Not authenticated", body = ErrorBody),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+    )
+)]
+pub async fn download_options(
+    State(service): State<DownloadService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<DownloadOptionsResponse>, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let tiers = service
+        .download_tiers(
+            ItemId::parse_str(&id)?,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
+        .await?;
+    Ok(Json(DownloadOptionsResponse::from_tiers(&tiers)))
 }
 
 /// Serve a cached download file.
@@ -121,8 +204,18 @@ async fn serve_download(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let served = service
-        .get_download(auth.user.id, DownloadId::parse_str(&id)?)
+        .get_download(
+            auth.user.id.clone(),
+            DownloadId::parse_str(&id)?,
+            restriction.as_ref(),
+            auth.is_admin(),
+        )
         .await?;
     serve_file(
         &served.file_path,
@@ -179,14 +272,33 @@ async fn list_downloads(
     auth: AuthUser,
     Query(query): Query<ListDownloadsQuery>,
 ) -> Result<Json<Vec<DownloadResponse>>, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let downloads = service
-        .list_active(auth.user.id, query.device_id.as_deref())
+        .list_active_authorized(
+            auth.user.id.clone(),
+            query.device_id.as_deref(),
+            restriction.as_ref(),
+            auth.is_admin(),
+        )
         .await?;
+
+    let item_ids: Vec<ItemId> = downloads.iter().map(|d| d.media_item_id.clone()).collect();
+    let titles = service.titles_for_item_ids(&item_ids).await?;
 
     Ok(Json(
         downloads
             .iter()
-            .map(DownloadResponse::from_download)
+            .map(|d| {
+                let title = titles
+                    .get(&d.media_item_id)
+                    .map(String::as_str)
+                    .unwrap_or("download");
+                DownloadResponse::from_download(d, title)
+            })
             .collect(),
     ))
 }
@@ -340,6 +452,8 @@ mod tests {
                 device_id: device_id.to_owned(),
                 file_path: dl_path.to_string_lossy().to_string(),
                 file_size: 19,
+                tier_name: None,
+                subtitle_track_id: None,
                 created_at: t,
                 expires_at: t + 86400,
             },
@@ -389,6 +503,137 @@ mod tests {
             .unwrap();
 
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn download_options_lists_the_ladder() {
+        let db = test_db().await;
+        let (item_id, _dir) = seed_item(&db.handle, "options_movie").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{item_id}/download/options"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let names: Vec<&str> = body["tiers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tier| tier["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"720p"), "default ladder includes 720p");
+    }
+
+    #[tokio::test]
+    async fn download_options_requires_library_grant_for_standard_user() {
+        let db = test_db().await;
+        let (item_id, _dir) = seed_item(&db.handle, "no_grant").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        // A standard user with no library grants must not learn the item's
+        // existence or its quality ladder (the same 404 as a missing item).
+        let standard = mariner_core::test_support::seed_user(&db.handle, "standard", false).await;
+        let token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{item_id}/download/options"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn request_download_rejects_oversized_device_id() {
+        let db = test_db().await;
+        let (item_id, _dir) = seed_item(&db.handle, "bad_device").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let long_id = "x".repeat(129);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/items/{item_id}/download"))
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::from(format!(r#"{{"device_id":"{long_id}"}}"#)))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn request_download_with_unknown_tier_is_422() {
+        let db = test_db().await;
+        let (item_id, _dir) = seed_item(&db.handle, "bad_tier").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/items/{item_id}/download"))
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::from(r#"{"device_id":"d","tier":"8k"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

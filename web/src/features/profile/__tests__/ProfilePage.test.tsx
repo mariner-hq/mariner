@@ -21,7 +21,7 @@ vi.mock("@/hooks/use-auth", () => ({ useCurrentUser: vi.fn() }));
 const mocks = createClientMocksFromRef(clientRef);
 const prefsGet = mocks("me.preferences.get");
 const statsGet = mocks("me.stats.get");
-const sessionsGet = mocks("me.sessions.get");
+const devicesGet = mocks("me.devices.get");
 
 const PREFS = {
   preferences: [
@@ -29,6 +29,7 @@ const PREFS = {
     { key: "playback.next_up_wait", value: 10, source: "default", kind: "int", section: "playback", min: 0, max: 30 },
     { key: "playback.resume_behaviour", value: "ask", source: "default", kind: "oneof", section: "playback", options: ["ask", "resume", "restart"] },
     { key: "playback.default_volume", value: 70, source: "default", kind: "percent", section: "playback" },
+    { key: "playback.on_finish", value: "stay", source: "default", kind: "oneof", section: "playback", options: ["stay", "home", "details"] },
     { key: "playback.future_key", value: "x", source: "default", kind: "mystery", section: "playback" },
     { key: "subtitles.default_mode", value: "always", source: "default", kind: "oneof", section: "subtitles", options: ["off", "always", "foreign_audio"] },
     { key: "subtitles.preferred_language", value: "", source: "default", kind: "language", section: "subtitles" },
@@ -39,7 +40,7 @@ const PREFS = {
 beforeEach(() => {
   prefsGet.mockReset();
   statsGet.mockReset();
-  sessionsGet.mockReset();
+  devicesGet.mockReset();
   vi.mocked(useCurrentUser).mockReturnValue(
     authSession({ username: "alice", display_name: "Alice", kind: "kid" }) as never,
   );
@@ -47,7 +48,7 @@ beforeEach(() => {
   statsGet.mockResolvedValue(
     apiOk({ total_watched_seconds: 0, total_completed_items: 0, monthly: [] }),
   );
-  sessionsGet.mockResolvedValue(apiOk([]));
+  devicesGet.mockResolvedValue(apiOk([]));
 });
 
 describe("ProfilePage", () => {
@@ -56,6 +57,7 @@ describe("ProfilePage", () => {
 
     expect(await screen.findByText("Autoplay next episode")).toBeInTheDocument();
     expect(screen.getByText("Default volume")).toBeInTheDocument();
+    expect(screen.getByText("When a title finishes")).toBeInTheDocument();
     expect(screen.getByText("Prefer forced subtitles")).toBeInTheDocument();
     // A new backend key is shown raw — never dropped.
     expect(screen.getByText("playback.future_key")).toBeInTheDocument();
@@ -99,6 +101,6 @@ describe("ProfilePage", () => {
     renderWithProvider(<ProfilePage />);
 
     expect(await screen.findByText(strings.profile.password.title)).toBeInTheDocument();
-    expect(await screen.findByText(strings.profile.sessions.empty)).toBeInTheDocument();
+    expect(await screen.findByText(strings.profile.devices.empty)).toBeInTheDocument();
   });
 });

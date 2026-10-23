@@ -21,7 +21,7 @@ use std::collections::HashMap;
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
 
-/// Request body for a playback-position update (PUT .../playback-state).
+/// Request body for a playback-position update (PUT.../playback-state).
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct PlaybackUpdateRequest {
     /// Resume position in seconds, fractional.
@@ -149,6 +149,7 @@ pub async fn get_continue_watching(
     let items = browse.get_items_in_order(item_ids, Some(auth.id())).await?;
     let result: Vec<ItemResponse> = items
         .iter()
+        .filter(|item| item.metadata_presentable())
         .filter_map(|item| {
             let state = state_by_id.get(&item.item.id)?;
             Some(
@@ -244,6 +245,7 @@ mod tests {
             &format!("/movies/{name}.mkv"),
         )
         .await;
+        mariner_core::test_support::seed_media_metadata(handle, &item.id, name).await;
         item.id
     }
 

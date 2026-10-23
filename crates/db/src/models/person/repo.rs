@@ -254,7 +254,7 @@ pub async fn count_unique_credits(
 /// The ORDER BY clause for a people listing. Credit counts read the shared
 /// `credit_counts` CTE; recency reads `credit_recency` through a correlated
 /// subquery — a join would put the role predicate's `AND` inside a `LEFT JOIN
-/// .. ON`, where it stops filtering. Recency is the newest *visible* credit,
+///.. ON`, where it stops filtering. Recency is the newest *visible* credit,
 /// so an invisible credit can never reorder the list; SQLite orders NULLs last
 /// under DESC, so never-credited people sink.
 fn order_by(sort: PersonSort) -> &'static str {

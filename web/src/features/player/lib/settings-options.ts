@@ -10,6 +10,8 @@ export interface SubtitleTrackOption {
   languageName: string;
   /** Raw ISO 639 code ("en"); empty when unknown. */
   language: string;
+  /** Secondary line — the track/release file name when the server reports one. */
+  detail?: string | null;
   forced: boolean;
   /** False for bitmap formats the server can't convert to WebVTT — the row is
    *  rendered disabled. */

@@ -18,6 +18,9 @@ pub struct MediaMarker {
     pub kind: MarkerKind,
     pub start_seconds: f64,
     pub end_seconds: Option<f64>,
+    /// Embedded chapter title (ffprobe `tags.title`); NULL for derived
+    /// (intro/credits) and non-embedded rows.
+    pub title: Option<String>,
     pub source: MarkerSource,
     pub confidence: Option<f64>,
     /// For classified embedded chapters: the `chapter` row this interpretation
@@ -30,6 +33,10 @@ pub struct MediaMarker {
 }
 
 /// A marker to insert — the row fields the WriteActor persists.
+///
+/// Deliberately has no `title`: only embedded `chapter` rows carry one, and
+/// they are written by the dedicated embedded-marker path, not through this
+/// type (detection/manual rows are always title-less).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewMarker {
     pub kind: MarkerKind,

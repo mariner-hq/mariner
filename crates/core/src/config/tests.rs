@@ -29,9 +29,13 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_SUBTITLES__CACHE_DIR",
     "MARINER_SUBTITLES__PRE_EXTRACT",
     "MARINER_SUBTITLES__DOWNLOAD__ENABLED",
-    "MARINER_SUBTITLES__DOWNLOAD__PROVIDER",
     "MARINER_SUBTITLES__DOWNLOAD__API_KEY",
     "MARINER_SUBTITLES__DOWNLOAD__BASE_URL",
+    "MARINER_SUBTITLES__DOWNLOAD__SUBDL__ENABLED",
+    "MARINER_SUBTITLES__DOWNLOAD__SUBDL__API_KEY",
+    "MARINER_SUBTITLES__DOWNLOAD__SUBDL__BASE_URL",
+    "MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__ENABLED",
+    "MARINER_SUBTITLES__DOWNLOAD__PODNAPISI__BASE_URL",
     "MARINER_SUBTITLES__DOWNLOAD__LANGUAGES",
     "MARINER_PROVIDERS__TMDB__KEY",
     "MARINER_PROVIDERS__TVDB__KEY",
@@ -947,11 +951,19 @@ cache_dir = "./data/subtitles"
 pre_extract = false
 
 [subtitles.download]
+languages = ["en", "fr"]
+
+[subtitles.download.opensubtitles]
 enabled = true
-provider = "opensubtitles"
 api_key = "test-key"
 base_url = "https://api.example.test/v1"
-languages = ["en", "fr"]
+
+[subtitles.download.subdl]
+enabled = true
+api_key = "subdl-key"
+
+[subtitles.download.podnapisi]
+enabled = true
 
 [hls]
 cache_dir = "./data/hls"
@@ -1153,17 +1165,18 @@ field_enrichers = [{ name = "wikipedia" }]
             "subtitles.pre_extract should come from the [subtitles] section"
         );
         assert!(
-            config.subtitles.download.enabled,
-            "subtitles.download.enabled should come from the [subtitles.download] section"
+            config.subtitles.download.opensubtitles.enabled,
+            "subtitles.download.opensubtitles.enabled should come from the [subtitles.download.opensubtitles] section"
         );
-        assert_eq!(config.subtitles.download.provider, "opensubtitles");
-        assert_eq!(config.subtitles.download.api_key, "test-key");
+        assert_eq!(config.subtitles.download.opensubtitles.api_key, "test-key");
         assert_eq!(config.subtitles.download.languages, vec!["en", "fr"]);
         assert_eq!(
-            config.subtitles.download.base_url.as_deref(),
+            config.subtitles.download.opensubtitles.base_url.as_deref(),
             Some("https://api.example.test/v1"),
-            "subtitles.download.base_url should come from the [subtitles.download] section"
+            "subtitles.download.opensubtitles.base_url should come from the section"
         );
+        assert_eq!(config.subtitles.download.subdl.api_key, "subdl-key");
+        assert!(config.subtitles.download.podnapisi.enabled);
 
         // [hls] fields.
         assert_eq!(

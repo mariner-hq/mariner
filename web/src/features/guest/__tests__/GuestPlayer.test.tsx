@@ -24,7 +24,7 @@ vi.mock("@/lib/client", () => {
 
 // Force the direct-play branch so the test never loads hls.js.
 vi.mock("@/features/player/lib/direct-play", () => ({
-  decidePlaybackMode: () => "direct",
+  explainPlaybackMode: () => ({ mode: "direct", reason: "direct_supported" }),
 }));
 
 import { GuestPlayer } from "@/features/guest/GuestPlayer";

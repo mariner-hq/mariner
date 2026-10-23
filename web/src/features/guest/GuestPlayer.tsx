@@ -9,7 +9,7 @@ import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
 import { Button } from "@/components/ui/Button";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { decidePlaybackMode, type PlaybackMode } from "@/features/player/lib/direct-play";
+import { explainPlaybackMode, type PlaybackMode } from "@/features/player/lib/direct-play";
 import {
   useGuestHls,
   useGuestItem,
@@ -78,12 +78,12 @@ export function GuestPlayer() {
 
   // Decide direct/remux/HLS once the cached probe settles (again on retry).
   // `item.status` is a dependency because the `<video>` only mounts after the
-  // item resolves — deciding before then would run `decidePlaybackMode(null)`
+  // item resolves — deciding before then would run `explainPlaybackMode(null)`
   // and force HLS for direct-playable media.
   useEffect(() => {
     if (tech.status === "pending" || item.status !== "success") return;
     const summary = tech.data?.summary ?? null;
-    setMode(decidePlaybackMode(videoRef.current, summary));
+    setMode(explainPlaybackMode(videoRef.current, summary).mode);
   }, [tech.status, tech.data, item.status, reloadKey]);
 
   const hls = useGuestHls(token, id, mode === "hls" ? 0 : null);

@@ -480,17 +480,6 @@ impl SystemService {
             libraries: libraries?,
         })
     }
-
-    /// Probable duplicate files (same size + duration), grouped — the admin
-    /// duplicates report.
-    pub async fn duplicate_groups(
-        &self,
-        max_groups: i64,
-        max_items_per_group: i64,
-    ) -> Result<Vec<(media_item::DuplicateGroup, Vec<media_item::DuplicateItem>)>, ServiceError>
-    {
-        Ok(media_item::find_duplicate_groups(&self.pool, max_groups, max_items_per_group).await?)
-    }
 }
 
 // ── Needs-review helpers ────────────────────────────────────────────────────

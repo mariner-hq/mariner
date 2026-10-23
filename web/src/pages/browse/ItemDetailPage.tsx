@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Captions, Image, Play } from "lucide-react";
+import { ArrowLeft, Captions, Download, Image, Pencil, Play } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
+import { DownloadDialog } from "@/components/downloads/DownloadDialog";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useEpisodeArt } from "@/hooks/use-episode-poster";
@@ -14,12 +15,15 @@ import { entryPosterCard } from "@/lib/library-item";
 import { itemDisplayTitle } from "@/lib/item-title";
 import type { PosterCardData } from "@/components/media/PosterCard";
 import { ArtPickerDialog } from "./components/ArtPickerDialog";
+import { MetadataEditDialog } from "./components/MetadataEditDialog";
 import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { GenreChips } from "./components/GenreChips";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
+import { PlaybackModeBadge } from "./components/PlaybackModeBadge";
 import { TrailersSection } from "./components/TrailersSection";
 import { WatchTogetherButton } from "@/features/party/components/WatchTogetherButton";
+import { usePersonaCapabilities } from "@/features/personas/hooks/use-persona";
 import { SubtitlePickerDialog } from "@/features/subtitles/components/SubtitlePickerDialog";
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
@@ -37,8 +41,10 @@ export function ItemDetailPage() {
   const { data: library } = useLibrary(item?.library_id ?? "");
   const canHaveSubtitles = library?.type === "movie" || library?.type === "tv";
   const { data: currentUser } = useCurrentUser();
-  // Art curation writes a metadata override, which the server gates to admins.
-  const canPickArt = currentUser?.is_admin === true;
+  const { canSeeRatingText } = usePersonaCapabilities();
+  // Art curation and per-field metadata overrides are admin-only (the server
+  // refuses both for non-admins).
+  const isAdmin = currentUser?.is_admin === true;
   const progressMap = useProgressMap();
   const { data: technical } = useTechnicalInfo(id);
   const { related: relatedItems } = useRelatedItems(item);
@@ -52,7 +58,9 @@ export function ItemDetailPage() {
   const [castExpanded, setCastExpanded] = useState(false);
   const [crewExpanded, setCrewExpanded] = useState(false);
   const [artOpen, setArtOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
+  const [downloadOpen, setDownloadOpen] = useState(false);
   const pinPoster = usePosterPin();
   // The continue-watching row (if any) — powers the Resume button's launch
   // hint. Called unconditionally (hooks must not follow early returns).
@@ -89,6 +97,19 @@ export function ItemDetailPage() {
     ? relatedShows
     : relatedItems.map(entryPosterCard);
   const seasonId = item.season_id;
+  // Episodes lead with the show anchor (`Brooklyn Nine-Nine (S2E5): …`),
+  // matching the player — never a bare episode title. Movies keep their title.
+  const episodeLabel =
+    seasonData && item.episode_number != null
+      ? strings.detail.episodeNumber(seasonData.season.season_number, item.episode_number)
+      : "";
+  const itemTitle = itemDisplayTitle(item);
+  const heroTitle =
+    isEpisode && seasonData
+      ? episodeLabel
+        ? strings.player.episodeTitle(seasonData.show.title, episodeLabel, itemTitle ?? undefined)
+        : seasonData.show.title
+      : (itemTitle ?? item.id);
   const backLink =
     seasonId && seasonData ? (
       <button
@@ -102,21 +123,51 @@ export function ItemDetailPage() {
       </button>
     ) : null;
 
+  // Pre-play playback hint — video items only, and only once the item is
+  // probed; null otherwise so an empty chips row is never rendered.
+  const playbackBadge =
+    item.album_id == null && technical?.summary ? (
+      <PlaybackModeBadge summary={technical.summary} />
+    ) : null;
+  const hasChips = Boolean(playbackBadge) || item.genres.length > 0;
+
   return (
     <div className="pb-8">
       <DetailHero
         posterUrl={heroPoster}
         backdropUrl={heroBackdrop}
-        title={itemDisplayTitle(item) ?? item.id}
+        title={heroTitle}
         tagline={item.tagline}
         meta={[
-          strings.detail.yearAndRating(effectiveYear, item.content_rating),
+          canSeeRatingText
+            ? strings.detail.yearAndRating(effectiveYear, item.content_rating)
+            : effectiveYear !== null
+              ? String(effectiveYear)
+              : null,
           runtimeMinutes ? strings.detail.runtime(runtimeMinutes) : null,
         ]
           .filter(Boolean)
           .join(" · ")}
-        badge={item.has_overrides ? <Badge variant="outline">{strings.detail.customized}</Badge> : undefined}
-        chips={<GenreChips genres={item.genres} />}
+        badge={
+          item.needs_review || item.has_overrides ? (
+            <>
+              {item.needs_review && (
+                <Badge variant="warning">{strings.detail.needsReviewBadge}</Badge>
+              )}
+              {item.has_overrides && (
+                <Badge variant="outline">{strings.detail.customized}</Badge>
+              )}
+            </>
+          ) : undefined
+        }
+        chips={
+          hasChips ? (
+            <>
+              {playbackBadge}
+              <GenreChips genres={item.genres} />
+            </>
+          ) : undefined
+        }
         actions={
           <>
             <Button
@@ -149,24 +200,50 @@ export function ItemDetailPage() {
                   <Captions className="h-4 w-4" aria-hidden="true" />
                   {strings.subtitles.heading}
                 </Button>
+                <Button
+                  variant="outline"
+                  className="gap-2"
+                  onClick={() => setDownloadOpen(true)}
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  {strings.downloads.title}
+                </Button>
                 <SubtitlePickerDialog
                   itemId={item.id}
-                  itemTitle={itemDisplayTitle(item) ?? item.id}
+                  itemTitle={heroTitle}
                   itemFps={technical?.summary?.video_frame_rate ?? null}
                   open={subtitlesOpen}
                   onClose={() => setSubtitlesOpen(false)}
                 />
+                {downloadOpen && (
+                  <DownloadDialog item={item} onClose={() => setDownloadOpen(false)} />
+                )}
               </>
             )}
             <FavoriteButton item={item} />
             {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
             {/* Trailer sits in the actions row, next to Play. */}
             <TrailersSection trailers={item.trailers} />
-            {/* Art picker — admin-only: selecting a variant writes a metadata
-                override, which the server refuses for non-admins. Every item,
-                not just movies: episodes carry stills. */}
-            {canPickArt && (
+            {/* Art picker + metadata editor — admin-only: both write metadata
+                overrides, which the server refuses for non-admins. Every item,
+                not just movies: episodes carry stills/overrides. */}
+            {isAdmin && (
               <>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label={strings.detail.editMetadata}
+                  title={strings.detail.editMetadata}
+                  onClick={() => setEditOpen(true)}
+                >
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
+                </Button>
+                <MetadataEditDialog
+                  itemId={item.id}
+                  open={editOpen}
+                  onClose={() => setEditOpen(false)}
+                  itemTitle={itemDisplayTitle(item) ?? item.id}
+                />
                 <Button
                   variant="outline"
                   size="icon"

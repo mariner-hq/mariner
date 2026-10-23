@@ -287,6 +287,10 @@ pub struct AdminDownloadResponse {
     pub user_id: String,
     pub username: String,
     pub device_id: String,
+    /// Quality tier name from the shared HLS ladder, if chosen.
+    pub tier_name: Option<String>,
+    /// Subtitle track burned into the video, if one was selected.
+    pub subtitle_track_id: Option<String>,
 }
 
 impl AdminDownloadResponse {
@@ -308,6 +312,8 @@ impl AdminDownloadResponse {
             user_id: d.user_id.to_string(),
             username: d.username.clone(),
             device_id: d.device_id.clone(),
+            tier_name: d.tier_name.clone(),
+            subtitle_track_id: d.subtitle_track_id.as_ref().map(ToString::to_string),
         }
     }
 }
@@ -481,9 +487,15 @@ impl DuplicateItemResponse {
     }
 }
 
-/// A group of probable duplicate files (same size + duration).
+/// A group of probable duplicate files.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DuplicateGroupResponse {
+    /// Canonical identity of the group (`identity:<provider>:<provider_id>` or
+    /// `size:<size>:<duration>`) — the key used to resolve/undo it.
+    pub group_key: String,
+    /// How the group was detected: `identity` (same provider match) or
+    /// `size_duration` (same size + probed duration).
+    pub reason: String,
     pub size: i64,
     pub duration_seconds: f64,
     pub item_count: i64,
@@ -498,12 +510,61 @@ impl DuplicateGroupResponse {
         items: &[mariner_core::DuplicateItem],
     ) -> Self {
         DuplicateGroupResponse {
+            group_key: group.group_key.clone(),
+            reason: group.reason.clone(),
             size: group.size,
             duration_seconds: group.duration_seconds,
             item_count: group.item_count,
             items: items.iter().map(DuplicateItemResponse::from_item).collect(),
         }
     }
+}
+
+/// A resolved duplicate group — the admin's undo list entry.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DuplicateResolutionResponse {
+    pub group_key: String,
+    /// `acknowledge` (kept everything) or `remove` (members deleted).
+    pub action: String,
+    pub resolved_by: Option<String>,
+    pub resolved_at: i64,
+}
+
+impl DuplicateResolutionResponse {
+    pub fn from_resolution(r: &mariner_core::DuplicateResolution) -> Self {
+        DuplicateResolutionResponse {
+            group_key: r.group_key.clone(),
+            action: r.action.clone(),
+            resolved_by: r.resolved_by.clone(),
+            resolved_at: r.resolved_at,
+        }
+    }
+}
+
+/// The action an admin takes on a duplicate group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DuplicateResolutionAction {
+    /// Keep everything; just stop flagging the group.
+    Acknowledge,
+    /// Delete the listed members (DB rows only) and stop flagging the group.
+    Remove,
+}
+
+/// Body for `POST /admin/duplicates/resolve`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ResolveDuplicatesRequest {
+    pub group_key: String,
+    pub action: DuplicateResolutionAction,
+    /// Members to delete when `action` is `remove`; ignored otherwise.
+    #[serde(default)]
+    pub item_ids: Vec<String>,
+}
+
+/// Body for `POST /admin/duplicates/undo`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UndoDuplicateResolutionRequest {
+    pub group_key: String,
 }
 
 // ── Admin: health ───────────────────────────────────────────────────────────
@@ -952,3 +1013,166 @@ impl ScanScheduleResponse {
 }
 
 // ── HLS ─────────────────────────────────────────────────────────────────────
+
+// ── Scheduled tasks ───────────────────────────────────────────────
+
+/// A typed recurrence, mirrored for the API so the generated client is typed.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduleSpecDto {
+    Interval { seconds: u64 },
+    Daily { hour: u8, minute: u8 },
+    Weekly { weekday: u8, hour: u8, minute: u8 },
+}
+
+impl From<&mariner_core::ScheduleSpec> for ScheduleSpecDto {
+    fn from(spec: &mariner_core::ScheduleSpec) -> Self {
+        match spec {
+            mariner_core::ScheduleSpec::Interval { seconds } => {
+                ScheduleSpecDto::Interval { seconds: *seconds }
+            }
+            mariner_core::ScheduleSpec::Daily { hour, minute } => ScheduleSpecDto::Daily {
+                hour: *hour,
+                minute: *minute,
+            },
+            mariner_core::ScheduleSpec::Weekly {
+                weekday,
+                hour,
+                minute,
+            } => ScheduleSpecDto::Weekly {
+                weekday: *weekday,
+                hour: *hour,
+                minute: *minute,
+            },
+        }
+    }
+}
+
+impl From<ScheduleSpecDto> for mariner_core::ScheduleSpec {
+    fn from(spec: ScheduleSpecDto) -> Self {
+        match spec {
+            ScheduleSpecDto::Interval { seconds } => {
+                mariner_core::ScheduleSpec::Interval { seconds }
+            }
+            ScheduleSpecDto::Daily { hour, minute } => {
+                mariner_core::ScheduleSpec::Daily { hour, minute }
+            }
+            ScheduleSpecDto::Weekly {
+                weekday,
+                hour,
+                minute,
+            } => mariner_core::ScheduleSpec::Weekly {
+                weekday,
+                hour,
+                minute,
+            },
+        }
+    }
+}
+
+/// One scheduled task.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScheduledTaskResponse {
+    pub id: String,
+    pub kind: String,
+    pub subject: Option<String>,
+    pub schedule: ScheduleSpecDto,
+    pub enabled: bool,
+    pub next_run_at: Option<i64>,
+    pub last_run_at: Option<i64>,
+    pub last_status: Option<String>,
+    pub last_error: Option<String>,
+    pub last_duration_ms: Option<i64>,
+    pub consecutive_failures: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl ScheduledTaskResponse {
+    pub fn from_task(task: &mariner_core::ScheduledTask) -> Self {
+        let schedule = serde_json::from_str::<mariner_core::ScheduleSpec>(&task.schedule)
+            .map(|spec| ScheduleSpecDto::from(&spec))
+            .unwrap_or(ScheduleSpecDto::Interval { seconds: 0 });
+        ScheduledTaskResponse {
+            id: task.id.to_string(),
+            kind: task.kind.clone(),
+            subject: task.subject.clone(),
+            schedule,
+            enabled: task.enabled,
+            next_run_at: task.next_run_at,
+            last_run_at: task.last_run_at,
+            last_status: task.last_status.clone(),
+            last_error: task.last_error.clone(),
+            last_duration_ms: task.last_duration_ms,
+            consecutive_failures: task.consecutive_failures,
+            created_at: task.created_at,
+            updated_at: task.updated_at,
+        }
+    }
+}
+
+/// One execution of a scheduled task.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScheduledTaskRunResponse {
+    pub id: String,
+    pub task_id: String,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+    pub status: String,
+    pub summary: Option<String>,
+    pub error: Option<String>,
+}
+
+impl ScheduledTaskRunResponse {
+    pub fn from_run(run: &mariner_core::TaskRun) -> Self {
+        ScheduledTaskRunResponse {
+            id: run.id.to_string(),
+            task_id: run.task_id.to_string(),
+            started_at: run.started_at,
+            finished_at: run.finished_at,
+            status: run.status.clone(),
+            summary: run.summary.clone(),
+            error: run.error.clone(),
+        }
+    }
+}
+
+/// A registered task kind (the admin UI's dropdown).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct JobKindResponse {
+    pub kind: String,
+    pub label: String,
+    pub requires_subject: bool,
+    pub default_spec: Option<ScheduleSpecDto>,
+}
+
+impl JobKindResponse {
+    pub fn from_info(info: &mariner_core::services::JobKindInfo) -> Self {
+        JobKindResponse {
+            kind: info.kind.to_owned(),
+            label: info.label.to_owned(),
+            requires_subject: info.requires_subject,
+            default_spec: info.default_spec.as_ref().map(ScheduleSpecDto::from),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateScheduledTaskRequest {
+    pub kind: String,
+    #[serde(default)]
+    pub subject: Option<String>,
+    pub schedule: ScheduleSpecDto,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateScheduledTaskRequest {
+    pub schedule: ScheduleSpecDto,
+    pub enabled: bool,
+}

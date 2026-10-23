@@ -421,6 +421,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn hidden_tour_preference_defaults_and_persists() {
+        let (db, svc) = service().await;
+        let user = test_support::seed_user(&db.handle, "owner", false).await;
+        let profile = svc.find_for_user(user.id).await.expect("profile");
+
+        // Ships off on every account, and is still returned by the service so
+        // the client can read it (the UI layer hides it from settings).
+        let before = svc
+            .preferences(profile.id.clone())
+            .await
+            .expect("preferences")
+            .into_iter()
+            .find(|p| p.def.key == "onboarding.tour_completed")
+            .expect("registered key");
+        assert!(before.def.hidden);
+        assert_eq!(before.value, json!(false));
+        assert_eq!(before.source, PreferenceSource::Default);
+
+        svc.set_preference(profile.id.clone(), "onboarding.tour_completed", json!(true))
+            .await
+            .expect("set");
+
+        let after = svc
+            .preferences(profile.id.clone())
+            .await
+            .expect("preferences")
+            .into_iter()
+            .find(|p| p.def.key == "onboarding.tour_completed")
+            .expect("registered key");
+        assert_eq!(after.value, json!(true));
+        assert_eq!(after.source, PreferenceSource::Profile);
+    }
+
+    #[tokio::test]
     async fn set_then_reset_preference_round_trips() {
         let (db, svc) = service().await;
         let user = test_support::seed_user(&db.handle, "owner", false).await;

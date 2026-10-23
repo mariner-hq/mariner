@@ -1,7 +1,7 @@
 import { COLLECTIONS_DEFAULT_SEARCH } from "@/pages/collections/collection-sort";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { ChevronRight, Sparkles, Trash2 } from "lucide-react";
+import { ChevronRight, Pencil, Sparkles, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
@@ -22,7 +22,9 @@ import type { ViewMode } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { LibraryGrid } from "@/pages/browse/components/LibraryGrid";
 import { useGenres } from "@/hooks/use-genres";
-import { summarizeFilterNode } from "./smart-playlist-rules";
+import { useLibraries } from "@/hooks/use-libraries";
+import { usePersonNames } from "@/hooks/use-people";
+import { personIdsInFilterNode, summarizeFilterNode } from "./smart-playlist-rules";
 
 /** Smart playlist detail — name, auto-updating badge, filter summary, and the
  *  evaluated listing (08, P8.5). The saved filter and sort define the result
@@ -36,8 +38,10 @@ export function SmartPlaylistDetailPage() {
   const { items, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } = useSmartPlaylistItems(id);
   const deletePlaylist = useDeleteSmartPlaylist();
   const [deleteOpen, setDeleteOpen] = useState(false);
-  // Stored rules carry genre ids; the summary reads names.
+  // Stored rules carry ids; the summary reads names.
   const { data: genres = [] } = useGenres();
+  const { data: libraries = [] } = useLibraries();
+  const personNames = usePersonNames(personIdsInFilterNode(playlist?.rules));
 
   // The ambient backdrop echoes the first matching item with art.
   usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
@@ -105,12 +109,22 @@ export function SmartPlaylistDetailPage() {
           <p className="mt-2 text-body-md text-on-surface-variant">
             {summarizeFilterNode(playlist.rules, {
               genreName: (genreId) => genres.find((genre) => genre.id === genreId)?.name,
+              libraryName: (libraryId) => libraries.find((library) => library.id === libraryId)?.name,
+              personName: (personId) => personNames.get(personId),
             })}
           </p>
           <p className="mt-1 text-numeral-data text-on-surface-variant">{strings.library.items(total)}</p>
         </div>
         <div className="flex shrink-0 items-center gap-3">
           <ViewToggle label={strings.library.viewMode} value={view} options={VIEW_OPTIONS} onChange={navigateView} />
+          <Button
+            variant="outline"
+            className="gap-2"
+            onClick={() => void navigate({ to: "/smart-playlists/$id/edit", params: { id } })}
+          >
+            <Pencil className="h-4 w-4" aria-hidden="true" />
+            {strings.collections.editPlaylist}
+          </Button>
           <Button variant="outline" className="gap-2" onClick={() => setDeleteOpen(true)}>
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             {strings.collections.deletePlaylist}

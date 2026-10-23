@@ -3,7 +3,16 @@
 > Shipped work, regrouped into ROADMAP.md's five lanes for continuity.
 > Same MAR-IDs as the original Done list — no renumbering, just resorted.
 
+## Browse, Search & Home Discovery wrap-up (2026-10-09)
+- Cross-provider score normalization + the Mariner score (ADR-080): `provider_scores` registry + normalized `mariner_score`/`mariner_popularity`, persisted on the enrich path (items + shows) and exposed on the API; browse engine gained the `mariner_score` sort and `mariner_score`/per-provider `provider_score` filters.
+- MAR-148 — Advanced smart playlists: the builder now exposes the full engine vocabulary (person, company, network, original_language, country, library, mariner_score, provider_score) with a shared person picker; editing an existing playlist reuses the builder (PUT); the live filter sheet reached parity; the builder carries a one-line hint explaining rule-driven updates.
+- MAR-054 — Smart unconfigured home ordering: a pure, deterministic cold-start ranker (normalized quality + popularity + recency + library diversity) now orders the featured union, with a per-profile `home.ordering` preference (smart vs newest-first) as the explicit opt-out (ADR-082).
+- MAR-114 — Full-text search + advanced filters: ranked SQLite FTS5 (`search_index` over item/show titles+overviews and person names, trigger-synced, `unicode61` + diacritic folding) with bm25 ordering and prefix tokens, plus a scarce-result fuzzy "did you mean" fallback (`fts5vocab` vocabulary + Damerau-Levenshtein) surfaced in the palette (ADR-081). The advanced-filters half shipped earlier via ADR-070.
+
 ## Lane 1 — Table Stakes
+- MAR-067 — Generic background-job scheduler (ADR-079): `scheduled_tasks`/`task_runs`, `SchedulerService` + executor registry, one 60s tick replacing the ad-hoc loops, scan scheduling migrated off `scan_schedules`, admin CRUD + Scheduled tasks page
+- MAR-089 — Grandparent mode (ADR-078): declarative shell variants — tile nav, large targets, forced easy reading via `data-persona`
+- MAR-069 — Watch-time stats (per-user + admin): lifetime totals, completion rate, in-progress, per-library breakdown, top titles + monthly chart on `/users/{id}/stats`; self-service `/me/stats`/`ActivityCard`
 - MAR-001 — Project scaffolding and repo structure
 - MAR-002 — Core configuration system
 - MAR-003 / MAR-003-1 — SQLite schema design + repository-pattern convention (ADR-014)
@@ -31,13 +40,19 @@
 - MAR-031 — HLS adaptive-bitrate streaming
 - MAR-044 — Trickplay scrubbing thumbnails
 - MAR-045 — Skip intro/credits
-- MAR-046 — Offline downloads / mobile sync (follow-up: package the item's text subtitles as sidecar `.vtt` alongside the downloaded file so offline playback has subtitles)
+- MAR-046 — Offline downloads / mobile sync: source-aware quality ladder (shared with the HLS `RenditionTier` ladder), optional subtitle burn-in from the item's existing tracks, and item titles/quality/expiry in the downloads API + manager UI. (The MAR-046 sidecar-`.vtt` follow-up is superseded by burn-in.) The download path's UX overhaul — adaptive original-file passthrough + moving the transcode onto an async job queue — is split out to MAR-161.
 - MAR-119 — mkv→fMP4 remux
 - MAR-129 — AV1 playback verified on NAS
 - MAR-155 — User profiles, personas & preferences (ADR-072): 1:1 account↔profile, profile-owned content ceiling + avatar + preference registry, the self-service `me` tag, `/profile` page, player preference wiring, and the persona `kind` declaration (rendering deferred to MAR-081/MAR-089); feature doc `docs/features/user-profiles.md`
 - MAR-154 — Home "up next" rail (next episode per show, after the furthest finished one)
+- MAR-140 — Post-play finish behaviour: `playback.on_finish` profile preference (`stay`/`home`/`details`) applied when playback ends with no next episode (movie or last episode); the existing TV next-episode card/autoplay path is unchanged
+- MAR-070 — Chapter browsing: embedded chapter titles persisted (`media_markers.title`) and surfaced in a player Chapters tab with timing, numbered fallback, active highlight, and jump-to-chapter; skip intro/credits untouched
 - MAR-128 — HLS codec selection (HEVC/AV1): code complete — `LadderEncoder` codec×mechanism matrix, per-codec startup probe, H.264 fail-closed, and the VCN-2/AV1 dav1d fallback chain (`resolve_session_encoder`/`session_fallbacks`, unit-tested). Closed: the Edge/Safari browser-matrix verification and the doc-cell sync were absorbed into the pre-release environment gate (MAR-157).
 - MAR-145 — Streaming NAS re-verify: the three code fixes landed + unit-tested (ac3 5.1 PCE reorder, AV1 dav1d fallback chain, keyframe-less AV1 trickplay). Closed: the live NAS/browser re-verification of those plus Firefox remux engagement, the remux seek-disable contract, and the MI Rogue Nation recurrence were absorbed into MAR-157.
+- MAR-090 — Backup/restore: full-DB file snapshot via rusqlite's online-backup API, stored under `database.backups_dir`, with admin create/list/download (ranged)/restore/delete. Restore is a marker file applied at boot *before* the pool opens (so forward migrations run on the restored DB) with a `restart_required` response and an in-page restart banner. Round-trip tested. Depth work (version/downgrade guard, partial backups, retention/scheduling, upload-restore, persistent indicator) deferred to MAR-158.
+- MAR-060 — Duplicate review: identity-first detection (same `(provider, provider_id)`, then `(size, duration_seconds)` for unenriched rows) surfaced at `GET /admin/duplicates`, and a persisted `duplicate_resolutions` layer with one Resolve action — acknowledge or remove selected members (DB rows + caches only, files untouched) — plus a subtle undo list. Detection/removal service `ops/duplicates.rs`; ADR-084.
+- MAR-077 — One-click setup wizard, auto-detected folders: the first-run wizard (welcome → detected folders → create → scan → home), the `detect-folders` probe (bounded depth/file cap, 5-min cache, type guess, scoped-path variant), library creation per folder with inline error/retry, and the aggregated SSE scan step. Verified end-to-end (web + core + API tests green); pre-0.1.0 journey polish tracked as MAR-158.
+- MAR-097 — First-run guided tour (ADR-076): replaced the static, per-device localStorage modal with a self-contained mock-UI walkthrough, and moved completion to an account-scoped hidden profile preference (`onboarding.tour_completed`). Skipping/finishing/Escape/arrow keys, restart-on-replay, an empty-library-capable flow, and a top-bar help/replay control; hook/component/HomePage/AppShell tests.
 
 ## Lane 2 — Trust & Transparency
 - MAR-013 — API scaffolding (Axum, health, OpenAPI)
@@ -46,6 +61,8 @@
 - MAR-122 — Technical-info depth (profile/pix_fmt/color/channels shown, not hidden)
 - MAR-121 — Drop file page cache on probe/trickplay/scan teardown (the memory floor)
 - MAR-126 — Steady-state memory audit + NAS measurement
+- MAR-050 — Transcode-reason transparency: client-derived `PlaybackReason` explaining each item's direct/remux/HLS decision, a "Why?" disclosure in the quality tab, and a playback-mode badge with tooltip on item detail (web-only; no server decision needed)
+- MAR-076 — Metadata visibility + match-confidence: items with no usable metadata (no row, or a bare fallback with an empty title) are hidden from every user-facing listing (browse engine, search, home rails, favorites); shows stay visible when they carry metadata even if some episodes are missing. Ambiguous matches surface a "best-effort match, pending review" badge on the item/show/season detail heroes. ADR-083.
 
 ## Lane 3 — Together
 - MAR-032 — Auth (sessions, Argon2id)
@@ -73,3 +90,4 @@
 - MAR-125 — HLS full-GPU ladder fixed for 10-bit HEVC (`scale_vaapi` nv12) + non-VAAPI codec gate + AV1 decode-capability probe
 - MAR-127 — HLS audio passthrough default flipped off (Chrome-safe; opt-in whitelist)
 - MAR-143 — HLS per-request path canonicalize: canonicalized cache base (once, at construction), UUID-gated session-id join, and the `normalize_hls_path` canonicalize + `starts_with` containment guard with `..`-component rejection; symlink-containment regression test added (`crates/api/src/routes/media/hls.rs`). Closed into the pre-release environment gate (MAR-157) for residual coverage.
+- MAR-110 — Metadata editor depth: a single admin "Edit metadata" action beside the art picker opens a per-field dialog (title, year, runtime, overview) over the existing `apply_override`/`clear_override` endpoints — provider value as baseline, Customized marker + Clear, save-on-change — with the artwork staying in the separate picker. The art picker's broken stills section (server rejects `kind=still`) was removed.

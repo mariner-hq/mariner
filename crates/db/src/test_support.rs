@@ -316,6 +316,15 @@ pub async fn seed_user(
     .expect("seed_user: insert must succeed")
 }
 
+/// Optional provider fields for [`seed_media_metadata_with`].
+#[derive(Debug, Clone, Default)]
+pub struct SeedMediaMetadata {
+    pub provider: Option<String>,
+    pub provider_id: Option<String>,
+    pub content_rating: Option<String>,
+    pub needs_review: bool,
+}
+
 /// Seed media metadata for an item with sensible defaults.
 ///
 /// All provider-sourced optional fields default to `None`; `needs_review`
@@ -325,8 +334,24 @@ pub async fn seed_media_metadata(
     item_id: &ItemId,
     title: &str,
 ) -> MediaMetadata {
+    seed_media_metadata_with(handle, item_id, title, SeedMediaMetadata::default()).await
+}
+
+/// Seed a media metadata row with optional provider identity / rating /
+/// needs-review flags. Tests use this instead of spelling out the
+/// `NewMediaMetadata` builder (factory convention).
+pub async fn seed_media_metadata_with(
+    handle: &crate::write_actor::WriteActorHandle,
+    item_id: &ItemId,
+    title: &str,
+    extra: SeedMediaMetadata,
+) -> MediaMetadata {
     let now = now_secs();
     let id = MediaMetadataId::new();
+    let opt_text = |value: &Option<String>| match value {
+        Some(v) => SqlValue::text(v),
+        None => SqlValue::null(),
+    };
     handle
         .upsert(
             WritePriority::Low,
@@ -359,13 +384,13 @@ pub async fn seed_media_metadata(
                 SqlValue::null(),
                 SqlValue::null(),
                 SqlValue::null(),
+                opt_text(&extra.provider_id),
+                opt_text(&extra.provider),
                 SqlValue::null(),
                 SqlValue::null(),
                 SqlValue::null(),
-                SqlValue::null(),
-                SqlValue::null(),
-                SqlValue::null(),
-                SqlValue::integer(0),
+                opt_text(&extra.content_rating),
+                SqlValue::integer(i64::from(extra.needs_review)),
                 SqlValue::integer(now),
                 SqlValue::integer(now),
             ],
@@ -398,19 +423,21 @@ pub async fn seed_media_metadata(
         overview: None,
         poster_url: None,
         backdrop_url: None,
-        provider_id: None,
-        provider: None,
+        provider_id: extra.provider_id,
+        provider: extra.provider,
         release_date: None,
         vote_average: None,
         vote_count: None,
-        content_rating: None,
-        needs_review: false,
+        content_rating: extra.content_rating,
+        needs_review: extra.needs_review,
         tagline: None,
         status: None,
         original_language: None,
         original_country: None,
         budget: None,
         revenue: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: now,
         updated_at: now,
     }
@@ -465,8 +492,57 @@ pub async fn seed_metadata_override(
     .expect("seed_metadata_override: insert must succeed")
 }
 
+/// Seed a provider score row through the WriteActor (test factory).
+pub async fn seed_provider_score(
+    handle: &crate::write_actor::WriteActorHandle,
+    score: &crate::models::provider_score::NewProviderScore,
+) {
+    let now = now_secs();
+    handle
+        .upsert(
+            WritePriority::Low,
+            TableName::ProviderScores,
+            vec![
+                "id",
+                "entity_type",
+                "entity_id",
+                "provider",
+                "metric",
+                "value",
+                "scale_min",
+                "scale_max",
+                "sample_size",
+                "normalized",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(crate::ProviderScoreRowId::new().to_string()),
+                SqlValue::text(score.entity.as_str()),
+                SqlValue::text(score.entity_id.clone()),
+                SqlValue::text(score.provider.to_ascii_lowercase()),
+                SqlValue::text(score.metric.as_str()),
+                SqlValue::real(score.value),
+                SqlValue::real(score.scale_min),
+                SqlValue::real(score.scale_max),
+                SqlValue::opt_integer(score.sample_size),
+                SqlValue::real(score.normalized()),
+                SqlValue::integer(now),
+            ],
+            vec!["entity_type", "entity_id", "provider", "metric"],
+            vec![
+                "value",
+                "scale_min",
+                "scale_max",
+                "sample_size",
+                "normalized",
+                "updated_at",
+            ],
+        )
+        .await
+        .expect("seed_provider_score: upsert must succeed");
+}
+
 /// Seed a person with sensible defaults.
-///
 /// `provider_id` and `headshot_url` default to `None`.
 pub async fn seed_person(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Person {
     let now = now_secs();
@@ -845,9 +921,39 @@ pub async fn seed_tv_show(
         next_aired: None,
         average_runtime: None,
         score: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: now,
         updated_at: now,
     }
+}
+
+/// Seed a TV show carrying real provider metadata, so it passes the presentability rule
+/// presentability predicate without needing any enriched episodes.
+pub async fn seed_enriched_tv_show(
+    handle: &crate::write_actor::WriteActorHandle,
+    library_id: &LibraryId,
+    title: &str,
+    content_rating: Option<&str>,
+) -> TvShow {
+    let mut show = seed_tv_show(handle, library_id, title, content_rating).await;
+    handle
+        .update(
+            WritePriority::Low,
+            TableName::TvShows,
+            vec!["provider_id", "provider"],
+            vec![
+                SqlValue::text(format!("test-{}", title)),
+                SqlValue::text("test"),
+            ],
+            vec!["id"],
+            vec![SqlValue::text(show.id.to_string())],
+        )
+        .await
+        .expect("seed_enriched_tv_show: update must succeed");
+    show.provider_id = Some(format!("test-{title}"));
+    show.provider = Some("test".to_owned());
+    show
 }
 
 /// Seed a TV season belonging to a show with sensible defaults.
@@ -1040,6 +1146,58 @@ pub async fn seed_session(
     )
     .await
     .expect("seed_session: insert must succeed")
+}
+
+/// Seed a client device for a user (fresh token + a neutral label).
+pub async fn seed_device(
+    handle: &crate::write_actor::WriteActorHandle,
+    user_id: &UserId,
+) -> crate::models::Device {
+    let now = now_secs();
+    crate::models::device::insert(
+        handle,
+        &crate::models::NewDevice {
+            id: crate::DeviceId::new(),
+            user_id: user_id.clone(),
+            token: uuid::Uuid::new_v4().to_string(),
+            kind: "web".to_owned(),
+            label: Some("Test device".to_owned()),
+            platform: Some("Test".to_owned()),
+            browser: Some("Test".to_owned()),
+            model: None,
+            first_seen_at: now,
+            last_seen_at: now,
+        },
+    )
+    .await
+    .expect("seed_device: insert must succeed")
+}
+
+/// Seed a scheduled task with an hourly interval.
+pub async fn seed_scheduled_task(
+    handle: &crate::write_actor::WriteActorHandle,
+    kind: &str,
+    subject: Option<&str>,
+) -> crate::models::ScheduledTask {
+    let now = now_secs();
+    let schedule = serde_json::to_string(&crate::models::ScheduleSpec::Interval { seconds: 3600 })
+        .expect("seed_scheduled_task: schedule serializes");
+    crate::models::scheduled_task::insert(
+        handle,
+        &crate::models::NewScheduledTask {
+            id: crate::ScheduledTaskId::new(),
+            kind: kind.to_owned(),
+            subject: subject.map(str::to_owned),
+            config: "{}".to_owned(),
+            schedule,
+            enabled: true,
+            next_run_at: Some(now + 3600),
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .await
+    .expect("seed_scheduled_task: insert must succeed")
 }
 
 /// Seed a library-scoped share token.
@@ -1282,6 +1440,8 @@ pub async fn seed_download(
             device_id: device_id.to_owned(),
             file_path: file_path.to_owned(),
             file_size,
+            tier_name: None,
+            subtitle_track_id: None,
             created_at: now,
             expires_at,
         },
@@ -1411,6 +1571,8 @@ pub async fn insert_media_metadata(
         original_country: None,
         budget: None,
         revenue: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: new.created_at(),
         updated_at: new.updated_at(),
     })
@@ -1601,6 +1763,8 @@ pub async fn insert_tv_show(
         next_aired: None,
         average_runtime: None,
         score: None,
+        mariner_score: None,
+        mariner_popularity: None,
         created_at: new.created_at,
         updated_at: new.updated_at,
     })

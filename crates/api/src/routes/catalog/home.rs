@@ -158,6 +158,18 @@ mod tests {
                 },
             )
             .await;
+            mariner_core::test_support::insert_media_metadata(
+                handle,
+                &mariner_core::NewMediaMetadata::builder()
+                    .media_item_id(episode.id.clone())
+                    .title(format!("Episode {number}"))
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .expect("valid metadata"),
+            )
+            .await
+            .expect("insert metadata");
             episodes.push(episode.id);
         }
 
@@ -303,6 +315,11 @@ mod tests {
 
         let body = get_home_body(state, &token).await;
         assert_eq!(body["continue_watching"].as_array().unwrap().len(), 1);
+        // Continue-watching episodes carry their show anchor so the card labels
+        // them with the show, not a bare episode title.
+        let row = &body["continue_watching"][0];
+        assert_eq!(row["show_title"], "The Show");
+        assert_eq!(row["season_number"], 1);
         assert!(
             body["up_next"].as_array().unwrap().is_empty(),
             "an unfinished episode seeds no up-next row"
@@ -330,7 +347,7 @@ mod tests {
             row["poster_url"],
             format!("/api/v1/shows/{show_id}/images/poster")
         );
-        //  — the backdrop mirrors the resolved poster as its last resort.
+        // — the backdrop mirrors the resolved poster as its last resort.
         assert_eq!(
             row["backdrop_url"],
             format!("/api/v1/shows/{show_id}/images/poster")
@@ -445,6 +462,21 @@ mod tests {
         let visible =
             mariner_core::test_support::seed_media_item(&db.handle, &granted.id, "/movies/ok.mkv")
                 .await;
+        let t = now_secs();
+        for (item, title) in [(&visible.id, "Visible"), (&concealed.id, "Concealed")] {
+            mariner_core::test_support::insert_media_metadata(
+                &db.handle,
+                &mariner_core::NewMediaMetadata::builder()
+                    .media_item_id(item.clone())
+                    .title(title.to_owned())
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .expect("valid metadata"),
+            )
+            .await
+            .expect("insert metadata");
+        }
 
         let (state, token) =
             crate::test_helpers::standard_user_state(&db, std::slice::from_ref(&granted.id), None)

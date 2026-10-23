@@ -328,11 +328,14 @@ impl HomeResponse {
             .iter()
             .filter_map(|item| {
                 let state = feed.continue_states.get(&item.item.id)?;
-                Some(
-                    ItemResponse::from_enriched(item)
-                        .with_playback_position(state.position_seconds, state.duration_seconds)
-                        .with_resolved_episode_art(artwork.continue_watching.get(&item.item.id)),
-                )
+                let mut response = ItemResponse::from_enriched(item)
+                    .with_playback_position(state.position_seconds, state.duration_seconds)
+                    .with_resolved_episode_art(artwork.continue_watching.get(&item.item.id));
+                if let Some((show_title, season_number)) = feed.continue_context.get(&item.item.id)
+                {
+                    response = response.with_show_context(show_title, *season_number);
+                }
+                Some(response)
             })
             .collect();
         let up_next: Vec<ItemResponse> = feed
@@ -419,6 +422,9 @@ pub struct ItemResponse {
     pub art_chain_resolved: bool,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
+    /// True when the provider match was auto-selected from ambiguous results
+    /// and still needs human review — drives the best-effort badge.
+    pub needs_review: bool,
     pub release_date: Option<String>,
     pub vote_average: Option<f64>,
     pub vote_count: Option<i64>,
@@ -436,6 +442,10 @@ pub struct ItemResponse {
     pub budget: Option<i64>,
     /// Movie revenue in USD (movies only).
     pub revenue: Option<i64>,
+    /// Normalized Mariner quality score (0–100) aggregated across all sources.
+    pub mariner_score: Option<f64>,
+    /// Normalized Mariner attention score (0–100) aggregated across all sources.
+    pub mariner_popularity: Option<f64>,
     /// Trailers/videos — populated on the item-detail endpoint only (lists
     /// leave it empty; a per-item trailer fetch would N+1 every listing).
     #[schema(required)]
@@ -752,6 +762,7 @@ impl ItemResponse {
             art_chain_resolved: false,
             provider_id: meta.and_then(|m| m.provider_id.clone()),
             provider: meta.and_then(|m| m.provider.clone()),
+            needs_review: meta.map(|m| m.needs_review).unwrap_or(false),
             release_date: meta.and_then(|m| m.release_date.clone()),
             vote_average: meta.and_then(|m| m.vote_average),
             vote_count: meta.and_then(|m| m.vote_count),
@@ -762,6 +773,8 @@ impl ItemResponse {
             original_country: meta.and_then(|m| m.original_country.clone()),
             budget: meta.and_then(|m| m.budget),
             revenue: meta.and_then(|m| m.revenue),
+            mariner_score: meta.and_then(|m| m.mariner_score),
+            mariner_popularity: meta.and_then(|m| m.mariner_popularity),
             trailers: Vec::new(),
             companies: Vec::new(),
             has_overrides: meta.map(|m| m.has_overrides).unwrap_or(false),
@@ -1006,6 +1019,10 @@ pub struct SearchResponse {
     pub total: i64,
     pub offset: i64,
     pub limit: i64,
+    /// A "did you mean" correction when the raw query matched nothing (single
+    /// token typos only); the `items`/`people` above are already the corrected
+    /// results, so the client can render the suggestion as a one-tap retry.
+    pub suggestion: Option<String>,
 }
 
 impl SearchResponse {
@@ -1027,6 +1044,7 @@ impl SearchResponse {
             total: result.entries.total,
             offset: result.entries.offset,
             limit: result.entries.limit,
+            suggestion: result.suggestion,
         }
     }
 }
@@ -1080,6 +1098,8 @@ pub struct ShowResponse {
     pub title: String,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
+    /// True when any present episode still needs human review.
+    pub needs_review: bool,
     pub poster_url: Option<String>,
     /// Landscape artwork — the poster stays the universal fallback.
     pub backdrop_url: Option<String>,
@@ -1096,6 +1116,10 @@ pub struct ShowResponse {
     pub original_network: Option<String>,
     /// Provider popularity/score signal.
     pub score: Option<f64>,
+    /// Normalized Mariner quality score (0–100) aggregated across all sources.
+    pub mariner_score: Option<f64>,
+    /// Normalized Mariner attention score (0–100) aggregated across all sources.
+    pub mariner_popularity: Option<f64>,
     /// First air date (unix seconds).
     pub first_aired: Option<i64>,
     /// Last air date (unix seconds).
@@ -1115,6 +1139,8 @@ pub struct SeasonResponse {
     pub show_id: String,
     pub season_number: i64,
     pub provider_id: Option<String>,
+    /// True when any present episode still needs human review.
+    pub needs_review: bool,
     pub poster_url: Option<String>,
     /// Landscape artwork — usually inherits the show's backdrop in the UI.
     pub backdrop_url: Option<String>,
@@ -1190,6 +1216,7 @@ impl ShowResponse {
             title: show.title.clone(),
             provider_id: show.provider_id.clone(),
             provider: show.provider.clone(),
+            needs_review: false,
             // Artwork is served through the local image cache; see
             // `ItemResponse::from_item` for the route contract.
             poster_url: show
@@ -1208,6 +1235,8 @@ impl ShowResponse {
             original_country: show.original_country.clone(),
             original_network: show.original_network.clone(),
             score: show.score,
+            mariner_score: show.mariner_score,
+            mariner_popularity: show.mariner_popularity,
             first_aired: show.first_aired,
             last_aired: show.last_aired,
             next_aired: show.next_aired,
@@ -1215,6 +1244,12 @@ impl ShowResponse {
             created_at: show.created_at,
             updated_at: show.updated_at,
         }
+    }
+
+    /// Set the show's best-effort-review flag.
+    pub fn with_needs_review(mut self, needs_review: bool) -> Self {
+        self.needs_review = needs_review;
+        self
     }
 }
 
@@ -1226,6 +1261,7 @@ impl SeasonResponse {
             show_id: season.show_id.to_string(),
             season_number: season.season_number,
             provider_id: season.provider_id.clone(),
+            needs_review: false,
             // Artwork is served through the local image cache; see
             // `ItemResponse::from_item` for the route contract.
             poster_url: season
@@ -1244,6 +1280,12 @@ impl SeasonResponse {
             updated_at: season.updated_at,
         }
     }
+
+    /// Set the season's best-effort-review flag.
+    pub fn with_needs_review(mut self, needs_review: bool) -> Self {
+        self.needs_review = needs_review;
+        self
+    }
 }
 
 impl ShowDetailResponse {
@@ -1251,7 +1293,7 @@ impl ShowDetailResponse {
     /// seasons + the aggregated cast/crew rollup + trailers + companies).
     pub fn from_detail(detail: &mariner_core::services::ShowDetail) -> Self {
         ShowDetailResponse {
-            show: ShowResponse::from_show(&detail.show),
+            show: ShowResponse::from_show(&detail.show).with_needs_review(detail.needs_review),
             seasons: detail
                 .seasons
                 .iter()
@@ -1288,7 +1330,8 @@ impl SeasonDetailResponse {
     /// trailers + genres).
     pub fn from_season_detail(detail: &mariner_core::services::SeasonDetail) -> Self {
         SeasonDetailResponse {
-            season: SeasonResponse::from_season(&detail.season),
+            season: SeasonResponse::from_season(&detail.season)
+                .with_needs_review(detail.needs_review),
             show: ShowSummary {
                 id: detail.show.id.to_string(),
                 title: detail.show.title.clone(),

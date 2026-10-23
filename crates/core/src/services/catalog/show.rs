@@ -37,6 +37,9 @@ pub struct ShowDetail {
     pub companies: Vec<Company>,
     /// Genres aggregated from the show's episodes (distinct).
     pub genres: Vec<Genre>,
+    /// Whether any present episode still needs human review — drives
+    /// the best-effort-match badge.
+    pub needs_review: bool,
 }
 
 /// A season with its parent show — the season-detail shape.
@@ -54,6 +57,8 @@ pub struct SeasonDetail {
     pub trailers: Vec<Trailer>,
     /// Genres aggregated from the season's episodes (distinct).
     pub genres: Vec<Genre>,
+    /// Whether any present episode still needs human review.
+    pub needs_review: bool,
 }
 
 /// Show capability: the show/season browse path.
@@ -80,7 +85,17 @@ impl ShowService {
         allowed: Option<&[LibraryId]>,
     ) -> Result<Vec<TvShow>, ServiceError> {
         let shows = match library_id {
-            Some(lib) => tv_show::find_by_library_id(&self.pool, lib).await?,
+            Some(lib) => {
+                let shows = tv_show::find_by_library_id(&self.pool, lib).await?;
+                // `find_by_library_id` is shared with scan/enrichment, so the
+                // presentability filter is applied here for the listing path.
+                let ids: Vec<_> = shows.iter().map(|show| show.id.clone()).collect();
+                let presentable = tv_show::presentable_show_ids(&self.pool, &ids).await?;
+                shows
+                    .into_iter()
+                    .filter(|show| presentable.contains(&show.id))
+                    .collect()
+            }
             None => {
                 // Admins with a limit get the cap pushed into SQL (no full
                 // table transfer); the grant-filtered path must load first,
@@ -124,13 +139,14 @@ impl ShowService {
         // All six reads are independent — run them concurrently so a detail
         // page doesn't serialize on the pool (same pattern as
         // `SmartPlaylistService::evaluate` / `PersonService::list_paginated`).
-        let (seasons, cast, crew, trailers, companies, genres) = tokio::try_join!(
+        let (seasons, cast, crew, trailers, companies, genres, needs_review) = tokio::try_join!(
             tv_season::find_by_show_id(&self.pool, id.clone()),
             person::find_aggregated_cast_for_show(&self.pool, id.clone()),
             person::find_aggregated_crew_for_show(&self.pool, id.clone()),
             trailer::find_by_show_id(&self.pool, id.clone()),
             company::find_companies_for_show(&self.pool, id.clone()),
             genre::find_genres_for_show(&self.pool, id),
+            tv_show::needs_review(&self.pool, show.id.clone()),
         )?;
         Ok(ShowDetail {
             show,
@@ -140,6 +156,7 @@ impl ShowService {
             trailers,
             companies,
             genres,
+            needs_review,
         })
     }
 
@@ -161,11 +178,12 @@ impl ShowService {
             }
         }
         // Independent reads — concurrent, like the show-detail fan-out above.
-        let (cast, crew, trailers, genres) = tokio::try_join!(
+        let (cast, crew, trailers, genres, needs_review) = tokio::try_join!(
             person::find_aggregated_cast_for_season(&self.pool, id.clone()),
             person::find_aggregated_crew_for_season(&self.pool, id.clone()),
             trailer::find_by_season_id(&self.pool, id.clone()),
             genre::find_genres_for_season(&self.pool, id),
+            tv_season::needs_review(&self.pool, season.id.clone()),
         )?;
         Ok(SeasonDetail {
             season,
@@ -174,6 +192,7 @@ impl ShowService {
             crew,
             trailers,
             genres,
+            needs_review,
         })
     }
 

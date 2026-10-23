@@ -15,6 +15,7 @@ import { SettingsPage } from "@/pages/admin/SettingsPage";
 import { SettingsSimplePage } from "@/pages/admin/SettingsSimplePage";
 import { AdminWebhooksPage } from "@/pages/admin/AdminWebhooksPage";
 import { AdminDevicesPage } from "@/pages/admin/AdminDevicesPage";
+import { AdminScheduledTasksPage } from "@/pages/admin/AdminScheduledTasksPage";
 import { AdminHealthPage } from "@/pages/admin/AdminHealthPage";
 import { AdminSyncPage } from "@/pages/admin/AdminSyncPage";
 import { AdminSharesPage } from "@/pages/admin/AdminSharesPage";
@@ -63,19 +64,6 @@ export const adminLibraryFormRoute = createRoute({
 export const adminScanRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/admin/scan",
-  // Deep-linkable schedule target: /admin/scan?library={id}&schedule=1
-  // auto-opens that library's schedule dialog (Libraries page button).
-  validateSearch: (search: Record<string, unknown>) => ({
-    library: typeof search.library === "string" ? search.library : undefined,
-    // Search params are plain strings and validateSearch runs twice
-    // (raw then already-validated) — accept every form `?schedule=1` can take
-    // so the validator is idempotent.
-    schedule:
-      search.schedule === "1" ||
-      search.schedule === "true" ||
-      search.schedule === 1 ||
-      search.schedule === true,
-  }),
   component: AdminScanPage,
 });
 
@@ -125,6 +113,12 @@ export const adminDevicesRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/admin/devices",
   component: AdminDevicesPage,
+});
+
+export const adminTasksRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/admin/tasks",
+  component: AdminScheduledTasksPage,
 });
 
 export const adminHealthRoute = createRoute({

@@ -118,6 +118,7 @@ function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
     title: "Test Movie",
     favorited: false,
     has_overrides: false,
+    needs_review: false,
     art_chain_resolved: false,
     cast: [],
     crew: [],
@@ -487,7 +488,7 @@ describe("PlayerProvider", () => {
     });
 
     const { resultRef } = renderPlayer("item-1");
-    await waitFor(() => expect(resultRef.current?.state.mode).toBe("direct"));
+    await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("direct"));
 
     // The probe must carry EXACTLY one codecs parameter — the old code baked
     // codecs into directPlayMime AND appended a second codecs= in the probe,
@@ -521,7 +522,7 @@ describe("PlayerProvider", () => {
     });
 
     const { resultRef } = renderPlayer("item-1");
-    await waitFor(() => expect(resultRef.current?.state.mode).toBe("direct"));
+    await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("direct"));
     await waitFor(() => expect(videoEl().src).toContain("/api/v1/items/item-1/stream"));
 
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
@@ -590,7 +591,7 @@ describe("PlayerProvider", () => {
     });
 
     const { resultRef } = renderPlayer("item-1");
-    await waitFor(() => expect(resultRef.current?.state.mode).toBe("direct"));
+    await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("direct"));
     await waitFor(() => expect(videoEl().src).toContain("/stream"));
 
     setMediaState(120, 50);
@@ -674,7 +675,7 @@ describe("PlayerProvider", () => {
     api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
 
     const { resultRef } = renderPlayer("item-1");
-    await waitFor(() => expect(resultRef.current?.state.mode).toBe("remux"));
+    await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("remux"));
     await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
     act(() => {
       resultRef.current?.actions.resumeFromPosition(754);

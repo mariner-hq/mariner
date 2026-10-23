@@ -64,9 +64,19 @@ pub enum ServiceError {
     #[error("write actor is not configured")]
     WriteActorNotConfigured,
 
+    /// The item service was not attached before an operation that needs it
+    /// (e.g. collecting cache paths before a duplicate removal). Indicates a
+    /// wiring bug.
+    #[error("item service is not configured")]
+    ItemServiceNotConfigured,
+
     /// The trickplay worker pool was not attached before a background
     /// generation pass was requested. Indicates a wiring gap — the binary
     /// attaches the pool via `TrickplayService::with_pool`.
     #[error("trickplay worker pool is not configured")]
     TrickplayPoolNotConfigured,
+
+    /// A caller-supplied value failed a service-level validation. Maps to 422.
+    #[error("{0}")]
+    InvalidInput(String),
 }

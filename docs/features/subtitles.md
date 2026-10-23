@@ -41,13 +41,33 @@ skipped.
 
 ## Provider download (optional)
 
-When `[subtitles.download] enabled = true` and an API key is set, users can
-search and download missing subtitles from OpenSubtitles:
+Provider search/download is off by default and configured per provider under
+`[subtitles.download]`. Users can search and download missing subtitles from
+any enabled provider:
 
 - `GET /api/v1/items/{id}/subtitles/search` — candidate list (language,
   release, SDH/forced).
 - `POST /api/v1/items/{id}/subtitles/download` — fetch a candidate, store it
   as a `downloaded` track, then serve it like any other.
+- `DELETE /api/v1/items/{id}/subtitles/{track_id}` — delete a provider-downloaded
+  track (row + cached file). Embedded streams and sidecar files cannot be
+  deleted here (they are owned by the probe/scanner).
+
+**Search anchors episodes on their show.** A movie searches by its own
+IMDb/TMDb id (title/year fallback). An episode searches by its **show** —
+show title/year, the show's IMDb/TMDb ids, and season/episode — never the bare
+episode title; a provider that needs the show id sends it as the parent id
+(e.g. OpenSubtitles `parent_imdb_id`/`parent_tmdb_id`).
+
+Providers:
+
+| Provider | Auth | Notes |
+|---|---|---|
+| OpenSubtitles | API key | Richest metadata: download counts, uploader, fps, SDH/forced. Search + download validated against the live service. |
+| SubDL | API key | Requests `unpack=1&hi=1&releases=1`; exposes fps/SDH but **no download count, uploader, or forced flag** (API limitation), so its rows show fewer tags. |
+| Podnapisi | — | **Disabled** (unverified against the live service; non-standard TLS). The implementation is kept but not built or offered until verified. |
+
+**Multiple providers.** When more than one provider is enabled, a search queries them **concurrently** and returns the **union** (deduped by provider + file id), then ranks by download count. Downloads dispatch to the candidate's own provider. There is no "default + fallback" — the user sees releases from every provider and picks. (SubDL rows have no download count, so they naturally rank after OpenSubtitles' most-downloaded results.) A per-provider preference/ranking is deliberately not implemented — the union is the intended design.
 
 Security and safety:
 
@@ -55,23 +75,34 @@ Security and safety:
   client after an SSRF guard (https/http only, no userinfo, no private /
   loopback / link-local / CGNAT hosts, including IPv4-mapped and IPv6 forms).
 - Payloads are size-capped (10 MiB) and the format is sniffed server-side.
-- Downloads are deduplicated per `(item, provider, provider_file_id)`.
-- The API key is env/TOML configuration and is never logged.
+  Provider ZIP archives (SubDL/Podnapisi) are unpacked to their first file.
+- Downloads are deduplicated per `(item, provider, provider_file_id)`, and a
+  single item is capped at 25 provider-downloaded tracks (cache/quota guard).
+- API keys are env/TOML configuration and are never logged (provider transport
+  errors have their URLs stripped before logging).
+- The SSRF guard inspects the URL's literal host; DNS is **not** resolved, so a
+  provider hostname that resolves to a private address is trusted provider
+  configuration (or an admin-set `base_url`). The download client is
+  redirect-disabled and no-proxy, which closes the redirect-based bypass.
+- Provider API keys are stored in the settings database in plain text — restrict
+  filesystem and backup access to the `data/` directory (secrets-at-rest
+  trade-off; noted for a future encryption-at-rest pass).
 
-> **Verification status:** the OpenSubtitles request/response shape is
-> implemented from the public v1 REST convention but has **not** been verified
-> against live official docs (see `docs/metadata-provider.md`). It must be
-> confirmed with a real key before release.
+> **Verification status:** OpenSubtitles search/download/preview were manually
+> validated against the live service. SubDL follows its published docs; Podnapisi
+> is unverified and must be confirmed with the live service before release.
 
 ## Configuration
 
 See `[subtitles]` / `[subtitles.download]` in `mariner.toml.example`. These are
 also editable in the admin Settings UI: the **Enrichment** card carries a
 per-provider toggle (TMDb/TVDb) whose API-key field appears only when the
-provider is on, and the **Subtitles** card carries pre-extraction plus an
-OpenSubtitles toggle whose key field is revealed the same way. API keys are
-**secret** settings: the value is stored server-side and never echoed back —
-the input is masked with show/hide and copy affordances, and the API reports
-only whether a key is set. Secret/provider changes apply after a restart.
+provider is on, and the **Subtitles** card carries pre-extraction plus a
+per-provider block — OpenSubtitles and SubDL each with a toggle and a
+reveal-on-enable key field, Podnapisi with a keyless toggle, and the shared
+preferred-languages list. API keys are **secret** settings: the value is
+stored server-side and never echoed back — the input is masked with show/hide
+and copy affordances, and the API reports only whether a key is set.
+Secret/provider changes apply after a restart.
 Profile language/forced preferences (MAR-155) select the initial track
 client-side; server-side selection is a future MAR-111 (burn-in) concern.

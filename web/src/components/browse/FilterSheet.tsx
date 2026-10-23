@@ -1,14 +1,20 @@
-import { SlidersHorizontal } from "lucide-react";
+import { Info, SlidersHorizontal } from "lucide-react";
 import { Popover } from "@/components/ui/Popover";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { TOOLBAR_CONTROL_CLASSES } from "@/components/browse/browse-options";
+import { PersonPicker } from "@/components/browse/PersonPicker";
+import { ProviderScoreControl } from "@/components/browse/ProviderScoreControl";
 import { useGenres } from "@/hooks/use-genres";
+import { useLibraries } from "@/hooks/use-libraries";
 import { CONTENT_RATINGS, LIBRARY_TYPE_LABELS, LIBRARY_TYPES } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 import {
+  DEFAULT_PROVIDER_SCORE,
   filterClauses,
   setListParam,
   setNumberParam,
+  setProviderScoreParam,
   setTextParam,
   type FilterClause,
   type FilterField,
@@ -43,6 +49,24 @@ function textValue(
 ): string {
   const clause = clauses.find((entry) => entry.field === field && entry.operator === operator);
   return clause && clause.value.type === "text" ? clause.value.value : "";
+}
+
+/** The per-provider score clause's editable value (provider/metric/threshold). */
+function providerScoreValue(clauses: FilterClause[]): {
+  provider: string;
+  metric: string;
+  threshold: string;
+} {
+  const clause = clauses.find((entry) => entry.value.type === "provider_score");
+  if (clause && clause.value.type === "provider_score") {
+    const { provider, metric, threshold } = clause.value.value;
+    return {
+      provider,
+      metric,
+      threshold: Number.isFinite(threshold) ? String(threshold) : "",
+    };
+  }
+  return { ...DEFAULT_PROVIDER_SCORE, threshold: "" };
 }
 
 /** The studio/origin text filters — one clause identity each. */
@@ -92,6 +116,7 @@ interface FilterSheetProps {
 export function FilterSheet({ filters, onChange }: FilterSheetProps) {
   const clauses = filterClauses(filters);
   const { data: genres = [] } = useGenres();
+  const { data: libraries = [] } = useLibraries();
 
   function setList(field: FilterField, values: string[]) {
     onChange(setListParam(filters, field, values));
@@ -105,18 +130,31 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
     onChange(setTextParam(filters, field, operator, raw));
   }
 
+  function setProviderScore(next: { provider: string; metric: string; threshold: string }) {
+    onChange(setProviderScoreParam(filters, "gte", next.provider, next.metric, next.threshold));
+  }
+
   const kinds = listValues(clauses, "kind");
   const genreIds = listValues(clauses, "genre");
   const ratings = listValues(clauses, "content_rating");
+  const libraryIds = listValues(clauses, "library");
+  const personIds = listValues(clauses, "person");
   const yearFrom = rangeValue(clauses, "year", "gte");
   const yearTo = rangeValue(clauses, "year", "lte");
   const ratingMin = rangeValue(clauses, "rating", "gte");
   const ratingMax = rangeValue(clauses, "rating", "lte");
+  const marinerMin = rangeValue(clauses, "mariner_score", "gte");
+  const marinerMax = rangeValue(clauses, "mariner_score", "lte");
+  const providerScore = providerScoreValue(clauses);
 
   const activeCount = clauses.filter((clause) =>
     (LIST_FIELDS as readonly string[]).includes(clause.field) ||
+    clause.field === "library" ||
+    clause.field === "person" ||
+    clause.field === "provider_score" ||
     clause.field === "year" ||
     clause.field === "rating" ||
+    clause.field === "mariner_score" ||
     TEXT_FIELDS.some((entry) => entry.field === clause.field && entry.operator === clause.operator),
   ).length;
 
@@ -130,6 +168,10 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
 
   function toggleRating(value: string) {
     setList("content_rating", toggleValue(ratings, value));
+  }
+
+  function toggleLibrary(id: string) {
+    setList("library", toggleValue(libraryIds, id));
   }
 
   return (
@@ -201,6 +243,18 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
           />
         </FilterGroup>
 
+        <FilterGroup label={strings.browse.filterMarinerScore} hint={strings.browse.marinerScoreHint}>
+          <RangeInputs
+            fromValue={marinerMin}
+            toValue={marinerMax}
+            fromLabel={strings.browse.marinerScoreMin}
+            toLabel={strings.browse.marinerScoreMax}
+            step="5"
+            onFromChange={(raw) => setRange("mariner_score", "gte", raw)}
+            onToChange={(raw) => setRange("mariner_score", "lte", raw)}
+          />
+        </FilterGroup>
+
         <FilterGroup label={strings.browse.filterContentRating}>
           {CONTENT_RATINGS.map((rating) => (
             <ToggleChip
@@ -211,6 +265,35 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
               {rating}
             </ToggleChip>
           ))}
+        </FilterGroup>
+
+        <FilterGroup label={strings.browse.filterLibrary}>
+          {libraries.length === 0 ? (
+            <p className="text-label-md text-on-surface-variant">{strings.browse.noFilters}</p>
+          ) : (
+            libraries.map((library) => (
+              <ToggleChip
+                key={library.id}
+                active={libraryIds.includes(library.id)}
+                onClick={() => toggleLibrary(library.id)}
+                ariaLabel={`${strings.browse.filterLibrary}: ${library.name}`}
+              >
+                {library.name}
+              </ToggleChip>
+            ))
+          )}
+        </FilterGroup>
+
+        <FilterGroup label={strings.browse.filterPerson}>
+          <PersonPicker
+            selected={personIds}
+            label={strings.browse.filterPerson}
+            onChange={(ids) => setList("person", ids)}
+          />
+        </FilterGroup>
+
+        <FilterGroup label={strings.browse.filterProviderScore}>
+          <ProviderScoreControl value={providerScore} onChange={setProviderScore} />
         </FilterGroup>
 
         <FilterGroup label={strings.browse.filterMore}>
@@ -233,11 +316,30 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
   );
 }
 
-function FilterGroup({ label, children }: { label: string; children: React.ReactNode }) {
+function FilterGroup({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
   return (
     <fieldset>
-      <legend className="mb-2 text-label-md uppercase tracking-wider text-on-surface-variant">
+      <legend className="mb-2 flex items-center gap-1 text-label-md uppercase tracking-wider text-on-surface-variant">
         {label}
+        {hint && (
+          <Tooltip content={hint}>
+            <button
+              type="button"
+              aria-label={hint}
+              className="text-on-surface-variant transition-colors hover:text-on-surface"
+            >
+              <Info className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </Tooltip>
+        )}
       </legend>
       <div className="flex flex-wrap gap-1.5">{children}</div>
     </fieldset>
@@ -247,16 +349,19 @@ function FilterGroup({ label, children }: { label: string; children: React.React
 function ToggleChip({
   active,
   onClick,
+  ariaLabel,
   children,
 }: {
   active: boolean;
   onClick: () => void;
+  ariaLabel?: string;
   children: React.ReactNode;
 }) {
   return (
     <button
       type="button"
       aria-pressed={active}
+      aria-label={ariaLabel}
       onClick={onClick}
       className={cn(
         "rounded-full border px-2.5 py-1 text-label-md transition-colors",

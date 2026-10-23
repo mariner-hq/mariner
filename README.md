@@ -107,7 +107,10 @@ password); once an admin exists, sign in with those credentials. The
 first-run setup wizard then walks you through the library on-ramp
 (MAR-101): it detects your media folders, creates a library per folder,
 scans them with live progress, and lands you on the home screen — no
-manual API calls needed.
+manual API calls needed. On first landing a self-contained guided tour walks
+through browsing, search, navigation, and your profile using built-in
+illustrations (so it works even before your library has content); replay it
+any time from the help (compass) button in the top bar.
 (Building from source? `cd web && pnpm install && pnpm run build` once so
 the binary has assets to serve; the dev workflow is `pnpm run dev` for
 hot reload.)
@@ -203,7 +206,11 @@ browsing, streaming, versioning stance):
 Sign in as the admin and open `/admin` — every admin destination is a
 real, server-backed screen: user management + watch stats, library
 cards + scan schedules, storage usage, database backups (with
-restore-on-next-boot), duplicate detection, media health, active
+restore-on-next-boot), duplicate review (identity-first detection with one
+persisted resolve action — acknowledge or remove selected members, files
+untouched — and a subtle undo list), media health, signed-in
+devices (revoke per device), a scheduled-tasks page (scans, cache
+cleanup, and maintenance with a run-history view), active
 sessions (per-session revoke), webhooks (with test delivery), and a
 settings page that edits the live configuration (a card grid running
 Server → Session → Sign-in → Hardware → Playback → Streaming → Enrichment →
@@ -235,7 +242,10 @@ browser can handle them and adaptively streams (HLS with auto quality
 selection) otherwise, with subtitle track switching, a manual subtitle
 sync offset, seek-bar previews drawn from trickplay thumbnails,
 resume-from-where-you-left-off, a "next up" card that rolls straight
-into the next episode, and a Skip Intro/Skip Credits pill over real
+into the next episode (with a configurable finish action when a movie or the
+final episode ends), browsable embedded chapters with jump-to-chapter, a
+plain-language "why is this transcoding?" disclosure and a per-item playback
+badge, and a Skip Intro/Skip Credits pill over real
 markers (embedded chapters, cross-episode audio analysis, or manual
 admin overrides — never a guess) with a 5 s auto-dismiss countdown and
 a credits heads-up 30 s before the outro. Every listing — a library, a
@@ -269,7 +279,7 @@ is live too: start a session from an item page or the player, gather in
 the lobby, and everyone rides one server-authoritative timeline — play,
 pause, and seek sync the room (drift-corrected), with the shared HLS
 session doing the transcoding once per household. Surfaces that aren't
-wired yet (cast to devices, chapters) stay hidden rather than showing
+wired yet (cast to devices) stay hidden rather than showing
 fake controls.
 
 ## Benchmarking

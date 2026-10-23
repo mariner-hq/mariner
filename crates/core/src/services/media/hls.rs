@@ -3154,7 +3154,7 @@ mod tests {
                 .await,
             "member serves the completed tail while the room is alive"
         );
-        // ..and a granted-but-never-seated user never does.
+        //..and a granted-but-never-seated user never does.
         assert!(
             !service
                 .session_owner(&db.pool, &session_id, &outsider.id, false)

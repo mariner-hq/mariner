@@ -1,9 +1,9 @@
 import { createRouter } from "@tanstack/react-router";
 import { parseSearch, stringifySearch } from "@/lib/search-serialization";
 import { activityRoute } from "@/routes/activity.routes";
-import { adminRequestsRoute, adminRoute, adminScanRoute, adminSharesRoute, adminStorageRoute, adminSyncRoute, adminUserDetailRoute, adminUsersRoute, adminBackupRoute, adminDevicesRoute, adminDuplicatesRoute, adminHealthRoute, adminImportRoute, adminLibrariesRoute, adminLibraryFormRoute, adminWebhooksRoute, settingsRoute, settingsSimpleRoute } from "@/routes/admin.routes";
+import { adminRequestsRoute, adminRoute, adminScanRoute, adminSharesRoute, adminStorageRoute, adminSyncRoute, adminTasksRoute, adminUserDetailRoute, adminUsersRoute, adminBackupRoute, adminDevicesRoute, adminDuplicatesRoute, adminHealthRoute, adminImportRoute, adminLibrariesRoute, adminLibraryFormRoute, adminWebhooksRoute, settingsRoute, settingsSimpleRoute } from "@/routes/admin.routes";
 import { loginRoute, registerRoute } from "@/routes/auth.routes";
-import { collectionDetailRoute, collectionsRoute, playlistBuilderRoute, smartPlaylistDetailRoute } from "@/routes/collections.routes";
+import { collectionDetailRoute, collectionsRoute, playlistBuilderRoute, smartPlaylistDetailRoute, smartPlaylistEditRoute } from "@/routes/collections.routes";
 import { downloadsRoute } from "@/routes/downloads.routes";
 import { errorPatternsRoute, forbiddenRoute, languageRoute, notFoundRoute, offlineRoute, rootNotFoundRoute, serverErrorRoute } from "@/routes/errors.routes";
 import { guestLibraryRoute, guestSeasonRoute, guestShareRoute, guestShowRoute, guestWatchRoute } from "@/routes/guest.routes";
@@ -34,6 +34,7 @@ const routeTree = rootRoute.addChildren([
       playlistBuilderRoute,
       collectionDetailRoute,
       smartPlaylistDetailRoute,
+      smartPlaylistEditRoute,
       activityRoute,
       downloadsRoute,
       partyRoute,
@@ -53,6 +54,7 @@ const routeTree = rootRoute.addChildren([
       settingsSimpleRoute,
       adminWebhooksRoute,
       adminDevicesRoute,
+      adminTasksRoute,
       adminHealthRoute,
       adminSyncRoute,
       adminSharesRoute,

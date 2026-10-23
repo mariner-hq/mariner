@@ -28,7 +28,7 @@ pub struct CollectionRequest {
     pub name: String,
 }
 
-/// Request body for adding an item or TV show to a collection (POST .../items).
+/// Request body for adding an item or TV show to a collection (POST.../items).
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct AddCollectionItemRequest {
     /// Media item to add — exactly one of `media_item_id` / `show_id`.
@@ -366,6 +366,19 @@ mod tests {
             &format!("/movies/{name}.mkv"),
         )
         .await;
+        let t = mariner_core::test_support::now_secs();
+        mariner_core::test_support::insert_media_metadata(
+            handle,
+            &mariner_core::NewMediaMetadata::builder()
+                .media_item_id(item.id.clone())
+                .title(name.to_owned())
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid metadata"),
+        )
+        .await
+        .expect("insert metadata");
         item.id
     }
 

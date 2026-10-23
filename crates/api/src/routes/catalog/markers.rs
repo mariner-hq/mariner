@@ -416,13 +416,18 @@ mod tests {
         assert_eq!(markers[0]["end_seconds"], 93.0);
         assert_eq!(markers[0]["source"], "embedded");
         assert_eq!(markers[0]["confidence"], 0.9);
+        // Derived intro/credits rows carry no chapter title.
+        assert_eq!(markers[0]["title"], serde_json::Value::Null);
         assert_eq!(markers[1]["kind"], "credits");
         assert_eq!(markers[1]["start_seconds"], 3400.0);
         assert_eq!(markers[1]["end_seconds"], 3600.0);
         assert_eq!(markers[2]["kind"], "chapter");
         assert_eq!(markers[2]["start_seconds"], 0.0);
+        assert_eq!(markers[2]["title"], "Opening Credits");
+        assert_eq!(markers[3]["title"], "Main Feature");
         assert_eq!(markers[4]["kind"], "chapter");
         assert_eq!(markers[4]["start_seconds"], 3400.0);
+        assert_eq!(markers[4]["title"], "End Credits");
     }
 
     #[tokio::test]

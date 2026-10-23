@@ -15,9 +15,22 @@ policy its real home.
   rows that have no identity of their own and whose lifetime is strictly
   bounded by their parent -- for example a per-user `playback_state` row or a
   `user_favorites` row. Each exception is named here as it is introduced.
+  - **No-FK provenance exception:** `downloads.subtitle_track_id` records which
+    subtitle track was burned into a cached offline rendition. It carries no
+    foreign key by design — the column is provenance for an already-rendered
+    artifact, and the referenced track may be re-discovered or removed
+    independently of the file. Neither `RESTRICT` (blocks legitimate track
+    deletion) nor `SET NULL` (loses the provenance) is the right behaviour.
 - **Retention is explicit.** Append-only logs state their window and cap;
   the background prune task enforces them, not the write path. The activity
-  feed keeps the newest 10,000 rows or 30 days, whichever is smaller.
+   feed keeps the newest 10,000 rows or 30 days, whichever is smaller. The
+   scheduler's `task_runs` keeps the newest 50 per task, pruned after each run.
+- **Named exceptions (2026-10-10):** `devices.user_id` and `task_runs.task_id`
+  CASCADE with their parent (a device/run has no identity without it);
+  `sessions.device_id` and `devices.merged_into_id` are `ON DELETE SET NULL`
+  (the link is history, not identity). `scheduled_tasks.subject` carries no FK,
+  so the library-delete path removes its scan task explicitly
+  (`execute_delete_library`).
 - **No silent destructive deletes.** Anything that removes user-visible data
   goes through ADR-011's confirmation bar.
 

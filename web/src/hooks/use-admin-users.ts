@@ -88,16 +88,16 @@ export function useDeleteUser() {
   });
 }
 
-/** Most recent session start per user — the admin list's "Last active"
- *  column. A user with no sessions (or only expired ones) shows a fallback
- *  in the page. */
+/** Most recent recorded activity per user — the admin list's "Last active"
+ *  column. Reads the real `last_seen_at`, not the session start.
+ *  A user with no sessions shows a fallback in the page. */
 export function useLastActiveByUser(): Map<string, number> {
   const { data: sessions } = useSessions();
   const lastActive = new Map<string, number>();
   for (const session of sessions ?? []) {
     const previous = lastActive.get(session.user_id);
-    if (previous === undefined || session.created_at > previous) {
-      lastActive.set(session.user_id, session.created_at);
+    if (previous === undefined || session.last_seen_at > previous) {
+      lastActive.set(session.user_id, session.last_seen_at);
     }
   }
   return lastActive;

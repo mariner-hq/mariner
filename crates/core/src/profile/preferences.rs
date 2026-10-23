@@ -61,6 +61,9 @@ pub enum PreferenceSection {
     Playback,
     Subtitles,
     Accessibility,
+    Discovery,
+    /// Product/onboarding state the viewer does not tune directly.
+    Onboarding,
 }
 
 impl PreferenceSection {
@@ -70,6 +73,8 @@ impl PreferenceSection {
             PreferenceSection::Playback => "playback",
             PreferenceSection::Subtitles => "subtitles",
             PreferenceSection::Accessibility => "accessibility",
+            PreferenceSection::Discovery => "discovery",
+            PreferenceSection::Onboarding => "onboarding",
         }
     }
 }
@@ -82,6 +87,10 @@ pub struct PreferenceDef {
     /// JSON literal; parsed by [`default_value`] and validated by a registry test.
     pub default_json: &'static str,
     pub section: PreferenceSection,
+    /// Hidden preferences are still stored, validated, and transported (their
+    /// value is readable by the client), but the settings UI must never render
+    /// them as a control. They carry product state, not viewer-facing tuning.
+    pub hidden: bool,
 }
 
 /// Where a preference's effective value came from.
@@ -91,6 +100,10 @@ pub enum PreferenceSource {
     Profile,
 }
 
+/// The profile preference key that selects the home discovery ordering.
+/// Consumers read it by this constant so the key has one owner.
+pub const HOME_ORDERING_KEY: &str = "home.ordering";
+
 /// Every preference a profile may store. Order drives UI rendering.
 pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
     PreferenceDef {
@@ -98,42 +111,70 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
         kind: PreferenceKind::Bool,
         default_json: "true",
         section: PreferenceSection::Playback,
+        hidden: false,
     },
     PreferenceDef {
         key: "playback.next_up_wait",
         kind: PreferenceKind::IntRange { min: 0, max: 30 },
         default_json: "10",
         section: PreferenceSection::Playback,
+        hidden: false,
+    },
+    PreferenceDef {
+        key: "playback.on_finish",
+        kind: PreferenceKind::OneOf(&["stay", "home", "details"]),
+        default_json: "\"stay\"",
+        section: PreferenceSection::Playback,
+        hidden: false,
     },
     PreferenceDef {
         key: "playback.resume_behaviour",
         kind: PreferenceKind::OneOf(&["ask", "resume", "restart"]),
         default_json: "\"ask\"",
         section: PreferenceSection::Playback,
+        hidden: false,
     },
     PreferenceDef {
         key: "playback.default_volume",
         kind: PreferenceKind::Percent,
         default_json: "70",
         section: PreferenceSection::Playback,
+        hidden: false,
     },
     PreferenceDef {
         key: "subtitles.default_mode",
         kind: PreferenceKind::OneOf(&["off", "always", "foreign_audio"]),
         default_json: "\"always\"",
         section: PreferenceSection::Subtitles,
+        hidden: false,
     },
     PreferenceDef {
         key: "subtitles.preferred_language",
         kind: PreferenceKind::Language,
         default_json: "\"\"",
         section: PreferenceSection::Subtitles,
+        hidden: false,
     },
     PreferenceDef {
         key: "subtitles.prefer_forced",
         kind: PreferenceKind::Bool,
         default_json: "false",
         section: PreferenceSection::Subtitles,
+        hidden: false,
+    },
+    PreferenceDef {
+        key: "onboarding.tour_completed",
+        kind: PreferenceKind::Bool,
+        default_json: "false",
+        section: PreferenceSection::Onboarding,
+        hidden: true,
+    },
+    PreferenceDef {
+        key: HOME_ORDERING_KEY,
+        kind: PreferenceKind::OneOf(&["smart", "recent"]),
+        default_json: "\"smart\"",
+        section: PreferenceSection::Discovery,
+        hidden: false,
     },
 ];
 
@@ -247,6 +288,20 @@ mod tests {
     }
 
     #[test]
+    fn hidden_tour_preference_is_flagged_and_defaults_off() {
+        let def = find_preference_def("onboarding.tour_completed").unwrap();
+        assert!(
+            def.hidden,
+            "the tour preference must not render as a setting"
+        );
+        assert_eq!(default_value(def), json!(false));
+        assert!(PROFILE_PREFERENCES
+            .iter()
+            .filter(|d| !d.hidden)
+            .all(|d| d.key != "onboarding.tour_completed"));
+    }
+
+    #[test]
     fn validation_rejects_out_of_range_and_wrong_types() {
         let bool_def = find_preference_def("playback.autoplay_next").unwrap();
         assert!(validate_preference(bool_def, &json!(true)).is_ok());
@@ -278,5 +333,10 @@ mod tests {
         let one_of = find_preference_def("playback.resume_behaviour").unwrap();
         assert!(validate_preference(one_of, &json!("ask")).is_ok());
         assert!(validate_preference(one_of, &json!("nope")).is_err());
+
+        let on_finish = find_preference_def("playback.on_finish").unwrap();
+        assert!(validate_preference(on_finish, &json!("home")).is_ok());
+        assert!(validate_preference(on_finish, &json!("details")).is_ok());
+        assert!(validate_preference(on_finish, &json!("nope")).is_err());
     }
 }

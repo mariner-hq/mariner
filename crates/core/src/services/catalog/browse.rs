@@ -47,6 +47,19 @@ pub struct EnrichedItem {
     pub favorited: bool,
 }
 
+impl EnrichedItem {
+    /// Presentability: the item has usable metadata — a real provider
+    /// match or a fallback row with a non-empty title. An override-only item
+    /// is synthesized in `effective_metadata_batch`, so its title override
+    /// counts too. User-action rails (continue-watching/up-next) use this so a
+    /// fully-missing item never surfaces.
+    pub fn metadata_presentable(&self) -> bool {
+        self.metadata
+            .as_ref()
+            .is_some_and(|metadata| !metadata.title.trim().is_empty())
+    }
+}
+
 /// Where an art-less episode's poster actually lives after the episode →
 /// season → show walk. The home feed resolves this server-side so its item
 /// lists are fully self-contained: a continue-watching/favorites card must
@@ -489,6 +502,68 @@ impl BrowseService {
                 continue; // the whole chain is art-less
             };
             resolved.insert(item.item.id.clone(), source);
+        }
+        Ok(resolved)
+    }
+
+    /// Resolve each episode's `(show_title, season_number)` — the anchor the
+    /// home rails label an episode card with. Batched: one season lookup and
+    /// one show lookup for the whole list. Non-episodes and dangling chains are
+    /// absent from the map.
+    pub async fn resolve_episode_show_context<'a, I>(
+        &self,
+        items: I,
+    ) -> Result<HashMap<ItemId, (String, i64)>, ServiceError>
+    where
+        I: IntoIterator<Item = &'a EnrichedItem>,
+    {
+        let items: Vec<&EnrichedItem> = items.into_iter().collect();
+        let mut season_ids: Vec<SeasonId> = Vec::new();
+        let mut seen: HashSet<SeasonId> = HashSet::new();
+        for item in &items {
+            if let Some(season_id) = &item.item.season_id {
+                if seen.insert(season_id.clone()) {
+                    season_ids.push(season_id.clone());
+                }
+            }
+        }
+        if season_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let season_by_id: HashMap<SeasonId, TvSeason> =
+            tv_season::find_by_ids(&self.pool, &season_ids)
+                .await?
+                .into_iter()
+                .map(|season| (season.id.clone(), season))
+                .collect();
+        let mut show_ids: Vec<ShowId> = Vec::new();
+        let mut seen_shows: HashSet<ShowId> = HashSet::new();
+        for season in season_by_id.values() {
+            if seen_shows.insert(season.show_id.clone()) {
+                show_ids.push(season.show_id.clone());
+            }
+        }
+        let show_by_id: HashMap<ShowId, TvShow> = tv_show::find_by_ids(&self.pool, &show_ids)
+            .await?
+            .into_iter()
+            .map(|show| (show.id.clone(), show))
+            .collect();
+
+        let mut resolved: HashMap<ItemId, (String, i64)> = HashMap::new();
+        for item in items {
+            let Some(season_id) = &item.item.season_id else {
+                continue;
+            };
+            let Some(season) = season_by_id.get(season_id) else {
+                continue;
+            };
+            let Some(show) = show_by_id.get(&season.show_id) else {
+                continue;
+            };
+            resolved.insert(
+                item.item.id.clone(),
+                (show.title.clone(), season.season_number),
+            );
         }
         Ok(resolved)
     }

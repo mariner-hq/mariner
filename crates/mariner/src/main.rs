@@ -609,14 +609,6 @@ async fn main() {
         }
     }
 
-    // Wire the download service with configured cache dir + TTL.
-    state = state.with_downloads(wire_download_service(
-        pool.clone(),
-        &config,
-        config_store.clone(),
-        write_actor_handle.clone(),
-    ));
-
     // Wire the subtitle service with the configured cache dir — the AppState
     // default hardcodes `./data/subtitles` and would silently ignore
     // `config.subtitles.cache_dir` (and thus MARINER_SUBTITLES__CACHE_DIR).
@@ -629,62 +621,41 @@ async fn main() {
                 .with_write_actor(write_actor_handle.clone())
                 .with_pre_extract(config.subtitles.pre_extract)
                 .with_download_languages(config.subtitles.download.languages.clone());
-        if config.subtitles.download.enabled && !config.subtitles.download.api_key.is_empty() {
-            use mariner_core::{OpenSubtitlesProvider, SubtitleGateway, SubtitleProviderError};
-            let provider_name = config.subtitles.download.provider.as_str();
-            if !provider_name.eq_ignore_ascii_case("opensubtitles") {
-                tracing::warn!(
-                    provider = %provider_name,
-                    "unknown subtitle provider — download disabled (only \"opensubtitles\" is implemented)"
-                );
-            } else {
-                match OpenSubtitlesProvider::new(config.subtitles.download.api_key.clone()) {
-                    Ok(mut provider) => {
-                        if let Some(base) = &config.subtitles.download.base_url {
-                            provider = provider.with_base_url(base.clone());
-                        }
-                        let gateway = SubtitleGateway::new()
-                            .with_providers(vec![std::sync::Arc::new(provider)]);
-                        subtitle_service = subtitle_service.with_gateway(gateway);
-                        tracing::info!(
-                            provider = %provider_name,
-                            languages = ?config.subtitles.download.languages,
-                            "subtitle provider download enabled"
-                        );
-                    }
-                    Err(SubtitleProviderError::ProviderFailure(e)) => {
-                        tracing::warn!(error = %e, "subtitle provider client failed to build — download disabled");
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "subtitle provider setup failed — download disabled");
-                    }
-                }
-            }
+        // Build every enabled+configured provider, in priority order. The
+        // gateway is only attached when at least one provider is usable;
+        // otherwise search/download stays disabled (422).
+        let provider_config = &config.subtitles.download;
+        let providers = build_subtitle_providers(provider_config);
+        if !providers.is_empty() {
+            let gateway = mariner_core::SubtitleGateway::new().with_providers(providers);
+            tracing::info!(
+                providers = ?gateway.provider_names(),
+                languages = ?provider_config.languages,
+                "subtitle provider download enabled"
+            );
+            subtitle_service = subtitle_service.with_gateway(gateway);
         }
         if let Some(probe_pool) = state.probe_pool.clone() {
             subtitle_service = subtitle_service.with_probe_pool(probe_pool);
         }
-        // Background convergence: warm embedded text subtitles that have not
-        // been materialized yet (items already visited warm on `list`).
-        if config.subtitles.pre_extract {
-            let warm = subtitle_service.clone();
-            tokio::spawn(async move {
-                loop {
-                    match warm.warm_pending(200).await {
-                        Ok(0) => {}
-                        Ok(n) => {
-                            tracing::info!(items = n, "subtitle pre-extraction: warmed a batch")
-                        }
-                        Err(e) => {
-                            tracing::warn!(error = %e, "subtitle pre-extraction pass failed")
-                        }
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
-                }
-            });
-        }
+        // Subtitle pre-extraction is a scheduled task (`warm_subtitles`),
+        // registered below when `[subtitles] pre_extract` is on.
         state = state.with_subtitles(subtitle_service);
     }
+
+    // Wire the download service with configured cache dir + TTL, and hand it
+    // the subtitle service so a requested track can be burned into the
+    // offline rendition.
+    let subtitle_service = state.subtitle_service.clone();
+    state = state.with_downloads(
+        wire_download_service(
+            pool.clone(),
+            &config,
+            config_store.clone(),
+            write_actor_handle.clone(),
+        )
+        .with_subtitle_service(subtitle_service),
+    );
 
     // Wire the HLS service with the configured cache dir + TTL and the
     // resolved `[hardware]` encoder (the AppState default is./data/hls,
@@ -727,11 +698,9 @@ async fn main() {
             };
         }
 
-        // Image cache maintenance: a startup pass + a daily
-        // sweep — size-cap LRU eviction (the max_cache_mb budget), orphan-file
-        // removal, and cache-state self-healing. Same driver pattern as the
-        // download/subtitle/activity-feed loops below; the MaintenanceTask
-        // trait is the seam the scheduled-jobs runner will iterate.
+        // Image cache maintenance runs as a scheduled task (`image_maintenance`,
+        // daily) registered below; keep the startup pass so a stale cache is
+        // self-healed immediately on boot.
         {
             use mariner_core::services::{ImageMaintenance, MaintenanceTask};
             let maintenance = ImageMaintenance::new(
@@ -740,17 +709,11 @@ async fn main() {
                 config.images.max_cache_mb,
             )
             .with_write_actor(write_actor_handle.clone());
+            // Background: never block readiness on a large cache sweep.
             tokio::spawn(async move {
                 let now = mariner_core::util::now_secs().unwrap_or(0);
                 let report = maintenance.run(now).await;
                 tracing::info!(?report, "image cache maintenance: startup pass");
-                let mut ticker = tokio::time::interval(std::time::Duration::from_secs(86_400));
-                loop {
-                    ticker.tick().await;
-                    let now = mariner_core::util::now_secs().unwrap_or(0);
-                    let report = maintenance.run(now).await;
-                    tracing::info!(?report, "image cache maintenance: daily sweep");
-                }
             });
         }
     }
@@ -787,89 +750,6 @@ async fn main() {
     // route handlers and the subscribers operate on the same instances.
     state.webhook_service = webhook_service;
     state.activity_feed_service = activity_feed_service;
-
-    // Download TTL is hot — the cleanup interval follows the effective value.
-    let dl_service = state.download_service.clone();
-    let store_for_loop = config_store.clone();
-    tokio::spawn(async move {
-        loop {
-            let ttl = {
-                use mariner_core::config::find_setting_def;
-                match find_setting_def("downloads.ttl_seconds") {
-                    Some(def) => store_for_loop
-                        .get(def)
-                        .as_u64()
-                        .unwrap_or(config.downloads.ttl_seconds),
-                    None => config.downloads.ttl_seconds,
-                }
-            };
-            let interval_secs = if ttl == 0 { 3600 } else { ttl.max(60) / 2 };
-            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
-            match dl_service.cleanup_expired().await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!("cleaned up {n} expired download(s)"),
-                Err(e) => tracing::warn!("download cleanup error: {e}"),
-            }
-        }
-    });
-
-    // HLS session dirs accumulate until their TTL expires — without this loop
-    // the cache grows without bound (~8 GB per 2h transcode) and the session
-    // registry fills with dead entries. `hls.segment_ttl_seconds` is not hot
-    // (the service is built at startup), so the interval follows the service's
-    // fixed TTL: half the TTL, clamped to a sane cadence.
-    let hls_service_for_loop = state.hls_service.clone();
-    tokio::spawn(async move {
-        loop {
-            let ttl_secs = hls_service_for_loop.segment_ttl().as_secs();
-            let interval_secs = if ttl_secs == 0 {
-                3600
-            } else {
-                ttl_secs.max(60) / 2
-            };
-            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
-            match hls_service_for_loop.cleanup_expired().await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!("cleaned up {n} expired HLS session(s)"),
-                Err(e) => tracing::warn!("HLS cleanup error: {e}"),
-            }
-        }
-    });
-
-    // Start the background remux (Direct Stream) cache cleanup: cached fMP4s
-    // older than `remux.ttl_seconds` are evicted on a half-TTL cadence (same
-    // driver pattern as the HLS loop — the cache is a pure function of the
-    // source file, so eviction only bounds disk growth, never correctness).
-    let remux_service_for_loop = state.remux_service.clone();
-    tokio::spawn(async move {
-        loop {
-            let ttl_secs = remux_service_for_loop.ttl().as_secs();
-            let interval_secs = ttl_secs.max(60) / 2;
-            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
-            match remux_service_for_loop.cleanup_expired().await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!("cleaned up {n} expired remux cache file(s)"),
-                Err(e) => tracing::warn!("remux cache cleanup error: {e}"),
-            }
-        }
-    });
-
-    // Start the background activity-feed cleanup task: hourly prune of entries
-    // past the retention window or the row cap.
-    let feed_service = state.activity_feed_service.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
-            match feed_service
-                .prune_expired(mariner_core::util::now_secs().unwrap_or(0))
-                .await
-            {
-                Ok(0) => {}
-                Ok(n) => tracing::debug!("pruned {n} expired activity-feed entr(ies)"),
-                Err(e) => tracing::warn!("activity-feed cleanup error: {e}"),
-            }
-        }
-    });
 
     state.events = events;
     state.event_broadcast = event_tx;
@@ -941,28 +821,63 @@ async fn main() {
 
     state.scan_orchestrator = orch.clone();
 
-    // Wire the schedule service against the fully-wired orchestrator and
-    // start the background tick: one tick immediately at boot (a schedule
-    // that fell due while the server was down fires within seconds), then
-    // every 60 seconds.
+    // Scan-schedule CRUD service + the generic scheduler engine that ticks it
+    // and every global maintenance task. One 60 s tick replaces the ad-hoc
+    // background loops; the first tick fires immediately so a window that fell
+    // due while the server was down runs within seconds.
     {
-        use mariner_core::services::ScheduleService;
-        let schedule_service = ScheduleService::new(pool.clone(), orch)
+        use mariner_core::services::{
+            builtin_jobs, DbMaintenance, ExecutorRegistry, ImageMaintenance, JobDeps,
+            ScheduleService, SchedulerService,
+        };
+
+        let schedule_service = ScheduleService::new(pool.clone())
             .with_write_actor(write_actor_handle.clone())
             .with_events(state.events.clone());
-        let ticker = schedule_service.clone();
+        state = state.with_schedule_service(schedule_service);
+
+        // Every built-in job is registered from the catalog — see
+        // `core::services::ops::scheduler::builtins`. Adding a job touches only
+        // that module.
+        let registry = ExecutorRegistry::from_jobs(builtin_jobs(JobDeps {
+            scanner: orch,
+            auth: state.auth_service.clone(),
+            activity_feed: state.activity_feed_service.clone(),
+            downloads: state.download_service.clone(),
+            hls: state.hls_service.clone(),
+            remux: state.remux_service.clone(),
+            images: ImageMaintenance::new(
+                pool.clone(),
+                config.images.cache_dir.clone(),
+                config.images.max_cache_mb,
+            )
+            .with_write_actor(write_actor_handle.clone()),
+            db: DbMaintenance::new(write_actor_handle.clone()),
+            subtitles: config
+                .subtitles
+                .pre_extract
+                .then(|| state.subtitle_service.clone()),
+        }));
+
+        let scheduler = SchedulerService::new(pool.clone(), registry)
+            .with_write_actor(write_actor_handle.clone())
+            .with_events(state.events.clone());
+        if let Err(e) = scheduler.ensure_seeded().await {
+            tracing::warn!(error = %e, "scheduled-task seeding failed");
+        }
+        let ticker = scheduler.clone();
         tokio::spawn(async move {
             loop {
                 let now = mariner_core::util::now_secs().unwrap_or(0);
                 match ticker.tick(now).await {
                     Ok(0) => {}
-                    Ok(n) => tracing::info!("scheduled scans fired: {n}"),
-                    Err(e) => tracing::warn!("scan schedule tick error: {e}"),
+                    Ok(n) => tracing::debug!("scheduled tasks fired: {n}"),
+                    Err(e) => tracing::warn!("scheduled-task tick error: {e}"),
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }
         });
-        state = state.with_schedule_service(schedule_service);
+        state = state.with_scheduler_service(scheduler);
     }
 
     // Party background tasks: the 1 Hz transport heartbeat keeps a
@@ -1532,6 +1447,93 @@ fn wire_download_service(
     DownloadService::new(pool, cache_dir, config.downloads.ttl_seconds)
         .with_config_store(config_store)
         .with_write_actor(write_actor)
+}
+
+/// Build one OpenSubtitles provider from its config.
+fn opensubtitles_provider(
+    cfg: &mariner_core::config::SubtitleProviderConfig,
+) -> Result<Box<dyn mariner_core::SubtitleProvider>, mariner_core::SubtitleProviderError> {
+    let mut provider = mariner_core::OpenSubtitlesProvider::new(cfg.api_key.clone())?;
+    if let Some(base) = &cfg.base_url {
+        provider = provider.with_base_url(base.clone());
+    }
+    Ok(Box::new(provider))
+}
+
+/// Build one SubDL provider from its config.
+fn subdl_provider(
+    cfg: &mariner_core::config::SubtitleProviderConfig,
+) -> Result<Box<dyn mariner_core::SubtitleProvider>, mariner_core::SubtitleProviderError> {
+    let mut provider = mariner_core::SubdlProvider::new(cfg.api_key.clone())?;
+    if let Some(base) = &cfg.base_url {
+        provider = provider.with_base_url(base.clone());
+    }
+    Ok(Box::new(provider))
+}
+
+/// Build the configured subtitle providers, in priority order.
+///
+/// Adding a provider is a new row in the spec table — the bin never
+/// special-cases a concrete provider's shape beyond its constructor. A provider
+/// is included only when enabled; keyed providers additionally need a non-empty
+/// key. A provider whose HTTP client fails to build is warned and skipped — one
+/// broken provider must never disable the others.
+///
+/// Podnapisi is intentionally **not** wired: it is unverified against the live
+/// service (non-standard TLS), so it stays out of the selectable set. Its
+/// implementation lives on in `mariner-providers` for a future verification
+/// pass.
+fn build_subtitle_providers(
+    config: &mariner_core::config::SubtitleDownloadConfig,
+) -> Vec<std::sync::Arc<dyn mariner_core::SubtitleProvider>> {
+    use mariner_core::config::SubtitleProviderConfig;
+
+    type Builder =
+        fn(
+            &SubtitleProviderConfig,
+        )
+            -> Result<Box<dyn mariner_core::SubtitleProvider>, mariner_core::SubtitleProviderError>;
+
+    /// One provider's identity, whether it needs a key, its config accessor,
+    /// and its constructor.
+    struct Spec {
+        name: &'static str,
+        keyed: bool,
+        config: fn(&mariner_core::config::SubtitleDownloadConfig) -> &SubtitleProviderConfig,
+        build: Builder,
+    }
+
+    let specs = [
+        Spec {
+            name: "opensubtitles",
+            keyed: true,
+            config: |c| &c.opensubtitles,
+            build: opensubtitles_provider,
+        },
+        Spec {
+            name: "subdl",
+            keyed: true,
+            config: |c| &c.subdl,
+            build: subdl_provider,
+        },
+    ];
+
+    let mut providers: Vec<std::sync::Arc<dyn mariner_core::SubtitleProvider>> = Vec::new();
+    for spec in &specs {
+        let provider_config = (spec.config)(config);
+        if !provider_config.enabled || (spec.keyed && provider_config.api_key.is_empty()) {
+            continue;
+        }
+        match (spec.build)(provider_config) {
+            Ok(provider) => providers.push(std::sync::Arc::from(provider)),
+            Err(e) => tracing::warn!(
+                provider = spec.name,
+                error = %e,
+                "subtitle provider disabled — client build failed"
+            ),
+        }
+    }
+    providers
 }
 
 /// HLS service with the configured cache dir + TTL, upgraded to the

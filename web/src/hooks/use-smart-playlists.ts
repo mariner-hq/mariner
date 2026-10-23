@@ -78,6 +78,20 @@ export function useCreateSmartPlaylist() {
   });
 }
 
+/** Fully replace a playlist's definition (PUT semantics: name, rules, sorts). */
+export function useUpdateSmartPlaylist() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...body }: { id: string } & SmartPlaylistRequest) =>
+      assertOk(await client.smart_playlists.update.put(id, body)),
+    onSuccess: (_playlist, { id }) => {
+      void queryClient.invalidateQueries({ queryKey: smartPlaylistKeys.all });
+      void queryClient.invalidateQueries({ queryKey: smartPlaylistKeys.detail(id) });
+      void queryClient.invalidateQueries({ queryKey: smartPlaylistKeys.items(id) });
+    },
+  });
+}
+
 export function useDeleteSmartPlaylist() {
   const queryClient = useQueryClient();
   return useMutation({

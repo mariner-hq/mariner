@@ -129,6 +129,19 @@ mod tests {
             &format!("/movies/{name}.mkv"),
         )
         .await;
+        let t = mariner_core::test_support::now_secs();
+        mariner_core::test_support::insert_media_metadata(
+            handle,
+            &mariner_core::NewMediaMetadata::builder()
+                .media_item_id(item.id.clone())
+                .title(name.to_owned())
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid metadata"),
+        )
+        .await
+        .expect("insert metadata");
         item.id
     }
 
@@ -302,6 +315,21 @@ mod tests {
             "/movies/hidden.mkv",
         )
         .await;
+        let t = mariner_core::test_support::now_secs();
+        for (item, title) in [(&visible.id, "Visible"), (&concealed.id, "Concealed")] {
+            mariner_core::test_support::insert_media_metadata(
+                &db.handle,
+                &mariner_core::NewMediaMetadata::builder()
+                    .media_item_id(item.clone())
+                    .title(title.to_owned())
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .expect("valid metadata"),
+            )
+            .await
+            .expect("insert metadata");
+        }
 
         let (state, token) =
             crate::test_helpers::standard_user_state(&db, std::slice::from_ref(&granted.id), None)

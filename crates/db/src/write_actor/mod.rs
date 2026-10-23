@@ -7,20 +7,21 @@
 use crate::models::{
     album::{self, NewAlbum},
     artist::{self, Artist},
+    duplicate_resolution::DuplicateAction,
     marker_analysis::{AnalysisStatus, AttemptCountOp},
     media_item::NewMediaItem,
     profile::NewProfile,
     tv_season::{self, TvSeason},
     tv_show::{self, TvShow},
     user::NewUser,
-    LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker,
+    LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker, UpsertPlaybackState,
 };
 use crate::util::normalize_genre_name;
 use crate::{
-    AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId, MediaAudioTrackId,
-    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
-    MediaMetadataId, MediaTechnicalInfoId, PersonId, ProfileId, ProviderIdRowId, SeasonId, ShowId,
-    SubtitleId, TrailerId, UserId,
+    AlbumId, ArtistId, CompanyId, DeviceId, DuplicateResolutionId, GenreId, ImageId, ItemId,
+    LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId, MediaItemCrewId,
+    MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaTechnicalInfoId, PersonId,
+    PlaybackStateId, ProfileId, ProviderIdRowId, SeasonId, ShowId, SubtitleId, TrailerId, UserId,
 };
 use futures_util::FutureExt;
 use mariner_types::probe::classify_chapter;
@@ -239,6 +240,30 @@ impl WriteActorHandle {
         Ok(())
     }
 
+    /// Delete duplicate members and record their resolution in one savepoint —
+    /// the DB can never be left with members removed but no resolution.
+    pub async fn resolve_duplicates(
+        &self,
+        request: ResolveDuplicatesWrite,
+    ) -> Result<(), WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_high(WriteCommand::ResolveDuplicates { request, reply: tx })?;
+        rx.await.map_err(|_| WriteError::NotRunning)??;
+        Ok(())
+    }
+
+    /// Keep only the newest `keep` runs of one scheduled task. Background
+    /// housekeeping, so it uses the low-priority lane.
+    pub async fn prune_task_runs(&self, task_id: String, keep: i64) -> Result<u64, WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_low(WriteCommand::PruneTaskRuns {
+            task_id,
+            keep,
+            reply: tx,
+        })?;
+        rx.await.map_err(|_| WriteError::NotRunning)?
+    }
+
     /// Send a `ScaffoldTvHierarchy` command and await the `(title, season) →
     /// SeasonId` map. Background write (scan pipeline), so it uses `send_low`.
     pub async fn scaffold_tv_hierarchy(
@@ -259,6 +284,18 @@ impl WriteActorHandle {
 // ---------------------------------------------------------------------------
 // WriteCommand enum
 // ---------------------------------------------------------------------------
+
+/// Cohesive inputs for a duplicate resolution write — the delete-members +
+/// record-resolution savepoint is one command.
+#[derive(Debug)]
+pub struct ResolveDuplicatesWrite {
+    pub id: DuplicateResolutionId,
+    pub group_key: String,
+    pub action: DuplicateAction,
+    pub item_ids: Vec<ItemId>,
+    pub resolved_by: Option<String>,
+    pub resolved_at: i64,
+}
 
 /// Every write intent in the application.
 #[allow(clippy::large_enum_variant)]
@@ -365,6 +402,12 @@ pub enum WriteCommand {
     DeleteExpiredSessions {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+    /// Keep only the newest `keep` runs of one scheduled task.
+    PruneTaskRuns {
+        task_id: String,
+        keep: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
     /// Revoke every session except the one bearing `keep_token` — the
     /// admin's own device survives a mass sign-out (settings page).
     DeleteAllSessionsExcept {
@@ -385,6 +428,12 @@ pub enum WriteCommand {
     },
     DeleteItem {
         item_id: ItemId,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Delete duplicate members and record the group's resolution in one
+    /// savepoint, so the two can never diverge.
+    ResolveDuplicates {
+        request: ResolveDuplicatesWrite,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     ScaffoldTvHierarchy {
@@ -416,6 +465,38 @@ pub enum WriteCommand {
         profile_kind: ProfileKind,
         profile_avatar_key: Option<String>,
         profile_max_content_rating: Option<String>,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+
+    /// Atomic playback-state upsert that also maintains the completed-viewing
+    /// counter — one statement, so a concurrent position update can never
+    /// clobber a completion or its `play_count` increment.
+    UpsertPlaybackState {
+        id: PlaybackStateId,
+        params: UpsertPlaybackState,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+
+    /// Merge one client device into another — atomic across `sessions` and
+    /// `devices`, so a failure can never leave sessions on a device still
+    /// presented as live.
+    MergeDevices {
+        from: DeviceId,
+        into: DeviceId,
+        last_seen_at: i64,
+        now: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+
+    /// End every session on a device and delete it (with every device merged
+    /// into it) — atomic, so a revoke never leaves an emptied device behind.
+    RevokeDevice {
+        id: DeviceId,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+
+    /// Refresh SQLite query-planner statistics (`PRAGMA optimize`).
+    OptimizeDatabase {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
@@ -466,6 +547,7 @@ pub enum TableName {
     Libraries,
     Users,
     Sessions,
+    Devices,
     UserFavorites,
     PlaybackState,
     Collections,
@@ -492,8 +574,10 @@ pub enum TableName {
     TvSeasons,
     AppSettings,
     Backups,
-    ScanSchedules,
+    ScheduledTasks,
+    TaskRuns,
     ProviderIds,
+    ProviderScores,
     MediaItemTrailers,
     TvShowTrailers,
     TvSeasonTrailers,
@@ -505,6 +589,7 @@ pub enum TableName {
     MediaItemCompanies,
     MediaMarkers,
     MarkerAnalysis,
+    DuplicateResolutions,
 }
 
 impl TableName {
@@ -514,6 +599,7 @@ impl TableName {
             TableName::Libraries => "libraries",
             TableName::Users => "users",
             TableName::Sessions => "sessions",
+            TableName::Devices => "devices",
             TableName::UserFavorites => "user_favorites",
             TableName::PlaybackState => "playback_state",
             TableName::Collections => "collections",
@@ -540,8 +626,10 @@ impl TableName {
             TableName::TvSeasons => "tv_seasons",
             TableName::AppSettings => "app_settings",
             TableName::Backups => "backups",
-            TableName::ScanSchedules => "scan_schedules",
+            TableName::ScheduledTasks => "scheduled_tasks",
+            TableName::TaskRuns => "task_runs",
             TableName::ProviderIds => "provider_ids",
+            TableName::ProviderScores => "provider_scores",
             TableName::MediaItemTrailers => "media_item_trailers",
             TableName::TvShowTrailers => "tv_show_trailers",
             TableName::TvSeasonTrailers => "tv_season_trailers",
@@ -553,6 +641,7 @@ impl TableName {
             TableName::MediaItemCompanies => "media_item_companies",
             TableName::MediaMarkers => "media_markers",
             TableName::MarkerAnalysis => "marker_analysis",
+            TableName::DuplicateResolutions => "duplicate_resolutions",
         }
     }
 }
@@ -985,6 +1074,10 @@ impl WriteActor {
                 .execute_delete_expired_sessions()
                 .await
                 .map(CommandOutcome::Rows),
+            WriteCommand::PruneTaskRuns { task_id, keep, .. } => self
+                .execute_prune_task_runs(task_id, *keep)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::DeleteAllSessionsExcept { keep_token, .. } => self
                 .execute_delete_all_sessions_except(keep_token)
                 .await
@@ -1003,6 +1096,10 @@ impl WriteActor {
                 .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::DeleteItem { item_id, .. } => self
                 .execute_delete_item(item_id)
+                .await
+                .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::ResolveDuplicates { request, .. } => self
+                .execute_resolve_duplicates(request)
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::ScaffoldTvHierarchy {
@@ -1091,6 +1188,28 @@ impl WriteActor {
                 ..
             } => self
                 .execute_generic_upsert(*table, columns, values, conflict_columns, update_columns)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::UpsertPlaybackState { id, params, .. } => self
+                .execute_upsert_playback_state(id, params)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::MergeDevices {
+                from,
+                into,
+                last_seen_at,
+                now,
+                ..
+            } => self
+                .execute_merge_devices(from, into, *last_seen_at, *now)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::RevokeDevice { id, .. } => self
+                .execute_revoke_device(id)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::OptimizeDatabase { .. } => self
+                .execute_optimize_database()
                 .await
                 .map(CommandOutcome::Rows),
             #[cfg(any(test, feature = "test-utils"))]
@@ -1187,16 +1306,22 @@ impl WriteActor {
             | WriteCommand::MarkMissingBatch { reply, .. }
             | WriteCommand::ActivatePinOverride { reply, .. }
             | WriteCommand::DeleteExpiredSessions { reply, .. }
+            | WriteCommand::PruneTaskRuns { reply, .. }
             | WriteCommand::DeleteAllSessionsExcept { reply, .. }
             | WriteCommand::DeleteUserSessionsExcept { reply, .. }
             | WriteCommand::DeleteLibrary { reply, .. }
             | WriteCommand::DeleteItem { reply, .. }
+            | WriteCommand::ResolveDuplicates { reply, .. }
             | WriteCommand::CreateUserWithProfile { reply, .. }
             | WriteCommand::UpdateUserWithProfile { reply, .. }
             | WriteCommand::GenericInsert { reply, .. }
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }
             | WriteCommand::GenericUpsert { reply, .. }
+            | WriteCommand::UpsertPlaybackState { reply, .. }
+            | WriteCommand::MergeDevices { reply, .. }
+            | WriteCommand::RevokeDevice { reply, .. }
+            | WriteCommand::OptimizeDatabase { reply, .. }
             | WriteCommand::ReplaceMarkers { reply, .. }
             | WriteCommand::ClearManualMarkers { reply, .. }
             | WriteCommand::UpsertMarkerAnalysis { reply, .. } => ReplyChannel::Rows(reply),
@@ -1206,12 +1331,17 @@ impl WriteActor {
     }
 }
 
+mod artwork;
 mod batch;
+mod devices;
 mod enrich;
 mod generic;
 mod linkage;
+mod maintenance;
 mod markers;
+mod playback;
 mod probe;
+mod scores;
 mod sessions;
 
 #[cfg(test)]
