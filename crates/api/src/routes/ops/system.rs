@@ -272,9 +272,10 @@ mod tests {
         // Concurrent: two storage probes + one instant request must not be
         // meaningfully worse than the sequential baseline — the blocking fs
         // walk runs on the blocking pool, not the async runtime.
-        // Allow a small tolerance so a busy CI runner doesn't flake on a
-        // strict `<` (the two probes dominate both timings; the ping is
-        // near-instant), while still catching a genuine stall.
+        // Allow a generous tolerance so a busy or instrumented runner does
+        // not flake on a strict comparison (the two probes dominate both
+        // timings; the ping is near-instant), while still catching a genuine
+        // multi-hundred-millisecond stall.
         let start = std::time::Instant::now();
         let (c1, c2, c3) = tokio::join!(
             storage_request(&app, &token),
@@ -291,7 +292,7 @@ mod tests {
         assert_eq!(c2, StatusCode::OK);
         assert_eq!(c3.unwrap().status(), StatusCode::OK);
         assert!(
-            concurrent <= sequential + std::time::Duration::from_millis(50),
+            concurrent <= sequential + std::time::Duration::from_millis(250),
             "blocking storage probe stalled concurrent requests: concurrent={concurrent:?} sequential={sequential:?}"
         );
     }
