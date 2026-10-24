@@ -780,24 +780,61 @@ fn build_hls_command(
     cmd
 }
 
-/// Wait up to `grace` for the transcode process to exit on its own. Returns
-/// `Ok(true)` when it exited (any status) and `Ok(false)` when it was still
-/// running at the deadline. The handle is not consumed, so a healthy process
-/// keeps running untouched — only an early exit (a startup failure) is
-/// reported.
-pub async fn exited_early(
+/// How a transcode's startup wait ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupState {
+    /// The process exited (any status) within the grace — a startup failure
+    /// or a legitimately completed short tail, both owned by the caller's
+    /// exit logic.
+    Exited,
+    /// The master playlist appeared while the process was still running:
+    /// ffmpeg only writes it after the ladder's first segment is encoded, so
+    /// the stage is proven healthy. This is the fast path — a healthy session
+    /// returns as soon as its first segment lands instead of burning the
+    /// whole grace.
+    Ready,
+    /// The grace elapsed with the process still running and no master
+    /// playlist yet (a slow first segment) — the stage is alive, just not
+    /// ready; the caller's bounded manifest wait takes over.
+    Running,
+}
+
+/// Poll interval for the startup wait: fine enough to return on a ~200–500 ms
+/// first segment, cheap enough to run one `try_wait` + `stat` pair per tick.
+const STARTUP_POLL: Duration = Duration::from_millis(100);
+
+/// Wait up to `grace` for the transcode to either exit or write its master
+/// playlist, whichever comes first.
+///
+/// A healthy hardware encoder never exits, so waiting only for an exit burns
+/// the whole grace on every session start. The master playlist is a positive
+/// health signal — ffmpeg writes `master.m3u8` only after the ladder has
+/// encoded its first segment — so [`StartupState::Ready`] lets the caller
+/// return as soon as the encoder proves itself.
+///
+/// An exit always wins over a written playlist: a process that died after
+/// writing one is still a startup failure (non-zero) or a completed tail
+/// (zero), and the caller's existing exit logic must handle it.
+pub async fn wait_for_startup(
     handle: &mut HlsTranscodeHandle,
+    master_playlist: &Path,
     grace: Duration,
-) -> std::io::Result<bool> {
+) -> std::io::Result<StartupState> {
     let deadline = tokio::time::Instant::now() + grace;
     loop {
         if handle.try_wait()?.is_some() {
-            return Ok(true);
+            return Ok(StartupState::Exited);
+        }
+        if tokio::fs::try_exists(master_playlist)
+            .await
+            .unwrap_or(false)
+        {
+            return Ok(StartupState::Ready);
         }
         if tokio::time::Instant::now() >= deadline {
-            return Ok(false);
+            return Ok(StartupState::Running);
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(STARTUP_POLL).await;
     }
 }
 
@@ -2439,7 +2476,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn exited_early_detects_a_fast_failing_encoder() {
+    async fn wait_for_startup_detects_a_fast_failing_encoder() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let Some(input) = generate_test_input(tmp.path(), 2).await else {
             return;
@@ -2476,10 +2513,15 @@ mod tests {
         .await
         .expect("HLS transcode should start");
 
-        assert!(
-            exited_early(&mut handle, Duration::from_secs(10))
-                .await
-                .expect("try_wait"),
+        assert_eq!(
+            wait_for_startup(
+                &mut handle,
+                &output_dir.join("master.m3u8"),
+                Duration::from_secs(10)
+            )
+            .await
+            .expect("try_wait"),
+            StartupState::Exited,
             "a failing encoder must be detected as an early exit"
         );
         assert_eq!(
@@ -2497,8 +2539,84 @@ mod tests {
         );
     }
 
+    /// The fast path: once the master playlist exists, a still-running
+    /// transcode is healthy and must be returned immediately instead of
+    /// waiting out the whole startup grace (the 4 s per-session latency).
     #[tokio::test]
-    async fn exited_early_leaves_a_healthy_transcode_alone() {
+    async fn wait_for_startup_returns_ready_as_soon_as_the_master_lands() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let master = tmp.path().join("master.m3u8");
+        tokio::fs::write(&master, b"#EXTM3U\n").await.unwrap();
+
+        let child = tokio::process::Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn sleep");
+        let mut handle = HlsTranscodeHandle {
+            child,
+            session_dir: tmp.path().to_path_buf(),
+            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            reaped: false,
+        };
+
+        let started = tokio::time::Instant::now();
+        assert_eq!(
+            wait_for_startup(&mut handle, &master, Duration::from_secs(10))
+                .await
+                .expect("try_wait"),
+            StartupState::Ready,
+            "a written master playlist must be treated as a healthy stage"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "the ready check must not burn the grace, took {:?}",
+            started.elapsed()
+        );
+        drop(handle);
+    }
+
+    /// Alive but slow: no master, no exit → the grace elapses and the caller
+    /// falls through to its bounded manifest wait instead of cascading a
+    /// fallback for a process that is still running.
+    #[tokio::test]
+    async fn wait_for_startup_reports_running_after_the_grace() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+
+        let child = tokio::process::Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn sleep");
+        let mut handle = HlsTranscodeHandle {
+            child,
+            session_dir: tmp.path().to_path_buf(),
+            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            reaped: false,
+        };
+
+        assert_eq!(
+            wait_for_startup(
+                &mut handle,
+                &tmp.path().join("master.m3u8"),
+                Duration::from_millis(300)
+            )
+            .await
+            .expect("try_wait"),
+            StartupState::Running,
+            "a live process without a master playlist is not a startup failure"
+        );
+        drop(handle);
+    }
+
+    #[tokio::test]
+    async fn wait_for_startup_leaves_a_healthy_transcode_alone() {
         let has_ffmpeg = tokio::process::Command::new("ffmpeg")
             .arg("-version")
             .output()
@@ -2506,7 +2624,9 @@ mod tests {
             .map(|o| o.status.success())
             .unwrap_or(false);
         if !has_ffmpeg {
-            eprintln!("skipping exited_early_leaves_a_healthy_transcode_alone: ffmpeg not found");
+            eprintln!(
+                "skipping wait_for_startup_leaves_a_healthy_transcode_alone: ffmpeg not found"
+            );
             return;
         }
 
@@ -2541,10 +2661,15 @@ mod tests {
             reaped: false,
         };
 
-        assert!(
-            !exited_early(&mut handle, Duration::from_millis(300))
-                .await
-                .expect("try_wait"),
+        assert_eq!(
+            wait_for_startup(
+                &mut handle,
+                &std::path::PathBuf::from("/tmp/does-not-exist-master.m3u8"),
+                Duration::from_millis(300)
+            )
+            .await
+            .expect("try_wait"),
+            StartupState::Running,
             "a running transcode must not be treated as an early exit"
         );
         // Drop kills the child — no dangling process between tests.

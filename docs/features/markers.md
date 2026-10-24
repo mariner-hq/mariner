@@ -129,7 +129,7 @@ The skip rules are therefore deterministic:
 Near-end seeks stalled at loading for two days (v1 retest 2026-09-02/03);
 the root cause was server-side, not the tail itself: a re-anchored session
 that encodes the last seconds finishes quickly and exits 0, and the HLS
-service's 4 s startup-failure grace mistook that successful completion for a
+service's startup-failure grace mistook that successful completion for a
 broken encoder — killing the session and churning the whole encoder-fallback
 chain. Fixed in the HLS service: only a non-zero exit, or a clean exit that
 never wrote the master playlist, falls back. The progress bar near-end scrub
