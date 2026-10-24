@@ -83,6 +83,7 @@ pub fn build_untrusted_download_client() -> Result<HttpClient, ProviderError> {
 /// is routed through the proxy and fails (e.g. HTTP 511) instead of reaching
 /// the mock. Tests mock network calls — they must never go through a proxy.
 #[cfg(any(test, feature = "test-utils"))]
+#[allow(clippy::expect_used)]
 pub fn build_test_http_client() -> HttpClient {
     reqwest::Client::builder()
         .no_proxy()

@@ -1,4 +1,17 @@
+---
+id: 006
+title: "Error handling"
+status: amended
+area: backend
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-006.sh
+---
+
 # ADR-006: Error handling
+
+## Rule
+
 - `core`: `thiserror`-derived error enums per module, no `anyhow`
 - `api` / `mariner`: `anyhow` at the boundary, converted to proper HTTP
   error responses in `api`
@@ -32,3 +45,7 @@ table. The table must be kept in sync with the enum match arms.
 **Amendment (2026-10-03):** each leaf crate owns its own `thiserror` error
 enum; core maps leaf errors and re-exports the ones `ApiError` converts
 (ADR-073). The `ApiError` exhaustiveness guard above is unchanged.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-006.sh` — enforces this decision.

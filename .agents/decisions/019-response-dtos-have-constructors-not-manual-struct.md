@@ -1,4 +1,17 @@
+---
+id: 019
+title: "Response DTOs have constructors, not manual struct literals in handlers"
+status: accepted
+area: api
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-019.sh
+---
+
 # ADR-019: Response DTOs have constructors, not manual struct literals in handlers
+
+## Rule
+
 Every API response DTO in `crates/api/src/routes/dto.rs` that is built
 from domain types must expose a named constructor (e.g. `from_item`,
 `from_library`) that takes references to the domain types and produces
@@ -28,3 +41,7 @@ This prevents three problems:
 
 New DTOs added in future tasks must follow this pattern from their first
 commit -- do not treat it as a refactor to do later.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-019.sh` — enforces this decision.

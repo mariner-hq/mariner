@@ -1,4 +1,16 @@
+---
+id: 083
+title: "Items without usable metadata are hidden from user-facing listings"
+area: backend
+date: 2026-10-04
+status: accepted
+enforced_by:
+  - crates/core/src/services/catalog/library.rs
+---
+
 # ADR-083: Items without usable metadata are hidden from user-facing listings
+
+## Rule
 
 Breaks the earlier behavior where an unenriched item surfaced everywhere as a
 card with the Mariner mark and its UUID as the title. That is a broken product
@@ -29,3 +41,7 @@ must pay for an item that has nothing to show.
   the home feed; pagination totals must use the same predicate as the rows.
 - Enrichment remains the path that makes an item presentable; the admin
   resolve workflow is the human fallback.
+
+## Enforcement
+
+- `crates/core/src/services/catalog/library.rs` — the tests that prove this decision.

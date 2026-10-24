@@ -101,9 +101,15 @@ pipeline), it needs a written decision **before** the code:
    deliberate stance, recorded in MAR-042's out-of-scope note in
    `.agents/tasks/COMPLETED.md`). The maintainer will either accept,
    counter-propose, or reject.
-3. **Land the ADR with the code.** Once agreed, the ADR entry is added
-   to `.agents/decisions/README.md` and the implementation must follow it. The
-   ADR is then binding for everyone, including the maintainer.
+3. **Land the ADR with the code.** Once agreed, add the ADR file with its
+   front-matter (`id`, `title`, `status`, `area`, `date`, `enforced_by`),
+   write the rule under `## Rule`, and add the executable guard or test that
+   proves it. A rule that cannot be mechanically checked must be marked
+   `status: policy` with `enforced_by: []`. Then run
+   `python3 scripts/adr/adr.py index --write` to regenerate
+   `.agents/decisions/README.md` — never edit that table by hand. The
+   implementation must follow the ADR; it is binding for everyone, including
+   the maintainer.
 
 ## Code conventions
 
@@ -244,15 +250,25 @@ Mariner's `/api/v1` is documented in the compile-time OpenAPI spec
 Run these before opening a PR -- every one of them is run in review:
 
 ```bash
-bash scripts/verify.sh   # check + fmt + clippy -D warnings + tests
+bash scripts/verify.sh          # change-scoped, runs independent gates in parallel
+bash scripts/verify.sh --all    # every gate (release / cross-cutting changes)
+bash scripts/verify.sh --only=rust-test,web-lint
 ```
 
-which runs, in order:
+The gates are separate scripts you can run alone:
 
-- `cargo check --workspace`
-- `cargo fmt --all -- --check`
-- `cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo test --workspace`
+- `scripts/verify/rust-check.sh` — `cargo check --workspace` + production-mode `cargo check -p api`
+- `scripts/verify/rust-fmt.sh` — `cargo fmt --all -- --check`
+- `scripts/verify/rust-clippy.sh` — `cargo clippy --workspace --all-targets -- -D warnings`
+- `scripts/verify/rust-test.sh` — `cargo test --workspace`
+- `scripts/verify/guards.sh` — ADR format/index/guards
+- `scripts/verify/crate-graph.sh` — the ADR-073 edge table
+- `scripts/verify/web-{typecheck,lint,test,build}.sh` — the web gates
+- `scripts/verify/openapi-drift.sh` — regenerates the spec/client and fails on drift
+- `scripts/verify/rust-coverage.sh` / `web-coverage.sh` — run the tests and enforce the coverage floors (used by `--all` and CI; the plain test gates are scoped/local)
+
+CI runs each gate as its own job. Every job calls these same scripts, so a
+green local run and a green CI run mean the same thing.
 
 For a second opinion against the conventions, the maintainer also runs
 a convention review pass. If you have access to one, run it too; it

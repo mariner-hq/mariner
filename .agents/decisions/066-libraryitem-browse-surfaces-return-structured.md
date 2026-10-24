@@ -1,4 +1,17 @@
+---
+id: 066
+title: "`LibraryItem` — browse surfaces return structured, tagged entries"
+area: backend
+date: 2026-10-04
+status: amended
+enforced_by:
+  - crates/api/src/routes/catalog/browse.rs
+---
+
 # ADR-066: `LibraryItem` — browse surfaces return structured, tagged entries
+
+## Rule
+
 Browse/listing endpoints return a discriminated `LibraryItem` DTO, never a
 flat `ItemResponse` pile: `kind`-tagged entries (`movie`/`music`/`tv`), where
 a TV entry carries its full show → seasons → episodes subtree.
@@ -32,3 +45,7 @@ now includes the home feed's `up_next` rail. Its entries are episodes (a file,
 not a show subtree), and they carry two list-specific nullable fields —
 `show_title` and `season_number`, null on every other surface — so the card can
 say *which* show and season it is recommending.
+
+## Enforcement
+
+- `crates/api/src/routes/catalog/browse.rs` — the tests that prove this decision.

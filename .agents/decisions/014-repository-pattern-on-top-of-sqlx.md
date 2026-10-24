@@ -1,4 +1,17 @@
+---
+id: 014
+title: "Repository pattern on top of sqlx"
+status: amended
+area: backend
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-014.sh
+---
+
 # ADR-014: Repository pattern on top of sqlx
+
+## Rule
+
 No ORM (ADR-003 stands), but no raw `sqlx::query!`/`sqlx::query_as!`
 calls scattered outside `crates/core/src/models/` either. Every table
 gets exactly one module in `crates/core/src/models/` (e.g.
@@ -35,3 +48,7 @@ with no compile-time query macros, no `.sqlx` directory, and no
 **Amendment (2026-10-04):** the repository layer now lives in `mariner-db`
 (`crates/db/src/models/`) and the write templates in
 `crates/db/src/write_actor.rs`; the paths above are superseded by ADR-073.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-014.sh` — enforces this decision.

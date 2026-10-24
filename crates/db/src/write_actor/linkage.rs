@@ -712,7 +712,7 @@ impl WriteActor {
                                     }
                                     db_norm = Some(map);
                                 }
-                                db_norm.as_ref().unwrap().get(&norm).cloned()
+                                db_norm.as_ref().and_then(|m| m.get(&norm)).cloned()
                             }
                         };
                         match by_norm {

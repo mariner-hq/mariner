@@ -11,6 +11,8 @@ const formatHours = (n: number) => `${n}h`;
 export const strings = {
   brand: {
     name: "Mariner",
+    wordmark: "MARINER",
+    wordmarkTagline: "SELF-HOSTED MEDIA SERVER",
     tagline: "Your media. Your server. Your rules, forever.",
     footer: "© Mariner Media Server. Community Funded.",
     footerDocs: "Documentation",

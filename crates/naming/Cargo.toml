@@ -6,3 +6,6 @@ license.workspace = true
 
 [dependencies]
 mariner-types = { path = "../types" }
+
+[lints]
+workspace = true

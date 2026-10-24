@@ -1,3 +1,4 @@
+/* eslint-disable react/no-array-index-key -- static illustration rows */
 import type { ReactNode } from "react";
 import { Accessibility, Bell, Film, Heart, Home, Library, LogOut, Search, Tags, User } from "lucide-react";
 import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
@@ -56,7 +57,7 @@ function Rail({ focus }: { focus?: boolean }) {
       )}
     >
       {RAIL_ICONS.map((Icon, index) => (
-        <div
+                <div
           key={index}
           className={cn("flex items-center gap-2 rounded-md px-2 py-1.5", index === 0 && "bg-accent-sea-glass/15")}
         >
@@ -75,7 +76,7 @@ function Rows({ count = 4 }: { count?: number }) {
   return (
     <div className="flex gap-2">
       {Array.from({ length: count }).map((_, index) => (
-        <div key={index} className="flex-1 space-y-1.5">
+                <div key={index} className="flex-1 space-y-1.5">
           <Poster className="aspect-[2/3] w-full" />
           <Bar className="w-4/5" />
           <Bar className="w-2/5" />
@@ -146,7 +147,7 @@ function SearchPalette() {
       </div>
       <div className="mt-3 grid grid-cols-5 gap-2">
         {Array.from({ length: 5 }).map((_, index) => (
-          <div key={index} className="space-y-1">
+                    <div key={index} className="space-y-1">
             <Poster className="aspect-[2/3] w-full" />
             <Bar className="w-4/5" />
           </div>

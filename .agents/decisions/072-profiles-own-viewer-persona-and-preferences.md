@@ -1,4 +1,17 @@
+---
+id: 072
+title: "Profiles own viewer persona and preferences"
+area: backend
+date: 2026-10-04
+status: amended
+enforced_by:
+  - crates/db/src/models/profile/tests.rs
+---
+
 # ADR-072: Profiles own viewer persona and preferences
+
+## Rule
+
 MAR-155 introduced a **profile** as the viewer persona distinct from the
 account and the device, with **strict 1:1 account↔profile and no profile
 switching** (a deliberate v1 simplification; multi-profile is a future
@@ -60,3 +73,7 @@ types and validators (`profile.rs`, `preferences.rs`, `services/profile.rs`,
 `models/profile/*`, `models/profile_preference.rs`) across the new
 `mariner-types`/`mariner-db`/`mariner-core` boundaries. The decision is
 otherwise unchanged.
+
+## Enforcement
+
+- `crates/db/src/models/profile/tests.rs` — the tests that prove this decision.

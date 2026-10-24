@@ -1,10 +1,21 @@
+---
+id: 074
+title: "Data lifecycle -- RESTRICT by default, CASCADE exceptions, explicit retention"
+status: accepted
+area: backend
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-074.sh
+---
+
 # ADR-074: Data lifecycle -- RESTRICT by default, CASCADE exceptions, explicit retention
 
-The schema and docs have cited "ADR-011" for two unrelated policies that
-ADR-011 (*Human-in-the-loop*) does not state: foreign-key delete behaviour
-and activity-feed retention. ADR-011 is about confirmation before critical
-actions, so those citations are dangling. This ADR gives the data-lifecycle
-policy its real home.
+## Rule
+
+The schema and docs previously cited ADR-011 (human confirmation) for two
+unrelated policies it never stated: foreign-key delete behaviour and
+activity-feed retention. This ADR gives the data-lifecycle policy its real
+home.
 
 ## Rules
 
@@ -32,10 +43,14 @@ policy its real home.
   so the library-delete path removes its scan task explicitly
   (`execute_delete_library`).
 - **No silent destructive deletes.** Anything that removes user-visible data
-  goes through ADR-011's confirmation bar.
+  goes through ADR-011's human-confirmation bar.
 
 ## Consequences
 
 - FK policy is a decided question with one home, not folklore.
 - The delete order for any RESTRICT chain must be handled explicitly by the
   caller.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-074.sh` — enforces this decision.

@@ -1,4 +1,17 @@
+---
+id: 077
+title: "Client devices are browser installations, not physical machines"
+area: backend
+date: 2026-10-04
+status: amended
+enforced_by:
+  - crates/db/src/models/device/tests.rs
+---
+
 # ADR-077: Client devices are browser installations, not physical machines
+
+## Rule
+
 MAR-096 added a **device** as the unit the device list shows. A device groups
 the sessions from one client installation so six logins from the same browser
 render as one entry, not six.
@@ -59,3 +72,7 @@ the UUID-per-device model is unchanged.
   the same model (`kind = ios|android|tv`, header-sourced) — the entity is
   designed to accept it; only the source of the token changes.
 - **Trusted-device policy** (skip PIN on trusted devices) — not needed yet.
+
+## Enforcement
+
+- `crates/db/src/models/device/tests.rs` — the tests that prove this decision.

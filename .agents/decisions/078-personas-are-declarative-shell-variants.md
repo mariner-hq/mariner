@@ -1,4 +1,17 @@
+---
+id: 078
+title: "Personas are declarative shell variants, not forked components"
+area: frontend
+date: 2026-10-04
+status: accepted
+enforced_by:
+  - web/src/features/personas/__tests__/persona.test.ts
+---
+
 # ADR-078: Personas are declarative shell variants, not forked components
+
+## Rule
+
 MAR-089 (grandparent) and MAR-081 (kid) render different shells from the
 profile `kind` declared in ADR-072. An earlier attempt during MAR-155 forked
 per-persona components (`KidShell`, `GrandparentShell`) and duplicated tokens,
@@ -31,3 +44,7 @@ then had to be reverted — it was unmaintainable. This ADR fixes the approach.
   dark theme; extracting swappable theme packs is the next step.
 - **Fully simplified kid/grandparent home surfaces** — the shell and nav ship
   now; a distinct home layout is a follow-up.
+
+## Enforcement
+
+- `web/src/features/personas/__tests__/persona.test.ts` — the tests that prove this decision.

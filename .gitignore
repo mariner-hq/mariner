@@ -25,6 +25,11 @@ docs/plans/
 # Web UI (MAR-074)
 web/node_modules/
 web/dist/
+web/coverage/
+
+# Python tooling
+__pycache__/
+*.pyc
 
 # Agent state (local only)
 .agents/context.md

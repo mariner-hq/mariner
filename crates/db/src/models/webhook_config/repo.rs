@@ -123,3 +123,16 @@ pub async fn delete_by_id(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(rows > 0)
 }
+
+/// Whether any webhook config is currently enabled — the subscriber's cheap
+/// cache refresh (the table is admin-sized).
+pub async fn has_enabled(
+    executor: impl sqlx::Executor<'_, Database = Sqlite>,
+) -> Result<bool, ModelError> {
+    let row: (bool,) =
+        sqlx::query_as("SELECT EXISTS(SELECT 1 FROM webhook_configs WHERE enabled = 1)")
+            .fetch_one(executor)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}

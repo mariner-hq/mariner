@@ -1,4 +1,18 @@
+---
+id: 031
+title: "Web UI --- React SPA with generated API types"
+status: accepted
+area: frontend
+date: 2026-10-04
+enforced_by:
+  - scripts/verify/openapi-drift.sh
+  - scripts/adr/guards/adr-031.sh
+---
+
 # ADR-031: Web UI --- React SPA with generated API types
+
+## Rule
+
 The web UI is a React SPA under `web/`, built with Vite and served by
 the Mariner binary in production.
 
@@ -29,3 +43,8 @@ web/src/types/api.ts
 ```
 
 before the change is considered complete.
+
+## Enforcement
+
+- `scripts/verify/openapi-drift.sh` — regenerates the spec/client and fails on drift.
+- `scripts/adr/guards/adr-031.sh` — enforces this decision.

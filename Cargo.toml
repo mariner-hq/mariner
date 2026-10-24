@@ -46,3 +46,8 @@ rusqlite = { version = "0.32", features = ["backup"] }
 # Subtitle provider archives (SubDL/Podnapisi download endpoints return ZIPs).
 # Only deflate is enabled — the formats those providers serve.
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[workspace.lints.clippy]
+# ADR-006: no unwrap/expect in production code.
+unwrap_used = "deny"
+expect_used = "deny"

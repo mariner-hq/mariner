@@ -54,6 +54,7 @@ export function Tabs<T extends string>({
     <div
       ref={tablistRef}
       role="tablist"
+      tabIndex={0}
       onKeyDown={onKeyDown}
       className={cn("flex gap-1 border-b border-outline-variant/30", className)}
     >

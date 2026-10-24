@@ -1,4 +1,17 @@
+---
+id: 079
+title: "One generic background-job scheduler"
+area: backend
+date: 2026-10-04
+status: amended
+enforced_by:
+  - crates/core/src/services/ops/scheduler/tests.rs
+---
+
 # ADR-079: One generic background-job scheduler
+
+## Rule
+
 MAR-067 replaced the pile of ad-hoc `tokio` loops (scan tick, image
 maintenance, download/HLS/remux cleanup, activity prune, subtitle warm) and the
 scan-only `scan_schedules` table with one persisted, admin-visible scheduler.
@@ -59,3 +72,6 @@ primitives) are the follow-up, per ADR-073's earning-a-crate bar. The queue
 engine is tracked as **MAR-160**; the downloads redesign that consumes it is
 **MAR-161**.
 
+## Enforcement
+
+- `crates/core/src/services/ops/scheduler/tests.rs` — the tests that prove this decision.

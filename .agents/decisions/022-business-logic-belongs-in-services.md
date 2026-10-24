@@ -1,4 +1,17 @@
+---
+id: 022
+title: "Business logic belongs in services"
+status: accepted
+area: backend
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-022.sh
+---
+
 # ADR-022: Business logic belongs in services
+
+## Rule
+
 HTTP handlers coordinate requests; they do not implement business logic.
 
 Responsibilities are split as follows:
@@ -30,3 +43,7 @@ Responsibilities are split as follows:
     which build the typed `WriteCommand` payload.
 
 If a handler begins orchestrating multiple repositories or providers, that logic belongs in a service.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-022.sh` — enforces this decision.

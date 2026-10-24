@@ -8,7 +8,7 @@
 
 use crate::util;
 use crate::{UserId, WebhookConfigId};
-use mariner_db::models::webhook_config::{NewWebhookConfig, WebhookConfig};
+use mariner_db::models::webhook_config::{self, NewWebhookConfig, WebhookConfig};
 use mariner_db::models::ModelError;
 use mariner_db::write_actor::WriteActorHandle;
 use reqwest::Url;
@@ -210,12 +210,10 @@ impl WebhookService {
     /// Recompute the "any enabled config" cache from the DB. Called at
     /// startup and after mutations that can flip it to false (delete).
     pub async fn refresh_enabled_cache(&self) -> Result<(), WebhookError> {
-        let row: (bool,) =
-            sqlx::query_as("SELECT EXISTS(SELECT 1 FROM webhook_configs WHERE enabled = 1)")
-                .fetch_one(&self.pool)
-                .await
-                .map_err(|e| WebhookError::Repository(ModelError::DatabaseError(e.to_string())))?;
-        self.has_enabled.store(row.0, Ordering::Relaxed);
+        let enabled = webhook_config::has_enabled(&self.pool)
+            .await
+            .map_err(WebhookError::Repository)?;
+        self.has_enabled.store(enabled, Ordering::Relaxed);
         Ok(())
     }
 

@@ -1140,6 +1140,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         {activeItemId.length > 0 && (
           <div
             ref={stageRef}
+            role="presentation"
             data-testid="player-stage"
             className={cn(
               "fixed bg-black transition-right duration-300",
@@ -1153,6 +1154,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             onMouseDown={poke}
             onKeyDown={poke}
           >
+            {/* eslint-disable-next-line jsx-a11y/media-has-caption -- captions render through SubtitleLayer, not native tracks */}
             <video
               ref={videoRef}
               data-testid="player-video"

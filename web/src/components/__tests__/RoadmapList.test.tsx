@@ -15,13 +15,13 @@ const RELEASES: RoadmapRelease[] = [
     version: "0.9",
     title: "What's new",
     releasedAt: 1788220800,
-    changes: [{ text: "Party mode", kind: "added" }],
+    changes: [{ id: "party-mode", text: "Party mode", kind: "added" }],
   },
   {
     version: "0.8",
     title: "Foundations",
     releasedAt: 1784073600,
-    changes: [{ text: "HLS audio fix", kind: "fixed" }],
+    changes: [{ id: "hls-audio-fix", text: "HLS audio fix", kind: "fixed" }],
   },
 ];
 

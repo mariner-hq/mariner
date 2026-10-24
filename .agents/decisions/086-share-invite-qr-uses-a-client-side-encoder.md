@@ -1,4 +1,16 @@
+---
+id: 086
+title: "The share invite QR uses a client-side encoder"
+area: frontend
+date: 2026-10-04
+status: accepted
+enforced_by:
+  - web/src/pages/admin/shares/__tests__/ShareQr.test.tsx
+---
+
 # ADR-086: The share invite QR uses a client-side encoder
+
+## Rule
 
 An invite link should be joinable by pointing a phone camera at the screen.
 That needs a real, scannable QR code, not a decorative pattern.
@@ -20,3 +32,7 @@ That needs a real, scannable QR code, not a decorative pattern.
 Any new QR surface (e.g. device pairing) should reuse this encoder via the
 shared lazy `ShareQr`/lazy-import pattern rather than adding a second QR
 dependency.
+
+## Enforcement
+
+- `web/src/pages/admin/shares/__tests__/ShareQr.test.tsx` — the tests that prove this decision.

@@ -1,4 +1,17 @@
+---
+id: 033
+title: "Components have clear responsibilities"
+status: accepted
+area: frontend
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-033.sh
+---
+
 # ADR-033: Components have clear responsibilities
+
+## Rule
+
 Components should be cohesive and primarily concerned with rendering and
 user interaction.
 
@@ -16,3 +29,7 @@ user interaction.
 
 The objective is cohesion and readability, not a large number of tiny
 components.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-033.sh` — enforces this decision.

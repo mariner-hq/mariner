@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Shared test helpers for model repository tests.
 //!
 //! Provides an in-memory SQLite pool with migrations applied,

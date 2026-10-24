@@ -1,4 +1,17 @@
+---
+id: 050
+title: "Styling follows the design system"
+status: accepted
+area: frontend
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-050.sh
+---
+
 # ADR-050: Styling follows the design system
+
+## Rule
+
 The design system is the source of truth for visual tokens.
 
 ### Rules
@@ -28,3 +41,7 @@ Sanctioned carve-out — dynamic values no static utility can express:
 
 Styling rules should protect consistency without preventing legitimate
 one-off design work.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-050.sh` — enforces this decision.

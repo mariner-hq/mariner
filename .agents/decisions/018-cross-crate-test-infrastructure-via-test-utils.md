@@ -1,4 +1,17 @@
+---
+id: 018
+title: "Cross-crate test infrastructure via `test-utils` feature"
+status: amended
+area: process
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-018.sh
+---
+
 # ADR-018: Cross-crate test infrastructure via `test-utils` feature
+
+## Rule
+
 When crate A needs access to crate B's test helpers (in-memory DB pool,
 clock stubs, factory functions), crate B gates those helpers behind a
 `test-utils` feature:
@@ -44,3 +57,7 @@ to both as the single facade. Pool init and migrations move into
 unconditionally `pub` inside db (ADR-073), the release bench binary reaches
 repositories without `test-utils`, and its `#[cfg(test)]` seeds use db's
 `test-utils` from `[dev-dependencies]`.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-018.sh` — enforces this decision.

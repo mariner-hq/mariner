@@ -1,4 +1,17 @@
+---
+id: 064
+title: "Keep React boring"
+status: accepted
+area: frontend
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-064.sh
+---
+
 # ADR-064: Keep React boring
+
+## Rule
+
 The frontend should favor explicit, understandable React over clever
 abstractions.
 
@@ -15,3 +28,7 @@ When two approaches provide comparable correctness and maintainability,
 choose the simpler one.
 
 The ADRs are guardrails, not a substitute for engineering judgment.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-064.sh` — enforces this decision.

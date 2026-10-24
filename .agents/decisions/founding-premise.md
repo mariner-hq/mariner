@@ -1,4 +1,17 @@
-# Founding premise (first ADR — deliberately unnumbered): Mariner is a WIP — unpublished, quality and architecture above all
+---
+id: premise
+title: "Mariner is a WIP — unpublished, quality and architecture above all"
+status: accepted
+area: process
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/premise.sh
+---
+
+# ADR-premise: Mariner is a WIP — unpublished, quality and architecture above all
+
+## Rule
+
 Governing premise — read before every other ADR. Mariner is **not a live
 product**: never published anywhere, no users, not deployed, not in ALPHA or
 RC. The repo's only consumers are the people writing it and the code itself.
@@ -25,3 +38,8 @@ Consequences — rights, not risks:
 This premise does not waive product decisions or the "never a guess" UX bar
 (design P7.7). WIP is not permission to cut corners — it is permission to
 **do the right thing without a production excuse**.
+
+## Enforcement
+
+- `scripts/adr/guards/premise.sh` — asserts the WIP posture is stated and that
+  the decision remains registered.
