@@ -64,6 +64,7 @@
 - MAR-120 — AirPlay receiver
 - MAR-051 — Live TV / DVR
 - MAR-158 — Backup/restore depth (migration/version compatibility guard incl. downgrade protection, partial/entity backups, retention + scheduled auto-backup, restore-from-upload, persistent/global restart-required indicator, optional at-rest encryption)
+- MAR-163 — Hardware-probe exponential-backoff recovery (HLS): the `[hardware]` encoder probe runs once at boot (`crates/mariner/src/main.rs`) and fails closed to software until restart, so a GPU that recovers later is never re-probed (per-session fallback already covers transient session failures — this closes the boot-probe lockout). Extract the boot resolution into `resolve(config, output_codec)`, make `HlsService`'s encoder + AV1 state a shared `Arc<RwLock<…>>`, and start a background supervisor only when the boot probe failed: re-run the full resolution after `min(base * 2^attempt, max)` (default 30 s → 15 min), probe immediately on a `device_fingerprint` change, then swap the state and publish `hardware.recovered`. Add `[hardware.recovery]` (`enabled`, `base_seconds`, `max_seconds`) + admin status (`resolved`, `degraded`, `last_error`, `next_probe_in`). Phase 2: re-arm the backoff from consecutive per-session HW fallbacks so a GPU that dies after boot gets the same recovery. Precedent: trickplay's device-change/grace breaker (`crates/media/src/trickplay.rs`).
 
 ## Release Prep
 - MAR-131 — Consolidate SQL migrations before 0.1.0

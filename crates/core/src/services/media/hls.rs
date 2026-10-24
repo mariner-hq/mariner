@@ -193,11 +193,18 @@ pub enum HlsServiceError {
 /// it for hardware that can handle concurrent ladder encodes.
 const DEFAULT_MAX_CONCURRENT_HLS: usize = 1;
 
-/// How long an NVENC session gets to prove it can encode before the service
-/// falls back to software. A healthy transcode runs for the whole media
-/// duration and never exits within this window; a broken hardware encoder
-/// fails in well under a second.
-const HW_STARTUP_GRACE: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long a freshly spawned transcode gets to produce its master playlist
+/// or exit before the service gives up on the startup verdict.
+///
+/// This is the ONE bound for both jobs: confirming the stage is healthy
+/// (master written) and catching a hardware stage that died at startup. The
+/// wait returns the moment the master playlist lands — ffmpeg writes it only
+/// after the first segment is encoded — so a healthy hardware session costs
+/// ~first-segment time, not this window. Only a session that signals neither
+/// (a hung process, or a first segment slower than this) waits the whole
+/// budget and then hands off to the client's manifest poll. A broken encoder
+/// fails in well under a second, so this leaves a 2x+ margin.
+const STARTUP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How long an HLS session may go without any segment/playlist request
 /// before its transcode is killed and the session dir removed. The serving
@@ -285,17 +292,6 @@ const DEFAULT_PAUSE_GRACE_SECONDS: u64 = 20;
 fn default_hls_audio_passthrough_codecs() -> Vec<String> {
     Vec::new()
 }
-
-/// How long `start_session` waits for ffmpeg to write `master.m3u8` before
-/// returning the session (Issue 14). The client polls the master immediately
-/// after `/hls` responds; without this wait the first 1-3 requests 404 (the
-/// playlist appears only after the first segment lands, ~200-500 ms on the
-/// NAS). Bounded so a pathological first segment never blocks the response
-/// forever — the client's manifest retry covers the rare miss.
-const MASTER_PLAYLIST_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// Poll interval while waiting for `master.m3u8`.
-const MASTER_PLAYLIST_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// How often the session-lifetime task checks the dir mtime for idleness.
 const IDLE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
@@ -832,17 +828,27 @@ impl HlsService {
 
         // A hardware ladder can fail at process start even when startup
         // detection listed it (GPU/driver mismatch inside a container, or a
-        // GPU-ladder graph the driver refuses). Give each stage a short grace
-        // period and retry down the chain — GPU ladder (`scale_vaapi`) → CPU
-        // chain (same encoder, auto-download decode) → software — in a fresh
-        // session dir so the client's session stays valid. Pure-software
-        // sessions have an empty chain and skip the loop entirely.
+        // GPU-ladder graph the driver refuses). Give each stage a bounded
+        // startup wait and retry down the chain — GPU ladder (`scale_vaapi`) →
+        // CPU chain (same encoder, auto-download decode) → software — in a
+        // fresh session dir so the client's session stays valid. Pure-software
+        // sessions have an empty chain, so they take the same startup wait but
+        // have nothing to fall back to.
+        //
+        // The startup wait is a FAILURE-detection window, not a wait to be
+        // served: the moment the stage's master playlist lands it is proven
+        // healthy (ffmpeg writes it only after the first segment is encoded),
+        // so a healthy session returns in ~first-segment time instead of
+        // sleeping out the whole window. Only an actual exit is evaluated
+        // against the fallback chain below; a session that signals neither
+        // (slow first segment/hang) waits the bound and hands off to the
+        // client's manifest poll.
         //
         // Not every fast exit is a failure: a session re-anchored near the
         // content's end (skip-credits-to-EOF, scrub to the last seconds)
-        // legitimately encodes its short tail and exits 0 within the grace.
-        // Falling back on that would kill a perfectly good session and churn
-        // the whole chain — each attempt re-encoding the tail — the
+        // legitimately encodes its short tail and exits 0 within the startup
+        // wait. Falling back on that would kill a perfectly good session and
+        // churn the whole chain — each attempt re-encoding the tail — the
         // endless-loading reports (v1 retest 2026-09-02/03; observed in the
         // wild as exit_code 0 "failed at startup" twice in a row). Only a
         // genuine startup failure falls back: a non-zero exit, or a clean
@@ -879,13 +885,21 @@ impl HlsService {
             )
             .await?;
 
-            let fallbacks = hls::session_fallbacks(&active_encoder, codec, sw_video_enc);
-            for next in fallbacks {
-                let early = hls::exited_early(&mut handle, HW_STARTUP_GRACE)
+            // Wait for the stage to prove itself: an exit means a startup
+            // failure (or a completed tail), a written master playlist means
+            // the encoder produced real output. The master returns the wait
+            // immediately, so a healthy session starts in ~first-segment time
+            // — the bound only matters when neither signal arrives. One wait
+            // covers both the fallback verdict and the manifest readiness the
+            // client needs.
+            let mut startup =
+                hls::wait_for_startup(&mut handle, &session_dir.join("master.m3u8"), STARTUP_WAIT)
                     .await
                     .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
-                if !early {
-                    break; // the current stage is healthy — done
+
+            for next in hls::session_fallbacks(&active_encoder, codec, sw_video_enc) {
+                if startup != hls::StartupState::Exited {
+                    break; // the current stage is healthy (or still starting) — done
                 }
                 let exit_code = handle.try_wait().ok().flatten();
                 let exit_success = exit_code.is_some_and(|s| s.success());
@@ -907,7 +921,7 @@ impl HlsService {
                         tracing::info!(
                             session_id = %session_id,
                             exit_code = ?exit_code,
-                            "HLS transcode completed within the startup grace (tail-anchored session); keeping it"
+                            "HLS transcode completed within the startup wait (tail-anchored session); keeping it"
                         );
                     }
                     break;
@@ -950,33 +964,27 @@ impl HlsService {
                 if active_encoder.name == sw_video_enc {
                     fell_back_to_software = true;
                 }
+                // Give the fallback stage the same bounded chance to prove
+                // itself (master) or fail (exit) before the caller returns.
+                startup = hls::wait_for_startup(
+                    &mut handle,
+                    &session_dir.join("master.m3u8"),
+                    STARTUP_WAIT,
+                )
+                .await
+                .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
             }
 
-            // Issue 14: don't hand the client a session whose master playlist
-            // isn't written yet — the first 1-3 `master.m3u8` polls 404'd (the
-            // playlist appears only after the first segment lands). Wait a
-            // bounded grace for it; the client's manifest retry covers a
-            // pathological slow first segment. Only a STILL-RUNNING process
-            // can still write it — an exited one (dead anchor, completed
-            // tail, exhausted ladder) never will, so the wait is skipped for
-            // it instead of burning the slot for a master that cannot come.
-            if handle.try_wait().ok().flatten().is_none() {
-                let master_path = session_dir.join("master.m3u8");
-                let master_deadline = std::time::Instant::now() + MASTER_PLAYLIST_WAIT;
-                while std::time::Instant::now() < master_deadline {
-                    if tokio::fs::try_exists(&master_path).await.unwrap_or(false) {
-                        break;
-                    }
-                    tokio::time::sleep(MASTER_PLAYLIST_POLL).await;
-                }
-                if !tokio::fs::try_exists(&master_path).await.unwrap_or(false) {
-                    // Pathological first segment — the client's manifest retry
-                    // covers it, but make it diagnosable in the logs.
-                    tracing::debug!(
-                        session_id = %session_id,
-                        "master.m3u8 not written within the startup grace — the client's manifest retry covers it"
-                    );
-                }
+            // A slow first segment (neither signal within the startup wait) is
+            // not a failure: the session is returned and the client's manifest
+            // poll covers the remaining encode time. Only a process that is
+            // still running can still write the master — an exited one (dead
+            // anchor, completed tail, exhausted ladder) is handled below.
+            if startup == hls::StartupState::Running {
+                tracing::debug!(
+                    session_id = %session_id,
+                    "master.m3u8 not written within the startup wait — the client's manifest retry covers it"
+                );
             }
 
             // Anchor sanity: the transcode died within the startup window and
