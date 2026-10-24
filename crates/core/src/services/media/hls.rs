@@ -80,15 +80,57 @@ pub struct StartedHlsSession {
     pub duration_seconds: f64,
 }
 
-/// Who an HLS session belongs to — the owner plus the item's library (the
-/// serving route re-checks the grant against it on every request).
-///  keeps [`HlsService::start_session`]'s signature readable.
+/// Who an HLS session belongs to. User sessions are owner-or-admin;
+/// guest sessions are bound to a share token (the token is re-validated at
+/// the API layer on every serve request, so revocation cuts playback off on
+/// the next request). A guest has no account and no per-user playback state
+/// (design decision, same as guest direct streaming).
 #[derive(Debug, Clone)]
-pub struct HlsSessionOwner {
-    /// The user who started the session.
-    pub user_id: UserId,
-    /// The library the session's item belongs to.
-    pub library_id: LibraryId,
+pub enum HlsSessionOwner {
+    /// An authenticated user's session.
+    User {
+        /// The user who started the session.
+        user_id: UserId,
+        /// The library the session's item belongs to.
+        library_id: LibraryId,
+    },
+    /// A share-token guest's session.
+    Guest {
+        /// The share token that authorizes the session.
+        token: String,
+        /// The library the session's item belongs to.
+        library_id: LibraryId,
+    },
+}
+
+impl HlsSessionOwner {
+    /// The item's library — re-checked against the requester's grants (users)
+    /// or the token scope (guests) at serve time.
+    fn library_id(&self) -> &LibraryId {
+        match self {
+            HlsSessionOwner::User { library_id, .. }
+            | HlsSessionOwner::Guest { library_id, .. } => library_id,
+        }
+    }
+
+    /// The session identity stored on [`SessionEntry::user_id`] and used for
+    /// the per-user transcode permit + same-client replacement. Guests use a
+    /// token-scoped key so one share link shares one cap and never consumes a
+    /// real user's allowance.
+    fn owner_key(&self) -> String {
+        match self {
+            HlsSessionOwner::User { user_id, .. } => user_id.as_str().to_string(),
+            HlsSessionOwner::Guest { token, .. } => guest_permit_key(token),
+        }
+    }
+
+    /// The share token for a guest session, `None` for a user session.
+    fn guest_token(&self) -> Option<&str> {
+        match self {
+            HlsSessionOwner::User { .. } => None,
+            HlsSessionOwner::Guest { token, .. } => Some(token),
+        }
+    }
 }
 
 /// Errors from the HLS service layer.
@@ -200,6 +242,27 @@ fn clamp_session_start(start: f64, probed_duration: f64, video_end: Option<f64>)
     capped
 }
 
+/// Absolute bound on a requested start (seeking past the end only makes ffmpeg
+/// fail fast; a pathological value like 1e308 would build a huge `-ss` arg).
+const MAX_HLS_START_SECONDS: f64 = 10.0 * 365.25 * 24.0 * 3600.0;
+
+/// Resolve the effective transcode anchor for a start request: clamp to the
+/// absolute max, then (when the duration is known) to the container/video end
+/// via [`clamp_session_start`]. Shared by user and guest session starts.
+async fn resolve_requested_start(file_path: &Path, duration_seconds: f64, requested: f64) -> f64 {
+    let start_seconds = requested.min(MAX_HLS_START_SECONDS);
+    if duration_seconds > 0.0 {
+        let video_end = if start_seconds >= duration_seconds - NEAR_END_ANCHOR_GUARD_S {
+            probe::video_stream_duration(file_path).await
+        } else {
+            None
+        };
+        clamp_session_start(start_seconds, duration_seconds, video_end)
+    } else {
+        start_seconds
+    }
+}
+
 /// Anchor back-off step for the zero-content retry (see `start_session`): a
 /// dead anchor (past the video's last frame) is pulled back by this much and
 /// the session respawned until real content is produced.
@@ -301,6 +364,12 @@ struct SessionEntry {
     /// and teardown ends the session explicitly) and the serving gate accepts
     /// any current participant instead of a single owner.
     party_id: Option<PartyId>,
+    /// The share token this session serves, when guest-owned. The serving
+    /// gate binds segment/playlist requests to the token; the token itself is
+    /// re-validated (unknown/expired/revoked/scope) at the API layer on every
+    /// request, so revocation cuts playback off immediately. Mutually
+    /// exclusive with `party_id`.
+    guest_token: Option<String>,
     /// Set to `true` to ask the session task to kill the transcode.
     cancel: watch::Sender<bool>,
     /// The transcode's OS pid — the pause watchdog SIGSTOPs it, the serving
@@ -720,9 +789,10 @@ impl HlsService {
         // instead of timing out with Busy. Other tabs/devices (different
         // client ids) are left alone: they hold their own slots.
         self.cancel_sessions_for_client(
-            owner.user_id.as_str(),
+            &owner.owner_key(),
             options.client_id.as_deref(),
             options.party_id.as_ref(),
+            owner.guest_token(),
         )
         .await;
 
@@ -730,11 +800,12 @@ impl HlsService {
         // was just cancelled, so its permit frees within the wait window — the
         // quick-reopen path behaves exactly like the global slot wait.
         // Party sessions key the permit on the party (not the starter), so a
-        // room's stream never consumes a member's personal cap (plan §6.5).
+        // room's stream never consumes a member's personal cap (plan §6.5);
+        // guest sessions key on the share token so one link shares one cap.
         let permit_key = options
             .per_user_permit_key
             .clone()
-            .unwrap_or_else(|| owner.user_id.as_str().to_string());
+            .unwrap_or_else(|| owner.owner_key());
         let user_permit = self.acquire_per_user(&permit_key).await?;
 
         let permit =
@@ -1012,10 +1083,11 @@ impl HlsService {
                 SessionEntry {
                     item_id: item_id.clone(),
                     completed: false,
-                    user_id: owner.user_id.as_str().to_string(),
-                    library_id: owner.library_id,
+                    user_id: owner.owner_key(),
+                    library_id: owner.library_id().clone(),
                     client_id: options.client_id,
                     party_id: options.party_id,
+                    guest_token: owner.guest_token().map(str::to_string),
                     cancel: cancel_tx,
                     transcode_pid,
                     paused: false,
@@ -1326,23 +1398,9 @@ impl HlsService {
         let file_path = Path::new(&meta.file_path);
 
         // Clamp the start to the probed duration when known, and to a sane
-        // absolute bound otherwise: seeking past the end would only make
-        // ffmpeg fail fast, and a pathological value (e.g. 1e308) would build
-        // a multi-hundred-character `-ss` argument. Near-end anchors are
-        // additionally bounded by the file's real video end (see
-        // [`clamp_session_start`]).
-        const MAX_HLS_START_SECONDS: f64 = 10.0 * 365.25 * 24.0 * 3600.0;
-        let start_seconds = options.start_seconds.min(MAX_HLS_START_SECONDS);
-        let start_seconds = if meta.duration_seconds > 0.0 {
-            let video_end = if start_seconds >= meta.duration_seconds - NEAR_END_ANCHOR_GUARD_S {
-                probe::video_stream_duration(file_path).await
-            } else {
-                None
-            };
-            clamp_session_start(start_seconds, meta.duration_seconds, video_end)
-        } else {
-            start_seconds
-        };
+        // absolute bound otherwise (see [`resolve_requested_start`]).
+        let start_seconds =
+            resolve_requested_start(file_path, meta.duration_seconds, options.start_seconds).await;
 
         // Start the transcode first: only a session that actually holds the
         // transcode slot publishes a stream-started event / creates a playback
@@ -1353,7 +1411,7 @@ impl HlsService {
                 item_id.clone(),
                 file_path,
                 restriction.as_ref(),
-                HlsSessionOwner {
+                HlsSessionOwner::User {
                     user_id: user_id.clone(),
                     library_id,
                 },
@@ -1405,6 +1463,58 @@ impl HlsService {
         })
     }
 
+    /// Start a guest HLS session for a share-token holder. Mirrors
+    /// [`Self::start_playback_session`] but the guest has no account: no
+    /// library-grant viewer check, no parental restriction (the token's scope
+    /// is the access control — the API validated it), no playback row, and no
+    /// `StreamStarted` event. The session is bound to `token` so the serving
+    /// gate can verify the requester.
+    pub async fn start_guest_session(
+        &self,
+        stream: &StreamService,
+        item_id: ItemId,
+        token: String,
+        options: HlsSessionOptions,
+    ) -> Result<StartedHlsSession, HlsServiceError> {
+        // Resolve item metadata with no viewer/restriction: validates the item
+        // exists and the file is present without applying per-user grants.
+        let meta: StreamMetadata = stream.resolve_metadata(item_id.clone(), None, None).await?;
+
+        let library_id = media_item::find_by_id(&stream.pool(), item_id.clone())
+            .await
+            .map_err(|e| HlsServiceError::Database(e.to_string()))?
+            .library_id;
+
+        let file_path = Path::new(&meta.file_path);
+        let start_seconds =
+            resolve_requested_start(file_path, meta.duration_seconds, options.start_seconds).await;
+
+        // No playback row, no `StreamStarted` — guest access never creates
+        // per-user playback state (design decision).
+        let (info, actual_start_seconds) = self
+            .start_session(
+                &stream.pool(),
+                item_id,
+                file_path,
+                None,
+                HlsSessionOwner::Guest { token, library_id },
+                HlsSessionOptions {
+                    start_seconds,
+                    client_id: options.client_id,
+                    party_id: None,
+                    // Guest sessions key on the token, not a per-user cap.
+                    per_user_permit_key: options.per_user_permit_key,
+                },
+            )
+            .await?;
+
+        Ok(StartedHlsSession {
+            info,
+            start_seconds: actual_start_seconds,
+            duration_seconds: meta.duration_seconds,
+        })
+    }
+
     /// Resolve the session directory for a given session ID.
     ///
     /// Returns `None` when `session_id` is not a well-formed UUID — the
@@ -1415,28 +1525,32 @@ impl HlsService {
         hls::is_valid_session_id(session_id).then(|| self.cache_dir.join(session_id))
     }
 
-    /// Cancel every live session owned by `user_id` with the same `client_id`
-    /// — the one-live-session-per-client policy, applied before a new session
-    /// starts. A stale session from the same tab (closed and re-opened
-    /// quickly) must not hold the transcode slot while the new one waits;
-    /// sessions from other tabs/devices are untouched.
+    /// Cancel every live session owned by `owner_key` with the same
+    /// `client_id` and the same session kind — the one-live-session-per-client
+    /// policy, applied before a new session starts. A stale session from the
+    /// same tab (closed and re-opened quickly) must not hold the transcode
+    /// slot while the new one waits; sessions from other tabs/devices are
+    /// untouched. The `guest_token`/`party_id` kind filter prevents a solo
+    /// start from cancelling a shared session by forging a client id.
     async fn cancel_sessions_for_client(
         &self,
-        user_id: &str,
+        owner_key: &str,
         client_id: Option<&str>,
         party_id: Option<&PartyId>,
+        guest_token: Option<&str>,
     ) {
         let Some(client_id) = client_id else { return };
         let sessions = self.sessions.lock().await;
         for entry in sessions.values() {
             // Same-client replacement is scoped to the same session KIND: a
-            // party re-mint replaces only the same party's session, and a
-            // solo start NEVER cancels a party-owned session (gauntlet M2 —
-            // without the kind filter, a departed starter could forge
-            // `party:{id}` as a solo client id and kill the shared session).
-            if entry.user_id == user_id
+            // party re-mint replaces only the same party's session, a guest
+            // re-mint only the same token's, and a solo start NEVER cancels a
+            // shared session (gauntlet M2 — without the kind filter, a
+            // departed starter could forge a shared client id and kill it).
+            if entry.user_id == owner_key
                 && entry.client_id.as_deref() == Some(client_id)
                 && entry.party_id.as_ref() == party_id
+                && entry.guest_token.as_deref() == guest_token
             {
                 let _ = entry.cancel.send(true);
             }
@@ -1484,6 +1598,37 @@ impl HlsService {
         user_id: &UserId,
         is_admin: bool,
     ) -> Result<(), HlsServiceError> {
+        self.remove_session_with(session_id, |entry| {
+            is_admin || entry.user_id == user_id.as_str()
+        })
+        .await
+    }
+
+    /// End a guest-owned session: only the token that owns it may end it.
+    /// Unknown or foreign sessions report [`HlsServiceError::SessionNotFound`]
+    /// (never confirms existence). The token itself is validated at the API
+    /// layer before this is called.
+    pub async fn end_guest_session(
+        &self,
+        session_id: &str,
+        token: &str,
+    ) -> Result<(), HlsServiceError> {
+        self.remove_session_with(session_id, |entry| {
+            entry.guest_token.as_deref() == Some(token)
+        })
+        .await
+    }
+
+    /// Remove a live session whose entry passes `allowed`, then tear its dir
+    /// down. The entry-lookup and cancel-send happen under one lock so the
+    /// entry cannot vanish in between; a foreign caller must not drop the
+    /// entry (dropping it closes the session task's cancel channel, which
+    /// busy-spins the task).
+    async fn remove_session_with(
+        &self,
+        session_id: &str,
+        allowed: impl Fn(&SessionEntry) -> bool,
+    ) -> Result<(), HlsServiceError> {
         {
             let mut sessions = self.sessions.lock().await;
             // Look up WITHOUT removing first: a foreign caller must not drop the
@@ -1494,7 +1639,7 @@ impl HlsService {
             let Some(entry) = sessions.get(session_id) else {
                 return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
             };
-            if !is_admin && entry.user_id != user_id.as_str() {
+            if !allowed(entry) {
                 return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
             }
             // Observed by the session task, which kills the transcode, removes
@@ -1521,6 +1666,19 @@ impl HlsService {
             }
         }
         Ok(())
+    }
+
+    /// Whether a guest token may serve files from the session: the session
+    /// must be guest-owned by exactly this token. The token's own validity
+    /// (unknown/expired/revoked/scope) is checked at the API layer before this
+    /// binding check, so removing a token cuts playback off on the next
+    /// request. Also gates the dir touch, so a foreign request cannot keep a
+    /// session's idle watchdog from firing.
+    pub async fn guest_session_owner(&self, session_id: &str, token: &str) -> bool {
+        let sessions = self.sessions.lock().await;
+        sessions
+            .get(session_id)
+            .is_some_and(|entry| entry.guest_token.as_deref() == Some(token))
     }
 
     /// Whether `user_id` may serve files from the session: the session's
@@ -1696,6 +1854,14 @@ impl HlsService {
 /// value — a party session has one HLS identity, used for both.
 pub(crate) fn party_permit_key(party_id: &PartyId) -> String {
     format!("party:{party_id}")
+}
+
+/// The per-token transcode-permit key a guest session holds: the share link's
+/// own key, so a guest stream never consumes a real user's per-user cap and a
+/// single shared link is bounded by `max_sessions_per_user`. Used for the
+/// permit map and as the session's owner identity.
+fn guest_permit_key(token: &str) -> String {
+    format!("guest:{token}")
 }
 
 /// Whether a session directory's mtime is older than `idle` — the serving
@@ -2092,6 +2258,35 @@ mod tests {
                 library_id: library_id.clone(),
                 client_id: client_id.map(str::to_string),
                 party_id,
+                guest_token: None,
+                cancel: tx,
+                transcode_pid: None,
+                paused: false,
+                last_segment_request: std::time::Instant::now(),
+                last_grant_check: HashMap::new(),
+            },
+        );
+        rx
+    }
+
+    /// Register a guest-owned test session (no ffmpeg) for the serving gate.
+    async fn register_test_guest_session(
+        service: &HlsService,
+        session_id: &str,
+        token: &str,
+        library_id: &LibraryId,
+    ) -> watch::Receiver<bool> {
+        let (tx, rx) = watch::channel(false);
+        service.sessions.lock().await.insert(
+            session_id.to_string(),
+            SessionEntry {
+                item_id: ItemId::new(),
+                completed: false,
+                user_id: guest_permit_key(token),
+                library_id: library_id.clone(),
+                client_id: None,
+                party_id: None,
+                guest_token: Some(token.to_string()),
                 cancel: tx,
                 transcode_pid: None,
                 paused: false,
@@ -2578,7 +2773,7 @@ mod tests {
         // slot — but other tabs and other users are untouched: they may hold
         // their own slots under a higher concurrency cap.
         service
-            .cancel_sessions_for_client(alice, Some("tab-1"), None)
+            .cancel_sessions_for_client(alice, Some("tab-1"), None, None)
             .await;
         assert!(
             alice_tab1_rx.changed().await.is_ok(),
@@ -2594,7 +2789,9 @@ mod tests {
         // Clients without an identity never cancel anything.
         let anonymous_rx =
             register_test_session(&service, "anonymous", alice, &test_library_id(), None).await;
-        service.cancel_sessions_for_client(alice, None, None).await;
+        service
+            .cancel_sessions_for_client(alice, None, None, None)
+            .await;
         assert!(!*anonymous_rx.borrow(), "anonymous sessions are left alone");
     }
 
@@ -3018,6 +3215,58 @@ mod tests {
                 .session_owner(&db.pool, &session_id, &alice.id, true)
                 .await,
             "admins still serve"
+        );
+    }
+
+    #[tokio::test]
+    async fn guest_session_owner_binds_serving_to_the_token() {
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let session_id = uuid::Uuid::new_v4().to_string();
+        register_test_guest_session(&service, &session_id, "tok-a", &test_library_id()).await;
+
+        assert!(
+            service.guest_session_owner(&session_id, "tok-a").await,
+            "the owning token serves its session"
+        );
+        assert!(
+            !service.guest_session_owner(&session_id, "tok-b").await,
+            "a different token must not serve another link's session"
+        );
+        assert!(
+            !service
+                .guest_session_owner("no-such-session", "tok-a")
+                .await,
+            "an unknown session denies serving"
+        );
+    }
+
+    #[tokio::test]
+    async fn end_guest_session_requires_the_owning_token() {
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let _rx =
+            register_test_guest_session(&service, &session_id, "tok-a", &test_library_id()).await;
+
+        // A foreign token cannot end the session (reported as not found).
+        assert!(service
+            .end_guest_session(&session_id, "tok-b")
+            .await
+            .is_err());
+        assert!(
+            service.guest_session_owner(&session_id, "tok-a").await,
+            "the foreign end attempt must not remove the session"
+        );
+
+        // The owning token can.
+        service
+            .end_guest_session(&session_id, "tok-a")
+            .await
+            .expect("owner token ends its session");
+        assert!(
+            !service.guest_session_owner(&session_id, "tok-a").await,
+            "the entry is removed after ending"
         );
     }
 }

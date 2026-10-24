@@ -26,9 +26,18 @@ export function statusLabel(status: TokenStatus): string {
   return strings.admin.shares.revoked;
 }
 
+/** Human label for a token's scope kind. */
+export function scopeLabel(scopeType: string): string {
+  if (scopeType === "server") return strings.admin.shares.serverScope;
+  if (scopeType === "item") return strings.admin.shares.itemScope;
+  return strings.admin.shares.libraryScope;
+}
+
 /** What the token points at: the library name when it resolves against the
- *  library list, otherwise the raw id — never fabricated copy. */
+ *  library list, the whole server for a server token, otherwise the raw id —
+ *  never fabricated copy. */
 export function targetLabel(token: ShareTokenResponse, libraries: LibraryResponse[]): string {
+  if (token.scope_type === "server") return strings.admin.shares.serverScope;
   if (token.scope_type === "library") {
     return libraries.find((library) => library.id === token.library_id)?.name ?? token.library_id ?? token.token;
   }
@@ -38,6 +47,7 @@ export function targetLabel(token: ShareTokenResponse, libraries: LibraryRespons
 export const SCOPE_OPTIONS = [
   { value: "library", label: strings.admin.shares.libraryScope },
   { value: "item", label: strings.admin.shares.itemScope },
+  { value: "server", label: strings.admin.shares.serverScope },
 ] as const;
 export type ScopeType = (typeof SCOPE_OPTIONS)[number]["value"];
 

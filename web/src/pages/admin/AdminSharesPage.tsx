@@ -17,8 +17,10 @@ import {
 import { formatDate } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { CreateShareTokenDialog } from "@/pages/admin/shares/CreateShareTokenDialog";
+import { ShareServerButton } from "@/pages/admin/shares/ShareServerButton";
 import {
   STATUS_VARIANT,
+  scopeLabel,
   statusLabel,
   targetLabel,
   tokenStatus,
@@ -74,10 +76,13 @@ export function AdminSharesPage() {
       body={strings.guest.sharesBody}
       subline={<p className="text-numeral-data text-accent-sea-glass">{strings.guest.active(activeCount)}</p>}
       actions={
-        <Button variant="accent" onClick={() => setCreateOpen(true)} className="gap-2">
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          {strings.admin.shares.create}
-        </Button>
+        <div className="flex items-start gap-3">
+          <ShareServerButton />
+          <Button variant="accent" onClick={() => setCreateOpen(true)} className="gap-2">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {strings.admin.shares.create}
+          </Button>
+        </div>
       }
     >
       {isPending ? (
@@ -112,7 +117,7 @@ export function AdminSharesPage() {
                   <TableCell>
                     <span className="block font-medium">{target}</span>
                     <span className="block text-xs text-on-surface-variant">
-                      {token.scope_type === "library" ? strings.admin.shares.libraryScope : strings.admin.shares.itemScope}
+                      {scopeLabel(token.scope_type)}
                     </span>
                   </TableCell>
                   <TableCell>

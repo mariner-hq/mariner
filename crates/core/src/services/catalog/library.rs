@@ -167,6 +167,22 @@ impl LibraryService {
             .collect())
     }
 
+    /// All libraries with item counts, unrestricted. Used by a server-wide
+    /// guest share token, whose scope IS the grant set. Never call this on an
+    /// authenticated path — those go through [`Self::list_all`].
+    pub async fn list_all_unrestricted(&self) -> Result<Vec<LibraryWithCount>, ServiceError> {
+        let libraries = library::find_all(&self.pool).await?;
+        let ids: Vec<LibraryId> = libraries.iter().map(|l| l.id.clone()).collect();
+        let counts = media_item::counts_by_library_ids(&self.pool, &ids).await?;
+        Ok(libraries
+            .into_iter()
+            .map(|library| LibraryWithCount {
+                item_count: counts.get(&library.id).copied().unwrap_or(0),
+                library,
+            })
+            .collect())
+    }
+
     /// Whether `user_id` may access `library_id`.
     /// Admins always may; standard users need an explicit grant.
     pub async fn can_access(

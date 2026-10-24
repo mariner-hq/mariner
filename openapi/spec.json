@@ -8044,8 +8044,8 @@
         "tags": [
           "share-tokens"
         ],
-        "summary": "Issue a signed, time-limited share token scoped to one library or one\nitem. Admin only.",
-        "description": "The returned token value is the share link secret — embed it in a link\nlike `{base_url}/api/v1/share/{token}` and send it to the guest.",
+        "summary": "Issue a signed, time-limited share token scoped to one library, one item,\nor the whole server. Admin only.",
+        "description": "The returned token value is the share link secret — embed it in a link\nlike `{base_url}/share/{token}` and send it to the guest.",
         "operationId": "create_share_token",
         "requestBody": {
           "content": {
@@ -8075,7 +8075,7 @@
             "description": "Admin only"
           },
           "404": {
-            "description": "Library or item not found"
+            "description": "Library or item not found (library/item scopes only)"
           },
           "422": {
             "description": "Invalid scope_type or expiry"
@@ -8197,12 +8197,107 @@
         }
       }
     },
+    "/api/v1/share/{token}/hls/{session_id}": {
+      "delete": {
+        "tags": [
+          "share"
+        ],
+        "summary": "End a guest HLS session. The token must still be valid and must own the\nsession. No session required.",
+        "operationId": "guest_end_hls_session",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "HLS session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session ended"
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "404": {
+            "description": "Session not found or not owned by the token"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/hls/{session_id}/{path}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Serve an HLS playlist or segment through a share token. The token must be\nvalid and must own the session. No session required.",
+        "operationId": "guest_serve_hls_file",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "HLS session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "description": "Path to playlist or segment within the session dir",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HLS file served (M3U8 or TS)"
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "404": {
+            "description": "File not found (session may have expired)"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
     "/api/v1/share/{token}/items": {
       "get": {
         "tags": [
           "share"
         ],
-        "summary": "List the items of the shared library, paginated. Library tokens only —\nan item-scoped token cannot browse the containing library (403). No session\nrequired.",
+        "summary": "List the items of a shared library, paginated. Library tokens browse their\none library (the `library_id` query is ignored); server tokens must supply\n`?library_id=` to choose which granted library to browse. An item-scoped\ntoken cannot browse a library (403). No session required.",
         "operationId": "get_share_library_items",
         "parameters": [
           {
@@ -8233,6 +8328,24 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "Which library to browse — required for server-scoped tokens",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Optional case-insensitive title search within the library",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8254,6 +8367,9 @@
           },
           "404": {
             "description": "Shared library no longer exists"
+          },
+          "422": {
+            "description": "Missing library_id for a server token"
           },
           "500": {
             "description": "Internal server error"
@@ -8307,6 +8423,139 @@
           },
           "404": {
             "description": "Item not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/items/{id}/hls": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Start a guest HLS transcoding session through a share token. Mirrors the\nauthenticated start route but the token is the credential: the item must be\nin scope, no playback row or `StreamStarted` event is created, and the\nsession is bound to the token. No session required.",
+        "operationId": "guest_hls_session",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_seconds",
+            "in": "query",
+            "description": "Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          {
+            "name": "client_session_id",
+            "in": "query",
+            "description": "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Guest HLS session created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HlsSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Item outside the token's scope"
+          },
+          "404": {
+            "description": "Item not found or file missing"
+          },
+          "422": {
+            "description": "Source too low-res for any tier"
+          },
+          "429": {
+            "description": "Per-token rate limit exceeded"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/items/{id}/images/{kind}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Serve an item's cached artwork through a share token. The item must be in\nscope. No session required.",
+        "operationId": "get_guest_item_image",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "Artwork kind (poster | backdrop | still)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artwork bytes (or 302 to the origin)"
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Item outside the token's scope"
+          },
+          "404": {
+            "description": "No artwork"
           },
           "500": {
             "description": "Internal server error"
@@ -8391,6 +8640,412 @@
           },
           "404": {
             "description": "Item not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/items/{id}/subtitles": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "List an item's subtitle tracks through a share token. The item must be in\nscope. No session required.",
+        "operationId": "get_guest_subtitles",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Discoverable subtitle tracks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SubtitleResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Item outside the token's scope"
+          },
+          "404": {
+            "description": "Item not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/items/{id}/subtitles/{track_id}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Serve an item's subtitle track as WebVTT through a share token. The item\nmust be in scope. No session required.",
+        "operationId": "get_guest_subtitle_track",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "track_id",
+            "in": "path",
+            "description": "Subtitle track id from the listing",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "WebVTT subtitle file",
+            "content": {
+              "text/vtt": {}
+            }
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Item outside the token's scope"
+          },
+          "404": {
+            "description": "Item or track not found"
+          },
+          "422": {
+            "description": "Track format is not convertible to WebVTT"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/items/{id}/technical-info": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Cached technical info for an item through a share token. The item must fall\ninside the token's scope. Read-only: guests never trigger a probe (that\nwould let any share link spawn ffprobe work), so an unprobed item returns\nthe empty shape and the guest player falls back to HLS. No session required.",
+        "operationId": "get_guest_technical_info",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Probed technical data (empty shape when unprobed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TechnicalInfoResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Item outside the token's scope"
+          },
+          "404": {
+            "description": "Item not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/seasons/{id}/images/{kind}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Serve a season's cached artwork through a share token. No session required.",
+        "operationId": "get_guest_season_image",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Season id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "Artwork kind (poster | backdrop | still)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artwork bytes (or 302 to the origin)"
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Season outside the token's scope"
+          },
+          "404": {
+            "description": "No artwork"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/seasons/{id}/items": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "List a season's episodes through a share token. The season's show must\nbelong to a library the token grants. No session required.",
+        "operationId": "get_guest_season_items",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Season id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return (default: 20, max: 100)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated episodes with effective metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedItemsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Season outside the token's scope"
+          },
+          "404": {
+            "description": "Season not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/shows/{id}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Get a show with its seasons through a share token. The show must belong to\na library the token grants. No session required.",
+        "operationId": "get_guest_show",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Show id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Show details with seasons",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShowDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Show outside the token's scope"
+          },
+          "404": {
+            "description": "Show not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/v1/share/{token}/shows/{id}/images/{kind}": {
+      "get": {
+        "tags": [
+          "share"
+        ],
+        "summary": "Serve a show's cached artwork through a share token. No session required.",
+        "operationId": "get_guest_show_image",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The share token from the share link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Show id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "Artwork kind (poster | backdrop | still)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artwork bytes (or 302 to the origin)"
+          },
+          "401": {
+            "description": "Unknown, expired, or revoked token"
+          },
+          "403": {
+            "description": "Show outside the token's scope"
+          },
+          "404": {
+            "description": "No artwork"
           },
           "500": {
             "description": "Internal server error"
@@ -10685,8 +11340,7 @@
         "type": "object",
         "description": "Body for `POST /api/v1/share-tokens`.",
         "required": [
-          "scope_type",
-          "scope_id"
+          "scope_type"
         ],
         "properties": {
           "expires_in_seconds": {
@@ -10698,12 +11352,15 @@
             "description": "Optional token lifetime in seconds from creation; null = never expires.\nMust be at least 60 seconds when present."
           },
           "scope_id": {
-            "type": "string",
-            "description": "The library or item id, matching `scope_type`."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The library or item id, matching `scope_type`; omitted for server tokens."
           },
           "scope_type": {
             "type": "string",
-            "description": "`\"library\"` or `\"item\"` — what the token grants access to."
+            "description": "`\"library\"`, `\"item\"`, or `\"server\"` — what the token grants access to."
           }
         }
       },
@@ -11309,7 +11966,7 @@
       },
       "GuestShareResponse": {
         "type": "object",
-        "description": "The guest-side payload for a valid share token — the landing\ninfo a guest UI renders from a share link. Exactly one of `library` /\n`item` is present, matching `scope_type`.",
+        "description": "The guest-side payload for a valid share token — the landing\ninfo a guest UI renders from a share link. Exactly one of `library` /\n`item` / `libraries` is present, matching `scope_type`.",
         "required": [
           "scope_type"
         ],
@@ -11333,6 +11990,16 @@
               }
             ]
           },
+          "libraries": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/LibraryResponse"
+            },
+            "description": "The shared libraries; present for server tokens (one entry per library)."
+          },
           "library": {
             "oneOf": [
               {
@@ -11346,7 +12013,7 @@
           },
           "scope_type": {
             "type": "string",
-            "description": "`\"library\"` or `\"item\"`."
+            "description": "`\"library\"`, `\"item\"`, or `\"server\"`."
           }
         }
       },
@@ -14326,7 +14993,7 @@
           },
           "scope_type": {
             "type": "string",
-            "description": "`\"library\"` or `\"item\"` — what the token grants access to."
+            "description": "`\"library\"`, `\"item\"`, or `\"server\"` — what the token grants access to."
           },
           "token": {
             "type": "string",

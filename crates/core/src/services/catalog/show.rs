@@ -275,4 +275,20 @@ impl ShowService {
             limit,
         })
     }
+
+    /// The library a show belongs to, without building the full detail
+    /// rollup. Used for scope checks (e.g. guest artwork) that only need the
+    /// owning library. `TvShowNotFound` for a missing show.
+    pub async fn library_id_for_show(&self, id: ShowId) -> Result<LibraryId, ServiceError> {
+        Ok(tv_show::find_by_id(&self.pool, id).await?.library_id)
+    }
+
+    /// The library a season's parent show belongs to, without the detail
+    /// rollup. `TvSeasonNotFound` for a missing season.
+    pub async fn library_id_for_season(&self, id: SeasonId) -> Result<LibraryId, ServiceError> {
+        let season = tv_season::find_by_id(&self.pool, id).await?;
+        Ok(tv_show::find_by_id(&self.pool, season.show_id)
+            .await?
+            .library_id)
+    }
 }

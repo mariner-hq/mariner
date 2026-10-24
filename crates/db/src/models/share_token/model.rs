@@ -21,22 +21,26 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ShareScope {
     }
 }
 
-/// What a share token grants access to: exactly one library or one item per
-/// token — never a multi-item selection.
+/// What a share token grants access to: one library, one item, or the whole
+/// server (every library). The scope is chosen by the issuing admin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareScope {
     /// Read/stream access to every item in one library.
     Library,
     /// Read/stream access to exactly one media item.
     Item,
+    /// Read/stream access to every library on the server ("share my server").
+    Server,
 }
 
 impl ShareScope {
-    /// The SQL-compatible string representation (`'library'` / `'item'`).
+    /// The SQL-compatible string representation (`'library'` / `'item'` /
+    /// `'server'`).
     pub fn as_str(&self) -> &'static str {
         match self {
             ShareScope::Library => "library",
             ShareScope::Item => "item",
+            ShareScope::Server => "server",
         }
     }
 }
@@ -48,10 +52,11 @@ impl FromStr for ShareScope {
         match s {
             "library" => Ok(ShareScope::Library),
             "item" => Ok(ShareScope::Item),
+            "server" => Ok(ShareScope::Server),
             other => Err(ModelError::InvalidFieldValue {
                 field_name: "scope_type".into(),
                 message: format!(
-                    "unknown share scope type: {other} (expected 'library' or 'item')"
+                    "unknown share scope type: {other} (expected 'library', 'item' or 'server')"
                 ),
             }),
         }

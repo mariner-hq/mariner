@@ -181,7 +181,7 @@ impl PreferenceAppliedResponse {
 pub struct ShareTokenResponse {
     /// The token value — embed it in the share link sent to the guest.
     pub token: String,
-    /// `"library"` or `"item"` — what the token grants access to.
+    /// `"library"`, `"item"`, or `"server"` — what the token grants access to.
     pub scope_type: String,
     /// The shared library id (`scope_type == "library"`); null otherwise.
     pub library_id: Option<String>,
@@ -214,15 +214,17 @@ impl ShareTokenResponse {
 
 /// The guest-side payload for a valid share token — the landing
 /// info a guest UI renders from a share link. Exactly one of `library` /
-/// `item` is present, matching `scope_type`.
+/// `item` / `libraries` is present, matching `scope_type`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct GuestShareResponse {
-    /// `"library"` or `"item"`.
+    /// `"library"`, `"item"`, or `"server"`.
     pub scope_type: String,
     /// The shared library (with item count); present for library tokens.
     pub library: Option<LibraryResponse>,
     /// The shared item; present for item tokens.
     pub item: Option<ItemResponse>,
+    /// The shared libraries; present for server tokens (one entry per library).
+    pub libraries: Option<Vec<LibraryResponse>>,
     /// Token expiry (Unix seconds); null = never expires.
     pub expires_at: Option<i64>,
 }
@@ -234,6 +236,7 @@ impl GuestShareResponse {
             scope_type: "library".into(),
             library: Some(library),
             item: None,
+            libraries: None,
             expires_at,
         }
     }
@@ -244,6 +247,18 @@ impl GuestShareResponse {
             scope_type: "item".into(),
             library: None,
             item: Some(item),
+            libraries: None,
+            expires_at,
+        }
+    }
+
+    /// Build the guest payload for a server-scoped token: every library.
+    pub fn for_server(libraries: Vec<LibraryResponse>, expires_at: Option<i64>) -> Self {
+        GuestShareResponse {
+            scope_type: "server".into(),
+            library: None,
+            item: None,
+            libraries: Some(libraries),
             expires_at,
         }
     }

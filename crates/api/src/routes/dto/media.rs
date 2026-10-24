@@ -637,14 +637,19 @@ pub(crate) struct HlsSessionResponse {
 }
 
 impl HlsSessionResponse {
+    /// Build the response for a session served under `base_path` — the
+    /// authenticated route passes `/api/v1`, the guest route passes
+    /// `/api/v1/share/{token}` so the playlist and its relative segments
+    /// resolve through the token-scoped serve route.
     pub(crate) fn from_info(
         info: &HlsSessionInfo,
         duration_seconds: f64,
         start_seconds: f64,
+        base_path: &str,
     ) -> Self {
         Self {
             session_id: info.session_id.clone(),
-            master_playlist_url: format!("/api/v1/hls/{}/master.m3u8", info.session_id),
+            master_playlist_url: format!("{base_path}/hls/{}/master.m3u8", info.session_id),
             active_tiers: info.tiers.iter().map(|t| t.name.to_string()).collect(),
             duration_seconds,
             start_seconds,
@@ -653,3 +658,33 @@ impl HlsSessionResponse {
 }
 
 // ── Party mode ────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn info() -> HlsSessionInfo {
+        HlsSessionInfo {
+            session_id: "11111111-2222-4333-8444-555555555555".to_owned(),
+            session_dir: PathBuf::from("/tmp/hls/session"),
+            master_playlist_path: PathBuf::from("/tmp/hls/session/master.m3u8"),
+            tiers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn hls_response_uses_the_caller_base_path() {
+        let auth = HlsSessionResponse::from_info(&info(), 10.0, 0.0, "/api/v1");
+        assert_eq!(
+            auth.master_playlist_url,
+            "/api/v1/hls/11111111-2222-4333-8444-555555555555/master.m3u8"
+        );
+
+        let guest = HlsSessionResponse::from_info(&info(), 10.0, 0.0, "/api/v1/share/tok-1");
+        assert_eq!(
+            guest.master_playlist_url,
+            "/api/v1/share/tok-1/hls/11111111-2222-4333-8444-555555555555/master.m3u8"
+        );
+    }
+}

@@ -13,11 +13,19 @@ export const api = createClient<paths>({
 // Session expiry: a 401 from any non-auth endpoint means the httpOnly
 // cookie is gone — send the user back to the login screen. /api/v1/auth/* is
 // exempt: /auth/me 401 is the normal logged-out baseline and login 401 is a
-// form error, both handled by the pages. Exported so the logic is unit-testable
+// form error, both handled by the pages. /api/v1/share/* is exempt too: the
+// token IS the credential and a 401 there means unknown/expired/revoked, which
+// the guest page renders itself — redirecting a guest to /login would break
+// that UX. (Note `/api/v1/share-tokens` is admin, not guest: the trailing
+// slash keeps it out of this exemption.) Exported so the logic is unit-testable
 // without driving openapi-fetch through jsdom's URL parsing.
 export const sessionExpiryMiddleware = {
   onResponse({ response }: { response: Response }): void {
-    if (response.status === 401 && !response.url.includes("/api/v1/auth/")) {
+    if (
+      response.status === 401 &&
+      !response.url.includes("/api/v1/auth/") &&
+      !response.url.includes("/api/v1/share/")
+    ) {
       // Preserve where the user was so login can show the session-expired
       // banner and send them back after signing in (P1.5).
       const current = window.location.pathname + window.location.search;
