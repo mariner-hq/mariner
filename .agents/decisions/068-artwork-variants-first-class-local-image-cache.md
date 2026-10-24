@@ -1,4 +1,17 @@
+---
+id: 068
+title: "Artwork variants + first-class local image cache"
+area: backend
+date: 2026-10-04
+status: amended
+enforced_by:
+  - crates/core/src/services/catalog/image.rs
+---
+
 # ADR-068: Artwork variants + first-class local image cache
+
+## Rule
+
 Artwork is a first-class subsystem, not a hotlinked poster URL: every item
 keeps poster + backdrop (episodes keep their still), harvested per provider,
 stored as variants, and served through a **local fetch-through cache** so the
@@ -51,3 +64,7 @@ The Jellyfin model — fetch through a local cache, never hotlink — needs zero
 migration (existing URLs become the fetch source), the denormalized columns
 keep every DTO read path untouched, and the single-writer architecture keeps
 the new table's writes inside the WriteActor (ADR-014).
+
+## Enforcement
+
+- `crates/core/src/services/catalog/image.rs` — the tests that prove this decision.

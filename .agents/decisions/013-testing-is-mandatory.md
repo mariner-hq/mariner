@@ -1,4 +1,17 @@
+---
+id: 013
+title: "Testing is mandatory"
+status: amended
+area: process
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-013.sh
+---
+
 # ADR-013: Testing is mandatory
+
+## Rule
+
 Even when a task doesn't strictly mention testing, write solid test cases
 for all happy flows and edge cases with proper titles -- unless there's a
 strong reason tests aren't needed, in which case request permission to
@@ -27,3 +40,7 @@ drop them and only do so once approved.
 **Amendment (2026-10-04):** the canonical `seed_*` factories live in
 `crates/db/src/test_support.rs` (`mariner-db`); `mariner-core` re-exports them
 through its `test-utils` facade (ADR-018/ADR-073).
+
+## Enforcement
+
+- `scripts/adr/guards/adr-013.sh` — enforces this decision.

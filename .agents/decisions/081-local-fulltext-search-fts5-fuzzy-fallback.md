@@ -1,4 +1,16 @@
+---
+id: 081
+title: "Local full-text search — SQLite FTS5 with a fuzzy fallback"
+area: backend
+date: 2026-10-04
+status: accepted
+enforced_by:
+  - crates/api/src/routes/catalog/search.rs
+---
+
 # ADR-081: Local full-text search — SQLite FTS5 with a fuzzy fallback
+
+## Rule
 
 Global search is the one content surface that is not a listing predicate: it
 spans non-episode items, TV shows, and people, and it must *rank* rather than
@@ -68,7 +80,6 @@ This ADR removes the deferral.
   matches into structured `LibraryItem`s, so the wire shape does not change
   beyond ordering and the new suggestion field.
 
-`LIKE '%q%'` cannot use an index, cannot rank, and cannot forgive a typo, and
-three copies of it guarantee the count and the list drift. One FTS5 predicate
-with bm25 and an optional fuzzy tail gives relevance and typo tolerance while
-staying entirely inside the database the project already ships.
+## Enforcement
+
+- `crates/api/src/routes/catalog/search.rs` — the tests that prove this decision.

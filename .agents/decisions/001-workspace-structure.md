@@ -1,4 +1,17 @@
+---
+id: 001
+title: "Workspace structure"
+status: amended
+area: backend
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-001.sh
+---
+
 # ADR-001: Workspace structure
+
+## Rule
+
 Cargo workspace, three crates:
   crates/core    -- package `mariner-core`, scanning, metadata, library domain model
   crates/api     -- Axum HTTP layer, streaming, OpenAPI
@@ -31,3 +44,7 @@ above to the leaf-crate graph in ADR-073: `crates/db`, `crates/providers`,
 `crates/media`, `crates/markers`, `crates/naming`, and `crates/types` join
 `crates/core`. `crates/core` remains the orchestration crate. The
 single-binary rule still holds.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-001.sh` — enforces this decision.

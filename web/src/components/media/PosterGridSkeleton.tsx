@@ -17,7 +17,8 @@ export function PosterGridSkeleton({
       {heading && <div className="h-8 w-48 animate-pulse rounded bg-surface-container-high" />}
       <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-10 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
         {Array.from({ length: count }).map((_, index) => (
-          <div key={index} className="space-y-2">
+          // eslint-disable-next-line react/no-array-index-key -- static skeleton positions
+<div key={index} className="space-y-2">
             <div className="aspect-2/3 animate-pulse rounded-xl bg-surface-container-high" />
             <div className="h-4 w-3/4 animate-pulse rounded bg-surface-container-high" />
             <div className="h-3 w-1/2 animate-pulse rounded bg-surface-container-high" />

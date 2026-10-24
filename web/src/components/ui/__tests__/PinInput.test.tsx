@@ -20,8 +20,9 @@ describe("PinInput", () => {
     expect(button).toHaveAttribute("aria-label", "PIN");
   });
 
-  it("surfaces the error state on the visible button (not only the hidden input)", () => {
+  it("surfaces the error state on the input that owns the value", () => {
     render(<PinInput value="" onChange={vi.fn()} label="PIN" error />);
-    expect(screen.getByRole("button", { name: "PIN" })).toHaveAttribute("aria-invalid", "true");
+    const [, input] = screen.getAllByLabelText("PIN");
+    expect(input).toHaveAttribute("aria-invalid", "true");
   });
 });

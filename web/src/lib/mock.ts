@@ -329,10 +329,10 @@ export const mockRoadmapReleases: RoadmapRelease[] = [
     title: "What's new",
     releasedAt: 1788220800,
     changes: [
-      { text: "Watch together — party mode", kind: "added" },
-      { text: "Guest sharing with share links", kind: "added" },
-      { text: "Per-library scan scheduling", kind: "added" },
-      { text: "Faster library browsing and search", kind: "improved" },
+      { id: "0.9-party-mode", text: "Watch together — party mode", kind: "added" },
+      { id: "0.9-guest-sharing", text: "Guest sharing with share links", kind: "added" },
+      { id: "0.9-scan-scheduling", text: "Per-library scan scheduling", kind: "added" },
+      { id: "0.9-browse-search", text: "Faster library browsing and search", kind: "improved" },
     ],
   },
   {
@@ -340,10 +340,10 @@ export const mockRoadmapReleases: RoadmapRelease[] = [
     title: "Foundations",
     releasedAt: 1784073600,
     changes: [
-      { text: "Offline downloads", kind: "added" },
-      { text: "Parental controls & PIN", kind: "added" },
-      { text: "Metadata enrichment with TMDb", kind: "added" },
-      { text: "Fixed HLS audio dropping on some scenes", kind: "fixed" },
+      { id: "0.8-offline-downloads", text: "Offline downloads", kind: "added" },
+      { id: "0.8-parental-controls", text: "Parental controls & PIN", kind: "added" },
+      { id: "0.8-tmdb-enrichment", text: "Metadata enrichment with TMDb", kind: "added" },
+      { id: "0.8-hls-audio-fix", text: "Fixed HLS audio dropping on some scenes", kind: "fixed" },
     ],
   },
 ];

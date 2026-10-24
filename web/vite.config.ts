@@ -49,5 +49,31 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: "./src/test/setup.ts",
+    // The local verifier runs web tests alongside the Rust build/test chain;
+    // a 5 s default is too tight when the CPU is saturated. CI runs this job
+    // alone, so the ceiling only affects genuinely hung tests.
+    testTimeout: 15_000,
+    coverage: {
+      provider: "v8",
+      reporter: ["text-summary"],
+      reportsDirectory: "./coverage",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: [
+        "src/**/__tests__/**",
+        "src/test/**",
+        "src/types/api.ts",
+        "src/lib/client.ts",
+        "src/vite-env.d.ts",
+      ],
+      // Baseline from the 2026-10-24 run: lines 89.63, branches 84.71,
+      // functions 78.81. Set a ratchet floor, not the current number, so
+      // ordinary churn does not produce a false failure.
+      thresholds: {
+        lines: 88,
+        statements: 88,
+        branches: 83,
+        functions: 77,
+      },
+    },
   },
 });

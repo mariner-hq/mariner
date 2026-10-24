@@ -80,14 +80,21 @@ not touch. Don't reach for nightly features without an ADR justifying it.
 - API client regen after backend API changes: `bash bin/gen-openapi.sh && cd web && pnpm run codegen`
 
 `scripts/verify.sh` auto-scopes to the packages your change touches
-(ADR-032): cargo gates for Rust changes, pnpm gates for web changes,
-and a bridge warning when the API surface changed without regenerated
-client files. `--all` runs the full gate.
+(ADR-032) and runs independent gates in parallel. Each gate is its own
+script under `scripts/verify/` (`rust-check`, `rust-fmt`, `rust-clippy`,
+`rust-test`, `guards`, `crate-graph`, `web-typecheck`, `web-lint`,
+`web-test`, `web-build`, `openapi-drift`, `rust-coverage`, `web-coverage`)
+and can be run alone. Use
+`--only=`, `--skip=`, `--serial`, or `--all` as needed. CI runs each gate
+as its own job through the same scripts.
 
 ## Before writing any code
 1. Read `.agents/context.md` -- current codebase state
-2. Read `.agents/decisions/README.md` (index) then the ADRs whose **Area**
-   matches the task -- architecture decisions, follow without exception
+2. Read `.agents/decisions/README.md` (generated index) then the ADRs whose
+   **Area** matches the task -- architecture decisions, follow without
+   exception. ADRs use a fixed front-matter + `## Rule` / `## Enforcement`
+   format; the index and enforcement registry are checked by
+   `python3 scripts/adr/adr.py check`.
 3. Read `.agents/tasks/TASKS.md` -- identify the first pending task under
    `## Active (in flight)`; classify its scope (backend / frontend / mixed /
    infra) from what the task touches — it decides which verification gates
@@ -173,6 +180,9 @@ Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
   stateless FFI reads (e.g. a single `libc::statvfs`/`statfs` call) are
 exempt from the *linked issue* requirement when the `// SAFETY:` comment
 fully justifies the call (amended 2026-08-17).
+- No `unwrap()` / `expect()` outside tests. This is enforced by clippy
+  (`unwrap_used` / `expect_used` denied workspace-wide; `clippy.toml`
+  allows them in `#[cfg(test)]`).
 No `.clone()`-to-satisfy-the-borrow-checker without a comment. Try
   references/lifetimes first.
 - Exception to the clone rule: entity id newtypes (ADR-030) wrap `String`
@@ -189,22 +199,48 @@ header, CLI flag) and present it as verified.
 
 ## How to verify your work
 Run `bash scripts/verify.sh` after every change. It detects which packages
-are touched (ADR-032) and runs only the relevant gates:
+are touched (ADR-032), runs the relevant gates in parallel, and every gate
+is independently runnable from `scripts/verify/`. The gates are:
 
 - Rust changes (`crates/`, `migrations/`, …) → cargo check/fmt/clippy/test
 - Web changes (`web/`)                         → pnpm typecheck/lint/test/build
-- API-surface changes (`crates/api/`, `openapi/`) → cargo gates + web
-  typecheck/lint, plus a loud warning if the generated client wasn't
-  regenerated (regenerate BEFORE verifying — ADR-031)
-- Docs/infra-only changes                      → no code gates
+- API-surface changes (`crates/api/`, `openapi/`) → cargo gates +
+  `openapi-drift` + web typecheck/lint. Regenerate BEFORE verifying
+  (`bash bin/gen-openapi.sh && cd web && pnpm run codegen`) — ADR-031
+- Coverage (`--all` / CI)                       → rust-coverage + web-coverage
+- Docs/infra-only changes                      → ADR guards only
 
 `bash scripts/verify.sh --all` runs the full gate (release, or a change
 spanning both packages). Do not mark a task done until the applicable
 gates pass.
 
+### ADR format and enforcement
+
+Every ADR has YAML front-matter (`id`, `title`, `status`, `area`, `date`,
+`enforced_by`) and a `## Rule` / `## Enforcement` body. `enforced_by` points
+at a real gate (an executable `scripts/adr/guards/adr-NNN.sh` or a test
+file). There are no placeholder guards: a rule that cannot be mechanically
+checked must be marked `status: policy` with `enforced_by: []` and an explicit
+note in `## Enforcement`. Policy ADRs are binding but reviewed, not CI-gated.
+
+- Check: `python3 scripts/adr/adr.py check`
+- Regenerate the index: `python3 scripts/adr/adr.py index --write`
+- Run all guards: `bash scripts/adr/run-guards.sh`
+- Template: `.agents/decisions/_TEMPLATE.md`
+- Dependency changes: register the crate in `scripts/adr/rust-deps.txt` or
+  `scripts/adr/web-deps.txt` (ADR-062 guard).
+- FK cascades: register the `table.column` in
+  `scripts/adr/cascade-allowlist.txt` (ADR-074 guard).
+- Modules over ~1,000 non-test lines: they must be in
+  `scripts/adr/module-size-allowlist.txt` as a refactor target (ADR-075 guard);
+  new offenders fail.
+
 ## After completing a task
 - Update `.agents/context.md` with current state (terse, no bloat)
 - Move the finished task to `.agents/tasks/COMPLETED.md`
+- If you added/changed an ADR: run
+  `python3 scripts/adr/adr.py index --write` and make sure its guard passes
+  (`bash scripts/adr/run-guards.sh`).
 - Sync the documentation for the scope your task touched:
   - Backend (`Scope: backend` / `mixed`): `mariner.toml.example` for new
     config fields, `docs/architecture.md` for schema/flow changes (ADR-012

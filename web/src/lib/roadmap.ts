@@ -8,6 +8,8 @@
 export type RoadmapChangeKind = "added" | "improved" | "fixed";
 
 export interface RoadmapChange {
+  /** Stable identity from the release source (never the array index). */
+  id: string;
   text: string;
   kind: RoadmapChangeKind;
 }

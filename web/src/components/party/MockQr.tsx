@@ -34,7 +34,8 @@ export function MockQr({ seed, className }: { seed: string; className?: string }
         const row = Math.floor(index / SIZE);
         const col = index % SIZE;
         const on = filled || finder(row, col);
-        return <rect key={index} x={col} y={row} width={1} height={1} fill={on ? "currentColor" : "white"} />;
+        // eslint-disable-next-line react/no-array-index-key -- QR cell grid is addressed by cell index
+return <rect key={index} x={col} y={row} width={1} height={1} fill={on ? "currentColor" : "white"} />;
       })}
     </svg>
   );

@@ -1,17 +1,40 @@
+---
+id: 032
+title: "Monorepo verification is change-scoped"
+status: amended
+area: process
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-032.sh
+---
+
 # ADR-032: Monorepo verification is change-scoped
-Verification should be proportional to the changed surface.
 
-### Rules
+## Rule
 
--   Rust-only changes run the Rust gates.
--   Web-only changes run the web gates.
--   API/OpenAPI changes run the relevant Rust gates and the frontend
-    type/lint gates.
--   `scripts/verify.sh --all` remains available for release validation
-    or broad changes.
--   CI may run the full gate regardless of local scope.
--   A task's declared scope should guide which checks are expected
-    before completion.
+Verification is proportional to the changed surface, and every gate is a
+runnable script so local and CI runs cannot drift.
 
-Change scoping must never be used to skip a gate that is relevant to the
-changed behavior.
+- `scripts/verify.sh` detects the changed paths and runs only the relevant
+  gates. Scope classes: `rust`, `web`, `bridge` (API surface), `docs`.
+- Each gate lives in `scripts/verify/<gate>.sh` and can be run alone:
+  `rust-check`, `rust-fmt`, `rust-clippy`, `rust-test`, `guards`,
+  `crate-graph`, `web-typecheck`, `web-lint`, `web-test`, `web-build`,
+  `openapi-drift`, `rust-coverage`, `web-coverage`.
+- Rust-only changes run the Rust gates. Web-only changes run the web gates.
+  API/OpenAPI changes run the Rust gates, `openapi-drift`, and web
+  typecheck+lint.
+- `--all` runs every gate; `--only=` / `--skip=` select gates; `--serial`
+  disables the default parallel scheduling.
+- Independent gates run in parallel. Cargo gates share one target lock, so
+  they run in a fixed order; formatting, ADR guards, and web gates do not
+  wait for them.
+- CI runs each gate as its own job (GitHub-hosted; runner minutes are not a
+  constraint), including the coverage floors. Every CI job invokes the same
+  `scripts/verify/*.sh` entry point a contributor runs locally.
+- Change scoping must never skip a gate relevant to the changed behavior.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-032.sh` — asserts the entry point, gate scripts, and
+  flags exist.

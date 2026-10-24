@@ -1,9 +1,14 @@
 # Mariner CI — GitHub Actions.
 #
-# Mirrors `scripts/verify.sh --all` (ADR-032): the full gate runs in CI on
-# every push to main and every pull request, regardless of the change's
-# local scope. The two jobs are independent — Rust and web never share a
-# runner.
+# Mirrors `scripts/verify.sh --all` (ADR-032) but runs each independent gate as
+# its own job so the wall-clock cost is a single build, not a sequence. Every
+# job calls the same `scripts/verify/*.sh` entry point a contributor runs
+# locally, so CI and local verification cannot drift.
+#
+# Compilation is duplicated across the Rust jobs by design (this repository is
+# public; wall-clock and cache clarity are worth more than runner minutes).
+# Swatinem/rust-cache shares the cargo registry; each job still owns its target
+# directory.
 
 name: CI
 
@@ -16,6 +21,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   # The webhook-delivery tests bind loopback (wiremock); reqwest honors
   # HTTP_PROXY, so a proxy env var would intercept the request and fail
@@ -25,103 +33,189 @@ env:
   NO_PROXY: 127.0.0.1,localhost
 
 jobs:
-  rust:
-    name: Rust — fmt, clippy, test
+  adr-guards:
+    name: ADR — format, index, guards
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: ADR registry + guards
+        run: bash scripts/verify/guards.sh
 
+  rust-fmt:
+    name: Rust — fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
-
-      - uses: Swatinem/rust-cache@v2
-
+          components: rustfmt
       - name: Format
-        run: cargo fmt --all -- --check
+        run: bash scripts/verify/rust-fmt.sh
 
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      # Production-mode gate: catches handler-to-repository layering breaches
-      # masked by the test-utils feature unification of a `--workspace` build.
-      - name: Production-mode API check (no test-utils)
-        run: cargo check -p api
-
-      - name: Crate-graph check (ADR-073)
-        run: bash scripts/check-crate-graph.sh
-
-      - name: Comment-citation guard (ADR-012)
-        run: |
-          hits=$(grep -rInE '^[[:space:]]*(///|//!|//|/\*|\{/\*).*(ADR-[0-9]{3}|MAR-[0-9]{3})' crates/ || true)
-          if [ -n "$hits" ]; then
-            echo "ERROR: ADR-/MAR- references in code comments (ADR-012):" >&2
-            echo "$hits" >&2
-            exit 1
-          fi
-
-      - name: Crate-alias guard (ADR-073 rule 5)
-        run: |
-          hits=$(grep -rnE "pub use mariner_[a-z_]+ as " crates/ || true)
-          if [ -n "$hits" ]; then
-            echo "ERROR: module/crate aliases are banned; use type-level pub use:" >&2
-            echo "$hits" >&2
-            exit 1
-          fi
-
-      - name: Write-SQL invariant grep
-        run: |
-          write_sql=$(grep -rnE "\b(INSERT INTO|UPDATE |DELETE FROM|ON CONFLICT)\b" crates/ \
-            | grep -vE "crates/db/src/write_actor/|crates/db/src/write_actor\.rs|activity_feed" \
-            | grep -vE "://|//" || true)
-          if [ -n "$write_sql" ]; then
-            echo "ERROR: SQLite write SQL found outside write_actor.rs / activity_feed:" >&2
-            echo "$write_sql" >&2
-            exit 1
-          fi
-
-      - name: Tests
-        run: cargo test --workspace
-
-  web:
-    name: Web — typecheck, lint, test, build
+  rust-clippy:
+    name: Rust — clippy
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-clippy
+      - name: Clippy
+        run: bash scripts/verify/rust-clippy.sh
 
+  rust-test:
+    name: Rust — tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-test
+      - name: Tests
+        run: bash scripts/verify/rust-test.sh
+
+  rust-api-check:
+    name: Rust — production-mode API check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-api-check
+      - name: Check (no test-utils)
+        run: bash scripts/verify/rust-check.sh
+
+  web-typecheck:
+    name: Web — typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
       - name: Typecheck
-        run: pnpm run typecheck
+        run: bash scripts/verify/web-typecheck.sh
 
+  web-lint:
+    name: Web — lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
       - name: Lint
-        run: pnpm run lint
+        run: bash scripts/verify/web-lint.sh
 
-      - name: Comment-citation guard (ADR-012)
-        run: |
-          hits=$(grep -rInE '^[[:space:]]*(///|//|/\*|\{/\*|\*).*(ADR-[0-9]{3}|MAR-[0-9]{3})' src 2>/dev/null | grep -v 'types/api.ts' || true)
-          if [ -n "$hits" ]; then
-            echo "ERROR: ADR-/MAR- references in web comments (ADR-012):" >&2
-            echo "$hits" >&2
-            exit 1
-          fi
+  web-test:
+    name: Web — tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - name: Tests
+        run: bash scripts/verify/web-test.sh
 
-      - name: Test
-        run: pnpm run test
+  web-coverage:
+    name: Web — coverage floor
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - name: Coverage
+        run: bash scripts/verify/web-coverage.sh
 
+  web-build:
+    name: Web — production build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
       - name: Build
-        run: pnpm run build
+        run: bash scripts/verify/web-build.sh
+
+  rust-coverage:
+    name: Rust — coverage floor
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-coverage
+      - name: Coverage
+        run: bash scripts/verify/rust-coverage.sh
+
+  openapi-drift:
+    name: API — generated artifacts are current
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: openapi-drift
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - name: Regenerate + diff
+        run: bash scripts/verify/openapi-drift.sh

@@ -55,3 +55,6 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
 wiremock = { workspace = true }
 filetime = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,43 @@
+# ADR-074: every ON DELETE CASCADE must be listed here (table.column).
+# Adding a cascade is a deliberate, recorded exception; the guard fails on
+# any cascade missing from this file.
+collection_items.collection_id
+collection_items.media_item_id
+collection_items_new.collection_id
+collection_items_new.media_item_id
+collection_items_new.show_id
+devices.user_id
+downloads.media_item_id
+downloads.user_id
+marker_analysis.season_id
+marker_analysis.show_id
+media_audio_tracks.media_item_id
+media_item_cast.media_item_id
+media_item_cast.person_id
+media_item_companies.company_id
+media_item_companies.media_item_id
+media_item_crew.media_item_id
+media_item_crew.person_id
+media_item_genres.genre_id
+media_item_genres.media_item_id
+media_markers.derived_from_chapter_id
+media_markers.media_item_id
+media_subtitle_tracks.media_item_id
+media_technical_info.media_item_id
+playback_state.media_item_id
+playback_state.user_id
+profile_preferences.profile_id
+profiles.user_id
+scan_schedules.library_id
+sessions.user_id
+share_tokens.created_by
+share_tokens_new.created_by
+subtitles.media_item_id
+subtitles_new.media_item_id
+task_runs.task_id
+trickplay_data.media_item_id
+user_favorites.media_item_id
+user_favorites.user_id
+user_libraries.library_id
+user_libraries.user_id
+webhook_configs.created_by

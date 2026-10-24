@@ -25,3 +25,6 @@ uuid = { workspace = true, features = ["v4"] }
 filetime = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "process", "fs"] }
+
+[lints]
+workspace = true

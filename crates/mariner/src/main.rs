@@ -671,14 +671,20 @@ async fn main() {
     // TLS backend is broken — the process cannot serve anything anyway.
     {
         use mariner_core::services::ImageService;
-        let image_svc = ImageService::new(
+        let image_svc = match ImageService::new(
             pool.clone(),
             config.images.cache_dir.clone(),
             config.images.enabled,
             config.images.max_concurrent_downloads,
-        )
-        .expect("image service: shared HTTP client must build")
-        .with_write_actor(write_actor_handle.clone());
+        ) {
+            Ok(service) => service.with_write_actor(write_actor_handle.clone()),
+            Err(error) => {
+                // A client-build failure means the TLS backend is broken; the
+                // process cannot serve anything, so fail loudly and cleanly.
+                tracing::error!(%error, "image service: cannot build the shared HTTP client");
+                std::process::exit(1);
+            }
+        };
         tracing::info!(
             cache_dir = ?config.images.cache_dir,
             enabled = config.images.enabled,
