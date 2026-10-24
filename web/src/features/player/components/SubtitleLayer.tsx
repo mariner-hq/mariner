@@ -1,6 +1,11 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useContext, useEffect, useState } from "react";
 import { client } from "@/lib/client";
-import { usePlayer, usePlayerPosition } from "@/features/player/hooks/use-player";
+import {
+  DEFAULT_SUBTITLE_STYLE,
+  PlayerContext,
+  PlayerPositionContext,
+  type SubtitleStyle,
+} from "@/features/player/hooks/use-player";
 import { cn } from "@/lib/utils";
 import { parseWebVtt, type VttCue } from "@/features/player/lib/webvtt";
 
@@ -12,6 +17,12 @@ export interface SubtitleLayerProps {
   trackId: string | null;
   /** Manual sync offset in seconds (positive = subtitles appear earlier). */
   offset: number;
+  /** Optional data source. The authenticated player omits it (the client
+   *  defaults below); the guest player passes a token-scoped fetch. */
+  fetchTrack?: (itemId: string, trackId: string) => Promise<string>;
+  /** Optional appearance. Defaults to the provider's style (auth) or the
+   *  built-in default (guest, which has no profile preferences). */
+  style?: SubtitleStyle;
 }
 
 /** The VTT files are cached server-side and immutable per track — memoize
@@ -19,6 +30,20 @@ export interface SubtitleLayerProps {
  *  a long SPA session never accumulates every track ever watched. */
 const CUE_CACHE = new Map<string, Promise<VttCue[]>>();
 const CUE_CACHE_MAX = 8;
+
+/** Default (authenticated) track source — through the generated client,
+ *  parseAs text (VTT is not JSON). */
+async function fetchAuthTrack(itemId: string, trackId: string): Promise<string> {
+  const res = await client.subtitles.items.subtitles.getById.get(itemId, trackId, {
+    parseAs: "text",
+  });
+  // The spec declares the body as `text/vtt: unknown` — narrow it at the
+  // trust boundary instead of casting.
+  if (res.error != null || typeof res.data !== "string") {
+    throw new Error("subtitle fetch failed");
+  }
+  return res.data;
+}
 
 /** Binary search for the cue whose [start, end) contains `t`. The parser
  *  emits cues in document order, which WebVTT defines as chronological, so
@@ -50,10 +75,22 @@ function findActiveCue(cues: VttCue[], t: number): VttCue | undefined {
  * (the "subtitle falls out of sync after seeking" bug). Rendering cues
  * ourselves gives full position control and instant seek correctness, and a
  * manual sync offset (settings → subtitles) for mis-timed sources.
+ *
+ * Reads the player contexts when present (authenticated player) and accepts
+ * props for the guest player, which has its own position provider and a
+ * token-scoped track source.
  */
-export const SubtitleLayer = memo(function SubtitleLayer({ itemId, trackId, offset }: SubtitleLayerProps) {
-  const { state } = usePlayer();
-  const { position } = usePlayerPosition();
+export const SubtitleLayer = memo(function SubtitleLayer({
+  itemId,
+  trackId,
+  offset,
+  fetchTrack,
+  style: styleOverride,
+}: SubtitleLayerProps) {
+  const player = useContext(PlayerContext);
+  const positionContext = useContext(PlayerPositionContext);
+  const position = positionContext?.position ?? 0;
+  const style = styleOverride ?? player?.state.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE;
   const [cues, setCues] = useState<VttCue[] | null>(null);
 
   useEffect(() => {
@@ -64,18 +101,7 @@ export const SubtitleLayer = memo(function SubtitleLayer({ itemId, trackId, offs
       const key = `${itemId}/${trackId}`;
       let pending = CUE_CACHE.get(key);
       if (!pending) {
-        // Through the generated client; parseAs text — VTT is a
-        // text media format, not JSON.
-        pending = client.subtitles.items.subtitles
-          .getById.get(itemId, trackId, { parseAs: "text" })
-          .then((res) => {
-            // The spec declares the body as `text/vtt: unknown` — narrow it
-            // at the trust boundary instead of casting.
-            if (res.error != null || typeof res.data !== "string") {
-              throw new Error("subtitle fetch failed");
-            }
-            return parseWebVtt(res.data);
-          });
+        pending = (fetchTrack ?? fetchAuthTrack)(itemId, trackId).then(parseWebVtt);
         if (CUE_CACHE.size >= CUE_CACHE_MAX) {
           const oldest = CUE_CACHE.keys().next().value;
           if (oldest) CUE_CACHE.delete(oldest);
@@ -94,7 +120,7 @@ export const SubtitleLayer = memo(function SubtitleLayer({ itemId, trackId, offs
     return () => {
       cancelled = true;
     };
-  }, [itemId, trackId]);
+  }, [itemId, trackId, fetchTrack]);
 
   if (!trackId || !cues) return null;
   const t = position + offset;
@@ -104,7 +130,6 @@ export const SubtitleLayer = memo(function SubtitleLayer({ itemId, trackId, offs
   // The user-chosen appearance (settings → subtitles → style). The ladder
   // shifted: small = the old normal (24px), normal = the old large (48px),
   // large = double the old large (96px).
-  const style = state.subtitleStyle;
   const sizeClass = style.size === "sm" ? "text-2xl" : style.size === "lg" ? "text-8xl" : "text-5xl";
   const colorClass = style.color === "yellow" ? "text-yellow-300" : "text-white";
   const bgClass =

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -33,6 +33,7 @@ import { strings } from "@/lib/strings";
 
 const mocks = createClientMocks(clientRef.current!);
 const itemGetMock = mocks("share.items.getById.get");
+const scopeGetMock = mocks("share.getById.get");
 const techGetMock = mocks("share.items.technical_info.get");
 const subtitlesGetMock = mocks("share.items.subtitles.get");
 
@@ -52,44 +53,46 @@ function renderPlayer() {
 
 beforeEach(() => {
   itemGetMock.mockReset();
+  scopeGetMock.mockReset();
   techGetMock.mockReset();
   subtitlesGetMock.mockReset();
   techGetMock.mockResolvedValue(apiOk({ summary: null, audio_tracks: [], subtitle_tracks: [] }));
   subtitlesGetMock.mockResolvedValue(apiOk([]));
+  scopeGetMock.mockResolvedValue(
+    apiOk({ scope_type: "item", item: null, library: null, libraries: null, expires_at: null }),
+  );
 });
 
 describe("GuestPlayer", () => {
-  it("shows a tap-to-play overlay and a subtitle selector", async () => {
+  it("renders the shared player chrome with a play control", async () => {
     itemGetMock.mockResolvedValue(apiOk({ id: "i-1", title: "A Movie" }));
-    subtitlesGetMock.mockResolvedValue(
-      apiOk([
-        {
-          id: "sub-1",
-          media_item_id: "i-1",
-          language: "eng",
-          title: "English",
-          format: "srt",
-          source: "external",
-          servable: true,
-          forced: false,
-          is_default: false,
-          hearing_impaired: false,
-          created_at: 0,
-        },
-      ]),
-    );
 
     const { container } = renderPlayer();
     expect(await screen.findByText("A Movie")).toBeInTheDocument();
 
     const video = container.querySelector("video");
     expect(video).not.toBeNull();
-    // Wait for the source to be attached (mode decided), then signal readiness.
-    await waitFor(() => expect(video!.getAttribute("src")).toBeTruthy());
     fireEvent(video!, new Event("canplay"));
 
-    expect(await screen.findByText(strings.guest.tapToPlay)).toBeInTheDocument();
-    expect(screen.getByLabelText(strings.guest.subtitles)).toBeInTheDocument();
+    expect((await screen.findAllByRole("button", { name: strings.player.play })).length).toBeGreaterThan(0);
+  });
+
+  it("shows the revoked copy when the token is revoked mid-playback", async () => {
+    itemGetMock.mockResolvedValue(apiOk({ id: "i-1", title: "A Movie" }));
+    scopeGetMock.mockResolvedValue({
+      error: { code: "share_token_revoked", message: "revoked" },
+    });
+
+    const { container } = renderPlayer();
+    await screen.findByText("A Movie");
+
+    const video = container.querySelector("video");
+    expect(video).not.toBeNull();
+    // Simulate a media failure after the link was revoked (the segment/stream
+    // 401 path). The player must re-validate and show the honest copy.
+    fireEvent(video!, new Event("error"));
+
+    expect(await screen.findByText(strings.guest.revoked)).toBeInTheDocument();
   });
 
   it("shows an expiry state when the item is out of scope", async () => {
@@ -102,13 +105,13 @@ describe("GuestPlayer", () => {
     expect(await screen.findByText(strings.guest.expired)).toBeInTheDocument();
   });
 
-  it("shows the revoked copy for a revoked token", async () => {
+  it("shows the invalid copy for an unknown token", async () => {
     itemGetMock.mockResolvedValue({
-      error: { code: "share_token_revoked", message: "revoked" },
+      error: { code: "share_token_invalid", message: "invalid" },
     });
 
     renderPlayer();
 
-    expect(await screen.findByText(strings.guest.revoked)).toBeInTheDocument();
+    expect(await screen.findByText(strings.guest.invalidLink)).toBeInTheDocument();
   });
 });

@@ -123,10 +123,16 @@ item/stream/HLS path plays them unchanged.
 
 ## Guest player, search, and subtitles
 
-- **Player:** a self-contained guest player (`web/src/features/guest/GuestPlayer.tsx`)
-  picks direct/remux/HLS from cached probe data (HLS when unprobed), shows a
-  spinner while preparing, a tap-to-play overlay when autoplay is blocked, and
-  a retry overlay on any failure (including a busy/rate-limited HLS mint).
+- **Player:** the guest player composes the **shared Mariner player chrome**
+  (`PlayerTopBar`, `PlayerControls`/`SeekBar`, `PlayerPlayButton`,
+  `PlayerErrorOverlay`, `SettingsPanel`, `SubtitleLayer`) and drives it with a
+  guest playback engine (direct/remux/HLS from cached probe data, HLS when
+  unprobed, far-seek re-mint via `start_seconds`). It shows the branded
+  buffering overlay while a session is minted, a tap-to-play overlay when
+  autoplay is blocked, and the real seek bar fed by the item/session duration.
+  **Revocation is honest:** a 401 on a playlist/segment (or the proactive
+  token poll, which also covers a paused player) re-validates the token and
+  shows the revoked/expired/invalid screen — never "playback failed".
 - **Subtitles:** `GET /share/{token}/items/{id}/subtitles` lists tracks and
   `/subtitles/{track_id}` serves WebVTT (the token scope is the authorization;
   guests get no parental restriction). The player renders one native `<track>`
