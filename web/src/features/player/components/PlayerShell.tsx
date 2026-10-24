@@ -240,10 +240,7 @@ export const PlayerShell = memo(function PlayerShell() {
       // (buffering is still the initial value), so a spinner behind the prompt
       // would just be noise.
       return (
-        <PlayerErrorOverlay
-          variant="buffering"
-          message={state.preparingStream ? strings.player.startingStream : undefined}
-        />
+        <PlayerErrorOverlay variant="buffering" />
       );
     }
     return null;

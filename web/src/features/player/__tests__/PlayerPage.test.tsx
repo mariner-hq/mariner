@@ -210,23 +210,31 @@ describe("PlayerPage", () => {
     expect(hlsMockRef.current?.attachMedia).toHaveBeenCalledWith(videoEl());
   });
 
-  it("shows the buffering state while the stream loads", async () => {
+  it("shows the branded buffering loader while the stream loads", async () => {
     const api = setupMocks();
     api("items.getById.get").mockReturnValue(new Promise(() => {}));
 
     renderPlayerPage();
-    expect(await screen.findByText(strings.player.buffering)).toBeInTheDocument();
+    // Only the branded spinner shows — the visible copy was removed.
+    const status = await screen.findByRole("status");
+    expect(status).toHaveAttribute("aria-label", strings.player.buffering);
+    expect(screen.queryByText(strings.player.buffering)).not.toBeInTheDocument();
   });
 
-  it("shows the starting-stream state while the server warms up the transcode", async () => {
+  it("keeps the branded loader while the server warms up the transcode", async () => {
     setupMocks();
     // Hold the manifest poll open: the server is still encoding the first
     // segment (software transcodes can take tens of seconds).
     vi.mocked(waitForManifestReady).mockReturnValueOnce(new Promise<boolean>(() => {}));
 
     renderPlayerPage();
-    expect(await screen.findByText(strings.player.startingStream)).toBeInTheDocument();
-    // Not a failure — the session just isn't ready yet.
+    // Wait until the attach effect has consumed the one-shot never-resolving
+    // poll mock — otherwise it would leak into the next test.
+    await waitFor(() => expect(waitForManifestReady).toHaveBeenCalled());
+    expect(await screen.findByRole("status")).toBeInTheDocument();
+    // No "starting stream" copy and not a failure — the session just isn't
+    // ready yet.
+    expect(screen.queryByText(strings.player.startingStream)).not.toBeInTheDocument();
     expect(screen.queryByText(strings.player.streamTimeout)).not.toBeInTheDocument();
   });
 

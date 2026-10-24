@@ -172,10 +172,7 @@ export function GuestPlayer() {
       </Button>
     </div>
   ) : media.preparingStream || media.buffering ? (
-    <PlayerErrorOverlay
-      variant="buffering"
-      message={media.preparingStream ? strings.player.startingStream : undefined}
-    />
+    <PlayerErrorOverlay variant="buffering" />
   ) : null;
 
   return (
