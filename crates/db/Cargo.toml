@@ -24,3 +24,6 @@ uuid = { workspace = true, features = ["v4", "v7"] }
 mariner-media = { path = "../media", features = ["test-utils"] }
 # Available to the crate's own tests regardless of the `test-utils` feature.
 tempfile = { workspace = true }
+
+[lints]
+workspace = true

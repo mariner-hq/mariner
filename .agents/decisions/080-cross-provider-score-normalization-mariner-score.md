@@ -1,4 +1,16 @@
+---
+id: 080
+title: "Cross-provider score normalization and the Mariner score"
+area: backend
+date: 2026-10-04
+status: accepted
+enforced_by:
+  - crates/db/src/models/provider_score/tests.rs
+---
+
 # ADR-080: Cross-provider score normalization and the Mariner score
+
+## Rule
 
 Every metadata provider reports quality/attention on its own scale — TMDb
 `vote_average` (0–10), IMDb (0–10), Rotten Tomatoes (0–100), Metacritic
@@ -69,3 +81,7 @@ provider-specific column per source does not scale to "ten more providers".
 One normalized registry plus one aggregate makes sorting, filtering, and the
 home ranker (ADR-082) speak the same language, while keeping the raw provider
 truth queryable.
+
+## Enforcement
+
+- `crates/db/src/models/provider_score/tests.rs` — the tests that prove this decision.

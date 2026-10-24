@@ -1,4 +1,17 @@
+---
+id: 076
+title: "Onboarding state is account-scoped and the tour is self-contained"
+area: frontend
+date: 2026-10-04
+status: accepted
+enforced_by:
+  - crates/core/src/profile/preferences.rs
+---
+
 # ADR-076: Onboarding state is account-scoped and the tour is self-contained
+
+## Rule
+
 MAR-097 reworked the first-run tour. It was a centered modal gated on a
 `localStorage` flag — "seen" was a property of the browser, not the account,
 so it reappeared on every new device and could never be replayed
@@ -43,3 +56,7 @@ on one section, and the tour could not run without content. The tour is now a
   out of scope here.
 - **Tour analytics** — no completion/abandonment telemetry; the flag is
   single-bit state.
+
+## Enforcement
+
+- `crates/core/src/profile/preferences.rs` — the tests that prove this decision.

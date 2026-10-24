@@ -1,0 +1,37 @@
+# ADR-062: every web dependency must be registered here with a reason.
+# The guard fails on an unregistered or stale entry.
+@eslint/js: reviewed web dependency
+@radix-ui/react-label: reviewed web dependency
+@radix-ui/react-slot: reviewed web dependency
+@tailwindcss/vite: reviewed web dependency
+@tanstack/react-query: reviewed web dependency
+@tanstack/react-router: reviewed web dependency
+@testing-library/jest-dom: reviewed web dependency
+@testing-library/react: reviewed web dependency
+@types/node: reviewed web dependency
+@types/react: reviewed web dependency
+@types/react-dom: reviewed web dependency
+@vitejs/plugin-react: reviewed web dependency
+class-variance-authority: reviewed web dependency
+clsx: reviewed web dependency
+eslint: reviewed web dependency
+eslint-plugin-react-hooks: reviewed web dependency
+eslint-plugin-react-refresh: reviewed web dependency
+globals: reviewed web dependency
+hls.js: reviewed web dependency
+jsdom: reviewed web dependency
+lucide-react: reviewed web dependency
+openapi-fetch: reviewed web dependency
+openapi-typescript: reviewed web dependency
+qrcode.react: reviewed web dependency
+react: reviewed web dependency
+react-dom: reviewed web dependency
+tailwind-merge: reviewed web dependency
+tailwindcss: reviewed web dependency
+typescript: reviewed web dependency
+typescript-eslint: reviewed web dependency
+vite: reviewed web dependency
+vitest: reviewed web dependency
+@vitest/coverage-v8: coverage threshold gate (ADR-013)
+eslint-plugin-jsx-a11y: accessibility lint gate (ADR-049)
+eslint-plugin-react: stable list keys + string boundary lint gates (ADR-051/053)

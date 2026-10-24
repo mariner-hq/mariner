@@ -1,4 +1,17 @@
+---
+id: 046
+title: "Query keys and server-state behavior are centralized"
+status: accepted
+area: frontend
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-046.sh
+---
+
 # ADR-046: Query keys and server-state behavior are centralized
+
+## Rule
+
 TanStack Query usage follows consistent domain boundaries.
 
 ### Rules
@@ -12,3 +25,7 @@ TanStack Query usage follows consistent domain boundaries.
 -   Do not create a second cache for the same server data.
 
 Optimize cache behavior only when there is a demonstrated need.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-046.sh` — enforces this decision.

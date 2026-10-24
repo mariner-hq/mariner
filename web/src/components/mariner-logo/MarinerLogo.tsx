@@ -1,4 +1,5 @@
 import { useId, type SVGProps } from "react";
+import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 export interface MarinerLogoProps extends SVGProps<SVGSVGElement> {
@@ -107,8 +108,8 @@ export function MarinerLogo({
       {/* Typography */}
       {showText && (
         <g id={`${uid}-text-group`} textAnchor="middle" fontFamily="Inter, system-ui, sans-serif" filter={`url(#${uid}-marinerShadow)`}>
-          <text x="250" y="395" fontSize="40" fontWeight="700" fill="#F8FAFC" letterSpacing="-0.02em">MARINER</text>
-          <text x="250" y="420" fontSize="12" fontWeight="500" fill="#94A3B8" letterSpacing="0.05em">SELF-HOSTED MEDIA SERVER</text>
+          <text x="250" y="395" fontSize="40" fontWeight="700" fill="#F8FAFC" letterSpacing="-0.02em">{strings.brand.wordmark}</text>
+          <text x="250" y="420" fontSize="12" fontWeight="500" fill="#94A3B8" letterSpacing="0.05em">{strings.brand.wordmarkTagline}</text>
         </g>
       )}
     </svg>

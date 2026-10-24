@@ -1,4 +1,17 @@
+---
+id: 029
+title: "Release & packaging -- two deliberate distribution paths"
+status: accepted
+area: release
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-029.sh
+---
+
 # ADR-029: Release & packaging -- two deliberate distribution paths
+
+## Rule
+
 Mariner ships through **two distribution paths, deliberately split by who
 supplies the external binaries** (ffmpeg/ffprobe):
 
@@ -47,3 +60,7 @@ supplies the external binaries** (ffmpeg/ffprobe):
 - Standing non-goals unless a future ADR overrides them: no vendored
   ffmpeg, no auto-update mechanism, no apt/homebrew/package-manager
   distribution.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-029.sh` — enforces this decision.

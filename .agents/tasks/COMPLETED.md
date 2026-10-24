@@ -3,6 +3,12 @@
 > Shipped work, regrouped into ROADMAP.md's five lanes for continuity.
 > Same MAR-IDs as the original Done list — no renumbering, just resorted.
 
+## SDLC infrastructure (2026-10-24)
+- ADR series rewritten to a terse front-matter + `## Rule` / `## Enforcement` format with a generated index; every ADR now declares an executable guard or a registered policy reason (`scripts/adr/`).
+- `scripts/verify.sh` split into independently runnable gates under `scripts/verify/` with `--only` / `--skip` / `--serial`; independent gates run in parallel.
+- CI split into one parallel GitHub job per gate, all calling the same `scripts/verify/*.sh` scripts.
+- Mechanical ADR enforcement added: clippy denies `unwrap`/`expect`, dependency and FK-cascade registries, crate graph, generated-API drift, web boundary checks, and more.
+
 ## Browse, Search & Home Discovery wrap-up (2026-10-09)
 - Cross-provider score normalization + the Mariner score (ADR-080): `provider_scores` registry + normalized `mariner_score`/`mariner_popularity`, persisted on the enrich path (items + shows) and exposed on the API; browse engine gained the `mariner_score` sort and `mariner_score`/per-provider `provider_score` filters.
 - MAR-148 — Advanced smart playlists: the builder now exposes the full engine vocabulary (person, company, network, original_language, country, library, mariner_score, provider_score) with a shared person picker; editing an existing playlist reuses the builder (PUT); the live filter sheet reached parity; the builder carries a one-line hint explaining rule-driven updates.

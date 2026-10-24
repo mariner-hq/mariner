@@ -1,4 +1,16 @@
+---
+id: 085
+title: "Guest share scopes and token-bound HLS sessions"
+area: backend
+date: 2026-10-04
+status: accepted
+enforced_by:
+  - crates/core/src/services/social/share.rs
+---
+
 # ADR-085: Guest share scopes and token-bound HLS sessions
+
+## Rule
 
 A guest is authenticated by a share token, not an account. The token's scope
 *is* the access-control list.
@@ -37,3 +49,7 @@ A guest is authenticated by a share token, not an account. The token's scope
 The share link is a bearer credential in the URL path; request logs redact the
 token segment. A new linked media surface must add a token-scoped sibling route
 rather than reusing an authenticated one.
+
+## Enforcement
+
+- `crates/core/src/services/social/share.rs` — the tests that prove this decision.

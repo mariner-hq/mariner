@@ -1,4 +1,16 @@
+---
+id: 084
+title: "Duplicate detection is identity-first; resolutions persist and are undoable"
+area: backend
+date: 2026-10-04
+status: accepted
+enforced_by:
+  - crates/api/src/routes/ops/admin.rs
+---
+
 # ADR-084: Duplicate detection is identity-first; resolutions persist and are undoable
+
+## Rule
 
 Duplicate detection v1 compared only `(size, duration_seconds)`, which both
 misses same-title files encoded differently and cannot be resolved durably —
@@ -36,3 +48,7 @@ misses same-title files encoded differently and cannot be resolved durably —
   detection stays out of unrelated health code.
 - A future fingerprint tier adds a probe-computed hash column; the resolution
   table and API need no change.
+
+## Enforcement
+
+- `crates/api/src/routes/ops/admin.rs` — the tests that prove this decision.

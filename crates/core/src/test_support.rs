@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Test facade — the single `test-utils` surface for dependent crates.
 //!
 //! Re-exports the db crate's seed factories and in-memory migrated pool

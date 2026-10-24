@@ -1,4 +1,18 @@
+---
+id: 028
+title: "API documentation integrity"
+status: accepted
+area: docs
+date: 2026-10-04
+enforced_by:
+  - scripts/verify/openapi-drift.sh
+  - scripts/adr/guards/adr-028.sh
+---
+
 # ADR-028: API documentation integrity
+
+## Rule
+
 The OpenAPI spec at `/api/v1/openapi.json` and the getting-started guide
 at `docs/api-getting-started.md` are the **public contract** for
 third-party clients. They must never drift from the real router.
@@ -50,3 +64,8 @@ logical user journey. If a new tag is needed, place it where it fits in
 that journey, not at the end (the one exception: ops tags -- events,
 webhooks, admin, backups -- deliberately tail the media journey; see the
 registration checklist above).
+
+## Enforcement
+
+- `scripts/verify/openapi-drift.sh` — regenerates the spec/client and fails on drift.
+- `scripts/adr/guards/adr-028.sh` — enforces this decision.

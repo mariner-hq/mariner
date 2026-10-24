@@ -152,7 +152,8 @@ export const SubtitleLayer = memo(function SubtitleLayer({
         )}
       >
         {textLines.map((line, i) => (
-          <span key={i}>
+          // eslint-disable-next-line react/no-array-index-key -- subtitle lines are ordered text, not entities
+<span key={i}>
             {line}
             {i < textLines.length - 1 && <br />}
           </span>

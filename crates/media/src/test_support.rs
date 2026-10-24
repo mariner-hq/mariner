@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Subprocess test fixtures for the media layer.
 
 use std::path::{Path, PathBuf};

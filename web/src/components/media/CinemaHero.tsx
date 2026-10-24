@@ -219,7 +219,7 @@ export function CinemaHero({ slides, onOpen, onPlay }: CinemaHeroProps) {
           <div className="absolute inset-x-0 bottom-4 z-20 flex items-center justify-center gap-1.5">
             {slides.map((slide, dotIndex) => (
               <button
-                key={`${slide.id}-${dotIndex}`}
+                key={slide.id}
                 type="button"
                 aria-label={strings.home.heroSlide(dotIndex + 1)}
                 aria-current={dotIndex === safeIndex ? "true" : undefined}

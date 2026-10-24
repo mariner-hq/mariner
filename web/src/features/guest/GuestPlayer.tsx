@@ -190,7 +190,8 @@ export function GuestPlayer() {
         className="fixed inset-0 z-50 overflow-hidden bg-black"
         onPointerMove={chrome.poke}
       >
-        <video
+        {/* eslint-disable-next-line jsx-a11y/media-has-caption -- guest captions render through the subtitle layer */}
+      <video
           ref={playback.videoRef}
           className="h-full w-full bg-black object-contain"
           playsInline

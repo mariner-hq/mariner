@@ -107,6 +107,7 @@ export function DropdownMenu({ trigger, children, label, align = "right", classN
           <div
             ref={menuRef}
             role="menu"
+            tabIndex={-1}
             aria-labelledby={triggerId}
             onKeyDown={onMenuKeyDown}
             className={cn(

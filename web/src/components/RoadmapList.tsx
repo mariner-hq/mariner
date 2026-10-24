@@ -19,6 +19,7 @@ function RoadmapSkeleton() {
   return (
     <div className="space-y-4" aria-hidden="true">
       {Array.from({ length: 2 }).map((_, release) => (
+        // eslint-disable-next-line react/no-array-index-key -- static skeleton positions
         <div key={release} className="rounded-xl border border-outline-variant/30 bg-surface-container p-4">
           <div className="flex items-center gap-3">
             <Skeleton className="h-5 w-20 rounded-full" />
@@ -26,6 +27,7 @@ function RoadmapSkeleton() {
           </div>
           <div className="mt-4 space-y-2">
             {Array.from({ length: 3 }).map((__, line) => (
+              // eslint-disable-next-line react/no-array-index-key -- static skeleton positions
               <Skeleton key={line} className="h-4 w-3/4" />
             ))}
           </div>
@@ -74,8 +76,8 @@ export function RoadmapList() {
             </span>
           </div>
           <ul className="mt-3 space-y-2">
-            {release.changes.map((change, changeIndex) => (
-              <li key={`${changeIndex}:${change.kind}`} className="flex items-start gap-2 text-sm text-on-surface-variant">
+            {release.changes.map((change) => (
+              <li key={change.id} className="flex items-start gap-2 text-sm text-on-surface-variant">
                 <Badge variant={KIND_BADGE[change.kind]} className="mt-0.5 shrink-0">
                   {strings.roadmap.kindLabels[change.kind]}
                 </Badge>

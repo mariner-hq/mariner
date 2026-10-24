@@ -53,7 +53,8 @@ export function CreateCollectionDialog({ open, onOpenChange, onCreated }: Create
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder={strings.collections.namePlaceholder}
-          autoFocus
+          // eslint-disable-next-line jsx-a11y/no-autofocus -- dialog opens with the name field focused
+        autoFocus
           className={cn(FIELD_INPUT_CLASSES, "mt-1 w-full")}
         />
         {createCollection.isError && (

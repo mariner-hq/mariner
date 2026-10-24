@@ -157,7 +157,8 @@ export function HomePage() {
           <div className="h-4 w-56 animate-pulse rounded bg-surface-container-high" />
           <div className="flex gap-4 overflow-hidden">
             {Array.from({ length: 6 }).map((_, index) => (
-              <div key={index} className="aspect-2/3 w-36 shrink-0 animate-pulse rounded-xl bg-surface-container-high" />
+              // eslint-disable-next-line react/no-array-index-key -- static skeleton positions
+<div key={index} className="aspect-2/3 w-36 shrink-0 animate-pulse rounded-xl bg-surface-container-high" />
             ))}
           </div>
         </div>
