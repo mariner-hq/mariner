@@ -1,4 +1,16 @@
+---
+id: 061
+title: "Security is enforced server-side"
+area: backend
+date: 2026-10-04
+status: policy
+enforced_by: []
+---
+
 # ADR-061: Security is enforced server-side
+
+## Rule
+
 The frontend is not a security boundary.
 
 ### Rules
@@ -12,3 +24,7 @@ The frontend is not a security boundary.
 
 Frontend checks exist to provide good UX and reduce accidental misuse,
 not to enforce trust.
+
+## Enforcement
+
+- Not machine-enforced — this is a binding judgment rule (`status: policy`). The strict-professor review skill checks it; there is no CI gate.

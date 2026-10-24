@@ -65,6 +65,7 @@ export function AvatarPicker({ value, displayName, onSelect, disabled }: AvatarP
   return (
     <div
       role="radiogroup"
+      tabIndex={0}
       aria-label={strings.profile.avatar.title}
       onKeyDown={onKeyDown}
       className="grid max-h-64 grid-cols-6 gap-2 overflow-y-auto pr-1"

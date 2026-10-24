@@ -1,4 +1,17 @@
+---
+id: 069
+title: "Playback serving — three-way plan, remux cache, HLS session lifecycle, audio passthrough & output codec"
+area: backend
+date: 2026-10-04
+status: accepted
+enforced_by:
+  - crates/core/src/services/media/playback.rs
+---
+
 # ADR-069: Playback serving — three-way plan, remux cache, HLS session lifecycle, audio passthrough & output codec
+
+## Rule
+
 Playback is a three-way ladder — **direct play → remux (Direct Stream) →
 transcode** — decided once in core (`StreamService::serving_plan`) and mapped
 to HTTP by a thin `/stream` handler. `MediaServePlan` = `Direct` |
@@ -58,3 +71,7 @@ Spend CPU only when the browser can't play the source. The anchor-keyed cache
 makes every rewatch/resume an instant cache hit; the lifecycle work turns a
 fire-and-forget transcode into a supervised, reaped session; the per-codec
 probes make the new config surface fail-closed.
+
+## Enforcement
+
+- `crates/core/src/services/media/playback.rs` — the tests that prove this decision.

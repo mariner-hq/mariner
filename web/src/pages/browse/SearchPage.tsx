@@ -158,6 +158,7 @@ export function SearchPage() {
               onChange={(event) => onQueryChange(event.target.value)}
               placeholder={strings.search.placeholder}
               aria-label={strings.search.label}
+              // eslint-disable-next-line jsx-a11y/no-autofocus -- the search page exists to type a query
               autoFocus
               className="w-full rounded-full border border-outline-variant bg-surface-container py-3.5 pl-12 pr-4 text-body-lg text-on-surface placeholder:text-on-surface-variant/60 transition-all focus:border-accent-sea-glass focus:outline-none focus:ring-1 focus:ring-accent-sea-glass"
             />

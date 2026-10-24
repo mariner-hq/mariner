@@ -25,3 +25,6 @@ tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "fs",
 # Seed factories / in-memory migrated pool, from db's test-utils.
 mariner-db = { path = "../db", features = ["test-utils"] }
 tempfile = { workspace = true }
+
+[lints]
+workspace = true

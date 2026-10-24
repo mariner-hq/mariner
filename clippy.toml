@@ -1,0 +1,5 @@
+# ADR-006: unwrap/expect are forbidden outside tests. Clippy understands
+# `#[cfg(test)]` modules, so tests keep their ergonomic unwraps.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-dbg-in-tests = true

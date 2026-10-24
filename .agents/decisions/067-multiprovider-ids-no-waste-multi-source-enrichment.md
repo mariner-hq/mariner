@@ -1,4 +1,17 @@
+---
+id: 067
+title: "Multiprovider IDs & no-waste multi-source enrichment"
+area: backend
+date: 2026-10-04
+status: amended
+enforced_by:
+  - crates/db/src/models/provider_id/tests.rs
+---
+
 # ADR-067: Multiprovider IDs & no-waste multi-source enrichment
+
+## Rule
+
 Identity is resolved through ids, never names. Every provider id for every
 entity lives in a polymorphic `provider_ids` registry; enrichment harvests
 every relevant provider field (not a lossy subset) for movies, TV and music.
@@ -50,3 +63,7 @@ A single loose `provider_id` column can't express multi-provider provenance,
 and names can't prove identity. Id-first reconcile makes enrichment additive
 and idempotent — re-runs and manual applies never clobber, nothing a provider
 returned is dropped.
+
+## Enforcement
+
+- `crates/db/src/models/provider_id/tests.rs` — the tests that prove this decision.

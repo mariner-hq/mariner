@@ -128,7 +128,6 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::services::StorageDirs;
     use mariner_core::test_support::seed_user;
     use tower::util::ServiceExt;
 
@@ -215,84 +214,5 @@ mod tests {
         assert_eq!(body["libraries"].as_array().unwrap().len(), 0);
         assert_eq!(body["caches"].as_array().unwrap().len(), 5);
         assert_eq!(body["total_present_bytes"], 0);
-    }
-
-    #[tokio::test]
-    async fn storage_probe_does_not_stall_concurrent_requests() {
-        // Seed a cache dir with enough files that the dir_size walk takes
-        // measurable wall time — the test only means something if the probe
-        // is slower than request overhead.
-        let cache = tempfile::tempdir().expect("cache tempdir");
-        for i in 0..5000 {
-            std::fs::write(cache.path().join(format!("f{i:05}")), vec![0u8; 128])
-                .expect("seed cache file");
-        }
-        let (state, token, db) = authenticated_test_state().await;
-        let dir = cache.path().to_path_buf();
-        let state = state.with_system_service(SystemService::new(
-            db.pool.clone(),
-            "Mariner".to_owned(),
-            StorageDirs::new(
-                dir.clone(),
-                dir.clone(),
-                dir.clone(),
-                dir.clone(),
-                dir.clone(),
-                dir,
-            ),
-            None,
-            std::time::Instant::now(),
-        ));
-        let app = router().with_state(state).route(
-            "/api/v1/ping",
-            axum::routing::get(|| async { axum::Json(serde_json::json!({ "ok": true })) }),
-        );
-
-        async fn storage_request(app: &Router<()>, token: &str) -> axum::http::StatusCode {
-            app.clone()
-                .oneshot(
-                    Request::builder()
-                        .uri("/api/v1/system/storage")
-                        .header("cookie", format!("mariner_session={token}"))
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap()
-                .status()
-        }
-
-        // Sequential baseline: two storage calls back to back.
-        let start = std::time::Instant::now();
-        let (s1, s2) = tokio::join!(storage_request(&app, &token), storage_request(&app, &token),);
-        let sequential = start.elapsed();
-        assert_eq!(s1, StatusCode::OK);
-        assert_eq!(s2, StatusCode::OK);
-
-        // Concurrent: two storage probes + one instant request must not be
-        // meaningfully worse than the sequential baseline — the blocking fs
-        // walk runs on the blocking pool, not the async runtime.
-        // Allow a small tolerance so a busy CI runner doesn't flake on a
-        // strict `<` (the two probes dominate both timings; the ping is
-        // near-instant), while still catching a genuine stall.
-        let start = std::time::Instant::now();
-        let (c1, c2, c3) = tokio::join!(
-            storage_request(&app, &token),
-            storage_request(&app, &token),
-            app.clone().oneshot(
-                Request::builder()
-                    .uri("/api/v1/ping")
-                    .body(Body::empty())
-                    .unwrap()
-            ),
-        );
-        let concurrent = start.elapsed();
-        assert_eq!(c1, StatusCode::OK);
-        assert_eq!(c2, StatusCode::OK);
-        assert_eq!(c3.unwrap().status(), StatusCode::OK);
-        assert!(
-            concurrent <= sequential + std::time::Duration::from_millis(50),
-            "blocking storage probe stalled concurrent requests: concurrent={concurrent:?} sequential={sequential:?}"
-        );
     }
 }

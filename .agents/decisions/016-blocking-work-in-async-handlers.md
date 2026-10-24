@@ -1,4 +1,17 @@
+---
+id: 016
+title: "Blocking work in async handlers"
+status: accepted
+area: backend
+date: 2026-10-04
+enforced_by:
+  - scripts/adr/guards/adr-016.sh
+---
+
 # ADR-016: Blocking work in async handlers
+
+## Rule
+
 Any handler that performs blocking work (filesystem I/O, CPU-bound
 computation, synchronous library calls) must wrap it in
 `tokio::task::spawn_blocking`. A direct synchronous call inside an `async`
@@ -22,3 +35,7 @@ just the one that issued the call -- degrading the entire server under load.
 - **No escape hatch.** There is no exception for "it's just a tiny
   sleep/read/lock." Every blocking call in the async runtime creates a
   cumulative stall. Use `spawn_blocking` unconditionally.
+
+## Enforcement
+
+- `scripts/adr/guards/adr-016.sh` — enforces this decision.

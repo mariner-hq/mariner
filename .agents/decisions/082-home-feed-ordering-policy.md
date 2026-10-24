@@ -1,4 +1,16 @@
+---
+id: 082
+title: "Home feed ordering policy (deterministic cold start, permanent fallback)"
+area: backend
+date: 2026-10-04
+status: accepted
+enforced_by:
+  - crates/core/src/services/catalog/home.rs
+---
+
 # ADR-082: Home feed ordering policy (deterministic cold start, permanent fallback)
+
+## Rule
 
 The home feed composes its rails in `HomeService::compose`
 (`crates/core/src/services/catalog/home.rs:144-281`), but the ordering is
@@ -43,3 +55,7 @@ one moment a new server has to look intentional, and deriving an order from a
 model is the wrong tool when there is no history to learn from. A deterministic
 cold-start ranker makes day one good, makes the no-AI path first-class, and
 gives the AI lane a clean interface to implement instead of a rewrite.
+
+## Enforcement
+
+- `crates/core/src/services/catalog/home.rs` — the tests that prove this decision.

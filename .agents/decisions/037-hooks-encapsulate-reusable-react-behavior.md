@@ -1,4 +1,16 @@
+---
+id: 037
+title: "Hooks encapsulate reusable React behavior"
+area: frontend
+date: 2026-10-04
+status: policy
+enforced_by: []
+---
+
 # ADR-037: Hooks encapsulate reusable React behavior
+
+## Rule
+
 Custom hooks are the default mechanism for reusable React-specific
 behavior.
 
@@ -15,3 +27,7 @@ behavior.
 
 A hook should represent a meaningful capability, not simply be a wrapper
 around one line of code.
+
+## Enforcement
+
+- Not machine-enforced — this is a binding judgment rule (`status: policy`). The strict-professor review skill checks it; there is no CI gate.

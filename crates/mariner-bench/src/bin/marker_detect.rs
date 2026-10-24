@@ -248,7 +248,10 @@ async fn scan_season(
         let ep_started = Instant::now();
         let (duration, track_index, track_language) = probe_basics(path).await?;
         let mut ep = ScanEpisode {
-            label: path.file_name().unwrap().to_string_lossy().into_owned(),
+            label: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string()),
             duration,
             path: path.clone(),
             audio_track_index: track_index,
@@ -2101,7 +2104,10 @@ async fn credits_scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>>
             .ok()
             .flatten();
         let elapsed = started.elapsed();
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
         let (desc, dist_desc) = match run {
             Some(r) => {
                 let start = offset + search_start + r.start_seconds;

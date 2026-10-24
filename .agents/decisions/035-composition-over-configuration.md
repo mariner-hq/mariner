@@ -1,4 +1,16 @@
+---
+id: 035
+title: "Composition over configuration"
+area: frontend
+date: 2026-10-04
+status: policy
+enforced_by: []
+---
+
 # ADR-035: Composition over configuration
+
+## Rule
+
 Prefer composable component APIs over large collections of boolean flags
 and mutually interacting props.
 
@@ -23,3 +35,7 @@ Prefer meaningful variants and composition:
     states.
 -   Prefer composition when callers need materially different
     structures.
+
+## Enforcement
+
+- Not machine-enforced — this is a binding judgment rule (`status: policy`). The strict-professor review skill checks it; there is no CI gate.

@@ -115,7 +115,7 @@ export function SortMenu({
         {active.map((key, index) => {
           const hint = fieldHint?.(key.field);
           return (
-            <div key={index}>
+            <div key={key.field}>
               <div className="flex items-center gap-2">
                 <label className="sr-only" htmlFor={`sort-field-${index}`}>
                   {index === 0 ? strings.browse.sortPrimary : strings.browse.sortThenBy}

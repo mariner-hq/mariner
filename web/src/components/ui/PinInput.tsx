@@ -1,3 +1,4 @@
+/* eslint-disable react/no-array-index-key -- digits are fixed positions */
 import { useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
@@ -27,7 +28,6 @@ export function PinInput({ length = 6, value, onChange, label, error, autoFocus 
       <button
         type="button"
         aria-label={label}
-        aria-invalid={error || undefined}
         className={cn(
           "flex justify-center gap-2 rounded-xl border p-4 focus-visible:outline-none",
           error
@@ -56,6 +56,8 @@ export function PinInput({ length = 6, value, onChange, label, error, autoFocus 
         ref={inputRef}
         type="password"
         inputMode="numeric"
+        aria-invalid={error || undefined}
+        // eslint-disable-next-line jsx-a11y/no-autofocus -- hidden input needs focus when the pin sheet opens
         autoFocus={autoFocus}
         tabIndex={-1}
         value={normalized}
@@ -64,7 +66,6 @@ export function PinInput({ length = 6, value, onChange, label, error, autoFocus 
         onBlur={() => setFocused(false)}
         className="sr-only"
         aria-label={label}
-        aria-invalid={error || undefined}
       />
     </div>
   );
