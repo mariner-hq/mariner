@@ -114,7 +114,7 @@ const IMAGE_KINDS: [&str; 3] = ["poster", "backdrop", "still"];
 /// smuggling path separators (same defense-in-depth as [`IMAGE_KINDS`]).
 const PERSON_IMAGE_KINDS: [&str; 1] = ["headshot"];
 
-fn checked_kind(kind: &str) -> Result<(), ApiError> {
+pub(crate) fn checked_kind(kind: &str) -> Result<(), ApiError> {
     if IMAGE_KINDS.contains(&kind) {
         Ok(())
     } else {
@@ -271,7 +271,7 @@ async fn get_person_image(
 
 /// Turn a resolution into a response: serve cached bytes, or 302 to the
 /// origin URL when there is no cached copy.
-async fn respond(
+pub(crate) async fn respond(
     resolution: ImageResolution,
     subject_id: &str,
     kind: &str,
@@ -301,7 +301,7 @@ async fn respond(
     }
 }
 
-fn api_error(
+pub(crate) fn api_error(
     e: mariner_core::services::ImageServiceError,
     subject_id: &str,
     kind: &str,

@@ -101,6 +101,23 @@ impl ShareService {
         .await
     }
 
+    /// Issue a token scoped to the whole server (every library). Same expiry
+    /// rules as [`ShareService::create_library_token`].
+    pub async fn create_server_token(
+        &self,
+        created_by: UserId,
+        expires_in_seconds: Option<i64>,
+    ) -> Result<ShareToken, ServiceError> {
+        self.create(
+            created_by,
+            ShareScope::Server,
+            None,
+            None,
+            expires_in_seconds,
+        )
+        .await
+    }
+
     /// Shared creation path — validates the expiry, generates a UUID token,
     /// and persists the row.
     async fn create(
@@ -233,8 +250,27 @@ impl ShareService {
                     return Err(ModelError::ShareTokenScopeMismatch.into());
                 }
             }
+            // A server token covers every item on the server.
+            ShareScope::Server => {}
         }
         Ok(token)
+    }
+
+    /// The pure scope check for an ALREADY-validated token. Callers that must
+    /// resolve the entity's owning library first still validate the token up
+    /// front (so an invalid token 401s before the entity lookup can 404), then
+    /// call this — one token read, no existence oracle.
+    pub fn ensure_library_in_scope(
+        token: &ShareToken,
+        library_id: &LibraryId,
+    ) -> Result<(), ServiceError> {
+        match token.scope {
+            ShareScope::Server => Ok(()),
+            ShareScope::Library if token.library_id.as_ref() == Some(library_id) => Ok(()),
+            ShareScope::Library | ShareScope::Item => {
+                Err(ModelError::ShareTokenScopeMismatch.into())
+            }
+        }
     }
 
     /// Validate a token and resolve the item it grants access to.
@@ -704,5 +740,33 @@ mod tests {
             "expires_at should be now + 3600, got {expires_at}"
         );
         svc.validate(&token.token).await.expect("still valid");
+    }
+
+    #[test]
+    fn ensure_library_in_scope_enforces_the_scope_lattice() {
+        use mariner_db::models::share_token::ShareToken;
+
+        let target = LibraryId::new();
+        let other = LibraryId::new();
+        let base = |scope: ShareScope, library_id: Option<LibraryId>| ShareToken {
+            token: "t".to_owned(),
+            scope,
+            library_id,
+            item_id: Some(ItemId::new()),
+            created_by: UserId::new(),
+            created_at: 0,
+            expires_at: None,
+            revoked_at: None,
+        };
+
+        let server = base(ShareScope::Server, None);
+        assert!(ShareService::ensure_library_in_scope(&server, &target).is_ok());
+
+        let library = base(ShareScope::Library, Some(target.clone()));
+        assert!(ShareService::ensure_library_in_scope(&library, &target).is_ok());
+        assert!(ShareService::ensure_library_in_scope(&library, &other).is_err());
+
+        let item = base(ShareScope::Item, None);
+        assert!(ShareService::ensure_library_in_scope(&item, &target).is_err());
     }
 }

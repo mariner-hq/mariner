@@ -11,7 +11,9 @@ use crate::services::probe::{ProbeTask, ProbeWorkerPool};
 use crate::services::viewer::Viewer;
 use crate::services::ServiceError;
 use crate::{GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId};
-use mariner_db::models::browse_query::{self, BrowseParams, BrowseQuery, BrowseScope, SortKey};
+use mariner_db::models::browse_query::{
+    self, BrowseParams, BrowseQuery, BrowseScope, FilterNode, SortKey,
+};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::favorite;
 use mariner_db::models::genre;
@@ -156,6 +158,22 @@ impl BrowseService {
         sorts: Vec<SortKey>,
         viewer: &Viewer,
     ) -> Result<PaginatedLibraryResult, ServiceError> {
+        self.list_library_entries_filtered(library_id, None, offset, limit, sorts, viewer)
+            .await
+    }
+
+    /// [`Self::list_library_entries`] with an optional compound filter (the
+    /// guest library search builds a title `Contains` clause). Same library
+    /// existence + grant checks, same engine.
+    pub async fn list_library_entries_filtered(
+        &self,
+        library_id: LibraryId,
+        filter: Option<FilterNode>,
+        offset: i64,
+        limit: i64,
+        sorts: Vec<SortKey>,
+        viewer: &Viewer,
+    ) -> Result<PaginatedLibraryResult, ServiceError> {
         library::find_by_id(&self.pool, library_id.clone()).await?;
         if let Some(user_id) = &viewer.user_id {
             if !access::can_access_library(&self.pool, viewer.is_admin, user_id, &library_id)
@@ -167,7 +185,7 @@ impl BrowseService {
         self.query_entries(
             &BrowseQuery {
                 scope: BrowseScope::Library(library_id),
-                filter: None,
+                filter,
                 sorts,
                 offset,
                 limit,

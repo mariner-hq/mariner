@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import {
   createMemoryHistory,
@@ -8,10 +8,28 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
+
+import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+import { apiOk } from "@/test/api";
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+
 import { GuestSharePage } from "@/pages/guest/GuestSharePage";
 import { renderWithProvider } from "@/test/render-page";
+import { strings } from "@/lib/strings";
 
-// Public route — no auth guard involved.
+const mocks = createClientMocks(clientRef.current!);
+const scopeGetMock = mocks("share.getById.get");
+const itemsGetMock = mocks("share.items.get");
+
 function renderGuestShare(token: string) {
   const rootRoute = createRootRoute({ component: Outlet });
   const shareRoute = createRoute({
@@ -26,17 +44,70 @@ function renderGuestShare(token: string) {
   return renderWithProvider(<RouterProvider router={router} />);
 }
 
-describe("GuestSharePage", () => {
-  it("renders the invitation landing for a valid token", async () => {
-    renderGuestShare("demo");
+beforeEach(() => {
+  scopeGetMock.mockReset();
+  itemsGetMock.mockReset();
+});
 
-    expect(await screen.findByText("You've been invited")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Browse the library" })).toBeInTheDocument();
+describe("GuestSharePage", () => {
+  it("shows the invitation landing for a valid library token", async () => {
+    scopeGetMock.mockResolvedValue(
+      apiOk({
+        scope_type: "library",
+        library: { id: "lib-1", name: "Movies", library_type: "movie", item_count: 0 },
+        item: null,
+        libraries: null,
+        expires_at: null,
+      }),
+    );
+
+    renderGuestShare("tok-1");
+
+    expect(await screen.findByText(strings.guest.landingTitle)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.guest.browse })).toBeInTheDocument();
   });
 
-  it("shows the expired state for an unknown token", async () => {
-    renderGuestShare("deadbeef");
+  it("shows the expired state for an expired token", async () => {
+    scopeGetMock.mockResolvedValue({
+      error: { code: "share_token_expired", message: "expired" },
+    });
 
-    expect(await screen.findByText("This share link has expired")).toBeInTheDocument();
+    renderGuestShare("tok-expired");
+
+    expect(await screen.findByText(strings.guest.expired)).toBeInTheDocument();
+  });
+
+  it("shows the revoked state for a revoked token", async () => {
+    scopeGetMock.mockResolvedValue({
+      error: { code: "share_token_revoked", message: "revoked" },
+    });
+
+    renderGuestShare("tok-revoked");
+
+    expect(await screen.findByText(strings.guest.revoked)).toBeInTheDocument();
+  });
+
+  it("lists the shared libraries for a server token", async () => {
+    scopeGetMock.mockResolvedValue(
+      apiOk({
+        scope_type: "server",
+        library: null,
+        item: null,
+        libraries: [
+          { id: "lib-1", name: "Movies", library_type: "movie", item_count: 0 },
+          { id: "lib-2", name: "Shows", library_type: "tv", item_count: 0 },
+        ],
+        expires_at: null,
+      }),
+    );
+
+    renderGuestShare("tok-server");
+
+    // The landing gates the content.
+    const browse = await screen.findByRole("button", { name: strings.guest.browse });
+    browse.click();
+
+    expect(await screen.findByText("Movies")).toBeInTheDocument();
+    expect(screen.getByText("Shows")).toBeInTheDocument();
   });
 });

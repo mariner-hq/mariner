@@ -13,7 +13,7 @@
 - MAR-068 — Bulk metadata edit
 - MAR-079 — "Request something" inbox for non-admin users
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
-- MAR-063 — "Add via URL/barcode" media request
+- MAR-089 — Grandparent mode (MAR-155 only declares the profile `kind`; accessible shell/rendering deferred here)
 - MAR-099 — Custom home screen row builder
 - MAR-098 — Roadmap/changelog screen (UI shape + async states done; real release/changelog source still mock-backed, blocked on v0.1.0 content)
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
@@ -27,8 +27,6 @@
 - MAR-117 — 2FA/TOTP
 
 ## Lane 3 — Together
-- MAR-082 — Zero-setup guest share landing page
-- MAR-093 — One-button "share my server" invite flow
 - MAR-058 — Household activity presence
 - MAR-081 — Kid-safe simplified home screen (shell + tile nav + rating-text hiding ship; a dedicated simplified home layout and the over-limit PIN gate remain — the PIN override endpoint already exists, security-sensitive; overlaps MAR-109)
 - MAR-066 — Parental screen-time limits (separate from content rating; overlaps MAR-109)
@@ -145,3 +143,9 @@
   (~904) and `browse_query/repo.rs` (~946) are approaching the line; regroup
   them when the next change touches them. Every step is a pure move: no public
   path changes (ADR-075 façade rule).
+
+## Closed / Deferred
+- MAR-063 — "Add via URL/barcode" media request: **closed**. Media requests is
+  a users-only feature (tracked by MAR-079); the guest request surface was
+  removed and barcode is out of scope.
+

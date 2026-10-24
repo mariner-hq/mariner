@@ -4,15 +4,16 @@ import { PlayerErrorOverlay } from "@/features/player/components/PlayerErrorOver
 import { strings } from "@/lib/strings";
 
 describe("PlayerErrorOverlay", () => {
-  it("renders the buffering message as an announced live status", () => {
-    render(<PlayerErrorOverlay variant="buffering" />);
+  it("renders only the branded loader for buffering (no visible copy)", () => {
+    const { container } = render(<PlayerErrorOverlay variant="buffering" />);
 
     // The status region announces itself to screen readers (role="status" = a
-    // polite live region). jsdom can't distinguish the animated spinner from
-    // the failure icon, so the visual is asserted structurally by the
-    // component, not by the test.
-    expect(screen.getByText(strings.player.buffering)).toBeInTheDocument();
+    // polite live region) and keeps an aria-label, but the visible copy is
+    // gone — only the branded spinner shows.
     expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveAttribute("aria-label", strings.player.buffering);
+    expect(container.querySelector("p")).toBeNull();
+    expect(screen.queryByText(strings.player.buffering)).not.toBeInTheDocument();
   });
 
   it("renders the play-failure message", () => {

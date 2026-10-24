@@ -2520,10 +2520,10 @@ export interface paths {
         get: operations["list_share_tokens"];
         put?: never;
         /**
-         * Issue a signed, time-limited share token scoped to one library or one
-         *     item. Admin only.
+         * Issue a signed, time-limited share token scoped to one library, one item,
+         *     or the whole server. Admin only.
          * @description The returned token value is the share link secret — embed it in a link
-         *     like `{base_url}/api/v1/share/{token}` and send it to the guest.
+         *     like `{base_url}/share/{token}` and send it to the guest.
          */
         post: operations["create_share_token"];
         delete?: never;
@@ -2598,6 +2598,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/share/{token}/hls/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End a guest HLS session. The token must still be valid and must own the
+         *     session. No session required.
+         */
+        delete: operations["guest_end_hls_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/hls/{session_id}/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Serve an HLS playlist or segment through a share token. The token must be
+         *     valid and must own the session. No session required.
+         */
+        get: operations["guest_serve_hls_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/share/{token}/items": {
         parameters: {
             query?: never;
@@ -2606,9 +2646,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the items of the shared library, paginated. Library tokens only —
-         *     an item-scoped token cannot browse the containing library (403). No session
-         *     required.
+         * List the items of a shared library, paginated. Library tokens browse their
+         *     one library (the `library_id` query is ignored); server tokens must supply
+         *     `?library_id=` to choose which granted library to browse. An item-scoped
+         *     token cannot browse a library (403). No session required.
          */
         get: operations["get_share_library_items"];
         put?: never;
@@ -2641,6 +2682,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/share/{token}/items/{id}/hls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start a guest HLS transcoding session through a share token. Mirrors the
+         *     authenticated start route but the token is the credential: the item must be
+         *     in scope, no playback row or `StreamStarted` event is created, and the
+         *     session is bound to the token. No session required.
+         */
+        get: operations["guest_hls_session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/items/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Serve an item's cached artwork through a share token. The item must be in
+         *     scope. No session required.
+         */
+        get: operations["get_guest_item_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/share/{token}/items/{id}/stream": {
         parameters: {
             query?: never;
@@ -2658,6 +2741,142 @@ export interface paths {
          *     decision).
          */
         get: operations["guest_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/items/{id}/subtitles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an item's subtitle tracks through a share token. The item must be in
+         *     scope. No session required.
+         */
+        get: operations["get_guest_subtitles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/items/{id}/subtitles/{track_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Serve an item's subtitle track as WebVTT through a share token. The item
+         *     must be in scope. No session required.
+         */
+        get: operations["get_guest_subtitle_track"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/items/{id}/technical-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cached technical info for an item through a share token. The item must fall
+         *     inside the token's scope. Read-only: guests never trigger a probe (that
+         *     would let any share link spawn ffprobe work), so an unprobed item returns
+         *     the empty shape and the guest player falls back to HLS. No session required.
+         */
+        get: operations["get_guest_technical_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/seasons/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve a season's cached artwork through a share token. No session required. */
+        get: operations["get_guest_season_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/seasons/{id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a season's episodes through a share token. The season's show must
+         *     belong to a library the token grants. No session required.
+         */
+        get: operations["get_guest_season_items"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/shows/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a show with its seasons through a share token. The show must belong to
+         *     a library the token grants. No session required.
+         */
+        get: operations["get_guest_show"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share/{token}/shows/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve a show's cached artwork through a share token. No session required. */
+        get: operations["get_guest_show_image"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3329,9 +3548,9 @@ export interface components {
              *     Must be at least 60 seconds when present.
              */
             expires_in_seconds?: number | null;
-            /** @description The library or item id, matching `scope_type`. */
-            scope_id: string;
-            /** @description `"library"` or `"item"` — what the token grants access to. */
+            /** @description The library or item id, matching `scope_type`; omitted for server tokens. */
+            scope_id?: string | null;
+            /** @description `"library"`, `"item"`, or `"server"` — what the token grants access to. */
             scope_type: string;
         };
         /** @description No `Debug`: carries a plaintext credential. */
@@ -3570,7 +3789,7 @@ export interface components {
         /**
          * @description The guest-side payload for a valid share token — the landing
          *     info a guest UI renders from a share link. Exactly one of `library` /
-         *     `item` is present, matching `scope_type`.
+         *     `item` / `libraries` is present, matching `scope_type`.
          */
         GuestShareResponse: {
             /**
@@ -3579,8 +3798,10 @@ export interface components {
              */
             expires_at?: number | null;
             item?: null | components["schemas"]["ItemResponse"];
+            /** @description The shared libraries; present for server tokens (one entry per library). */
+            libraries?: components["schemas"]["LibraryResponse"][] | null;
             library?: null | components["schemas"]["LibraryResponse"];
-            /** @description `"library"` or `"item"`. */
+            /** @description `"library"`, `"item"`, or `"server"`. */
             scope_type: string;
         };
         /** @description A health bucket (missing / needs_review / missing-metadata subgroup). */
@@ -4831,7 +5052,7 @@ export interface components {
              * @description Revocation timestamp (Unix seconds); null = active.
              */
             revoked_at?: number | null;
-            /** @description `"library"` or `"item"` — what the token grants access to. */
+            /** @description `"library"`, `"item"`, or `"server"` — what the token grants access to. */
             scope_type: string;
             /** @description The token value — embed it in the share link sent to the guest. */
             token: string;
@@ -12431,7 +12652,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Library or item not found */
+            /** @description Library or item not found (library/item scopes only) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -12582,6 +12803,96 @@ export interface operations {
             };
         };
     };
+    guest_end_hls_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description HLS session id */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session ended */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Session not found or not owned by the token */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    guest_serve_hls_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description HLS session id */
+                session_id: string;
+                /** @description Path to playlist or segment within the session dir */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HLS file served (M3U8 or TS) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description File not found (session may have expired) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_share_library_items: {
         parameters: {
             query?: {
@@ -12589,6 +12900,10 @@ export interface operations {
                 offset?: number;
                 /** @description Maximum items to return (default: 20, max: 100) */
                 limit?: number;
+                /** @description Which library to browse — required for server-scoped tokens */
+                library_id?: string;
+                /** @description Optional case-insensitive title search within the library */
+                q?: string;
             };
             header?: never;
             path: {
@@ -12624,6 +12939,13 @@ export interface operations {
             };
             /** @description Shared library no longer exists */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing library_id for a server token */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12691,6 +13013,131 @@ export interface operations {
             };
         };
     };
+    guest_hls_session: {
+        parameters: {
+            query?: {
+                /** @description Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start. */
+                start_seconds?: number;
+                /** @description The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running. */
+                client_session_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Guest HLS session created */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HlsSessionResponse"];
+                };
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item not found or file missing */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Source too low-res for any tier */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Per-token rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_item_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Media item id */
+                id: string;
+                /** @description Artwork kind (poster | backdrop | still) */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Artwork bytes (or 302 to the origin) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No artwork */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     guest_stream: {
         parameters: {
             query?: {
@@ -12736,6 +13183,391 @@ export interface operations {
                 content?: never;
             };
             /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_subtitles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Discoverable subtitle tracks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleResponse"][];
+                };
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_subtitle_track: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Media item id */
+                id: string;
+                /** @description Subtitle track id from the listing */
+                track_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebVTT subtitle file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/vtt": unknown;
+                };
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item or track not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Track format is not convertible to WebVTT */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_technical_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Probed technical data (empty shape when unprobed) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TechnicalInfoResponse"];
+                };
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_season_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Season id */
+                id: string;
+                /** @description Artwork kind (poster | backdrop | still) */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Artwork bytes (or 302 to the origin) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Season outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No artwork */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_season_items: {
+        parameters: {
+            query?: {
+                /** @description Number of items to skip (default: 0) */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100) */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Season id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated episodes with effective metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                };
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Season outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Season not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_show: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Show id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Show details with seasons */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShowDetailResponse"];
+                };
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Show outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Show not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_guest_show_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token from the share link */
+                token: string;
+                /** @description Show id */
+                id: string;
+                /** @description Artwork kind (poster | backdrop | still) */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Artwork bytes (or 302 to the origin) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, expired, or revoked token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Show outside the token's scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No artwork */
             404: {
                 headers: {
                     [name: string]: unknown;

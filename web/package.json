@@ -23,6 +23,7 @@
     "hls.js": "^1.7.0",
     "lucide-react": "^0.468.0",
     "openapi-fetch": "^0.13.4",
+    "qrcode.react": "^4.2.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tailwind-merge": "^2.5.5"
