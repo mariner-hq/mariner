@@ -67,18 +67,6 @@ jobs:
       - name: Clippy
         run: bash scripts/verify/rust-clippy.sh
 
-  rust-test:
-    name: Rust — tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: rust-test
-      - name: Tests
-        run: bash scripts/verify/rust-test.sh
-
   rust-api-check:
     name: Rust — production-mode API check
     runs-on: ubuntu-latest
@@ -127,26 +115,8 @@ jobs:
       - name: Lint
         run: bash scripts/verify/web-lint.sh
 
-  web-test:
-    name: Web — tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.7.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-        working-directory: web
-      - name: Tests
-        run: bash scripts/verify/web-test.sh
-
   web-coverage:
-    name: Web — coverage floor
+    name: Web — tests + coverage
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -160,7 +130,7 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: web
-      - name: Coverage
+      - name: Tests + coverage
         run: bash scripts/verify/web-coverage.sh
 
   web-build:
@@ -182,7 +152,7 @@ jobs:
         run: bash scripts/verify/web-build.sh
 
   rust-coverage:
-    name: Rust — coverage floor
+    name: Rust — tests + coverage
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -195,7 +165,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: rust-coverage
-      - name: Coverage
+      - name: Tests + coverage
         run: bash scripts/verify/rust-coverage.sh
 
   openapi-drift:

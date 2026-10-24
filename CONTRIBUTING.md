@@ -265,7 +265,7 @@ The gates are separate scripts you can run alone:
 - `scripts/verify/crate-graph.sh` — the ADR-073 edge table
 - `scripts/verify/web-{typecheck,lint,test,build}.sh` — the web gates
 - `scripts/verify/openapi-drift.sh` — regenerates the spec/client and fails on drift
-- `scripts/verify/rust-coverage.sh` / `web-coverage.sh` — coverage floors (run by `--all` and CI)
+- `scripts/verify/rust-coverage.sh` / `web-coverage.sh` — run the tests and enforce the coverage floors (used by `--all` and CI; the plain test gates are scoped/local)
 
 CI runs each gate as its own job. Every job calls these same scripts, so a
 green local run and a green CI run mean the same thing.

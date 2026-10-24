@@ -88,7 +88,10 @@ detect_scopes "$BASE"
 
 if [ "$SCOPE" = "rust" ]; then HAS_RUST=1; HAS_WEB=0; HAS_WEB_LITE=0; HAS_BRIDGE=0; fi
 if [ "$SCOPE" = "web" ]; then HAS_RUST=0; HAS_WEB=1; HAS_WEB_LITE=0; HAS_BRIDGE=0; fi
-if [ "$SCOPE" = "all" ] || [ "$ALL" = "1" ]; then HAS_RUST=1; HAS_WEB=1; HAS_WEB_LITE=0; HAS_BRIDGE=1; fi
+FULL=0
+if [ "$SCOPE" = "all" ] || [ "$ALL" = "1" ]; then
+  HAS_RUST=1; HAS_WEB=1; HAS_WEB_LITE=0; HAS_BRIDGE=1; FULL=1
+fi
 
 gates=()
 add_gate() { gates+=("$1"); }
@@ -104,24 +107,20 @@ else
     add_gate rust-check
     add_gate rust-fmt
     add_gate rust-clippy
-    add_gate rust-test
+    [ "$FULL" = "0" ] && add_gate rust-test
     add_gate crate-graph
   fi
-  if [ "$ALL" = "1" ] || [ "$SCOPE" = "all" ]; then
-    add_gate rust-coverage
-  fi
+  if [ "$FULL" = "1" ]; then add_gate rust-coverage; fi
   if [ "$HAS_BRIDGE" = "1" ]; then add_gate openapi-drift; fi
   if [ "$HAS_WEB" = "1" ] || [ "$HAS_WEB_LITE" = "1" ]; then
     add_gate web-typecheck
     add_gate web-lint
   fi
   if [ "$HAS_WEB" = "1" ]; then
-    add_gate web-test
+    [ "$FULL" = "0" ] && add_gate web-test
     add_gate web-build
   fi
-  if [ "$ALL" = "1" ] || [ "$SCOPE" = "all" ]; then
-    add_gate web-coverage
-  fi
+  if [ "$FULL" = "1" ]; then add_gate web-coverage; fi
 fi
 
 if [ -n "$SKIP" ]; then
@@ -133,6 +132,14 @@ if [ -n "$SKIP" ]; then
     [ "$drop" = "0" ] && kept+=("$gate")
   done
   gates=("${kept[@]}")
+  if [ "$FULL" = "1" ]; then
+    printf '%s\n' "${gates[@]}" | grep -qx 'rust-coverage' || {
+      [ "$HAS_RUST" = "1" ] && gates+=(rust-test)
+    }
+    if [ "$HAS_WEB" = "1" ]; then
+      printf '%s\n' "${gates[@]}" | grep -qx 'web-coverage' || gates+=(web-test)
+    fi
+  fi
 fi
 
 echo ""

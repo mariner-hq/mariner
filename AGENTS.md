@@ -207,7 +207,7 @@ is independently runnable from `scripts/verify/`. The gates are:
 - API-surface changes (`crates/api/`, `openapi/`) → cargo gates +
   `openapi-drift` + web typecheck/lint. Regenerate BEFORE verifying
   (`bash bin/gen-openapi.sh && cd web && pnpm run codegen`) — ADR-031
-- Coverage (`--all` / CI)                       → rust-coverage + web-coverage
+- Coverage (`--all` / CI)                       → rust-coverage + web-coverage (these run the tests; the plain test gates are scoped/local)
 - Docs/infra-only changes                      → ADR guards only
 
 `bash scripts/verify.sh --all` runs the full gate (release, or a change

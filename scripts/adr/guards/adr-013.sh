@@ -2,14 +2,17 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
-grep -q 'cargo test' scripts/verify/rust-test.sh || fail "the Rust test gate is not wired into verify"
-grep -q 'pnpm run test' scripts/verify/web-test.sh || fail "the web test gate is not wired into verify"
-grep -q 'scripts/verify/rust-test.sh' .github/workflows/ci.yml || fail "CI does not run the Rust test gate"
-grep -q 'scripts/verify/web-test.sh' .github/workflows/ci.yml || fail "CI does not run the web test gate"
+require_file scripts/verify/rust-test.sh
+require_file scripts/verify/web-test.sh
 require_file scripts/verify/rust-coverage.sh
 require_file scripts/verify/web-coverage.sh
-grep -q 'scripts/verify/rust-coverage.sh' .github/workflows/ci.yml || fail "CI does not run the Rust coverage gate"
-grep -q 'scripts/verify/web-coverage.sh' .github/workflows/ci.yml || fail "CI does not run the web coverage gate"
+grep -q 'cargo test' scripts/verify/rust-test.sh || fail "the Rust test gate is not wired into verify"
+grep -q 'pnpm run test' scripts/verify/web-test.sh || fail "the web test gate is not wired into verify"
+
+# CI uses the coverage gates as the single test run for each language; the
+# coverage command executes the same suite and enforces the floors.
+grep -q 'scripts/verify/rust-coverage.sh' .github/workflows/ci.yml || fail "CI does not run the Rust tests + coverage gate"
+grep -q 'scripts/verify/web-coverage.sh' .github/workflows/ci.yml || fail "CI does not run the web tests + coverage gate"
 
 python3 - <<'PY'
 import re, sys
@@ -17,11 +20,7 @@ from pathlib import Path
 
 errors = []
 rust = Path("scripts/verify/rust-coverage.sh").read_text()
-floors = {
-    "regions": 84,
-    "functions": 77,
-    "lines": 85,
-}
+floors = {"regions": 84, "functions": 77, "lines": 85}
 for key, floor in floors.items():
     match = re.search(rf"--fail-under-{key}\s+(\d+)", rust)
     if not match:
@@ -45,5 +44,5 @@ if errors:
     for error in errors:
         print("ERROR: " + error, file=sys.stderr)
     sys.exit(1)
-print("OK - test gates and non-zero coverage floors are wired")
+print("OK - tests + coverage are one gate per language; floors are non-zero")
 PY

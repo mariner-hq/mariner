@@ -25,7 +25,10 @@ runnable script so local and CI runs cannot drift.
   API/OpenAPI changes run the Rust gates, `openapi-drift`, and web
   typecheck+lint.
 - `--all` runs every gate; `--only=` / `--skip=` select gates; `--serial`
-  disables the default parallel scheduling.
+  disables the default parallel scheduling. In `--all` (and CI), the coverage
+  gates replace the plain test gates: the coverage command runs the same suite
+  and enforces the floor, so the suite is never executed twice. Skipping a
+  coverage gate falls back to the plain test gate.
 - Independent gates run in parallel. Cargo gates share one target lock, so
   they run in a fixed order; formatting, ADR guards, and web gates do not
   wait for them.
