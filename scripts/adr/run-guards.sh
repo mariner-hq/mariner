@@ -18,12 +18,22 @@ fi
 fail=0
 scripts=0
 tests=0
+verify_gates=0
 for gate in "${gates[@]}"; do
   [ -e "$gate" ] || {
     echo "ERROR: missing gate $gate" >&2
     fail=1
     continue
   }
+  # `scripts/verify/*` are full verification gates (they may need cargo,
+  # pnpm, or a built binary). They are declared as ADR enforcement but run by
+  # their own CI jobs and by scripts/verify.sh — never by this guard runner.
+  case "$gate" in
+    scripts/verify/*)
+      verify_gates=$((verify_gates + 1))
+      continue
+      ;;
+  esac
   if [ "${gate##*.}" != "sh" ]; then
     tests=$((tests + 1))
     continue
@@ -42,4 +52,4 @@ if [ "$fail" -ne 0 ]; then
   echo "ADR guards failed" >&2
   exit 1
 fi
-echo "OK - ${scripts} ADR guards passed; ${tests} test-backed gates run by the test suites"
+echo "OK - ${scripts} ADR guards passed; ${verify_gates} verify gates registered; ${tests} test-backed gates run by the test suites"
