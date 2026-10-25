@@ -27,7 +27,6 @@ use mariner_db::models::{library, media_item, Library, NewLibrary};
 use mariner_db::write_actor::{WriteActor, WriteActorHandle};
 use mariner_providers::{MatchProvider, StubProvider};
 use mariner_types::{LibraryId, LibraryType};
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -168,35 +167,12 @@ fn dir_name(path: &Path, fallback: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Database initialisation (same pattern as mariner/src/db.rs)
+// Database initialisation — shares the production pool config so benchmark
+// numbers reflect the shipped four-connection read budget.
 // ---------------------------------------------------------------------------
 
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
-
 async fn init_pool(path: &Path) -> Result<SqlitePool, String> {
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| format!("failed to create DB parent dirs: {e}"))?;
-    }
-
-    let pool = SqlitePoolOptions::new()
-        .connect_with(
-            SqliteConnectOptions::new()
-                .filename(path)
-                .create_if_missing(true)
-                .pragma("journal_mode", "WAL")
-                .pragma("synchronous", "NORMAL"),
-        )
-        .await
-        .map_err(|e| format!("failed to connect to DB: {e}"))?;
-
-    MIGRATOR
-        .run(&pool)
-        .await
-        .map_err(|e| format!("migration failed: {e}"))?;
-
-    Ok(pool)
+    mariner_db::init_pool(path).await.map_err(|e| e.to_string())
 }
 
 /// Ensure a Library row exists in the DB (create if missing), return it.

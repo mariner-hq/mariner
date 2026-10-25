@@ -21,6 +21,10 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_LIBRARIES",
     "MARINER_DATABASE__PATH",
     "MARINER_DATABASE__BACKUPS_DIR",
+    "MARINER_DATABASE__MAX_CONNECTIONS",
+    "MARINER_DATABASE__EVENTS_MAX_CONNECTIONS",
+    "MARINER_DATABASE__IDLE_TIMEOUT_SECONDS",
+    "MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS",
     "MARINER_LOG_LEVEL",
     "MARINER_LOGGING__FORMAT",
     "MARINER_LOGGING__FILE",
@@ -87,6 +91,7 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_ENRICHMENT__METADATA_LANGUAGE",
     "MARINER_ACTIVITY_FEED__RETENTION_DAYS",
     "MARINER_ACTIVITY_FEED__MAX_ROWS",
+    "MARINER_SCHEDULER__MAX_CONCURRENT_JOBS",
     "MARINER_MARKERS__ENABLED",
     "MARINER_MARKERS__AUTO_DETECT",
     "MARINER_MARKERS__MAX_CONCURRENT",
@@ -937,6 +942,10 @@ public_url = "https://media.example.com"
 [database]
 path = "./data/mariner.db"
 backups_dir = "./data/backups"
+max_connections = 6
+events_max_connections = 3
+idle_timeout_seconds = 120
+acquire_timeout_seconds = 8
 
 [logging]
 format = "json"
@@ -1039,6 +1048,9 @@ device = "none"
 [auth]
 session_expiry_hours = 168
 
+[scheduler]
+max_concurrent_jobs = 3
+
 [activity_feed]
 retention_days = 30
 max_rows = 10000
@@ -1129,6 +1141,22 @@ field_enrichers = [{ name = "wikipedia" }]
             config.database.backups_dir,
             PathBuf::from("./data/backups"),
             "database.backups_dir should come from the [database] section"
+        );
+        assert_eq!(
+            config.database.max_connections, 6,
+            "database.max_connections should come from the [database] section"
+        );
+        assert_eq!(
+            config.database.events_max_connections, 3,
+            "database.events_max_connections should come from the [database] section"
+        );
+        assert_eq!(
+            config.database.idle_timeout_seconds, 120,
+            "database.idle_timeout_seconds should come from the [database] section"
+        );
+        assert_eq!(
+            config.database.acquire_timeout_seconds, 8,
+            "database.acquire_timeout_seconds should come from the [database] section"
         );
 
         // [logging] fields.
@@ -1384,6 +1412,12 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(
             config.auth.session_expiry_hours, 168,
             "auth.session_expiry_hours should come from the [auth] section"
+        );
+
+        // [scheduler] fields.
+        assert_eq!(
+            config.scheduler.max_concurrent_jobs, 3,
+            "scheduler.max_concurrent_jobs should come from the [scheduler] section"
         );
 
         // [activity_feed] fields.
@@ -1762,5 +1796,77 @@ fn test_server_defaults_no_tls() {
         assert!(config.server.tls_key_path.is_none());
         assert!(config.server.trusted_proxies.is_empty());
         assert!(config.server.public_url.is_none());
+    });
+}
+
+#[test]
+fn database_pool_defaults_are_small() {
+    with_clean_env(|| {
+        let config = Config::default();
+        assert_eq!(
+            config.database.max_connections, 4,
+            "the read pool defaults to a four-connection budget"
+        );
+        assert_eq!(config.database.events_max_connections, 2);
+        assert_eq!(config.database.idle_timeout_seconds, 90);
+        assert_eq!(config.database.acquire_timeout_seconds, 5);
+    });
+}
+
+#[test]
+fn database_pool_settings_come_from_env() {
+    with_clean_env(|| {
+        std::env::set_var("MARINER_DATABASE__MAX_CONNECTIONS", "2");
+        std::env::set_var("MARINER_DATABASE__EVENTS_MAX_CONNECTIONS", "1");
+        std::env::set_var("MARINER_DATABASE__IDLE_TIMEOUT_SECONDS", "30");
+        std::env::set_var("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS", "3");
+        let config = Config::load(None).expect("valid config");
+        assert_eq!(config.database.max_connections, 2);
+        assert_eq!(config.database.events_max_connections, 1);
+        assert_eq!(config.database.idle_timeout_seconds, 30);
+        assert_eq!(config.database.acquire_timeout_seconds, 3);
+    });
+}
+
+#[test]
+fn database_pool_rejects_non_numeric_env() {
+    with_clean_env(|| {
+        std::env::set_var("MARINER_DATABASE__MAX_CONNECTIONS", "four");
+        let err = Config::load(None).expect_err("non-numeric pool size must fail");
+        assert!(
+            err.to_string()
+                .contains("MARINER_DATABASE__MAX_CONNECTIONS"),
+            "error should name the offending env var: {err}"
+        );
+    });
+}
+
+#[test]
+fn scheduler_defaults_to_two() {
+    with_clean_env(|| {
+        let config = Config::default();
+        assert_eq!(config.scheduler.max_concurrent_jobs, 2);
+    });
+}
+
+#[test]
+fn scheduler_max_jobs_comes_from_env() {
+    with_clean_env(|| {
+        std::env::set_var("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS", "4");
+        let config = Config::load(None).expect("valid config");
+        assert_eq!(config.scheduler.max_concurrent_jobs, 4);
+    });
+}
+
+#[test]
+fn scheduler_rejects_zero_env() {
+    with_clean_env(|| {
+        std::env::set_var("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS", "0");
+        let err = Config::load(None).expect_err("zero must fail");
+        assert!(
+            err.to_string()
+                .contains("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS"),
+            "error should name the offending env var: {err}"
+        );
     });
 }

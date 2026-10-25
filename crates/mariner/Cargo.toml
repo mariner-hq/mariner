@@ -17,6 +17,7 @@ tracing-subscriber = { workspace = true, features = ["env-filter", "json"] }
 tracing-appender = "0.2"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+libc = { workspace = true }
 
 [dev-dependencies]
 # Re-open the repository layer for the binary crate's tests (ADR-018):

@@ -202,6 +202,22 @@ fn parse_env_bool(key: &str, val: &str) -> Result<bool, ConfigError> {
     }
 }
 
+fn parse_env_u32(key: &str, val: &str) -> Result<u32, ConfigError> {
+    val.parse::<u32>().map_err(|_| ConfigError::InvalidEnvVar {
+        key: key.to_owned(),
+        value: val.to_owned(),
+        detail: "expected a non-negative integer".to_owned(),
+    })
+}
+
+fn parse_env_u64(key: &str, val: &str) -> Result<u64, ConfigError> {
+    val.parse::<u64>().map_err(|_| ConfigError::InvalidEnvVar {
+        key: key.to_owned(),
+        value: val.to_owned(),
+        detail: "expected a non-negative integer".to_owned(),
+    })
+}
+
 const fn default_oidc_auto_provision() -> bool {
     true
 }
@@ -312,6 +328,10 @@ pub struct Config {
     /// Activity-feed retention policy.
     #[serde(default)]
     pub activity_feed: ActivityFeedConfig,
+
+    /// Background-job scheduler configuration.
+    #[serde(default)]
+    pub scheduler: SchedulerConfig,
 
     /// Provider gateway configuration.
     #[serde(default)]
@@ -861,6 +881,26 @@ impl Config {
 
         if let Ok(val) = std::env::var("MARINER_DATABASE__BACKUPS_DIR") {
             self.database.backups_dir = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_DATABASE__MAX_CONNECTIONS") {
+            self.database.max_connections =
+                parse_env_u32("MARINER_DATABASE__MAX_CONNECTIONS", &val)?;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_DATABASE__EVENTS_MAX_CONNECTIONS") {
+            self.database.events_max_connections =
+                parse_env_u32("MARINER_DATABASE__EVENTS_MAX_CONNECTIONS", &val)?;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_DATABASE__IDLE_TIMEOUT_SECONDS") {
+            self.database.idle_timeout_seconds =
+                parse_env_u64("MARINER_DATABASE__IDLE_TIMEOUT_SECONDS", &val)?;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS") {
+            self.database.acquire_timeout_seconds =
+                parse_env_u64("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS", &val)?;
         }
 
         // ── log level ──
@@ -1654,6 +1694,18 @@ impl Config {
                 });
             }
             self.activity_feed.max_rows = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS") {
+            let n = parse_env_u32("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS", &val)?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_SCHEDULER__MAX_CONCURRENT_JOBS".into(),
+                    value: val,
+                    detail: "must be at least 1".into(),
+                });
+            }
+            self.scheduler.max_concurrent_jobs = n as usize;
         }
 
         Ok(())

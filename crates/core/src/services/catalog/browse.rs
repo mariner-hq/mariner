@@ -590,11 +590,14 @@ impl BrowseService {
             }
         }
 
-        let (summary, audio_tracks, subtitle_tracks) = tokio::try_join!(
-            technical_info::find_optional_by_media_item_id(&self.pool, item_id.clone()),
-            technical_info::find_audio_tracks_by_media_item_id(&self.pool, item_id.clone()),
-            subtitle::find_embedded_by_media_item_id(&self.pool, item_id),
-        )?;
+        // Sequential to stay inside the two-connection read budget: this is a
+        // single-item detail path, so three concurrent queries would starve
+        // other requests for no meaningful latency win.
+        let summary =
+            technical_info::find_optional_by_media_item_id(&self.pool, item_id.clone()).await?;
+        let audio_tracks =
+            technical_info::find_audio_tracks_by_media_item_id(&self.pool, item_id.clone()).await?;
+        let subtitle_tracks = subtitle::find_embedded_by_media_item_id(&self.pool, item_id).await?;
 
         Ok(summary.map(|summary| TechnicalInfoDetail {
             summary,
@@ -673,12 +676,13 @@ pub(crate) async fn enrich_items(
     viewer: Option<UserId>,
 ) -> Result<Vec<EnrichedItem>, ServiceError> {
     let item_ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
-    let (metadata_map, genre_map, cast_map, crew_map) = tokio::try_join!(
-        metadata_override::effective_metadata_batch(pool, &item_ids),
-        genre::find_genres_for_items_batch(pool, &item_ids),
-        person::find_cast_for_items_batch(pool, &item_ids),
-        person::find_crew_for_items_batch(pool, &item_ids),
-    )?;
+    // Hydration runs on every listing surface. Calling four batch queries
+    // concurrently would check out the entire read pool per page; run them
+    // sequentially so listings share the pool fairly.
+    let metadata_map = metadata_override::effective_metadata_batch(pool, &item_ids).await?;
+    let genre_map = genre::find_genres_for_items_batch(pool, &item_ids).await?;
+    let cast_map = person::find_cast_for_items_batch(pool, &item_ids).await?;
+    let crew_map = person::find_crew_for_items_batch(pool, &item_ids).await?;
 
     // Favorites: one bounded IN query per page for the viewing user, so
     // every item-returning surface can stamp `favorited` without an N+1.

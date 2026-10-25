@@ -15,7 +15,9 @@ pub mod write_actor;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_support;
 
-pub use db::{init_event_pool, init_pool, DbError, MIGRATOR};
+pub use db::{
+    init_event_pool, init_event_pool_with, init_pool, init_pool_with, DbError, PoolConfig, MIGRATOR,
+};
 pub use profile::parse_stored_kind;
 pub use util::{normalize_genre_name, now_secs};
 

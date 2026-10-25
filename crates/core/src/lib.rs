@@ -1,5 +1,12 @@
 //! Mariner core: scanning, metadata, library domain model
 
+/// Maximum simultaneous read-pool queries any single request path may hold.
+///
+/// The pool itself is sized in [`mariner_db::PoolConfig`] (default four); this
+/// is the per-request budget that keeps a page from checking out the whole
+/// pool. Fan-out sites above this must be batched or serialised.
+pub const MAX_CONCURRENT_READS_PER_REQUEST: usize = 2;
+
 pub mod config;
 
 /// Binary-only boot surface. `api` must never reference this.
@@ -7,7 +14,10 @@ pub mod boot {
     pub use crate::external::check_external_tools;
     pub use mariner_db::models::app_setting;
     pub use mariner_db::write_actor::WriteActor;
-    pub use mariner_db::{init_event_pool, init_pool, DbError, MIGRATOR};
+    pub use mariner_db::{
+        init_event_pool, init_event_pool_with, init_pool, init_pool_with, DbError, PoolConfig,
+        MIGRATOR,
+    };
 }
 pub use config::store as config_store;
 #[cfg(test)]
