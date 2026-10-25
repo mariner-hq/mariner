@@ -532,6 +532,10 @@ impl IntoResponse for ApiError {
                 }
                 ModelError::RegistrationClosed => (StatusCode::FORBIDDEN, "forbidden"),
                 ModelError::InsufficientPermissions => (StatusCode::FORBIDDEN, "forbidden"),
+                // Includes a saturated read pool (sqlx `PoolTimedOut`): a
+                // transient 5xx clients may retry. Repositories stringify
+                // `sqlx::Error`, so a typed 503 would require changing every
+                // error site; 500-after-5s is the documented contract.
                 ModelError::DatabaseError(_) => {
                     (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error")
                 }

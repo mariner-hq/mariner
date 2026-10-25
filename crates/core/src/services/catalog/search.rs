@@ -3,7 +3,7 @@
 use crate::services::browse::{hydrate_union_entries, PaginatedLibraryResult};
 use crate::services::person::PersonWithCount;
 use crate::services::{ServiceError, Viewer};
-use mariner_db::models::{media_item, person, tv_show, ModelError};
+use mariner_db::models::{media_item, person, tv_show};
 use sqlx::SqlitePool;
 
 /// People-search cap — the search page shows a fixed-size people section.
@@ -107,41 +107,28 @@ impl SearchService {
 
         let search_shows = media_type.is_none() || media_type == Some("tv");
 
-        let (item_total, show_total, people) = tokio::try_join!(
-            media_item::count_search_by_title(&self.pool, query, media_type, restriction, allowed),
-            async {
-                if search_shows {
-                    Ok::<_, ModelError>(
-                        tv_show::count_search_shows(&self.pool, query, restriction, allowed)
-                            .await?,
-                    )
-                } else {
-                    Ok(0)
-                }
-            },
-            async {
-                // People are scoped like the media results: a name with no
-                // credit the viewer may see is omitted, and the count is the
-                // same distinct-title number the credits listing reports.
-                let people = person::search_by_name_like(
-                    &self.pool,
-                    query,
-                    PEOPLE_SEARCH_CAP,
-                    restriction,
-                    allowed,
-                )
+        // Sequential reads: search is a hot path and must not hold three pool
+        // connections at once (the read budget is two, pool max four).
+        let item_total =
+            media_item::count_search_by_title(&self.pool, query, media_type, restriction, allowed)
                 .await?;
-                Ok::<_, ModelError>(
-                    people
-                        .into_iter()
-                        .map(|(person, credit_count)| PersonWithCount {
-                            person,
-                            credit_count,
-                        })
-                        .collect(),
-                )
-            },
-        )?;
+        let show_total = if search_shows {
+            tv_show::count_search_shows(&self.pool, query, restriction, allowed).await?
+        } else {
+            0
+        };
+        // People are scoped like the media results: a name with no credit the
+        // viewer may see is omitted, and the count is the same distinct-title
+        // number the credits listing reports.
+        let people: Vec<PersonWithCount> =
+            person::search_by_name_like(&self.pool, query, PEOPLE_SEARCH_CAP, restriction, allowed)
+                .await?
+                .into_iter()
+                .map(|(person, credit_count)| PersonWithCount {
+                    person,
+                    credit_count,
+                })
+                .collect();
 
         // The union orders items + shows by relevance and applies the window.
         let matches = media_item::search_matches(

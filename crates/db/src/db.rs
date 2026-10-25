@@ -6,6 +6,7 @@
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::Path;
+use std::time::Duration;
 use thiserror::Error;
 use tracing::warn;
 
@@ -29,19 +30,70 @@ pub enum DbError {
     MigrationError(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
+/// Connection-pool sizing and timeout policy.
+///
+/// The pool is a **read** budget: every write goes through the single-writer
+/// `WriteActor`, which owns its own connection. A small pool bounds per-thread
+/// SQLite page caches and glibc allocator arena growth, but it only stays
+/// healthy if request-level read fan-out respects it — services must never
+/// issue more than two concurrent pool queries per request.
+#[derive(Debug, Clone)]
+pub struct PoolConfig {
+    /// Upper bound on simultaneously checked-out read connections.
+    pub max_connections: u32,
+    /// Connections kept warm. `0` lets the pool shrink to nothing when idle.
+    pub min_connections: u32,
+    /// How long an idle connection is kept before it is closed.
+    pub idle_timeout: Duration,
+    /// How long a caller waits for a connection before failing.
+    pub acquire_timeout: Duration,
+    /// Log a warning when an acquire takes longer than this.
+    pub slow_acquire_threshold: Duration,
+}
+
+impl Default for PoolConfig {
+    fn default() -> Self {
+        Self {
+            max_connections: 4,
+            min_connections: 1,
+            idle_timeout: Duration::from_secs(90),
+            acquire_timeout: Duration::from_secs(5),
+            slow_acquire_threshold: Duration::from_millis(500),
+        }
+    }
+}
+
+impl PoolConfig {
+    fn options(&self) -> SqlitePoolOptions {
+        let max = self.max_connections.max(1);
+        SqlitePoolOptions::new()
+            .max_connections(max)
+            .min_connections(self.min_connections.min(max))
+            .idle_timeout(Some(self.idle_timeout))
+            .acquire_timeout(self.acquire_timeout)
+            .acquire_slow_threshold(self.slow_acquire_threshold)
+    }
+}
+
 /// Open (or create) the SQLite database at `path` and apply all pending
 /// migrations from the `migrations/` directory.
 ///
 /// The returned pool is ready for querying — callers should hold it for
 /// the lifetime of the application (or pass it via Axum state).
 pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
+    init_pool_with(path, &PoolConfig::default()).await
+}
+
+/// [`init_pool`] with an explicit [`PoolConfig`].
+pub async fn init_pool_with(path: &Path, config: &PoolConfig) -> Result<SqlitePool, DbError> {
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent)
             .await
             .map_err(|e| DbError::PoolError(sqlx::Error::Io(e)))?;
     }
 
-    let pool = SqlitePoolOptions::new()
+    let pool = config
+        .options()
         .connect_with(
             SqliteConnectOptions::new()
                 .filename(path)
@@ -49,7 +101,7 @@ pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
                 .pragma("journal_mode", "WAL")
                 .pragma("synchronous", "NORMAL")
                 .pragma("busy_timeout", "5000")
-                .busy_timeout(std::time::Duration::from_secs(5)),
+                .busy_timeout(Duration::from_secs(5)),
         )
         .await?;
 
@@ -76,13 +128,27 @@ pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
 ///
 /// See `docs/plans/write-actor.md` §7 for rationale.
 pub async fn init_event_pool(path: &Path) -> Result<SqlitePool, DbError> {
+    init_event_pool_with(
+        path,
+        &PoolConfig {
+            max_connections: 2,
+            min_connections: 0,
+            ..PoolConfig::default()
+        },
+    )
+    .await
+}
+
+/// [`init_event_pool`] with an explicit [`PoolConfig`].
+pub async fn init_event_pool_with(path: &Path, config: &PoolConfig) -> Result<SqlitePool, DbError> {
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent)
             .await
             .map_err(|e| DbError::PoolError(sqlx::Error::Io(e)))?;
     }
 
-    let pool = SqlitePoolOptions::new()
+    let pool = config
+        .options()
         .connect_with(
             SqliteConnectOptions::new()
                 .filename(path)
@@ -90,7 +156,7 @@ pub async fn init_event_pool(path: &Path) -> Result<SqlitePool, DbError> {
                 .pragma("journal_mode", "WAL")
                 .pragma("synchronous", "NORMAL")
                 .pragma("busy_timeout", "5000")
-                .busy_timeout(std::time::Duration::from_secs(5)),
+                .busy_timeout(Duration::from_secs(5)),
         )
         .await?;
 
@@ -166,6 +232,26 @@ pub async fn init_test_pool() -> Result<SqlitePool, DbError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pool_config_defaults_to_four_and_clamps_to_one() {
+        assert_eq!(
+            PoolConfig::default().options().get_max_connections(),
+            4,
+            "the read pool defaults to the four-connection budget"
+        );
+
+        let zero = PoolConfig {
+            max_connections: 0,
+            min_connections: 9,
+            ..PoolConfig::default()
+        };
+        assert_eq!(
+            zero.options().get_max_connections(),
+            1,
+            "a zero/oversized config must still produce a usable pool"
+        );
+    }
 
     #[tokio::test]
     async fn migrations_apply_cleanly() {

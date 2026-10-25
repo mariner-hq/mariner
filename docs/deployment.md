@@ -101,6 +101,11 @@ a Docker user typically touches:
 | `MARINER_SERVER__PUBLIC_URL` | *(none)* | externally-visible base URL for absolute URLs |
 | `MARINER_LIBRARIES` | *(empty)* | **semicolon-separated** library roots |
 | `MARINER_DATABASE__PATH` | `./data/mariner.db` | SQLite file |
+| `MARINER_DATABASE__MAX_CONNECTIONS` | `4` | read-pool size (writes use a separate single-writer connection) |
+| `MARINER_DATABASE__EVENTS_MAX_CONNECTIONS` | `2` | activity-feed pool size |
+| `MARINER_DATABASE__IDLE_TIMEOUT_SECONDS` | `90` | close idle read connections |
+| `MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS` | `5` | fail fast instead of queuing indefinitely |
+| `MALLOC_ARENA_MAX` | `2` | glibc arena cap; the binary reads it and clamps to **2–8** (unset/invalid → 2). Raise toward 8 if scan-heavy hosts show allocator contention. |
 | `MARINER_SUBTITLES__CACHE_DIR` | `./data/subtitles` | subtitle cache |
 | `MARINER_HLS__CACHE_DIR` | `./data/hls` | HLS segment cache |
 | `MARINER_TRICKPLAY__CACHE_DIR` | `./data/trickplay` | trickplay sprite cache |

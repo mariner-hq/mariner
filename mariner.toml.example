@@ -121,6 +121,28 @@ events_path = "./data/events.db"
 # Environment variable: MARINER_DATABASE__BACKUPS_DIR
 backups_dir = "./data/backups"
 
+# Maximum read connections in the main pool. Writes use a separate
+# single-writer connection; requests keep their read fan-out at two or fewer
+# concurrent queries, so this bounds SQLite page caches and allocator growth.
+# Default: 4
+# Environment variable: MARINER_DATABASE__MAX_CONNECTIONS
+max_connections = 4
+
+# Maximum connections for the separate activity-feed database.
+# Default: 2
+# Environment variable: MARINER_DATABASE__EVENTS_MAX_CONNECTIONS
+events_max_connections = 2
+
+# Close idle connections after this many seconds.
+# Default: 90
+# Environment variable: MARINER_DATABASE__IDLE_TIMEOUT_SECONDS
+idle_timeout_seconds = 90
+
+# Fail a connection acquire after this many seconds (surfaces as a 5xx).
+# Default: 5
+# Environment variable: MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS
+acquire_timeout_seconds = 5
+
 # ── [logging] ────────────────────────────────────────────────────────────────
 # Log output format: "text" (human-readable, ANSI colours for terminals) or
 # "json" (one structured object per line — recommended for Docker and log
@@ -615,6 +637,8 @@ max_concurrent = 1
 per_item_timeout_seconds = 120
 
 # Maximum number of concurrent ffprobe processes during the probe batch phase.
+# This is the main cold-scan speed / CPU-and-disk knob; each worker checks the
+# DB for a fresh probe before spawning ffprobe. Tune to the host's I/O capacity.
 # Default: 8
 # Environment variable: MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT
 probe_max_concurrent = 8
@@ -636,6 +660,15 @@ probe_enabled = true
 # Default: "en-US"
 # Environment variable: MARINER_ENRICHMENT__METADATA_LANGUAGE
 metadata_language = "en-US"
+
+# ── [scheduler] ──────────────────────────────────────────────────────────────
+# Background-job scheduler. Jobs beyond the cap stay due and are picked up by a
+# later 60 s tick; this bounds their combined read-pool pressure.
+[scheduler]
+# Maximum concurrent scheduled jobs (1–8; out-of-range values are clamped).
+# Default: 2
+# Environment variable: MARINER_SCHEDULER__MAX_CONCURRENT_JOBS
+max_concurrent_jobs = 2
 
 # ── [auth] ───────────────────────────────────────────────────────────────────
 # Session expiry in hours. Login sessions are valid for this duration

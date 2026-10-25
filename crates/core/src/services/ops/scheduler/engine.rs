@@ -13,10 +13,15 @@ use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use tokio::sync::Semaphore;
 
 /// Failed runs on a window before it advances anyway, so a permanently-broken
 /// task stops retrying every tick.
 const MAX_CONSECUTIVE_FAILURES: i64 = 3;
+
+/// Background jobs allowed to run at once. Each job may take a read connection,
+/// so this bounds their combined pool pressure and leaves room for requests.
+const MAX_CONCURRENT_DISPATCH: usize = 2;
 
 /// Run-history retention per task.
 const MAX_RUNS_PER_TASK: i64 = 50;
@@ -114,6 +119,7 @@ pub struct SchedulerService {
     registry: ExecutorRegistry,
     events: Option<crate::events::EventBus>,
     running: Arc<Mutex<HashSet<ScheduledTaskId>>>,
+    dispatch_slots: Arc<Semaphore>,
 }
 
 impl SchedulerService {
@@ -124,11 +130,21 @@ impl SchedulerService {
             registry,
             events: None,
             running: Arc::new(Mutex::new(HashSet::new())),
+            dispatch_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_DISPATCH)),
         }
     }
 
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
+        self
+    }
+
+    /// Override how many scheduler jobs may run at once.
+    ///
+    /// Clamped to `1..=8`: below 1 would deadlock dispatch, and above 8 has no
+    /// benefit under the four-connection read budget.
+    pub fn with_max_concurrent_jobs(mut self, max: usize) -> Self {
+        self.dispatch_slots = Arc::new(Semaphore::new(max.clamp(1, 8)));
         self
     }
 
@@ -221,8 +237,10 @@ impl SchedulerService {
         Ok(())
     }
 
-    /// Trigger one task immediately (ignoring its window). Fire-and-forget —
-    /// the executor may run for minutes, so the HTTP request must not await it.
+    /// Trigger one task immediately (ignoring its scheduling window).
+    ///
+    /// Fire-and-forget: the run queues for a free dispatch slot (so manual runs
+    /// respect `max_concurrent_jobs`) and the HTTP request returns immediately.
     /// A missing id is a 404.
     pub async fn run_now(&self, id: &ScheduledTaskId) -> Result<(), ServiceError> {
         let now = util::now_secs()?;
@@ -234,8 +252,12 @@ impl SchedulerService {
                 ))
             })?;
         let this = self.clone();
+        let slots = Arc::clone(&self.dispatch_slots);
         tokio::spawn(async move {
-            this.dispatch(&task, now).await;
+            let Ok(_permit) = slots.acquire_owned().await else {
+                return;
+            };
+            this.dispatch(&task, now, true).await;
         });
         Ok(())
     }
@@ -345,21 +367,71 @@ impl SchedulerService {
         Ok(())
     }
 
-    /// One tick: fire every due enabled task. Each runs in its own task so a
-    /// panicking executor cannot stop the engine (or the rest of the tick).
+    /// One tick: fire due enabled tasks into the free dispatch slots.
+    ///
+    /// Returns the number actually dispatched (not the number that was due), so
+    /// callers can log an honest "fired" count.
+    ///
+    /// A permit is taken **before** spawning, never waited for inside the
+    /// spawned task: a task left due because no slot was free is retried on the
+    /// next tick, while a task already running is guarded by `running` and
+    /// cannot be dispatched twice. Waiting inside the task would let the next
+    /// tick spawn a duplicate for the same still-due row.
     pub async fn tick(&self, now: i64) -> Result<usize, ServiceError> {
         let due = scheduled_task::list_due(&self.pool, now).await?;
-        let count = due.len();
+        let mut dispatched = 0;
         for task in due {
+            // A long-running task can still be due (its next_run_at is only
+            // advanced after the run). Skip it before taking a permit so the
+            // returned count and the "fired" log reflect real work.
+            {
+                let running = self
+                    .running
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if running.contains(&task.id) {
+                    continue;
+                }
+            }
+            let Ok(_permit) = Arc::clone(&self.dispatch_slots).try_acquire_owned() else {
+                // Slots are busy: leave this task due for a later tick rather
+                // than queuing a waiter that a later tick could duplicate.
+                break;
+            };
+            dispatched += 1;
             let this = self.clone();
             tokio::spawn(async move {
-                this.dispatch(&task, now).await;
+                // The permit moves in here and is released when the run ends,
+                // so a panicking executor still frees its slot.
+                let _permit = _permit;
+                this.dispatch(&task, now, false).await;
             });
         }
-        Ok(count)
+        Ok(dispatched)
     }
 
-    async fn dispatch(&self, task: &ScheduledTask, now: i64) {
+    async fn dispatch(&self, task: &ScheduledTask, now: i64, force: bool) {
+        // Re-read the row: the tick snapshot can be stale if another actor
+        // completed or rescheduled the task between `list_due` and here.
+        let task = match scheduled_task::find_by_id(&self.pool, &task.id).await {
+            Ok(Some(current)) => current,
+            Ok(None) => return,
+            Err(e) => {
+                tracing::warn!(
+                    task_id = %task.id,
+                    error = %e,
+                    "scheduled task re-read failed"
+                );
+                return;
+            }
+        };
+        // A scheduled tick must not run a task that was completed/rescheduled
+        // or disabled after `list_due`; an explicit admin "run now" ignores the
+        // window (but still re-reads so a deleted row cannot run).
+        if !force && (!task.enabled || task.next_run_at.is_some_and(|next| next > now)) {
+            return;
+        }
+
         let Some(executor) = self.registry.get(&task.kind) else {
             tracing::warn!(kind = %task.kind, "scheduled task has no registered executor");
             // Park the orphan (e.g. a `warm_subtitles` task after the operator
@@ -457,7 +529,7 @@ impl SchedulerService {
         }
         // Let the admin UI refresh the Last-run badge live once the
         // fire-and-forget run has actually finished.
-        self.publish_updated(task).await;
+        self.publish_updated(&task).await;
     }
 }
 
