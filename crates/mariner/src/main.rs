@@ -19,12 +19,93 @@ use mariner_core::WriteActorHandle;
 use mariner_core::{LadderEncoder, Mechanism};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 // ── Main ────────────────────────────────────────────────────────────────────
 
-#[tokio::main]
-async fn main() {
+/// Static safety bounds for `MALLOC_ARENA_MAX`.
+///
+/// Two is the memory floor; a larger value permits more allocator parallelism
+/// under heavy scan/stream concurrency. The operator's `MALLOC_ARENA_MAX` is honoured but
+/// clamped into this range so a typo cannot disable the memory fix or create an
+/// unbounded number of arenas.
+#[cfg(target_env = "gnu")]
+const ARENA_MIN: i32 = 2;
+#[cfg(target_env = "gnu")]
+const ARENA_MAX: i32 = 8;
+
+/// Read and clamp the requested arena count. Unset, unparseable, or
+/// out-of-range values fall back to the nearest safe bound.
+#[cfg(target_env = "gnu")]
+fn arena_max_from_env(raw: Option<&str>) -> i32 {
+    let requested = raw
+        .and_then(|value| value.trim().parse::<i32>().ok())
+        .unwrap_or(ARENA_MIN);
+    requested.clamp(ARENA_MIN, ARENA_MAX)
+}
+
+/// Bound glibc's per-thread heap arenas.
+///
+/// Rust uses the system allocator on Linux. glibc creates a 64 MiB heap arena
+/// per thread that allocates under contention and never destroys it, so a
+/// long-lived server's transient blocking threads leave freed-but-retained
+/// pages in RSS. The requested arena count comes from `MALLOC_ARENA_MAX` and is
+/// clamped to [`ARENA_MIN`]..=[`ARENA_MAX`]; two arenas is the default and caps
+/// the growth at the allocator level.
+///
+/// SAFETY: `mallopt` takes integer tuning constants and returns an int. No
+/// pointers cross the FFI boundary and it neither retains nor frees caller
+/// memory.
+#[cfg(target_env = "gnu")]
+fn tune_glibc_allocator() {
+    let arena_max = arena_max_from_env(std::env::var("MALLOC_ARENA_MAX").ok().as_deref());
+    // SAFETY: see the function comment.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, arena_max);
+    }
+}
+
+#[cfg(not(target_env = "gnu"))]
+fn tune_glibc_allocator() {}
+
+#[cfg(all(test, target_env = "gnu"))]
+mod allocator_tests {
+    use super::arena_max_from_env;
+
+    #[test]
+    fn arena_max_defaults_to_two() {
+        assert_eq!(arena_max_from_env(None), 2);
+        assert_eq!(arena_max_from_env(Some("not-a-number")), 2);
+    }
+
+    #[test]
+    fn arena_max_honours_env_within_static_bounds() {
+        assert_eq!(arena_max_from_env(Some("4")), 4);
+        assert_eq!(arena_max_from_env(Some("0")), 2);
+        assert_eq!(arena_max_from_env(Some("99")), 8);
+    }
+}
+
+fn main() {
+    // Must run before the Tokio runtime spawns worker threads: allocator
+    // arenas are created lazily and cannot be removed once they exist.
+    tune_glibc_allocator();
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("failed to start async runtime: {e}");
+            std::process::exit(1);
+        }
+    };
+    runtime.block_on(run());
+}
+
+async fn run() {
     // Dump the compile-time OpenAPI spec and exit. No config load, no database,
     // no external-tools check — the spec is a compile-time constant, so this
     // works on any machine that can build the binary.
@@ -82,7 +163,14 @@ async fn main() {
         &config.database.backups_dir,
     );
 
-    let pool = mariner_core::boot::init_pool(&config.database.path)
+    let pool_config = mariner_core::boot::PoolConfig {
+        max_connections: config.database.max_connections,
+        min_connections: 1,
+        idle_timeout: Duration::from_secs(config.database.idle_timeout_seconds),
+        acquire_timeout: Duration::from_secs(config.database.acquire_timeout_seconds),
+        ..mariner_core::boot::PoolConfig::default()
+    };
+    let pool = mariner_core::boot::init_pool_with(&config.database.path, &pool_config)
         .await
         .unwrap_or_else(|e| {
             tracing::error!("database error: {e}");
@@ -90,12 +178,18 @@ async fn main() {
         });
 
     // Open the events DB (activity_feed on separate file — write-actor plan §7).
-    let events_pool = mariner_core::boot::init_event_pool(&config.database.events_path)
-        .await
-        .unwrap_or_else(|e| {
-            tracing::error!("events database error: {e}");
-            std::process::exit(1);
-        });
+    let events_pool_config = mariner_core::boot::PoolConfig {
+        max_connections: config.database.events_max_connections,
+        min_connections: 0,
+        ..pool_config.clone()
+    };
+    let events_pool =
+        mariner_core::boot::init_event_pool_with(&config.database.events_path, &events_pool_config)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::error!("events database error: {e}");
+                std::process::exit(1);
+            });
 
     // Create and spawn the WriteActor — single serial writer for SQLite.
     let (write_actor, write_actor_handle) = WriteActor::new(&config.database.path)
@@ -867,7 +961,8 @@ async fn main() {
 
         let scheduler = SchedulerService::new(pool.clone(), registry)
             .with_write_actor(write_actor_handle.clone())
-            .with_events(state.events.clone());
+            .with_events(state.events.clone())
+            .with_max_concurrent_jobs(config.scheduler.max_concurrent_jobs);
         if let Err(e) = scheduler.ensure_seeded().await {
             tracing::warn!(error = %e, "scheduled-task seeding failed");
         }

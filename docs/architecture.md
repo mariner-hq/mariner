@@ -1664,6 +1664,24 @@ Key invariants:
 - `activity_feed` stays on its own `events.db` and does **not** go through the
   actor (append-only, and the highest-frequency writer).
 
+**Read-pool budget (2026-10-24).** The read pool is deliberately small: default
+`database.max_connections = 4`, `idle_timeout_seconds = 90`,
+`acquire_timeout_seconds = 5` (a saturated pool fails fast instead of hanging
+for 30 s), with a separate `events_max_connections = 2` pool for `events.db`.
+Because writes already bypass the pool, four connections are enough — provided
+no request checks out more than two at once. The former 7-way show detail,
+11-way system counters, and 15-way media-health fan-outs are now sequential for
+exactly this reason; `enrichment.probe_max_concurrent` remains a fully
+configurable 8 (I/O-heavy, tuned per host), and the scheduler dispatches at
+most two background jobs concurrently. Growing any of
+these is a pool-budget change, not a local optimization.
+
+Rust's default Linux allocator is glibc, whose per-thread 64 MiB arenas are
+never destroyed and retain freed pages. Before the Tokio runtime starts, the
+binary reads `MALLOC_ARENA_MAX` (default 2), clamps it to the static 2–8 safety
+range, and applies it with `mallopt`, so a long-lived server creates a bounded
+number of arenas instead of accumulating one per transient worker thread.
+
 See `docs/plans/archive/write-actor.md` for the full plan, invariants, and Day 1-14
 build order.
 

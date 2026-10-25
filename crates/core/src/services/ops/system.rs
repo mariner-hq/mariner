@@ -264,10 +264,27 @@ impl SystemService {
         ]
     }
 
-    /// The aggregate counters — all reads are independent, so they run
-    /// concurrently (one pool round trip instead of nine).
+    /// The aggregate counters.
+    ///
+    /// These reads are sequential on purpose: running eleven independent
+    /// queries concurrently would check out the whole read pool for one admin
+    /// page and starve every other request. Each query is an indexed count, so
+    /// the serial cost is small and the pool stays available.
     pub async fn counts(&self) -> Result<SystemCounts, ServiceError> {
-        let (
+        let libraries = library::count(&self.pool).await?;
+        let items = media_item::count_present(&self.pool).await?;
+        let missing_items = media_item::count_missing(&self.pool).await?;
+        let shows = tv_show::count(&self.pool).await?;
+        let movies = media_item::count_movies(&self.pool).await?;
+        let users = user::count(&self.pool).await?;
+        let active_sessions = session::count_active(&self.pool).await?;
+        let now = crate::util::now_secs()?;
+        let active_downloads = download::count_active(&self.pool, now).await?;
+        let total_media_bytes = media_item::sum_present_size(&self.pool).await?;
+        let needs_review_movies = media_item::count_needs_review_movies(&self.pool).await?;
+        let needs_review_shows = tv_show::count_missing_metadata(&self.pool).await?;
+
+        Ok(SystemCounts {
             libraries,
             items,
             missing_items,
@@ -277,39 +294,11 @@ impl SystemService {
             active_sessions,
             active_downloads,
             total_media_bytes,
-            needs_review_movies,
-            needs_review_shows,
-        ) = tokio::join!(
-            library::count(&self.pool),
-            media_item::count_present(&self.pool),
-            media_item::count_missing(&self.pool),
-            tv_show::count(&self.pool),
-            media_item::count_movies(&self.pool),
-            user::count(&self.pool),
-            session::count_active(&self.pool),
-            async {
-                let now = crate::util::now_secs()?;
-                download::count_active(&self.pool, now).await
-            },
-            media_item::sum_present_size(&self.pool),
-            media_item::count_needs_review_movies(&self.pool),
-            tv_show::count_missing_metadata(&self.pool),
-        );
-        Ok(SystemCounts {
-            libraries: libraries?,
-            items: items?,
-            missing_items: missing_items?,
-            shows: shows?,
-            movies: movies?,
-            users: users?,
-            active_sessions: active_sessions?,
-            active_downloads: active_downloads?,
-            total_media_bytes: total_media_bytes?,
             // The unified needs-review split: movies by item (movie-library
             // only — TV standalone files roll into their show), shows by whole
             // show (episodes roll up).
-            needs_review_movies: needs_review_movies?,
-            needs_review_shows: needs_review_shows?,
+            needs_review_movies,
+            needs_review_shows,
         })
     }
 
@@ -350,16 +339,13 @@ impl SystemService {
                 })
             }
             NeedsReviewKind::Tv => {
-                let (total, shows, standalone, title_map) = tokio::join!(
-                    tv_show::count_missing_metadata(&self.pool),
-                    tv_show::find_needs_review_shows_paginated(&self.pool, limit_i, offset),
-                    media_item::find_tv_library_standalone_issues(&self.pool),
-                    tv_show::find_title_map(&self.pool),
-                );
-                let total = total?;
-                let mut shows = shows?;
-                let standalone = standalone?;
-                let title_map = title_map?;
+                // Sequential: this page must not hold four read connections at
+                // once (the pool is a shared, deliberately small budget).
+                let total = tv_show::count_missing_metadata(&self.pool).await?;
+                let mut shows =
+                    tv_show::find_needs_review_shows_paginated(&self.pool, limit_i, offset).await?;
+                let standalone = media_item::find_tv_library_standalone_issues(&self.pool).await?;
+                let title_map = tv_show::find_title_map(&self.pool).await?;
 
                 // Extras roll-up: map every show's normalized title to its id,
                 // then attribute each standalone file to the show whose folder
@@ -426,10 +412,29 @@ impl SystemService {
     }
 
     /// Media-library health snapshot for the admin dashboard — true bucket
-    /// totals plus the capped row lists the UI renders. All reads are
-    /// independent, so they run concurrently (one pool round trip).
+    /// totals plus the capped row lists the UI renders.
+    ///
+    /// Sequential by design: the former fifteen-way join checked out the entire
+    /// read pool for one admin page. Each statement is indexed and small, so
+    /// the serial cost is negligible next to keeping the pool available.
     pub async fn media_health(&self) -> Result<MediaHealth, ServiceError> {
-        let (
+        let missing_total = media_item::count_missing(&self.pool).await?;
+        let needs_review_total = media_metadata::count_needs_review(&self.pool).await?;
+        let needs_review_show_total = tv_show::count_needs_review_shows(&self.pool).await?;
+        let missing_rows = media_item::find_missing(&self.pool, 50).await?;
+        let needs_review_rows = media_item::find_needs_review(&self.pool, 50).await?;
+        let needs_review_show_rows = tv_show::find_needs_review_shows(&self.pool, 50).await?;
+        let item_meta_total = media_item::count_missing_metadata(&self.pool).await?;
+        let show_meta_total = tv_show::count_missing_metadata(&self.pool).await?;
+        let item_meta_rows = media_item::find_missing_metadata(&self.pool, 50).await?;
+        let show_meta_rows = tv_show::find_missing_metadata(&self.pool, 50).await?;
+        let fallback_total = media_metadata::count_fallback_metadata(&self.pool).await?;
+        let fallback_show_total = tv_show::count_fallback_shows(&self.pool).await?;
+        let fallback_rows = media_item::find_fallback_metadata(&self.pool, 50).await?;
+        let fallback_show_rows = tv_show::find_fallback_shows(&self.pool, 50).await?;
+        let libraries = library::find_all(&self.pool).await?;
+
+        Ok(MediaHealth {
             missing_total,
             needs_review_total,
             needs_review_show_total,
@@ -445,39 +450,6 @@ impl SystemService {
             fallback_rows,
             fallback_show_rows,
             libraries,
-        ) = tokio::join!(
-            media_item::count_missing(&self.pool),
-            media_metadata::count_needs_review(&self.pool),
-            tv_show::count_needs_review_shows(&self.pool),
-            media_item::find_missing(&self.pool, 50),
-            media_item::find_needs_review(&self.pool, 50),
-            tv_show::find_needs_review_shows(&self.pool, 50),
-            media_item::count_missing_metadata(&self.pool),
-            tv_show::count_missing_metadata(&self.pool),
-            media_item::find_missing_metadata(&self.pool, 50),
-            tv_show::find_missing_metadata(&self.pool, 50),
-            media_metadata::count_fallback_metadata(&self.pool),
-            tv_show::count_fallback_shows(&self.pool),
-            media_item::find_fallback_metadata(&self.pool, 50),
-            tv_show::find_fallback_shows(&self.pool, 50),
-            library::find_all(&self.pool),
-        );
-        Ok(MediaHealth {
-            missing_total: missing_total?,
-            needs_review_total: needs_review_total?,
-            needs_review_show_total: needs_review_show_total?,
-            missing_rows: missing_rows?,
-            needs_review_rows: needs_review_rows?,
-            needs_review_show_rows: needs_review_show_rows?,
-            item_meta_total: item_meta_total?,
-            show_meta_total: show_meta_total?,
-            item_meta_rows: item_meta_rows?,
-            show_meta_rows: show_meta_rows?,
-            fallback_total: fallback_total?,
-            fallback_show_total: fallback_show_total?,
-            fallback_rows: fallback_rows?,
-            fallback_show_rows: fallback_show_rows?,
-            libraries: libraries?,
         })
     }
 }
@@ -564,6 +536,61 @@ mod tests {
         assert_eq!(
             parent_folder_name("/media/TV Shows/Example Title (1999)/x.mkv", &multi),
             Some("Example Title (1999)".to_owned())
+        );
+    }
+
+    /// Production pool config: four connections, five-second acquire timeout.
+    /// Thirty-two simultaneous counter pages must queue and finish rather than
+    /// time out (the API layer maps the surviving errors to 5xx).
+    #[tokio::test]
+    async fn counts_survive_pool_saturation_with_production_timeout() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("mariner.db");
+        let pool = mariner_db::init_pool_with(
+            &db_path,
+            &mariner_db::PoolConfig {
+                max_connections: 4,
+                acquire_timeout: std::time::Duration::from_secs(5),
+                ..mariner_db::PoolConfig::default()
+            },
+        )
+        .await
+        .expect("pool");
+
+        let dirs = StorageDirs::new(
+            dir.path().to_path_buf(),
+            dir.path().join("downloads"),
+            dir.path().join("subtitles"),
+            dir.path().join("hls"),
+            dir.path().join("trickplay"),
+            dir.path().join("remux"),
+        );
+        let service = SystemService::new(
+            pool,
+            "Mariner".to_owned(),
+            dirs,
+            None,
+            std::time::Instant::now(),
+        );
+
+        let started = std::time::Instant::now();
+        let mut handles = Vec::new();
+        for _ in 0..32 {
+            let service = service.clone();
+            handles.push(tokio::spawn(async move { service.counts().await }));
+        }
+
+        for handle in handles {
+            let counts = handle.await.expect("join").expect("counts");
+            assert_eq!(counts.libraries, 0);
+        }
+
+        // The batch must finish inside the production acquire timeout; this is
+        // the first-order latency guard until a real p95 target exists.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "32 concurrent counts exceeded the 5 s acquire timeout: {:?}",
+            started.elapsed()
         );
     }
 }

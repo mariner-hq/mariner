@@ -215,4 +215,40 @@ mod tests {
         assert_eq!(body["caches"].as_array().unwrap().len(), 5);
         assert_eq!(body["total_present_bytes"], 0);
     }
+
+    /// The admin counters used to fan out eleven concurrent reads. With the
+    /// production pool capped at four, thirty-two simultaneous pages must all
+    /// queue and complete instead of exhausting the pool or 5xx-ing.
+    #[tokio::test]
+    async fn concurrent_admin_counts_do_not_exhaust_the_read_pool() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        let mut handles = Vec::new();
+        let requests = mariner_core::MAX_CONCURRENT_READS_PER_REQUEST * 16;
+        for _ in 0..requests {
+            let app = app.clone();
+            let token = token.clone();
+            handles.push(tokio::spawn(async move {
+                app.oneshot(
+                    Request::builder()
+                        .uri("/api/v1/system/info")
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status()
+            }));
+        }
+
+        for handle in handles {
+            assert_eq!(
+                handle.await.unwrap(),
+                StatusCode::OK,
+                "concurrent admin counts must share the read pool without failing"
+            );
+        }
+    }
 }

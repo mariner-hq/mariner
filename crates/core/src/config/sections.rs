@@ -242,6 +242,39 @@ pub struct DatabaseConfig {
     /// Environment variable: `MARINER_DATABASE__BACKUPS_DIR`
     #[serde(default = "default_backups_dir")]
     pub backups_dir: PathBuf,
+
+    /// Maximum read connections in the main pool.
+    ///
+    /// Writes bypass the pool through the single-writer actor. Keep this small
+    /// (and keep every request's read fan-out at or below two) to bound SQLite
+    /// page caches and allocator arena growth.
+    ///
+    /// Default: 4
+    /// Environment variable: `MARINER_DATABASE__MAX_CONNECTIONS`
+    #[serde(default = "default_database_max_connections")]
+    pub max_connections: u32,
+
+    /// Maximum connections for the separate activity-feed database.
+    ///
+    /// Default: 2
+    /// Environment variable: `MARINER_DATABASE__EVENTS_MAX_CONNECTIONS`
+    #[serde(default = "default_events_max_connections")]
+    pub events_max_connections: u32,
+
+    /// Close idle connections after this many seconds.
+    ///
+    /// Default: 90
+    /// Environment variable: `MARINER_DATABASE__IDLE_TIMEOUT_SECONDS`
+    #[serde(default = "default_database_idle_timeout_seconds")]
+    pub idle_timeout_seconds: u64,
+
+    /// Fail a connection acquire after this many seconds instead of waiting
+    /// indefinitely (surfaces as a 5xx server error).
+    ///
+    /// Default: 5
+    /// Environment variable: `MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS`
+    #[serde(default = "default_database_acquire_timeout_seconds")]
+    pub acquire_timeout_seconds: u64,
 }
 
 impl Default for DatabaseConfig {
@@ -250,8 +283,28 @@ impl Default for DatabaseConfig {
             path: default_database_path(),
             events_path: default_events_path(),
             backups_dir: default_backups_dir(),
+            max_connections: default_database_max_connections(),
+            events_max_connections: default_events_max_connections(),
+            idle_timeout_seconds: default_database_idle_timeout_seconds(),
+            acquire_timeout_seconds: default_database_acquire_timeout_seconds(),
         }
     }
+}
+
+const fn default_database_max_connections() -> u32 {
+    4
+}
+
+const fn default_events_max_connections() -> u32 {
+    2
+}
+
+const fn default_database_idle_timeout_seconds() -> u64 {
+    90
+}
+
+const fn default_database_acquire_timeout_seconds() -> u64 {
+    5
 }
 
 fn default_database_path() -> PathBuf {
@@ -683,7 +736,9 @@ pub struct EnrichmentConfig {
     pub per_item_timeout_seconds: u64,
 
     /// Maximum number of concurrent ffprobe processes during the probe
-    /// batch phase. Default: 8.
+    /// batch phase. This is an I/O-heavy, fully configurable trade-off; each
+    /// worker briefly checks the DB for a fresh probe before spawning ffprobe.
+    /// Default: 8.
     #[serde(default = "default_enrichment_probe_max_concurrent")]
     pub probe_max_concurrent: usize,
 
@@ -737,4 +792,29 @@ const fn default_enrichment_probe_timeout() -> u64 {
 
 fn default_metadata_language() -> String {
     "en-US".into()
+}
+
+/// Background-job scheduler configuration.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SchedulerConfig {
+    /// Maximum scheduled jobs allowed to run concurrently. Bounds their
+    /// combined read-pool pressure; jobs beyond the cap are left due and
+    /// picked up by a later tick.
+    ///
+    /// Default: 2
+    /// Environment variable: `MARINER_SCHEDULER__MAX_CONCURRENT_JOBS`
+    #[serde(default = "default_scheduler_max_concurrent_jobs")]
+    pub max_concurrent_jobs: usize,
+}
+
+impl Default for SchedulerConfig {
+    fn default() -> Self {
+        Self {
+            max_concurrent_jobs: default_scheduler_max_concurrent_jobs(),
+        }
+    }
+}
+
+const fn default_scheduler_max_concurrent_jobs() -> usize {
+    2
 }
