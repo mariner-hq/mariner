@@ -193,3 +193,89 @@ async fn retry_job(
     let job = service.retry(&JobId::parse_str(&id)?).await?;
     Ok(Json(to_response(&service, &job)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_helpers::{authenticated_test_state, body_json};
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use mariner_core::services::{ExecutorRegistry, QueueService};
+    use tower::util::ServiceExt;
+
+    fn app_with(state: crate::AppState) -> axum::Router {
+        router().with_state(state)
+    }
+
+    async fn get(app: axum::Router, uri: &str, token: &str) -> axum::response::Response {
+        app.oneshot(
+            Request::builder()
+                .uri(uri)
+                .header("cookie", format!("mariner_session={token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn admin_can_list_an_empty_queue() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let res = get(app_with(state), "/api/v1/admin/jobs", &token).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 0);
+        assert!(body["jobs"].as_array().expect("jobs array").is_empty());
+    }
+
+    #[tokio::test]
+    async fn listing_requires_admin() {
+        let (state, _admin_token, db) = authenticated_test_state().await;
+        let standard = mariner_core::test_support::seed_user(&db.handle, "standard", false).await;
+        let token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .expect("session");
+        let res = get(app_with(state), "/api/v1/admin/jobs", &token).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn unknown_status_is_unprocessable() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let res = get(app_with(state), "/api/v1/admin/jobs?status=pending", &token).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn cancelling_or_reading_a_missing_job_is_404() {
+        let (state, token, db) = authenticated_test_state().await;
+        // A queue with a writer, so the 404 comes from the row lookup.
+        let state = state.with_queue_service(
+            QueueService::new(db.pool.clone(), ExecutorRegistry::new())
+                .with_write_actor(db.handle.clone()),
+        );
+        let id = "00000000-0000-4000-8000-000000000000";
+        for uri in [
+            format!("/api/v1/admin/jobs/{id}"),
+            format!("/api/v1/admin/jobs/{id}/runs"),
+        ] {
+            let res = get(app_with(state.clone()), &uri, &token).await;
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
+        }
+        let res = app_with(state)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/admin/jobs/{id}/cancel"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+}

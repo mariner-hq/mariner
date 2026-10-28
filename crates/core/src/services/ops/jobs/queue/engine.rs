@@ -382,8 +382,9 @@ impl QueueService {
     /// to stop and the handler records the verdict. Terminal jobs are returned
     /// unchanged (idempotent).
     pub async fn cancel(&self, id: &JobId) -> Result<JobRow, QueueError> {
-        let wa = self.wa()?;
+        // Read first: a missing job is a 404 even on a misconfigured writer.
         let current = self.get(id).await?;
+        let wa = self.wa()?;
         let now = Self::now();
         match current.status {
             JobStatus::Queued => {
@@ -412,8 +413,8 @@ impl QueueService {
     /// Retry a failed/cancelled job in place: same row, fresh budgets, history
     /// preserved in `job_runs`.
     pub async fn retry(&self, id: &JobId) -> Result<JobRow, QueueError> {
-        let wa = self.wa()?;
         let current = self.get(id).await?;
+        let wa = self.wa()?;
         if !matches!(current.status, JobStatus::Failed | JobStatus::Cancelled) {
             return Err(QueueError::NotRetryable(current.status));
         }
