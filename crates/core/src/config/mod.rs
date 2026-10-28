@@ -1712,6 +1712,38 @@ impl Config {
             self.scheduler.max_concurrent_jobs = n as usize;
         }
 
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MAX_CONCURRENT") {
+            let n = parse_env_u32("MARINER_DOWNLOADS__MAX_CONCURRENT", &val)?;
+            self.downloads.max_concurrent = (n as usize).max(1);
+        }
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__THREADS") {
+            self.downloads.threads = parse_env_u32("MARINER_DOWNLOADS__THREADS", &val)?;
+        }
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MAX_BYTES_PER_USER") {
+            self.downloads.max_bytes_per_user =
+                val.parse::<u64>().map_err(|_| ConfigError::InvalidEnvVar {
+                    key: "MARINER_DOWNLOADS__MAX_BYTES_PER_USER".into(),
+                    value: val,
+                    detail: "expected a byte count".into(),
+                })?;
+        }
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MIN_FREE_BYTES") {
+            self.downloads.min_free_bytes =
+                val.parse::<u64>().map_err(|_| ConfigError::InvalidEnvVar {
+                    key: "MARINER_DOWNLOADS__MIN_FREE_BYTES".into(),
+                    value: val,
+                    detail: "expected a byte count".into(),
+                })?;
+        }
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MAX_CACHE_BYTES") {
+            self.downloads.max_cache_bytes =
+                val.parse::<u64>().map_err(|_| ConfigError::InvalidEnvVar {
+                    key: "MARINER_DOWNLOADS__MAX_CACHE_BYTES".into(),
+                    value: val,
+                    detail: "expected a byte count".into(),
+                })?;
+        }
+
         if let Ok(val) = std::env::var("MARINER_JOBS__MAX_CONCURRENT") {
             let n = parse_env_u32("MARINER_JOBS__MAX_CONCURRENT", &val)?;
             if n == 0 {

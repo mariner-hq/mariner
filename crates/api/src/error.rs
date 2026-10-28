@@ -101,6 +101,14 @@ pub enum ApiError {
     /// the client exceeded the per-key attempt budget.
     #[error("{0}")]
     TooManyRequests(String),
+
+    /// The request would exceed a per-user quota (e.g. download bytes).
+    #[error("{0}")]
+    PayloadTooLarge(String),
+
+    /// The server's storage cannot satisfy the request right now.
+    #[error("{0}")]
+    InsufficientStorage(String),
 }
 
 impl From<mariner_core::TypeError> for ApiError {
@@ -347,15 +355,27 @@ impl From<DownloadServiceError> for ApiError {
             DownloadServiceError::ItemNotFound(msg) | DownloadServiceError::FileMissing(msg) => {
                 ApiError::Model(ModelError::MediaItemNotFound(msg))
             }
-            DownloadServiceError::DownloadNotFound(id) => {
-                ApiError::Model(ModelError::DownloadNotFound(id))
-            }
-            DownloadServiceError::DownloadExpired(id) => {
+            DownloadServiceError::DownloadNotFound(id)
+            | DownloadServiceError::DownloadExpired(id) => {
                 ApiError::Model(ModelError::DownloadNotFound(id))
             }
             DownloadServiceError::InvalidTier(name) => ApiError::UnprocessableEntity(format!(
                 "download quality is not available for this item: {name}"
             )),
+            DownloadServiceError::InvalidCodec(codec) => {
+                ApiError::UnprocessableEntity(format!("this server cannot encode {codec}"))
+            }
+            DownloadServiceError::NotProbed(id) => ApiError::UnprocessableEntity(format!(
+                "item must be probed before a copy can be prepared: {id}"
+            )),
+            DownloadServiceError::NotReady(id) => {
+                ApiError::Conflict(format!("download is still being prepared: {id}"))
+            }
+            DownloadServiceError::StorageFull(reason) => ApiError::InsufficientStorage(reason),
+            DownloadServiceError::UserQuotaExceeded(reason) => ApiError::PayloadTooLarge(reason),
+            DownloadServiceError::QueueFull => {
+                ApiError::TooManyRequests("the download queue is full".to_owned())
+            }
             DownloadServiceError::SubtitleTrackNotFound(id) => {
                 ApiError::Model(ModelError::SubtitleNotFound(id))
             }
@@ -616,6 +636,10 @@ impl IntoResponse for ApiError {
             ApiError::BadGateway(_) => (StatusCode::BAD_GATEWAY, "bad_gateway"),
 
             ApiError::TooManyRequests(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests"),
+            ApiError::PayloadTooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"),
+            ApiError::InsufficientStorage(_) => {
+                (StatusCode::INSUFFICIENT_STORAGE, "insufficient_storage")
+            }
         };
 
         // Split message policy at the 5xx boundary:

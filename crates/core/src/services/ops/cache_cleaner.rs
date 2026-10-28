@@ -56,7 +56,8 @@ impl CacheCleaner {
     pub fn item_paths(&self, item_id: &ItemId, downloads: &[download::Download]) -> Vec<PathBuf> {
         let mut paths: Vec<PathBuf> = downloads
             .iter()
-            .map(|d| PathBuf::from(&d.file_path))
+            .filter_map(|d| d.file_path.clone())
+            .map(PathBuf::from)
             .collect();
         paths.push(self.subtitles_cache_dir.join(item_id.to_string()));
         paths.push(self.trickplay_cache_dir.join(item_id.to_string()));

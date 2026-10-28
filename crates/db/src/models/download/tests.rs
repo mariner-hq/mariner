@@ -1,241 +1,324 @@
-use crate::models::error::ModelError;
-use crate::models::LibraryType;
-use crate::test_support;
-use crate::{DownloadId, ItemId, UserId};
+use super::*;
+use crate::models::job::{self as job_repo, NewJob};
+use crate::test_support::{now_secs, seed_library, seed_media_item, seed_user, test_db, TestDb};
+use crate::{DownloadId, JobId, LibraryType, UserId};
 
-async fn setup(db: &test_support::TestDb) -> (UserId, ItemId) {
-    let user = test_support::seed_user(&db.handle, "testuser", false).await;
-    let lib =
-        test_support::seed_library(&db.handle, "testlib", LibraryType::Movie, "/testlib").await;
-    let item = test_support::seed_media_item(&db.handle, &lib.id, "/test/movie.mkv").await;
-    (user.id, item.id)
+async fn seeded_item(db: &TestDb) -> (crate::ItemId, UserId) {
+    let lib = seed_library(&db.handle, "downloads", LibraryType::Movie, "").await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("movie.mkv");
+    std::fs::write(&path, b"source").expect("write source");
+    let item = seed_media_item(&db.handle, &lib.id, &path.to_string_lossy()).await;
+    let user = seed_user(&db.handle, "downloader", false).await;
+    (item.id, user.id)
 }
 
-#[tokio::test]
-async fn insert_and_find_download() {
-    let db = test_support::test_db().await;
-    let (user_id, item_id) = setup(&db).await;
-
-    let inserted = test_support::seed_download(
-        &db.handle,
-        &user_id,
-        &item_id,
-        "device-abc",
-        "/tmp/test.mp4",
-        123456,
-        2000 + 86400,
-    )
-    .await;
-    assert_eq!(inserted.user_id, user_id);
-    assert_eq!(inserted.media_item_id, item_id);
-    assert_eq!(inserted.device_id, "device-abc");
-    assert_eq!(inserted.file_size, 123456);
-
-    let found = super::repo::find_by_id(&db.pool, inserted.id.clone())
-        .await
-        .unwrap();
-    assert_eq!(found.id, inserted.id);
-    assert_eq!(found.device_id, "device-abc");
-}
-
-#[tokio::test]
-async fn find_by_id_not_found() {
-    let pool = test_support::test_pool().await;
-    let err = super::repo::find_by_id(&pool, DownloadId::new())
-        .await
-        .unwrap_err();
-    assert!(matches!(err, ModelError::DownloadNotFound(_)));
-}
-
-#[tokio::test]
-async fn find_active_by_user_and_device_filters_expired() {
-    let db = test_support::test_db().await;
-    let (user_id, item_id) = setup(&db).await;
-
-    test_support::seed_download(
-        &db.handle,
-        &user_id,
-        &item_id,
-        "device-1",
-        "/tmp/active.mp4",
-        100,
-        5000,
-    )
-    .await;
-
-    test_support::seed_download(
-        &db.handle,
-        &user_id,
-        &item_id,
-        "device-1",
-        "/tmp/expired.mp4",
-        200,
-        1500,
-    )
-    .await;
-
-    // Different device — same user, should not appear.
-    test_support::seed_download(
-        &db.handle,
-        &user_id,
-        &item_id,
-        "device-2",
-        "/tmp/other.mp4",
-        300,
-        5000,
-    )
-    .await;
-
-    let active = super::repo::find_active_by_user_and_device(&db.pool, user_id, "device-1", 2000)
-        .await
-        .unwrap();
-    assert_eq!(
-        active.len(),
-        1,
-        "only the non-expired download should be returned"
-    );
-    assert_eq!(active[0].file_size, 100);
-}
-
-#[tokio::test]
-async fn find_active_by_user_returns_across_all_devices() {
-    let db = test_support::test_db().await;
-    let (user_id, item_id) = setup(&db).await;
-
-    test_support::seed_download(
-        &db.handle,
-        &user_id,
-        &item_id,
-        "device-a",
-        "/tmp/a.mp4",
-        100,
-        5000,
-    )
-    .await;
-    test_support::seed_download(
-        &db.handle,
-        &user_id,
-        &item_id,
-        "device-b",
-        "/tmp/b.mp4",
-        200,
-        5000,
-    )
-    .await;
-
-    // Expired — should not appear.
-    test_support::seed_download(
-        &db.handle,
-        &user_id,
-        &item_id,
-        "device-c",
-        "/tmp/c.mp4",
-        300,
-        1500,
-    )
-    .await;
-
-    let all = super::repo::find_active_by_user(&db.pool, user_id, 2000)
-        .await
-        .unwrap();
-    assert_eq!(
-        all.len(),
-        2,
-        "should return active downloads across all devices"
-    );
-}
-
-#[tokio::test]
-async fn count_active_by_user_and_device() {
-    let db = test_support::test_db().await;
-    let (user_id, item_id) = setup(&db).await;
-
-    for i in 0..3 {
-        test_support::seed_download(
-            &db.handle,
-            &user_id,
-            &item_id,
-            "phone-1",
-            &format!("/tmp/dl{}.mp4", i),
-            100 * (i + 1),
-            5000,
-        )
-        .await;
+fn new_download(
+    item_id: &crate::ItemId,
+    user_id: &UserId,
+    hash: &str,
+    estimated_bytes: i64,
+    created_at: i64,
+) -> NewDownload {
+    NewDownload {
+        id: DownloadId::new(),
+        user_id: user_id.clone(),
+        media_item_id: item_id.clone(),
+        job_id: None,
+        device_id: None,
+        device_label: Some("Chrome · Linux".to_owned()),
+        requested_session_id: Some("session-1".to_owned()),
+        tier_name: "720p".to_owned(),
+        width: 1280,
+        height: 720,
+        video_bitrate_kbps: 2800,
+        container: "mp4".to_owned(),
+        video_codec: "h264".to_owned(),
+        audio_codec: "aac".to_owned(),
+        subtitle_track_id: None,
+        rendition_hash: hash.to_owned(),
+        estimated_bytes,
+        created_at,
+        expires_at: created_at + 86_400,
     }
+}
 
-    let count =
-        super::repo::count_active_by_user_and_device(&db.pool, user_id.clone(), "phone-1", 2000)
+#[tokio::test]
+async fn insert_creates_an_unprepared_row() {
+    let db = test_db().await;
+    let (item, user) = seeded_item(&db).await;
+    let now = now_secs();
+    let download = insert(&db.handle, &new_download(&item, &user, "h1", 1_000, now))
+        .await
+        .expect("insert");
+
+    assert_eq!(download.user_id, user);
+    assert_eq!(download.media_item_id, item);
+    assert_eq!(download.device_label.as_deref(), Some("Chrome · Linux"));
+    assert!(!download.is_ready());
+    assert!(download.file_path.is_none());
+    assert_eq!(download.estimated_bytes, 1_000);
+
+    let found = find_by_id(&db.pool, download.id.clone())
+        .await
+        .expect("find");
+    assert_eq!(found, download);
+}
+
+#[tokio::test]
+async fn active_list_excludes_expired_rows() {
+    let db = test_db().await;
+    let (item, user) = seeded_item(&db).await;
+    let now = now_secs();
+    let live = insert(&db.handle, &new_download(&item, &user, "h1", 1_000, now))
+        .await
+        .expect("live");
+    let mut expired_new = new_download(&item, &user, "h2", 1_000, now - 100_000);
+    expired_new.expires_at = now - 1;
+    insert(&db.handle, &expired_new).await.expect("expired");
+
+    let rows = find_active_by_user(&db.pool, user, now)
+        .await
+        .expect("list");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, live.id);
+}
+
+#[tokio::test]
+async fn ready_reuse_only_matches_a_live_ready_artifact() {
+    let db = test_db().await;
+    let (item, user) = seeded_item(&db).await;
+    let now = now_secs();
+    let download = insert(&db.handle, &new_download(&item, &user, "h1", 1_000, now))
+        .await
+        .expect("insert");
+
+    // Unprepared rows never satisfy a reuse lookup.
+    assert!(find_ready_for_rendition(&db.pool, &user, &item, "h1", now)
+        .await
+        .expect("lookup")
+        .is_none());
+
+    mark_ready(
+        &db.handle,
+        &download.id,
+        "/cache/file.mp4",
+        900,
+        now,
+        now + 60,
+    )
+    .await
+    .expect("mark ready");
+
+    let ready = find_ready_for_rendition(&db.pool, &user, &item, "h1", now)
+        .await
+        .expect("lookup")
+        .expect("ready hit");
+    assert_eq!(ready.id, download.id);
+    assert!(ready.is_ready());
+
+    // Past expiry it is no longer reusable.
+    assert!(
+        find_ready_for_rendition(&db.pool, &user, &item, "h1", now + 61)
             .await
-            .unwrap();
-    assert_eq!(count, 3);
-
-    let count = super::repo::count_active_by_user_and_device(&db.pool, user_id, "phone-1", 6000)
-        .await
-        .unwrap();
-    assert_eq!(count, 0, "all expired at time 6000");
+            .expect("lookup")
+            .is_none()
+    );
 }
 
 #[tokio::test]
-async fn delete_by_id_removes_row() {
-    let db = test_support::test_db().await;
-    let (user_id, item_id) = setup(&db).await;
-
-    let inserted = test_support::seed_download(
+async fn job_link_and_ready_stamp_round_trip() {
+    let db = test_db().await;
+    let (item, user) = seeded_item(&db).await;
+    let now = now_secs();
+    let download = insert(&db.handle, &new_download(&item, &user, "h1", 1_000, now))
+        .await
+        .expect("insert");
+    let job = job_repo::insert(
         &db.handle,
-        &user_id,
-        &item_id,
-        "dev",
-        "/tmp/dl.mp4",
-        100,
-        5000,
+        &NewJob {
+            id: JobId::new(),
+            kind: "download_transcode".to_owned(),
+            subject: Some(item.to_string()),
+            config: format!("{{\"download_id\":\"{}\"}}", download.id),
+            priority: 0,
+            available_at: now,
+            max_attempts: 0,
+            max_interruptions: 2,
+            dedupe_key: Some("download:1".to_owned()),
+            owner_user_id: Some(user.clone()),
+            created_at: now,
+        },
     )
-    .await;
+    .await
+    .expect("job");
 
-    let deleted = super::repo::delete_by_id(&db.handle, inserted.id.clone())
+    set_job_id(&db.handle, &download.id, &job.id)
         .await
-        .unwrap();
-    assert!(deleted);
+        .expect("link");
+    let linked = find_by_job_id(&db.pool, &job.id)
+        .await
+        .expect("find")
+        .expect("linked");
+    assert_eq!(linked.id, download.id);
 
-    // Second delete should return false.
-    let deleted_again = super::repo::delete_by_id(&db.handle, inserted.id.clone())
+    mark_ready(
+        &db.handle,
+        &download.id,
+        "/cache/x.mp4",
+        2_048,
+        now,
+        now + 3_600,
+    )
+    .await
+    .expect("ready");
+    let stored = find_by_id(&db.pool, download.id.clone())
         .await
-        .unwrap();
-    assert!(!deleted_again);
-
-    let err = super::repo::find_by_id(&db.pool, inserted.id)
-        .await
-        .unwrap_err();
-    assert!(matches!(err, ModelError::DownloadNotFound(_)));
+        .expect("find");
+    assert_eq!(stored.file_path.as_deref(), Some("/cache/x.mp4"));
+    assert_eq!(stored.file_size, Some(2_048));
+    assert_eq!(stored.ready_at, Some(now));
+    assert_eq!(stored.expires_at, now + 3_600);
 }
 
 #[tokio::test]
-async fn find_expired_returns_only_expired() {
-    let db = test_support::test_db().await;
-    let (user_id, item_id) = setup(&db).await;
-
-    test_support::seed_download(
+async fn admission_sums_split_reserved_and_ready_bytes() {
+    let db = test_db().await;
+    let (item, user) = seeded_item(&db).await;
+    let now = now_secs();
+    let queued = insert(&db.handle, &new_download(&item, &user, "h1", 4_000, now))
+        .await
+        .expect("queued");
+    let ready = insert(&db.handle, &new_download(&item, &user, "h2", 3_000, now))
+        .await
+        .expect("ready");
+    mark_ready(
         &db.handle,
-        &user_id,
-        &item_id,
-        "dev",
-        "/tmp/active.mp4",
-        100,
-        5000,
+        &ready.id,
+        "/cache/y.mp4",
+        5_000,
+        now,
+        now + 3_600,
     )
-    .await;
+    .await
+    .expect("ready");
 
-    test_support::seed_download(
+    assert_eq!(reserved_bytes(&db.pool, now).await.unwrap(), 4_000);
+    assert_eq!(
+        reserved_bytes_for_user(&db.pool, &user, now).await.unwrap(),
+        4_000
+    );
+    // Actual size wins once known.
+    assert_eq!(
+        ready_bytes_for_user(&db.pool, &user, now).await.unwrap(),
+        5_000
+    );
+    assert_eq!(count_active(&db.pool, now).await.unwrap(), 2);
+
+    // An expired reservation no longer counts.
+    assert_eq!(reserved_bytes(&db.pool, now + 100_000).await.unwrap(), 0);
+    let _ = queued;
+}
+
+#[tokio::test]
+async fn delete_and_orphan_lookup() {
+    let db = test_db().await;
+    let (item, user) = seeded_item(&db).await;
+    let now = now_secs();
+    let orphan = insert(
         &db.handle,
-        &user_id,
-        &item_id,
-        "dev",
-        "/tmp/expired.mp4",
-        200,
-        1500,
+        &new_download(&item, &user, "h1", 1_000, now - 7_200),
     )
-    .await;
+    .await
+    .expect("orphan");
+    let normal = insert(&db.handle, &new_download(&item, &user, "h2", 1_000, now))
+        .await
+        .expect("normal");
 
-    let expired_rows = super::repo::find_expired(&db.pool, 2000).await.unwrap();
-    assert_eq!(expired_rows.len(), 1);
-    assert_eq!(expired_rows[0].file_size, 200);
+    let found = find_orphans(&db.pool, now - 3_600).await.expect("orphans");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, orphan.id);
+
+    assert!(delete_by_id(&db.handle, normal.id.clone())
+        .await
+        .expect("delete"));
+    assert!(find_by_id(&db.pool, normal.id).await.is_err());
+}
+
+#[tokio::test]
+async fn admin_list_joins_the_owner_name() {
+    let db = test_db().await;
+    let (item, user) = seeded_item(&db).await;
+    let now = now_secs();
+    insert(&db.handle, &new_download(&item, &user, "h1", 1_000, now))
+        .await
+        .expect("insert");
+
+    let rows = list_all(&db.pool).await.expect("list");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].username, "downloader");
+    assert_eq!(rows[0].user_id, user);
+}
+
+#[tokio::test]
+async fn a_terminal_job_releases_its_reservation() {
+    use crate::write_actor::{SqlValue, TableName, WritePriority};
+
+    let db = test_db().await;
+    let (item, user) = seeded_item(&db).await;
+    let now = now_secs();
+    let job_id = JobId::new();
+    job_repo::insert(
+        &db.handle,
+        &NewJob {
+            id: job_id.clone(),
+            kind: "download_transcode".to_owned(),
+            subject: None,
+            config: "{}".to_owned(),
+            priority: 0,
+            available_at: now,
+            max_attempts: 0,
+            max_interruptions: 2,
+            dedupe_key: None,
+            owner_user_id: Some(user.clone()),
+            created_at: now,
+        },
+    )
+    .await
+    .expect("insert job");
+    let mut row = new_download(&item, &user, "terminal", 4_096, now);
+    row.job_id = Some(job_id.clone());
+    insert(&db.handle, &row).await.expect("insert download");
+
+    assert_eq!(reserved_bytes(&db.pool, now).await.expect("sum"), 4_096);
+    assert_eq!(
+        reserved_bytes_for_user(&db.pool, &user, now)
+            .await
+            .expect("user sum"),
+        4_096
+    );
+
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::Jobs,
+            vec!["status"],
+            vec![SqlValue::text("cancelled")],
+            vec!["id"],
+            vec![SqlValue::text(job_id.to_string())],
+        )
+        .await
+        .expect("cancel job");
+
+    assert_eq!(
+        reserved_bytes(&db.pool, now).await.expect("sum"),
+        0,
+        "a cancelled job can never produce an artifact"
+    );
+    assert_eq!(
+        reserved_bytes_for_user(&db.pool, &user, now)
+            .await
+            .expect("user sum"),
+        0
+    );
 }

@@ -280,16 +280,20 @@ pub struct AdminDownloadResponse {
     pub id: String,
     pub item_id: String,
     pub title: String,
-    pub size: i64,
+    /// Artifact size once prepared (`None` while queued/preparing).
+    pub size: Option<i64>,
+    pub estimated_bytes: i64,
     pub file_exists: bool,
+    pub ready: bool,
     pub created_at: i64,
     pub expires_at: i64,
     pub user_id: String,
     pub username: String,
-    pub device_id: String,
-    /// Quality tier name from the shared HLS ladder, if chosen.
-    pub tier_name: Option<String>,
-    /// Subtitle track burned into the video, if one was selected.
+    pub device_id: Option<String>,
+    pub device_label: Option<String>,
+    pub tier_name: String,
+    pub container: String,
+    pub video_codec: String,
     pub subtitle_track_id: Option<String>,
 }
 
@@ -306,13 +310,18 @@ impl AdminDownloadResponse {
             item_id: d.media_item_id.to_string(),
             title: title.to_owned(),
             size: d.file_size,
+            estimated_bytes: d.estimated_bytes,
             file_exists,
+            ready: d.ready_at.is_some(),
             created_at: d.created_at,
             expires_at: d.expires_at,
             user_id: d.user_id.to_string(),
             username: d.username.clone(),
-            device_id: d.device_id.clone(),
+            device_id: d.device_id.as_ref().map(ToString::to_string),
+            device_label: d.device_label.clone(),
             tier_name: d.tier_name.clone(),
+            container: d.container.clone(),
+            video_codec: d.video_codec.clone(),
             subtitle_track_id: d.subtitle_track_id.as_ref().map(ToString::to_string),
         }
     }

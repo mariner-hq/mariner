@@ -181,7 +181,11 @@ function DownloadRow({ download, onDelete, deleting }: { download: AdminDownload
     <TableRow>
       <TableCell>
         <span className="block text-on-surface">{download.title}</span>
-        <span className="block text-xs text-on-surface-variant">{formatBytes(download.size)}</span>
+        <span className="block text-xs text-on-surface-variant">
+          {download.size != null
+            ? formatBytes(download.size)
+            : strings.downloads.estimated(formatBytes(download.estimated_bytes))}
+        </span>
       </TableCell>
       <TableCell>{download.username}</TableCell>
       <TableCell>

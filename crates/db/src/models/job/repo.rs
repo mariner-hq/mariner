@@ -531,6 +531,26 @@ pub async fn reset_for_retry(
     Ok(rows == 1)
 }
 
+/// Batch lookup of jobs by id (keeps download lists free of N+1 queries).
+pub async fn find_by_ids(pool: &SqlitePool, ids: &[JobId]) -> Result<Vec<Job>, ModelError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut query = sqlx::QueryBuilder::<Sqlite>::new("SELECT ");
+    query.push(JOB_COLUMNS);
+    query.push(" FROM jobs WHERE id IN (");
+    let mut separated = query.separated(", ");
+    for id in ids {
+        separated.push_bind(id.to_string());
+    }
+    separated.push_unseparated(")");
+    query
+        .build_query_as::<Job>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Every `running` row — the boot-reconciliation input.
 pub async fn find_running(pool: &SqlitePool) -> Result<Vec<Job>, ModelError> {
     let mut query = sqlx::QueryBuilder::<Sqlite>::new("SELECT ");

@@ -1,0 +1,243 @@
+//! `download_transcode` job handler: materialize one prepared copy.
+//!
+//! Writes to `{id}.part.{ext}` and renames on success, so a partial artifact is
+//! never servable. Cancellation/failure paths unlink the temp file when they
+//! can; a process kill is covered by the retention sweep in `cleanup_expired`.
+
+use super::DownloadService;
+use crate::services::{JobContext, JobError, JobOutcome, JobProgressUpdate};
+use crate::ProgressUnit;
+use mariner_db::models::download as download_repo;
+use mariner_db::models::job as job_repo;
+use mariner_db::models::media_item;
+use mariner_db::models::technical_info;
+use mariner_media::transcode::{DownloadTranscodeSpec, TranscodeError, TranscodeProgress};
+use std::path::PathBuf;
+use tokio::sync::mpsc;
+
+impl DownloadService {
+    /// Execute one prepared copy. Returns the job outcome on success.
+    pub async fn run_job(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
+        let job_id = ctx
+            .job_id()
+            .cloned()
+            .ok_or_else(|| JobError::new("download job has no queue job id"))?;
+        let job = job_repo::find_by_id(&self.pool, &job_id)
+            .await
+            .map_err(|e| JobError::new(e.to_string()))?
+            .ok_or_else(|| JobError::new("download job row vanished"))?;
+        let download_id: crate::DownloadId = serde_json::from_str::<serde_json::Value>(&job.config)
+            .ok()
+            .and_then(|config| {
+                config
+                    .get("download_id")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            })
+            .ok_or_else(|| JobError::new("download job payload has no download_id"))?
+            .parse()
+            .map_err(|e| JobError::new(format!("invalid download_id: {e}")))?;
+
+        let mut row = download_repo::find_by_id(&self.pool, download_id.clone())
+            .await
+            .map_err(|e| JobError::new(e.to_string()))?;
+        if row.job_id.is_none() {
+            // A crash between enqueue and the link leaves the row unlinked;
+            // repair it before working so retention never treats it as an
+            // orphan.
+            if let Some(wa) = self.write_actor.as_ref() {
+                if download_repo::set_job_id(wa, &download_id, &job_id)
+                    .await
+                    .unwrap_or(false)
+                {
+                    row.job_id = Some(job_id.clone());
+                }
+            }
+        }
+        if row.ready_at.is_some() {
+            return Ok(JobOutcome {
+                summary: Some("already prepared".to_owned()),
+            });
+        }
+        let item = media_item::find_by_id(&self.pool, row.media_item_id.clone())
+            .await
+            .map_err(|e| JobError::new(e.to_string()))?;
+        let source = PathBuf::from(&item.path);
+        if !tokio::fs::try_exists(&source).await.unwrap_or(false) {
+            return Err(JobError::new(format!(
+                "source file is missing: {}",
+                item.path
+            )));
+        }
+
+        // Encode exactly what was hashed and admitted at request time. The
+        // ladder may have changed since; the row is the snapshot.
+        let (Some(width), Some(height), Some(video_bitrate_kbps)) = (
+            u32::try_from(row.width).ok().filter(|value| *value > 0),
+            u32::try_from(row.height).ok().filter(|value| *value > 0),
+            u32::try_from(row.video_bitrate_kbps)
+                .ok()
+                .filter(|value| *value > 0),
+        ) else {
+            return Err(JobError::new(format!(
+                "download has an invalid rendition snapshot ({}×{} @ {} kbps)",
+                row.width, row.height, row.video_bitrate_kbps
+            )));
+        };
+        let spec = DownloadTranscodeSpec {
+            width,
+            height,
+            video_bitrate_kbps,
+            container: &row.container,
+            video_codec: &row.video_codec,
+            audio_codec: &row.audio_codec,
+        };
+
+        let burn_in = match &row.subtitle_track_id {
+            Some(track_id) => Some(
+                self.materialize_burn(row.media_item_id.clone(), track_id.clone())
+                    .await
+                    .map_err(|e| JobError::new(e.to_string()))?,
+            ),
+            None => None,
+        };
+
+        if let Err(error) = tokio::fs::create_dir_all(&self.cache_dir).await {
+            return Err(JobError::new(format!(
+                "cannot create the download cache: {error}"
+            )));
+        }
+        let extension = row.container.as_str();
+        let output = self.cache_dir.join(format!("{download_id}.{extension}"));
+        let temp = self
+            .cache_dir
+            .join(format!("{download_id}.part.{extension}"));
+        let _ = tokio::fs::remove_file(&temp).await;
+
+        let total_us =
+            technical_info::find_optional_by_media_item_id(&self.pool, row.media_item_id.clone())
+                .await
+                .map_err(|e| JobError::new(e.to_string()))?
+                .and_then(|info| info.duration_seconds)
+                .map(|seconds| (seconds * 1_000_000.0) as i64);
+
+        // Bridge the synchronous ffmpeg callback into async progress reporting.
+        let (progress_tx, mut progress_rx) = mpsc::channel::<TranscodeProgress>(8);
+        let reporter = ctx.progress.clone();
+        let progress_task = tokio::spawn(async move {
+            while let Some(progress) = progress_rx.recv().await {
+                reporter
+                    .report(JobProgressUpdate {
+                        done: progress.out_time_us,
+                        total: total_us,
+                        unit: ProgressUnit::Microseconds,
+                        // Media microseconds per wall-clock second: a
+                        // realtime multiplier (`2.5x`) in progress units.
+                        rate: progress.speed.map(|speed| speed * 1_000_000.0),
+                    })
+                    .await;
+            }
+        });
+
+        let threads = effective_threads(self.limits.threads);
+        let result = mariner_media::transcode::transcode_download_rendition(
+            &source,
+            &temp,
+            &spec,
+            burn_in.as_deref(),
+            threads,
+            |progress| {
+                // Dropping a tick under backpressure is fine; the next one
+                // arrives in a few hundred milliseconds.
+                let _ = progress_tx.try_send(progress);
+            },
+        )
+        .await;
+        drop(progress_tx);
+        let _ = progress_task.await;
+
+        let size = match result {
+            Ok(size) => size,
+            Err(error) => {
+                let _ = tokio::fs::remove_file(&temp).await;
+                return Err(JobError::new(map_transcode_error(error)));
+            }
+        };
+
+        let now = super::DownloadService::now();
+        if let Err(error) = self.check_completed_size(&row.user_id, size, now).await {
+            let _ = tokio::fs::remove_file(&temp).await;
+            return Err(JobError::new(error.to_string()));
+        }
+
+        if let Err(error) = tokio::fs::rename(&temp, &output).await {
+            let _ = tokio::fs::remove_file(&temp).await;
+            return Err(JobError::new(format!("cannot finalize the copy: {error}")));
+        }
+
+        let ttl = i64::try_from(self.current_ttl()).unwrap_or(86_400);
+        let Some(wa) = self.write_actor.as_ref() else {
+            return Err(JobError::new("write actor not configured"));
+        };
+        let linked = download_repo::mark_ready(
+            wa,
+            &download_id,
+            &output.to_string_lossy(),
+            size,
+            now,
+            now.saturating_add(ttl),
+        )
+        .await
+        .map_err(|e| JobError::new(e.to_string()))?;
+        if !linked {
+            // The row was deleted (or expired) while the encode ran; nothing
+            // references this artifact, so do not leave it behind.
+            let _ = tokio::fs::remove_file(&output).await;
+            return Err(JobError::new(
+                "the download row was removed while preparing",
+            ));
+        }
+
+        Ok(JobOutcome {
+            summary: Some(format!("{} MiB", size / 1_048_576)),
+        })
+    }
+}
+
+/// Resolve the configured thread cap; `0` means "auto".
+pub(super) fn effective_threads(configured: u32) -> u32 {
+    if configured > 0 {
+        return configured;
+    }
+    let cores = std::thread::available_parallelism()
+        .map(|count| u32::try_from(count.get()).unwrap_or(2))
+        .unwrap_or(2);
+    (cores / 2).clamp(1, 4)
+}
+
+fn map_transcode_error(error: TranscodeError) -> String {
+    match error {
+        TranscodeError::TranscoderNotFound(binary) => format!("ffmpeg not found: {binary}"),
+        TranscodeError::TranscodeFailed { status, stderr } => {
+            format!("ffmpeg exited with {status}: {stderr}")
+        }
+        TranscodeError::SpawnError(message) => format!("cannot start ffmpeg: {message}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thread_cap_is_bounded() {
+        assert_eq!(effective_threads(2), 2);
+        let auto = effective_threads(0);
+        assert!((1..=4).contains(&auto));
+    }
+
+    #[test]
+    fn kind_token_is_stable() {
+        assert_eq!(super::super::JOB_KIND, "download_transcode");
+    }
+}

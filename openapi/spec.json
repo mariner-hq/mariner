@@ -70,7 +70,7 @@
         "tags": [
           "downloads"
         ],
-        "summary": "List every download across all users (expired included). Admin only.",
+        "summary": "Every download across all users (expired included). Admin only.",
         "operationId": "list_admin_downloads",
         "responses": {
           "200": {
@@ -104,7 +104,7 @@
         "tags": [
           "downloads"
         ],
-        "summary": "Delete any download record (owner check bypassed) and its cache file.\nAdmin only.",
+        "summary": "Delete any download (owner check bypassed) and its artifact. Admin only.",
         "operationId": "delete_admin_download",
         "parameters": [
           {
@@ -133,16 +133,6 @@
           },
           "404": {
             "description": "Download not found"
-          },
-          "422": {
-            "description": "Invalid id",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
           }
         }
       }
@@ -2970,23 +2960,11 @@
         "tags": [
           "downloads"
         ],
-        "summary": "List active downloads for the authenticated user.",
-        "description": "Optionally filtered by `device_id` query parameter. When no device_id\nis provided, returns downloads across all devices.",
+        "summary": "The caller's downloads, newest first, with live preparation state.",
         "operationId": "list_downloads",
-        "parameters": [
-          {
-            "name": "device_id",
-            "in": "query",
-            "description": "Filter by device ID",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
         "responses": {
           "200": {
-            "description": "List of active downloads",
+            "description": "The caller's downloads",
             "content": {
               "application/json": {
                 "schema": {
@@ -3006,7 +2984,7 @@
         "tags": [
           "downloads"
         ],
-        "summary": "Delete a download record and its cached file.",
+        "summary": "Cancel (if needed) and remove a download and its artifact.",
         "operationId": "delete_download",
         "parameters": [
           {
@@ -3039,13 +3017,64 @@
         }
       }
     },
+    "/api/v1/downloads/{id}/cancel": {
+      "post": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Cancel a queued/running preparation. Idempotent for terminal jobs.",
+        "operationId": "cancel_download",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Download record ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current download state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Download not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No active preparation to cancel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/downloads/{id}/file": {
       "get": {
         "tags": [
           "downloads"
         ],
-        "summary": "Serve a cached download file.",
-        "description": "Returns the file with `Content-Disposition: attachment` so browsers\nand mobile clients download rather than display. Supports Range\nrequests for resumable downloads.",
+        "summary": "Serve a ready prepared copy.",
         "operationId": "serve_download",
         "parameters": [
           {
@@ -3060,13 +3089,75 @@
         ],
         "responses": {
           "200": {
-            "description": "Download file"
+            "description": "Prepared copy attachment"
           },
           "404": {
             "description": "Download not found or expired"
           },
+          "409": {
+            "description": "Download is still being prepared",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/downloads/{id}/retry": {
+      "post": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Retry a failed/cancelled preparation in place.",
+        "operationId": "retry_download",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Download record ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current download state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Download not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The download is already ready or not retryable",
             "content": {
               "application/json": {
                 "schema": {
@@ -3712,8 +3803,7 @@
         "tags": [
           "downloads"
         ],
-        "summary": "Request a download for a media item.",
-        "description": "Transcodes the source file to the selected quality tier (from\n`GET /items/{id}/download/options`; defaults to 720p) as h264+AAC mp4,\noptionally burning in one of the item's existing subtitle tracks, caches the\nresult, and returns download metadata.",
+        "summary": "Enqueue a prepared copy. Returns immediately with the job's live state.",
         "operationId": "request_download",
         "parameters": [
           {
@@ -3737,8 +3827,8 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "Download ready",
+          "202": {
+            "description": "Preparation queued",
             "content": {
               "application/json": {
                 "schema": {
@@ -3750,8 +3840,48 @@
           "404": {
             "description": "Item or subtitle track not found"
           },
+          "409": {
+            "description": "Item must be probed first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Per-user download quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "422": {
-            "description": "Invalid id, unknown tier, or unburnable subtitle",
+            "description": "Invalid tier/codec or unburnable subtitle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The download queue is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Not enough disk space",
             "content": {
               "application/json": {
                 "schema": {
@@ -3768,7 +3898,7 @@
         "tags": [
           "downloads"
         ],
-        "summary": "The quality tiers available for an item's download, given its source\nresolution.",
+        "summary": "The item's download options: source file, quality ladder, codecs.",
         "operationId": "download_options",
         "parameters": [
           {
@@ -3783,7 +3913,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Available download quality tiers",
+            "description": "Available download options",
             "content": {
               "application/json": {
                 "schema": {
@@ -3792,8 +3922,8 @@
               }
             }
           },
-          "401": {
-            "description": "Not authenticated",
+          "404": {
+            "description": "Item not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -3802,8 +3932,43 @@
               }
             }
           },
+          "422": {
+            "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/download/original": {
+      "get": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Serve the original source file as an attachment, regardless of playability.",
+        "operationId": "serve_original",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original file attachment"
+          },
           "404": {
-            "description": "Item not found",
+            "description": "Item or source file not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -10861,21 +11026,40 @@
           "id",
           "item_id",
           "title",
-          "size",
+          "estimated_bytes",
           "file_exists",
+          "ready",
           "created_at",
           "expires_at",
           "user_id",
           "username",
-          "device_id"
+          "tier_name",
+          "container",
+          "video_codec"
         ],
         "properties": {
+          "container": {
+            "type": "string"
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
           },
           "device_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "device_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "estimated_bytes": {
+            "type": "integer",
+            "format": "int64"
           },
           "expires_at": {
             "type": "integer",
@@ -10890,23 +11074,25 @@
           "item_id": {
             "type": "string"
           },
+          "ready": {
+            "type": "boolean"
+          },
           "size": {
-            "type": "integer",
-            "format": "int64"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Artifact size once prepared (`None` while queued/preparing)."
           },
           "subtitle_track_id": {
             "type": [
               "string",
               "null"
-            ],
-            "description": "Subtitle track burned into the video, if one was selected."
+            ]
           },
           "tier_name": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Quality tier name from the shared HLS ladder, if chosen."
+            "type": "string"
           },
           "title": {
             "type": "string"
@@ -10915,6 +11101,9 @@
             "type": "string"
           },
           "username": {
+            "type": "string"
+          },
+          "video_codec": {
             "type": "string"
           }
         }
@@ -11916,13 +12105,50 @@
           }
         }
       },
-      "DownloadOptionsResponse": {
+      "DownloadCodecResponse": {
         "type": "object",
-        "description": "The download options for an item — the quality tiers available given the\nsource resolution.",
+        "description": "One encodable video codec.",
         "required": [
-          "tiers"
+          "video_codec",
+          "container",
+          "label"
         ],
         "properties": {
+          "container": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "video_codec": {
+            "type": "string"
+          }
+        }
+      },
+      "DownloadOptionsResponse": {
+        "type": "object",
+        "description": "The download options for an item: original file, quality ladder and codecs.",
+        "required": [
+          "tiers",
+          "codecs"
+        ],
+        "properties": {
+          "codecs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DownloadCodecResponse"
+            }
+          },
+          "original": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DownloadOriginalResponse"
+              }
+            ]
+          },
           "tiers": {
             "type": "array",
             "items": {
@@ -11931,79 +12157,216 @@
           }
         }
       },
-      "DownloadRequest": {
+      "DownloadOriginalResponse": {
         "type": "object",
+        "description": "The source file as offered by the download dialog.",
         "required": [
-          "device_id"
+          "filename",
+          "size_bytes",
+          "content_type"
         ],
         "properties": {
-          "device_id": {
+          "audio_codec": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "container": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_type": {
             "type": "string"
           },
+          "duration_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "video_codec": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DownloadProgressResponse": {
+        "type": "object",
+        "description": "Numeric progress of a download preparation.",
+        "required": [
+          "done",
+          "unit"
+        ],
+        "properties": {
+          "done": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "unit": {
+            "type": "string",
+            "description": "`us` | `bytes` | `items` | `percent`."
+          }
+        }
+      },
+      "DownloadRequest": {
+        "type": "object",
+        "properties": {
           "subtitle_track_id": {
             "type": [
               "string",
               "null"
             ],
-            "description": "A subtitle track to burn into the video, from the item's existing\ntracks. Omitted = no burned subtitles."
+            "description": "An existing subtitle track to burn in. Omitted = none."
           },
           "tier": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Quality tier name (from `GET /items/{id}/download/options`). Omitted =\n720p (or the best rung for below-ladder sources)."
+            "description": "Quality tier name (from the options endpoint). Omitted = 720p."
+          },
+          "video_codec": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Video codec from the options endpoint. Omitted = H.264."
           }
         }
       },
       "DownloadResponse": {
         "type": "object",
-        "description": "A download record as exposed over the API.",
+        "description": "A download as exposed over the API: artifact + live preparation state.",
         "required": [
           "id",
           "user_id",
           "media_item_id",
           "title",
-          "device_id",
-          "file_size",
+          "status",
+          "tier_name",
+          "container",
+          "video_codec",
+          "audio_codec",
+          "estimated_bytes",
           "created_at",
           "expires_at"
         ],
         "properties": {
+          "audio_codec": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
           },
-          "device_id": {
-            "type": "string"
+          "device_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device that requested it (cosmetic snapshot)."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The preparation's failure reason, when it failed."
+          },
+          "estimated_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Admission estimate (also the reservation while unfinished)."
           },
           "expires_at": {
             "type": "integer",
             "format": "int64"
           },
           "file_size": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64"
           },
           "id": {
             "type": "string"
           },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "media_item_id": {
             "type": "string"
+          },
+          "progress": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DownloadProgressResponse"
+              }
+            ]
+          },
+          "ready_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "status": {
+            "type": "string",
+            "description": "`queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`."
           },
           "subtitle_track_id": {
             "type": [
               "string",
               "null"
-            ],
-            "description": "Subtitle track burned into the video, if one was selected."
+            ]
           },
           "tier_name": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Quality tier name from the shared HLS ladder (e.g. `\"720p\"`), if chosen."
+            "type": "string"
           },
           "title": {
             "type": "string",
@@ -12011,6 +12374,16 @@
           },
           "user_id": {
             "type": "string"
+          },
+          "video_codec": {
+            "type": "string"
+          },
+          "waiting_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`playback_active` when the preparation is parked behind playback."
           }
         }
       },

@@ -2,36 +2,89 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { BROWSER_DEVICE_ID } from "@/lib/constants";
 import { downloadKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
 
 export type DownloadResponse = components["schemas"]["DownloadResponse"];
+export type DownloadOptions = components["schemas"]["DownloadOptionsResponse"];
 export type DownloadTier = components["schemas"]["DownloadTierResponse"];
+export type DownloadCodec = components["schemas"]["DownloadCodecResponse"];
+export type DownloadOriginal = components["schemas"]["DownloadOriginalResponse"];
 
-/** A download row shaped for the manager page (map at the hook boundary). */
+export type DownloadStatus = "queued" | "waiting" | "preparing" | "ready" | "failed" | "cancelled";
+
+const STATUSES: readonly DownloadStatus[] = [
+  "queued",
+  "waiting",
+  "preparing",
+  "ready",
+  "failed",
+  "cancelled",
+];
+
+function toStatus(value: string): DownloadStatus {
+  return STATUSES.includes(value as DownloadStatus) ? (value as DownloadStatus) : "queued";
+}
+
+export interface DownloadProgress {
+  done: number;
+  total: number | null;
+  unit: string;
+  percent: number | null;
+  rate: number | null;
+}
+
+/** A download row shaped for the manager page (mapped at the hook boundary). */
 export interface DownloadRow {
   id: string;
   title: string;
+  status: DownloadStatus;
+  /** Quality tier label (e.g. `720p`). */
   quality: string;
-  sizeBytes: number;
+  /** Container + codec summary (e.g. `MP4 · H264`). */
+  format: string;
+  sizeBytes: number | null;
+  estimatedBytes: number;
+  progress: DownloadProgress | null;
+  waitingReason: string | null;
+  deviceLabel: string | null;
   expiresAt: number;
   subtitleTrackId: string | null;
+  error: string | null;
 }
 
 function toDownloadRow(download: DownloadResponse): DownloadRow {
   return {
     id: download.id,
     title: download.title,
-    // A download always has a tier; fall back to the historical default.
-    quality: download.tier_name ?? "720p",
-    sizeBytes: download.file_size,
+    status: toStatus(download.status),
+    quality: download.tier_name,
+    format: `${download.container.toUpperCase()} · ${download.video_codec.toUpperCase()}`,
+    sizeBytes: download.file_size ?? null,
+    estimatedBytes: download.estimated_bytes,
+    progress: download.progress
+      ? {
+          done: download.progress.done,
+          total: download.progress.total ?? null,
+          unit: download.progress.unit,
+          percent: download.progress.percent ?? null,
+          rate: download.progress.rate ?? null,
+        }
+      : null,
+    waitingReason: download.waiting_reason ?? null,
+    deviceLabel: download.device_label ?? null,
     expiresAt: download.expires_at,
     subtitleTrackId: download.subtitle_track_id ?? null,
+    error: download.error ?? null,
   };
 }
 
-/** The authenticated user's active downloads — `GET /api/v1/downloads`. */
+/**
+ * The authenticated user's downloads — live state included.
+ *
+ * Preparation state lives on the job row and the queue emits no events, so the
+ * list polls while anything is active and stops the moment it is idle.
+ */
 export function useDownloads() {
   return useQuery({
     queryKey: downloadKeys.all,
@@ -39,34 +92,43 @@ export function useDownloads() {
       const downloads = assertOk(await client.downloads.list.get({}));
       return downloads.map(toDownloadRow);
     },
+    // Preparation progress is numeric and persisted at most 1/s.
+    refetchInterval: (query) => {
+      const rows = query.state.data;
+      const active = rows?.some(
+        (row) => row.status === "queued" || row.status === "waiting" || row.status === "preparing",
+      );
+      return active ? 2_000 : false;
+    },
   });
 }
 
-/** The quality tiers available for an item's download (source-aware ladder). */
-export function useDownloadTiers(itemId: string) {
+/** Original file, quality ladder and encodable codecs for one item. */
+export function useDownloadOptions(itemId: string) {
   return useQuery({
     queryKey: downloadKeys.tiers(itemId),
     queryFn: async () => assertOk(await client.downloads.items.download.options.get(itemId)),
     enabled: itemId.length > 0,
-    // The ladder only changes on re-probe — keep it warm across dialog reopens.
+    // The ladder/codecs only change on re-probe or an encoder change.
     staleTime: 5 * 60_000,
   });
 }
 
 export interface RequestDownloadInput {
   tier: string | null;
+  videoCodec: string | null;
   subtitleTrackId: string | null;
 }
 
-/** Request a download (transcode + cache), then refresh the manager list. */
+/** Enqueue a prepared copy, then refresh the manager list. */
 export function useRequestDownload(itemId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ tier, subtitleTrackId }: RequestDownloadInput) =>
+    mutationFn: async ({ tier, videoCodec, subtitleTrackId }: RequestDownloadInput) =>
       assertOk(
         await client.downloads.items.download.post(itemId, {
-          device_id: BROWSER_DEVICE_ID,
           tier,
+          video_codec: videoCodec,
           subtitle_track_id: subtitleTrackId,
         }),
       ),
@@ -76,7 +138,29 @@ export function useRequestDownload(itemId: string) {
   });
 }
 
-/** Delete one download (row + cached file). */
+/** Ask a queued/preparing download to stop. */
+export function useCancelDownload() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => assertOk(await client.downloads.cancel.post(id)),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+    },
+  });
+}
+
+/** Retry a failed/cancelled preparation in place. */
+export function useRetryDownload() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => assertOk(await client.downloads.retry.post(id)),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+    },
+  });
+}
+
+/** Delete one download (row + artifact; the preparation is cancelled first). */
 export function useDeleteDownload() {
   const queryClient = useQueryClient();
   return useMutation({

@@ -983,6 +983,9 @@ async fn run() {
         }
         let queue_cell = std::sync::Arc::new(tokio::sync::OnceCell::new());
         let _ = queue_cell.set(queue.clone());
+        // The API-facing service enqueues; the handler copy captured by the
+        // registry does not need the queue (it only runs the transcode).
+        state.download_service = state.download_service.clone().with_queue(queue.clone());
         state = state.with_queue_service(queue);
 
         let scheduler = SchedulerService::new(pool.clone(), registry)
@@ -1614,6 +1617,13 @@ fn wire_download_service(
     // with write_actor: None and request_download would 500 without it.
     DownloadService::new(pool, cache_dir, config.downloads.ttl_seconds)
         .with_config_store(config_store)
+        .with_limits(mariner_core::services::DownloadLimits {
+            max_concurrent: config.downloads.max_concurrent.max(1),
+            threads: config.downloads.threads,
+            max_bytes_per_user: config.downloads.max_bytes_per_user,
+            min_free_bytes: config.downloads.min_free_bytes,
+            max_cache_bytes: config.downloads.max_cache_bytes,
+        })
         .with_write_actor(write_actor)
 }
 

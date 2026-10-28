@@ -1,21 +1,145 @@
-import { Download, Trash2 } from "lucide-react";
+import { Download, RotateCcw, Square, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { Progress } from "@/components/ui/Progress";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { useDeleteDownload, useDownloads } from "@/hooks/use-downloads";
+import {
+  useCancelDownload,
+  useDeleteDownload,
+  useDownloads,
+  useRetryDownload,
+  type DownloadRow,
+} from "@/hooks/use-downloads";
 import { formatBytes, formatDate } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
+const STATUS_VARIANT: Record<string, "muted" | "accent" | "warning" | "destructive" | "outline"> = {
+  queued: "outline",
+  waiting: "outline",
+  preparing: "accent",
+  ready: "muted",
+  failed: "destructive",
+  cancelled: "warning",
+};
+
+function isActive(row: DownloadRow): boolean {
+  return row.status === "queued" || row.status === "waiting" || row.status === "preparing";
+}
+
+/** One row: title, status, progress/waiting/error, and the actions that apply. */
+function DownloadRowItem({
+  row,
+  onCancel,
+  onRetry,
+  onDelete,
+  busy,
+}: {
+  row: DownloadRow;
+  onCancel: () => void;
+  onRetry: () => void;
+  onDelete: () => void;
+  busy: boolean;
+}) {
+  const percent = row.progress?.percent ?? null;
+  return (
+    <li className="rounded-xl border border-outline-variant/30 bg-surface-container p-4">
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <Download className="mt-0.5 h-5 w-5 shrink-0 text-on-surface-variant" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="truncate font-medium text-on-surface">{row.title}</p>
+            <p className="mt-0.5 text-label-md text-on-surface-variant">
+              {strings.downloads.metaLine(row.quality, row.format)}
+              {row.sizeBytes != null
+                ? ` · ${formatBytes(row.sizeBytes)}`
+                : ` · ${strings.downloads.estimated(formatBytes(row.estimatedBytes))}`}
+              {row.status === "ready" ? strings.downloads.expiresOn(formatDate(row.expiresAt)) : ""}
+            </p>
+            {row.status === "waiting" && (
+              <p className="mt-1 text-label-md text-warning">
+                {strings.downloads.waitingForPlayback}
+              </p>
+            )}
+            {(row.status === "preparing" || row.status === "queued") && (
+              <div className="mt-2 flex w-48 items-center gap-2">
+                <Progress
+                  value={percent ?? 0}
+                  indeterminate={percent == null}
+                  aria-label={strings.downloads.progressLabel}
+                />
+                <span className="w-10 shrink-0 text-right text-label-sm text-on-surface-variant">
+                  {percent == null ? "" : `${Math.round(percent)}%`}
+                </span>
+              </div>
+            )}
+            {row.status === "failed" && row.error != null && (
+              <p className="mt-1 text-label-md text-error">{row.error}</p>
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Badge variant={STATUS_VARIANT[row.status] ?? "muted"}>
+            {strings.downloads.statusLabels[row.status] ?? row.status}
+          </Badge>
+          {row.status === "ready" && (
+            <Button asChild variant="outline" size="sm">
+              <a href={`/api/v1/downloads/${row.id}/file`} download>
+                {strings.downloads.save}
+              </a>
+            </Button>
+          )}
+          {isActive(row) && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1"
+              onClick={onCancel}
+              disabled={busy}
+            >
+              <Square className="h-3.5 w-3.5" aria-hidden="true" />
+              {strings.downloads.cancel}
+            </Button>
+          )}
+          {(row.status === "failed" || row.status === "cancelled") && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1"
+              onClick={onRetry}
+              disabled={busy}
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              {strings.downloads.retry}
+            </Button>
+          )}
+          <button
+            type="button"
+            aria-label={strings.downloads.deleteItem(row.title)}
+            onClick={onDelete}
+            disabled={busy}
+            className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-error disabled:opacity-50"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </li>
+  );
+}
+
 /**
- * Downloads manager — the user's offline copies, with the quality and expiry
- * the server recorded. A finished download is a cached file; delete removes
- * both the row and the file.
+ * Downloads manager — prepared copies with live preparation state, a Save
+ * action once ready, and cancellation/retry for the job behind them.
  */
 export function DownloadsPage() {
   const { data: downloads = [], isLoading, isError, refetch } = useDownloads();
   const deleteDownload = useDeleteDownload();
+  const cancelDownload = useCancelDownload();
+  const retryDownload = useRetryDownload();
+  const busy =
+    deleteDownload.isPending || cancelDownload.isPending || retryDownload.isPending;
 
   return (
     <div className="mx-auto max-w-2xl py-4">
@@ -36,7 +160,7 @@ export function DownloadsPage() {
           title={strings.downloads.downloadsFailed}
           action={
             <Button variant="outline" onClick={() => void refetch()}>
-              {strings.downloads.retry}
+              {strings.downloads.retryLoad}
             </Button>
           }
         />
@@ -45,44 +169,21 @@ export function DownloadsPage() {
       ) : (
         <ul className="space-y-3">
           {downloads.map((download) => (
-            <li
+            <DownloadRowItem
               key={download.id}
-              className="rounded-xl border border-outline-variant/30 bg-surface-container p-4"
-            >
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex min-w-0 items-center gap-3">
-                  <Download className="h-5 w-5 shrink-0 text-on-surface-variant" aria-hidden="true" />
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-on-surface">{download.title}</p>
-                    <p className="mt-0.5 text-label-md text-on-surface-variant">
-                      {strings.downloads.metaLine(download.quality, formatBytes(download.sizeBytes))}
-                      {strings.downloads.expiresOn(formatDate(download.expiresAt))}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {download.subtitleTrackId != null && (
-                    <Badge variant="accent">{strings.subtitles.heading}</Badge>
-                  )}
-                  <button
-                    type="button"
-                    aria-label={strings.downloads.deleteItem(download.title)}
-                    onClick={() => deleteDownload.mutate(download.id)}
-                    disabled={deleteDownload.isPending}
-                    className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-error disabled:opacity-50"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            </li>
+              row={download}
+              busy={busy}
+              onCancel={() => cancelDownload.mutate(download.id)}
+              onRetry={() => retryDownload.mutate(download.id)}
+              onDelete={() => deleteDownload.mutate(download.id)}
+            />
           ))}
         </ul>
       )}
 
-      {deleteDownload.isError && (
+      {(deleteDownload.isError || cancelDownload.isError || retryDownload.isError) && (
         <p role="alert" className="mt-4 text-label-md text-error">
-          {strings.downloads.deleteFailed}
+          {strings.downloads.actionFailed}
         </p>
       )}
     </div>

@@ -181,6 +181,10 @@ export const client = {
           api.GET("/api/v1/admin/downloads", { ...init }),
       },
     },
+    cancel: {
+      post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.POST("/api/v1/downloads/{id}/cancel", { params: { path: { id } }, ...init }),
+    },
     deleteById: {
       delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/downloads/{id}", { params: { path: { id } }, ...init }),
@@ -197,11 +201,19 @@ export const client = {
           get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
             api.GET("/api/v1/items/{id}/download/options", { params: { path: { id } }, ...init }),
         },
+        original: {
+          get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/items/{id}/download/original", { params: { path: { id } }, ...init }),
+        },
       },
     },
     list: {
-      get: (query: paths["/api/v1/downloads"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/downloads", { params: { query }, ...init }),
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/downloads", { ...init }),
+    },
+    retry: {
+      post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.POST("/api/v1/downloads/{id}/retry", { params: { path: { id } }, ...init }),
     },
   },
   enrichment: {

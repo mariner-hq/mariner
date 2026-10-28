@@ -149,14 +149,13 @@ pub fn now_secs() -> i64 {
 // ---------------------------------------------------------------------------
 
 use crate::models::activity_feed::NewActivityFeedEntry;
-use crate::models::download::NewDownload;
 use crate::models::media_metadata::UpsertMetadata;
 use crate::models::smart_playlist::NewSmartPlaylist;
 use crate::models::ModelError;
 use crate::models::{
-    activity_feed, collection, download, favorite, library, media_item, media_metadata,
+    activity_feed, collection, favorite, library, media_item, media_metadata,
     metadata_override, playback_state, session, share_token, smart_playlist, subtitle, tv_season,
-    user, webhook_config, ActivityFeedEntry, Album, Artist, Collection, Company, Download, Genre,
+    user, webhook_config, ActivityFeedEntry, Album, Artist, Collection, Company, Genre,
     Library, LibraryType, LinkToAlbumParams, LinkToSeasonParams, MediaItem, MediaItemCast,
     MediaItemCrew, MediaItemGenre, MediaMetadata, MetadataOverride, NewAlbum, NewArtist,
     NewCollection, NewGenre, NewLibrary, NewMediaItem, NewMediaItemCast, NewMediaItemCrew,
@@ -168,7 +167,7 @@ use crate::models::{
 };
 use crate::write_actor::{SqlValue, TableName, WritePriority};
 use crate::{
-    ActivityFeedId, AlbumId, ArtistId, CompanyId, DownloadId, GenreId, ImageId, ItemId, LibraryId,
+    ActivityFeedId, AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId,
     MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId,
     PersonId, SeasonId, ShowId, UserId, WebhookConfigId,
 };
@@ -1415,40 +1414,6 @@ pub async fn seed_activity_feed_entry(
     )
     .await
     .expect("seed_activity_feed_entry: insert must succeed")
-}
-
-/// Seed a download record.
-///
-/// `id` is auto-generated (UUID v7, matching the cache file stem convention).
-/// `created_at` defaults to `now_secs`.
-#[allow(clippy::too_many_arguments)]
-pub async fn seed_download(
-    handle: &crate::write_actor::WriteActorHandle,
-    user_id: &UserId,
-    media_item_id: &ItemId,
-    device_id: &str,
-    file_path: &str,
-    file_size: i64,
-    expires_at: i64,
-) -> Download {
-    let now = now_secs();
-    download::insert(
-        handle,
-        DownloadId::new(),
-        &NewDownload {
-            user_id: user_id.clone(),
-            media_item_id: media_item_id.clone(),
-            device_id: device_id.to_owned(),
-            file_path: file_path.to_owned(),
-            file_size,
-            tier_name: None,
-            subtitle_track_id: None,
-            created_at: now,
-            expires_at,
-        },
-    )
-    .await
-    .expect("seed_download: insert must succeed")
 }
 
 /// Seed a webhook configuration.

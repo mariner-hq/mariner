@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
-import { useDownloadTiers, useDownloads } from "@/hooks/use-downloads";
+import { useDownloadOptions, useDownloads } from "@/hooks/use-downloads";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -24,12 +24,22 @@ const DOWNLOADS = [
     user_id: "u-1",
     media_item_id: "item-1",
     title: "The Silent Void",
-    device_id: "dev-1",
-    file_size: 1_230_000_000,
+    device_label: "Chrome · Linux",
+    status: "ready",
+    job_id: "job-1",
+    progress: null,
+    waiting_reason: null,
     tier_name: "1080p",
+    container: "mp4",
+    video_codec: "h264",
+    audio_codec: "aac",
     subtitle_track_id: "sub-1",
+    file_size: 1_230_000_000,
+    estimated_bytes: 1_300_000_000,
     created_at: 1_700_000_000,
+    ready_at: 1_700_000_100,
     expires_at: 1_700_086_400,
+    error: null,
   },
 ];
 
@@ -50,20 +60,27 @@ describe("use-download hooks", () => {
       {
         id: "dl-1",
         title: "The Silent Void",
+        status: "ready",
         quality: "1080p",
+        format: "MP4 · H264",
         sizeBytes: 1_230_000_000,
+        estimatedBytes: 1_300_000_000,
+        progress: null,
+        waitingReason: null,
+        deviceLabel: "Chrome · Linux",
         expiresAt: 1_700_086_400,
         subtitleTrackId: "sub-1",
+        error: null,
       },
     ]);
   });
 
-  it("useDownloadTiers fetches the item's available tiers", async () => {
+  it("useDownloadOptions fetches the item's available tiers", async () => {
     tiersMock.mockResolvedValue(
       apiOk({ tiers: [{ name: "720p", width: 1280, height: 720, video_bitrate_kbps: 2800 }] }),
     );
 
-    const { result } = renderHookWithProvider(() => useDownloadTiers("item-1"));
+    const { result } = renderHookWithProvider(() => useDownloadOptions("item-1"));
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(tiersMock).toHaveBeenCalledWith("item-1");

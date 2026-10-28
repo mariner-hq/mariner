@@ -408,32 +408,99 @@ pub fn build_extra_flags<'a>(
 // Offline download rendition (H.264/AAC fMP4)
 // ---------------------------------------------------------------------------
 
-/// Download rendition audio bitrate.
+/// Download rendition audio bitrate (AAC).
 const DOWNLOAD_AUDIO_BITRATE: &str = "128k";
 
-/// Transcode `input` into an H.264/AAC fragmented MP4 at `output`, returning
-/// the output file size in bytes. The target resolution and video bitrate come
-/// from the shared HLS [`RenditionTier`](crate::hls::RenditionTier) ladder so
-/// downloads and streaming never drift. When `burn_in` is set, the subtitle
-/// file is rendered onto the video with libass (`subtitles=` after the scale).
-/// Concurrency/permit handling is the caller's concern; this is the process
-/// half only.
-pub async fn transcode_download_rendition(
+/// One prepared-copy rendition: the ladder rung plus the codecs/container the
+/// user chose. Validation (what this build can actually encode, what the source
+/// supports) is the caller's job.
+#[derive(Debug, Clone, Copy)]
+pub struct DownloadTranscodeSpec<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub video_bitrate_kbps: u32,
+    pub container: &'a str,
+    /// `h264` | `hevc` | `av1` (mapped to an ffmpeg encoder).
+    pub video_codec: &'a str,
+    /// `aac` (any other value falls back to AAC).
+    pub audio_codec: &'a str,
+}
+
+/// One progress tick parsed from `-progress pipe:1`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TranscodeProgress {
+    /// Media time processed, in microseconds.
+    pub out_time_us: i64,
+    /// Encoder throughput in multiples of realtime, when reported.
+    pub speed: Option<f64>,
+}
+
+/// Parse one `-progress` line's media timestamp (microseconds).
+///
+/// `out_time_us` is authoritative; the historical `out_time_ms` field is
+/// emitted in **microseconds** despite its name, so it is accepted as the same
+/// unit for older builds. Unrelated keys and `progress=continue` return `None`.
+pub fn parse_out_time_us(line: &str) -> Option<i64> {
+    let (key, value) = line.trim().split_once('=')?;
+    match key {
+        "out_time_us" | "out_time_ms" => value.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+/// Parse one `-progress` line's encoder throughput (`2.5x` → `2.5`).
+pub fn parse_speed(line: &str) -> Option<f64> {
+    let (key, value) = line.trim().split_once('=')?;
+    if key != "speed" {
+        return None;
+    }
+    value.trim().trim_end_matches('x').parse::<f64>().ok()
+}
+
+/// Whether this build can encode `codec` (probes `ffmpeg -h encoder=<name>`).
+pub async fn encoder_available(codec: &str) -> bool {
+    let Some(encoder) = video_encoder_for(codec) else {
+        return false;
+    };
+    tokio::process::Command::new(TRANSCODER)
+        .args(["-hide_banner", "-h", &format!("encoder={encoder}")])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// Transcode `input` into a prepared copy at `output`, returning its size.
+///
+/// Progress is streamed from `-progress pipe:1` and handed to `on_progress`
+/// (media microseconds, encoder speed). `threads` caps video/filter
+/// parallelism so a download never starves playback on a small box. The
+/// caller writes to a temporary path and renames on success.
+pub async fn transcode_download_rendition<F>(
     input: &Path,
     output: &Path,
-    tier: &crate::hls::RenditionTier,
+    spec: &DownloadTranscodeSpec<'_>,
     burn_in: Option<&Path>,
-) -> Result<i64, TranscodeError> {
-    let video_enc = video_encoder_for("h264")
-        .ok_or_else(|| TranscodeError::SpawnError("no encoder for h264".to_owned()))?;
-    let audio_enc = audio_encoder_for("aac")
-        .ok_or_else(|| TranscodeError::SpawnError("no encoder for aac".to_owned()))?;
-    let (container_fmt, base_flags) = container_args("mp4")
-        .ok_or_else(|| TranscodeError::SpawnError("no container for mp4".to_owned()))?;
+    threads: u32,
+    mut on_progress: F,
+) -> Result<i64, TranscodeError>
+where
+    F: FnMut(TranscodeProgress) + Send,
+{
+    let video_enc = video_encoder_for(spec.video_codec).ok_or_else(|| {
+        TranscodeError::SpawnError(format!("no encoder for {}", spec.video_codec))
+    })?;
+    let audio_enc = audio_encoder_for(spec.audio_codec).unwrap_or("aac");
+    let (container_fmt, base_flags) = container_args(spec.container).ok_or_else(|| {
+        TranscodeError::SpawnError(format!("no container for {}", spec.container))
+    })?;
 
     let mut filter = format!(
         "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2",
-        tier.width, tier.height, tier.width, tier.height
+        spec.width, spec.height, spec.width, spec.height
     );
     if let Some(subtitle) = burn_in {
         filter.push_str(&format!(",subtitles={}", escape_filter_path(subtitle)));
@@ -443,13 +510,20 @@ pub async fn transcode_download_rendition(
     cmd.arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")
+        .arg("-nostats")
+        .arg("-progress")
+        .arg("pipe:1")
         .arg("-i")
         .arg(anchored_input(input))
         .arg("-c:v")
         .arg(video_enc)
         .arg("-b:v")
-        .arg(format!("{}k", tier.video_bitrate_kbps))
-        .arg("-c:a")
+        .arg(format!("{}k", spec.video_bitrate_kbps));
+    if threads > 0 {
+        cmd.arg("-threads").arg(threads.to_string());
+        cmd.arg("-filter_threads").arg(threads.to_string());
+    }
+    cmd.arg("-c:a")
         .arg(audio_enc)
         .arg("-b:a")
         .arg(DOWNLOAD_AUDIO_BITRATE)
@@ -461,29 +535,61 @@ pub async fn transcode_download_rendition(
         .arg("-y")
         .arg(output)
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
 
-    let child = cmd.spawn().map_err(|e| match e.kind() {
+    let mut child = cmd.spawn().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => TranscodeError::TranscoderNotFound(TRANSCODER.to_owned()),
         _ => TranscodeError::SpawnError(e.to_string()),
     })?;
 
-    let output_result = child
-        .wait_with_output()
+    let Some(stdout) = child.stdout.take() else {
+        return Err(TranscodeError::SpawnError("no progress pipe".to_owned()));
+    };
+    let stderr = child.stderr.take();
+    let stderr_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut stderr) = stderr {
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut stderr, &mut buf).await;
+        }
+        buf
+    });
+
+    let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(stdout));
+    let mut out_time_us = 0_i64;
+    let mut speed = None;
+    while let Ok(Some(line)) = lines.next_line().await {
+        if let Some(parsed) = parse_out_time_us(&line) {
+            out_time_us = parsed;
+        }
+        if let Some(parsed) = parse_speed(&line) {
+            speed = Some(parsed);
+        }
+        if line.trim_start().starts_with("progress=") {
+            on_progress(TranscodeProgress {
+                out_time_us,
+                speed: speed.take(),
+            });
+        }
+    }
+
+    let status = child
+        .wait()
         .await
         .map_err(|e| TranscodeError::SpawnError(format!("ffmpeg wait failed: {e}")))?;
+    let stderr = stderr_task.await.unwrap_or_default();
 
-    if !output_result.status.success() {
-        let stderr = String::from_utf8_lossy(&output_result.stderr);
+    if !status.success() {
+        let stderr_text = String::from_utf8_lossy(&stderr);
         let _ = tokio::fs::remove_file(output).await;
-        // Surface the *whole* tail of ffmpeg's stderr, not just the last line —
-        // a lone "Error opening output files" hides the underlying cause.
-        let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+        let lines: Vec<&str> = stderr_text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
         let start = lines.len().saturating_sub(15);
         return Err(TranscodeError::TranscodeFailed {
-            status: output_result.status.to_string(),
+            status: status.to_string(),
             stderr: lines[start..].join(" | "),
         });
     }
@@ -578,6 +684,34 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
+    fn progress_parser_reads_microseconds_from_both_keys() {
+        // `out_time_ms` is microseconds despite the name (ffmpeg legacy quirk).
+        assert_eq!(parse_out_time_us("out_time_us=1500000"), Some(1_500_000));
+        assert_eq!(parse_out_time_us("out_time_ms=2000000"), Some(2_000_000));
+        assert_eq!(parse_out_time_us("speed=1.25x"), None);
+        assert_eq!(parse_out_time_us("progress=end"), None);
+        assert_eq!(parse_out_time_us("garbage"), None);
+    }
+
+    #[test]
+    fn progress_parser_reads_the_realtime_multiplier() {
+        assert_eq!(parse_speed("speed=1.25x"), Some(1.25));
+        assert_eq!(parse_speed("speed=0.75x"), Some(0.75));
+        assert_eq!(parse_speed("speed=N/A"), None);
+        assert_eq!(parse_speed("out_time_us=1"), None);
+    }
+
+    #[test]
+    fn encoder_probe_targets_the_mapped_encoder() {
+        // The mapping the probe uses; the subprocess itself is exercised by
+        // `download_transcode_emits_progress_and_writes_the_file` below.
+        assert_eq!(video_encoder_for("h264"), Some("libx264"));
+        assert_eq!(video_encoder_for("hevc"), Some("libx265"));
+        assert_eq!(video_encoder_for("av1"), Some("libaom-av1"));
+        assert_eq!(video_encoder_for("nope"), None);
+    }
+
+    #[test]
     fn container_mapping_mp4_has_frag_flags() {
         let (fmt, flags) = container_args("mp4").unwrap();
         assert_eq!(fmt, "mp4");
@@ -596,5 +730,76 @@ mod tests {
     fn container_mapping_mkv() {
         let (fmt, _) = container_args("mkv").unwrap();
         assert_eq!(fmt, "matroska");
+    }
+
+    /// End-to-end process test: generate a tiny clip, transcode it and assert
+    /// the file lands plus progress is reported. Skipped where ffmpeg is absent
+    /// (the coverage CI image), so it never turns an environment gap into a
+    /// false failure.
+    #[tokio::test]
+    async fn download_transcode_emits_progress_and_writes_the_file() {
+        let available = tokio::process::Command::new(TRANSCODER)
+            .arg("-version")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .await
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !available {
+            eprintln!("ffmpeg is not installed; skipping the transcode process test");
+            return;
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let input = dir.path().join("input.mp4");
+        let output = dir.path().join("output.mp4");
+        let generated = tokio::process::Command::new(TRANSCODER)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=320x240:rate=25",
+                "-t",
+                "2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-y",
+            ])
+            .arg(&input)
+            .status()
+            .await
+            .expect("generate the fixture");
+        assert!(generated.success(), "fixture generation must succeed");
+
+        let spec = DownloadTranscodeSpec {
+            width: 320,
+            height: 240,
+            video_bitrate_kbps: 400,
+            container: "mp4",
+            video_codec: "h264",
+            audio_codec: "aac",
+        };
+        let mut ticks = 0_u32;
+        let size = transcode_download_rendition(&input, &output, &spec, None, 2, |progress| {
+            if progress.out_time_us > 0 {
+                ticks += 1;
+            }
+        })
+        .await
+        .expect("transcode");
+
+        assert!(size > 0, "the output is non-empty");
+        assert_eq!(
+            std::fs::metadata(&output).expect("output metadata").len(),
+            u64::try_from(size).expect("size fits u64")
+        );
+        assert!(ticks > 0, "at least one progress tick was reported");
     }
 }

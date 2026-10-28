@@ -505,7 +505,10 @@ impl UserService {
         // are not, and they would otherwise leak permanently.
         let downloads = download::find_by_user_id(&self.pool, id.clone()).await?;
         for d in &downloads {
-            let path = std::path::PathBuf::from(&d.file_path);
+            let Some(file_path) = d.file_path.clone() else {
+                continue;
+            };
+            let path = std::path::PathBuf::from(file_path);
             tokio::task::spawn_blocking(move || {
                 let _ = std::fs::remove_file(&path);
             })

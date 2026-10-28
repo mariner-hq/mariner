@@ -53,6 +53,12 @@ const DOWNLOADS: AdminDownloadResponse[] = [
     user_id: "u-1",
     username: "ahmed",
     device_id: "dev-1",
+    device_label: "Chrome · Linux",
+    estimated_bytes: 4_000_000,
+    ready: true,
+    tier_name: "1080p",
+    container: "mp4",
+    video_codec: "h264",
   },
 ];
 

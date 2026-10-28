@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Download } from "lucide-react";
+import { useMemo, useState } from "react";
+import { CheckCircle2, Download, FileVideo } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Select } from "@/components/ui/Select";
-import { useDownloadTiers, useRequestDownload } from "@/hooks/use-downloads";
+import { useDownloadOptions, useRequestDownload } from "@/hooks/use-downloads";
+import { useTechnicalInfo } from "@/hooks/use-items";
+import { useToast } from "@/components/ui/use-toast";
 import { useSubtitleTracks } from "@/features/subtitles/hooks/use-subtitles";
-import { displayLanguage } from "@/lib/format";
+import { explainPlaybackMode } from "@/features/player/lib/direct-play";
+import { displayLanguage, formatBytes } from "@/lib/format";
 import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -20,19 +23,38 @@ export interface DownloadDialogProps {
 }
 
 /**
- * Download dialog — pick a quality tier (from the item's source-aware ladder)
- * and, optionally, one of the item's existing subtitle tracks to burn in. The
- * subtitle is chosen from tracks already available for the item — never
- * fetched from a provider here. The request transcodes and caches server-side.
+ * Download dialog — one layout, two intents: save the source file as-is, or
+ * prepare a playable copy. Quality is always visible; codecs and burn-in live
+ * behind "More options" so the default path needs no decisions.
  */
 export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps) {
-  const tiers = useDownloadTiers(item.id);
+  const options = useDownloadOptions(item.id);
   const tracks = useSubtitleTracks(item.id, true);
+  const technical = useTechnicalInfo(item.id);
   const request = useRequestDownload(item.id);
+  const toast = useToast();
+  const [mode, setMode] = useState<"original" | "copy">("copy");
   const [tier, setTier] = useState<string | null>(null);
+  const [codec, setCodec] = useState<string | null>(null);
   const [subtitleTrackId, setSubtitleTrackId] = useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
 
-  const tierOptions = (tiers.data?.tiers ?? []).map((available) => ({
+  // A detached <video> is enough for the canPlayType recommendation probe.
+  const probe = useMemo(
+    () => (typeof document === "undefined" ? null : document.createElement("video")),
+    [],
+  );
+  const explanation = useMemo(
+    () => explainPlaybackMode(probe, technical.data?.summary ?? null),
+    [probe, technical.data],
+  );
+  const originalRecommended = explanation.mode === "direct";
+
+  const availableTiers = options.data?.tiers ?? [];
+  const availableCodecs = options.data?.codecs ?? [];
+  const original = options.data?.original ?? null;
+
+  const tierOptions = availableTiers.map((available) => ({
     value: available.name,
     label: strings.downloads.tierOption(
       available.name,
@@ -41,13 +63,21 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
       available.video_bitrate_kbps,
     ),
   }));
-
-  // The effective tier is derived: the user's pick when still valid, else 720p,
-  // else the first available rung — never synchronized via an effect.
   const effectiveTier =
     tier != null && tierOptions.some((option) => option.value === tier)
       ? tier
       : (tierOptions.find((option) => option.value === "720p")?.value ?? tierOptions.at(0)?.value ?? "");
+  const codecOptions = availableCodecs.map((supported) => ({
+    value: supported.video_codec,
+    label:
+      supported.video_codec === "h264"
+        ? strings.downloads.codecH264
+        : strings.downloads.codecOther(supported.label),
+  }));
+  const effectiveCodec =
+    codec != null && codecOptions.some((option) => option.value === codec)
+      ? codec
+      : (codecOptions.at(0)?.value ?? "h264");
 
   const subtitleOptions = [
     { value: "", label: strings.downloads.subtitlesNone },
@@ -61,21 +91,30 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
       })),
   ];
 
-  // On success, hold the check briefly then close. Latest-callback refs keep
-  // the timer from restarting on every parent render.
-  const done = request.isSuccess;
-  const onCloseRef = useRef(onClose);
-  const onStartedRef = useRef(onStarted);
-  useEffect(() => {
-    onCloseRef.current = onClose;
-    onStartedRef.current = onStarted;
-  });
-  useEffect(() => {
-    if (!done) return;
-    onStartedRef.current?.();
-    const timeout = window.setTimeout(() => onCloseRef.current(), 1_400);
-    return () => window.clearTimeout(timeout);
-  }, [done]);
+  const closeOnSuccess = () => {
+    onStarted?.();
+    toast.show(strings.downloads.startedToast, {
+      label: strings.downloads.viewDownloads,
+      onClick: () => window.location.assign("/downloads"),
+    });
+    onClose();
+  };
+
+  const startCopy = () => {
+    request.mutate(
+      { tier: effectiveTier, videoCodec: effectiveCodec, subtitleTrackId },
+      { onSuccess: closeOnSuccess },
+    );
+  };
+
+  const saveOriginal = () => {
+    toast.show(strings.downloads.originalToast, {
+      label: strings.downloads.viewDownloads,
+      onClick: () => window.location.assign("/downloads"),
+    });
+    window.location.assign(`/api/v1/items/${item.id}/download/original`);
+    onClose();
+  };
 
   return (
     <Dialog
@@ -88,64 +127,160 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
       <p className="text-sm font-medium text-on-surface">{itemDisplayTitle(item)}</p>
       <p className="mt-1 text-xs text-on-surface-variant">{strings.downloads.dialogBody}</p>
 
-      <div className="mt-5 space-y-4">
-        <div className="space-y-2">
-          <label
-            htmlFor="dl-quality"
-            className="block text-label-md uppercase tracking-wider text-on-surface-variant"
+      <div className="mt-5 space-y-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => setMode("original")}
+            aria-pressed={mode === "original"}
+            className={`rounded-xl border p-3 text-left transition-colors ${
+              mode === "original"
+                ? "border-accent-sea-glass bg-accent-sea-glass/10"
+                : "border-outline-variant/40 hover:bg-surface-container"
+            }`}
           >
-            {strings.downloads.quality}
-          </label>
-          <Select
-            id="dl-quality"
-            value={effectiveTier}
-            onChange={(event) => setTier(event.target.value)}
-            options={tierOptions}
-            disabled={tiers.isLoading || done}
-            className="w-full"
-          />
+            <span className="flex items-center gap-2 text-sm font-medium text-on-surface">
+              <FileVideo className="h-4 w-4" aria-hidden="true" />
+              {strings.downloads.downloadOriginal}
+              {originalRecommended && (
+                <span className="ml-auto text-label-sm text-accent-sea-glass">
+                  {strings.downloads.recommended}
+                </span>
+              )}
+            </span>
+            <span className="mt-1 block text-label-md text-on-surface-variant">
+              {original
+                ? `${original.filename} · ${formatBytes(original.size_bytes)}`
+                : strings.downloads.originalUnknown}
+            </span>
+            <span className="mt-1 block text-label-sm text-on-surface-variant">
+              {strings.downloads.originalNote}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMode("copy")}
+            aria-pressed={mode === "copy"}
+            className={`rounded-xl border p-3 text-left transition-colors ${
+              mode === "copy"
+                ? "border-accent-sea-glass bg-accent-sea-glass/10"
+                : "border-outline-variant/40 hover:bg-surface-container"
+            }`}
+          >
+            <span className="flex items-center gap-2 text-sm font-medium text-on-surface">
+              <Download className="h-4 w-4" aria-hidden="true" />
+              {strings.downloads.downloadCopy}
+              {!originalRecommended && (
+                <span className="ml-auto text-label-sm text-accent-sea-glass">
+                  {strings.downloads.recommended}
+                </span>
+              )}
+            </span>
+            <span className="mt-1 block text-label-md text-on-surface-variant">
+              {strings.downloads.copyNote}
+            </span>
+          </button>
         </div>
 
-        {subtitleOptions.length > 1 && (
-          <div className="space-y-2">
-            <label
-              htmlFor="dl-subtitles"
-              className="block text-label-md uppercase tracking-wider text-on-surface-variant"
+        {mode === "original" ? (
+          <Button variant="accent" className="w-full gap-2" onClick={saveOriginal}>
+            <Download className="h-4 w-4" aria-hidden="true" />
+            {strings.downloads.saveOriginal}
+          </Button>
+        ) : (
+          <>
+            <div className="space-y-2">
+              <label
+                htmlFor="dl-quality"
+                className="block text-label-md uppercase tracking-wider text-on-surface-variant"
+              >
+                {strings.downloads.quality}
+              </label>
+              <Select
+                id="dl-quality"
+                value={effectiveTier}
+                onChange={(event) => setTier(event.target.value)}
+                options={tierOptions}
+                disabled={options.isLoading || request.isPending}
+                className="w-full"
+              />
+            </div>
+
+            {subtitleOptions.length > 1 && (
+              <div className="space-y-2">
+                <label
+                  htmlFor="dl-subtitles"
+                  className="block text-label-md uppercase tracking-wider text-on-surface-variant"
+                >
+                  {strings.downloads.subtitleTrack}
+                </label>
+                <Select
+                  id="dl-subtitles"
+                  value={subtitleTrackId ?? ""}
+                  onChange={(event) => setSubtitleTrackId(event.target.value || null)}
+                  options={subtitleOptions}
+                  disabled={request.isPending}
+                  className="w-full"
+                />
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMoreOpen((open) => !open)}
+              aria-expanded={moreOpen}
+              className="text-label-md text-accent-sea-glass hover:underline"
             >
-              {strings.downloads.subtitleTrack}
-            </label>
-            <Select
-              id="dl-subtitles"
-              value={subtitleTrackId ?? ""}
-              onChange={(event) => setSubtitleTrackId(event.target.value || null)}
-              options={subtitleOptions}
-              disabled={done}
-              className="w-full"
-            />
-          </div>
+              {strings.downloads.moreOptions}
+            </button>
+
+            {moreOpen && codecOptions.length > 1 && (
+              <div className="space-y-2">
+                <label
+                  htmlFor="dl-codec"
+                  className="block text-label-md uppercase tracking-wider text-on-surface-variant"
+                >
+                  {strings.downloads.codec}
+                </label>
+                <Select
+                  id="dl-codec"
+                  value={effectiveCodec}
+                  onChange={(event) => setCodec(event.target.value)}
+                  options={codecOptions}
+                  disabled={request.isPending}
+                  className="w-full"
+                />
+                {effectiveCodec !== "h264" && (
+                  <p className="text-label-sm text-warning">{strings.downloads.codecWarning}</p>
+                )}
+              </div>
+            )}
+
+            <Button
+              variant="accent"
+              className="w-full gap-2"
+              onClick={startCopy}
+              disabled={request.isPending || tierOptions.length === 0}
+            >
+              {request.isSuccess ? (
+                <>
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                  {strings.downloads.complete}
+                </>
+              ) : request.isPending ? (
+                strings.downloads.starting
+              ) : (
+                <>
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  {strings.downloads.start}
+                </>
+              )}
+            </Button>
+          </>
         )}
 
-        <Button
-          variant="accent"
-          className="w-full gap-2"
-          onClick={() => request.mutate({ tier: effectiveTier, subtitleTrackId })}
-          disabled={request.isPending || done || tierOptions.length === 0}
-        >
-          {done ? (
-            <>
-              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              {strings.downloads.complete}
-            </>
-          ) : request.isPending ? (
-            strings.downloads.downloading
-          ) : (
-            <>
-              <Download className="h-4 w-4" aria-hidden="true" />
-              {strings.downloads.start}
-            </>
-          )}
-        </Button>
-        {tiers.isError && (
+        {options.isError && (
           <p role="alert" className="text-label-md text-error">
             {strings.downloads.optionsFailed}
           </p>

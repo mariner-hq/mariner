@@ -30,6 +30,11 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_LOGGING__FILE",
     "MARINER_DOWNLOADS__CACHE_DIR",
     "MARINER_DOWNLOADS__TTL_SECONDS",
+    "MARINER_DOWNLOADS__MAX_CONCURRENT",
+    "MARINER_DOWNLOADS__THREADS",
+    "MARINER_DOWNLOADS__MAX_BYTES_PER_USER",
+    "MARINER_DOWNLOADS__MIN_FREE_BYTES",
+    "MARINER_DOWNLOADS__MAX_CACHE_BYTES",
     "MARINER_SUBTITLES__CACHE_DIR",
     "MARINER_SUBTITLES__PRE_EXTRACT",
     "MARINER_SUBTITLES__DOWNLOAD__ENABLED",
@@ -507,6 +512,35 @@ fn test_downloads_env_vars() {
             "MARINER_DOWNLOADS__TTL_SECONDS should set downloads.ttl_seconds"
         );
     });
+
+    with_env_var("MARINER_DOWNLOADS__MAX_CONCURRENT", "2", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(config.downloads.max_concurrent, 2);
+    });
+
+    with_env_var("MARINER_DOWNLOADS__THREADS", "3", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(config.downloads.threads, 3);
+    });
+
+    with_env_var(
+        "MARINER_DOWNLOADS__MAX_BYTES_PER_USER",
+        "1073741824",
+        || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(config.downloads.max_bytes_per_user, 1_073_741_824);
+        },
+    );
+
+    with_env_var("MARINER_DOWNLOADS__MIN_FREE_BYTES", "536870912", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(config.downloads.min_free_bytes, 536_870_912);
+    });
+
+    with_env_var("MARINER_DOWNLOADS__MAX_CACHE_BYTES", "2147483648", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(config.downloads.max_cache_bytes, 2_147_483_648);
+    });
 }
 
 // ── 6d. HLS env vars ──
@@ -955,6 +989,11 @@ file = "./data/mariner.log"
 [downloads]
 cache_dir = "./data/downloads"
 ttl_seconds = 86400
+max_concurrent = 2
+threads = 3
+max_bytes_per_user = 26843545600
+min_free_bytes = 1073741824
+max_cache_bytes = 53687091200
 
 [subtitles]
 cache_dir = "./data/subtitles"
@@ -1184,6 +1223,26 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(
             config.downloads.ttl_seconds, 86400,
             "downloads.ttl_seconds should come from the [downloads] section"
+        );
+        assert_eq!(
+            config.downloads.max_concurrent, 2,
+            "downloads.max_concurrent should come from the [downloads] section"
+        );
+        assert_eq!(
+            config.downloads.threads, 3,
+            "downloads.threads should come from the [downloads] section"
+        );
+        assert_eq!(
+            config.downloads.max_bytes_per_user, 26_843_545_600,
+            "downloads.max_bytes_per_user should come from the [downloads] section"
+        );
+        assert_eq!(
+            config.downloads.min_free_bytes, 1_073_741_824,
+            "downloads.min_free_bytes should come from the [downloads] section"
+        );
+        assert_eq!(
+            config.downloads.max_cache_bytes, 53_687_091_200,
+            "downloads.max_cache_bytes should come from the [downloads] section"
         );
 
         // [subtitles] fields.
