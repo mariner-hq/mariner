@@ -5,8 +5,8 @@
 //! `main.rs` changes. Each factory is a thin adapter over a service; the engine
 //! only schedules and dispatches.
 
-use super::{Job, JobError, JobExecutor, JobOutcome};
 use crate::scanner::{ScanOrchestratorError, ScanOrchestratorService};
+use crate::services::ops::jobs::{Job, JobContext, JobError, JobExecutor, JobOutcome};
 use crate::services::{
     ActivityFeedService, AuthService, DbMaintenance, DownloadService, HlsService, ImageMaintenance,
     MaintenanceTask, RemuxService, SubtitleService,
@@ -74,7 +74,7 @@ impl JobExecutor for ScanLibraryExecutor {
         true
     }
 
-    async fn run(&self, ctx: super::JobContext) -> Result<JobOutcome, JobError> {
+    async fn run(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
         let subject = ctx
             .subject
             .ok_or_else(|| JobError::new("scan task requires a library subject"))?;

@@ -58,6 +58,36 @@ impl Job {
     }
 }
 
+/// A job joined with its owning user's name — the admin list row.
+///
+/// A projection, not a second `Job`: the list never needs `config`, the dedupe
+/// key or the cancel flag, and keeping them out avoids shipping a payload the
+/// admin table would only discard.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct JobListRow {
+    pub id: JobId,
+    pub kind: String,
+    pub subject: Option<String>,
+    pub status: JobStatus,
+    pub priority: i64,
+    pub attempts: i64,
+    pub max_attempts: i64,
+    pub interruptions: i64,
+    pub max_interruptions: i64,
+    pub owner_user_id: Option<UserId>,
+    /// Owning account name (`None` for system jobs or a deleted account).
+    pub owner_username: Option<String>,
+    pub progress_done: Option<i64>,
+    pub progress_total: Option<i64>,
+    pub progress_unit: Option<ProgressUnit>,
+    pub progress_rate: Option<f64>,
+    pub waiting_reason: Option<WaitingReason>,
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+}
+
 /// Fields for the first insert of a job. Every lifecycle column starts at its
 /// schema default so an insert can never mint a job in a non-`queued` state.
 #[derive(Debug, Clone)]

@@ -5,7 +5,9 @@
 //! a cancellation that lands between a handler finishing and the engine
 //! recording the verdict can never be overwritten.
 
-use super::model::{Job, JobFilter, JobProgress, JobRun, NewJob, NewJobRun, QueuedStats};
+use super::model::{
+    Job, JobFilter, JobListRow, JobProgress, JobRun, NewJob, NewJobRun, QueuedStats,
+};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{JobId, JobStatus};
@@ -479,6 +481,90 @@ pub async fn queued_stats(pool: &SqlitePool) -> Result<QueuedStats, ModelError> 
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// The next claimable candidate for `kinds`, read without claiming it.
+///
+/// Used to mark a parked job (politeness) before anything is dispatched, so the
+/// admin UI can explain why queued work is waiting.
+pub async fn next_candidate(
+    pool: &SqlitePool,
+    kinds: &[&str],
+    now: i64,
+) -> Result<Option<Job>, ModelError> {
+    if kinds.is_empty() {
+        return Ok(None);
+    }
+    let mut query = sqlx::QueryBuilder::<Sqlite>::new("SELECT ");
+    query.push(JOB_COLUMNS);
+    query.push(" FROM jobs WHERE status = 'queued' AND available_at <= ");
+    query.push_bind(now);
+    query.push(" AND kind IN (");
+    let mut separated = query.separated(", ");
+    for kind in kinds {
+        separated.push_bind(*kind);
+    }
+    separated
+        .push_unseparated(") ORDER BY priority DESC, available_at ASC, created_at ASC LIMIT 1");
+    query
+        .build_query_as::<Job>()
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Clear the parked reason on every queued job of `kind` (the politeness gate
+/// opened again).
+pub async fn clear_waiting_reason(
+    write_actor: &WriteActorHandle,
+    kind: &str,
+    now: i64,
+) -> Result<u64, ModelError> {
+    write_actor
+        .update(
+            WritePriority::Low,
+            TableName::Jobs,
+            vec!["waiting_reason", "updated_at"],
+            vec![SqlValue::null(), SqlValue::integer(now)],
+            vec!["kind", "status"],
+            vec![text(kind), text(JobStatus::Queued.as_str())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Requeue a failed running attempt after a backoff delay (automatic retry).
+pub async fn requeue_for_retry(
+    write_actor: &WriteActorHandle,
+    id: &JobId,
+    available_at: i64,
+    error: Option<&str>,
+    now: i64,
+) -> Result<bool, ModelError> {
+    let rows = write_actor
+        .update(
+            WritePriority::Low,
+            TableName::Jobs,
+            vec![
+                "status",
+                "available_at",
+                "error",
+                "waiting_reason",
+                "updated_at",
+            ],
+            vec![
+                text(JobStatus::Queued.as_str()),
+                SqlValue::integer(available_at),
+                opt_text(error),
+                SqlValue::null(),
+                SqlValue::integer(now),
+            ],
+            vec!["id", "status"],
+            vec![text(id), text(JobStatus::Running.as_str())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows == 1)
+}
+
 /// Append a filter clause to a builder (`WHERE 1 = 1` keeps `AND`s simple).
 fn push_filters(query: &mut sqlx::QueryBuilder<Sqlite>, filter: &JobFilter) {
     query.push(" WHERE 1 = 1");
@@ -496,21 +582,29 @@ fn push_filters(query: &mut sqlx::QueryBuilder<Sqlite>, filter: &JobFilter) {
     }
 }
 
-/// Admin list, newest first.
-pub async fn list(pool: &SqlitePool, filter: &JobFilter) -> Result<Vec<Job>, ModelError> {
+/// Admin list, newest first, with the owning account's name.
+pub async fn list(pool: &SqlitePool, filter: &JobFilter) -> Result<Vec<JobListRow>, ModelError> {
     let limit = if filter.limit <= 0 {
         DEFAULT_LIMIT
     } else {
         filter.limit.min(MAX_LIMIT)
     };
-    let mut query = sqlx::QueryBuilder::<Sqlite>::new(format!("SELECT {JOB_COLUMNS} FROM jobs"));
+    let mut query = sqlx::QueryBuilder::<Sqlite>::new(
+        "SELECT jobs.id, jobs.kind, jobs.subject, jobs.status, jobs.priority, \
+                jobs.attempts, jobs.max_attempts, jobs.interruptions, jobs.max_interruptions, \
+                jobs.owner_user_id, u.username AS owner_username, jobs.progress_done, \
+                jobs.progress_total, jobs.progress_unit, jobs.progress_rate, \
+                jobs.waiting_reason, jobs.error, jobs.created_at, jobs.started_at, \
+                jobs.finished_at \
+         FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id",
+    );
     push_filters(&mut query, filter);
-    query.push(" ORDER BY created_at DESC LIMIT ");
+    query.push(" ORDER BY jobs.created_at DESC, jobs.id DESC LIMIT ");
     query.push_bind(limit);
     query.push(" OFFSET ");
     query.push_bind(filter.offset.max(0));
     query
-        .build_query_as::<Job>()
+        .build_query_as::<JobListRow>()
         .fetch_all(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -567,7 +661,7 @@ pub async fn recent_runs(
 ) -> Result<Vec<JobRun>, ModelError> {
     sqlx::query_as::<_, JobRun>(
         "SELECT id, job_id, attempt, started_at, finished_at, status, error, summary \
-         FROM job_runs WHERE job_id = ?1 ORDER BY started_at DESC, attempt DESC LIMIT ?2",
+         FROM job_runs WHERE job_id = ?1 ORDER BY started_at DESC, id DESC LIMIT ?2",
     )
     .bind(job_id.as_str())
     .bind(limit.max(1))

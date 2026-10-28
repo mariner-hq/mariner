@@ -543,6 +543,58 @@ impl DomainEvent for TrickplayBatchProgress {
     }
 }
 
+/// Emitted while an on-demand job reports progress.
+///
+/// **Payload-minimal on purpose:** the stream is broadcast to every
+/// authenticated user, so it carries only the opaque job id and the numbers a
+/// client needs to render a bar. No subject, kind, message, error or owner —
+/// clients match `job_id` against their own authorised list.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct JobProgressChanged {
+    pub job_id: String,
+    pub done: i64,
+    pub total: Option<i64>,
+    /// One of `us`, `bytes`, `items`, `percent`.
+    pub unit: String,
+}
+
+impl JobProgressChanged {
+    pub const EVENT_NAME: &'static str = "job.progress";
+}
+
+impl DomainEvent for JobProgressChanged {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted on every on-demand job state transition. Same minimal payload rule
+/// as [`JobProgressChanged`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct JobStateChanged {
+    pub job_id: String,
+    /// `queued`, `running`, `succeeded`, `failed` or `cancelled`.
+    pub status: String,
+}
+
+impl JobStateChanged {
+    pub const EVENT_NAME: &'static str = "job.state";
+}
+
+impl DomainEvent for JobStateChanged {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------

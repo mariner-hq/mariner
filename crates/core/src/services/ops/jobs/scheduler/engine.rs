@@ -2,7 +2,9 @@
 //! dispatches due tasks to their [`super::JobExecutor`]. Owns the single-flight
 //! guard and run-history retention; never owns domain logic.
 
-use super::{ExecutorRegistry, JobContext, JobKindInfo};
+use crate::services::ops::jobs::{
+    CancelToken, ExecutorRegistry, JobContext, JobKindInfo, JobOrigin, ProgressReporter,
+};
 use crate::services::ServiceError;
 use crate::util;
 use crate::{LibraryId, ScheduledTaskId, TaskRunId};
@@ -272,6 +274,8 @@ impl SchedulerService {
                 label: executor.label(),
                 requires_subject: executor.requires_subject(),
                 default_spec: executor.default_spec(),
+                queueable: executor.queue_policy().is_some(),
+                concurrency: executor.queue_policy().map(|policy| policy.concurrency),
             })
             .collect();
         kinds.sort_by_key(|info| info.kind);
@@ -476,10 +480,12 @@ impl SchedulerService {
         let started = std::time::Instant::now();
         let result = executor
             .run(JobContext {
-                task_id: task.id.clone(),
+                origin: JobOrigin::Scheduled(task.id.clone()),
                 subject: task.subject.clone(),
                 config,
                 now,
+                progress: ProgressReporter::noop(),
+                cancel: CancelToken::new(),
             })
             .await;
         let duration_ms = started.elapsed().as_millis() as i64;

@@ -1,24 +1,65 @@
 //! The job abstraction: context, outcome, error, and the [`Job`] descriptor.
 //!
-//! A job is described **once** as a [`Job`] value (metadata + handler). The
-//! scheduler resolves work through a catalog of these; a future background
-//! queue resolves through the *same* catalog, so the two share one definition
-//! per job. `JobContext::config` is the payload slot a queue will fill.
+//! A job is described **once** as a [`Job`] value (metadata + handler). Two
+//! engines resolve work through the same catalog: the recurring scheduler and
+//! the on-demand queue. [`JobContext`] therefore carries its run origin plus the
+//! capabilities a handler may use — progress reporting and cancellation.
+//! Scheduled runs receive inert values, so a handler never branches on which
+//! engine is running it.
 
-use crate::ScheduledTaskId;
+use super::cancel::CancelToken;
+use super::policy::QueuePolicy;
+use super::progress::ProgressReporter;
+use crate::{JobId, ScheduledTaskId};
 use futures_util::future::BoxFuture;
 use mariner_db::models::scheduled_task::ScheduleSpec;
 use std::sync::Arc;
 
+/// Which engine is running this job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobOrigin {
+    /// A recurring task run (its `scheduled_tasks` row).
+    Scheduled(ScheduledTaskId),
+    /// A one-off queued job.
+    Queued(JobId),
+}
+
 /// Context handed to an executor for one run.
 #[derive(Debug, Clone)]
 pub struct JobContext {
-    pub task_id: ScheduledTaskId,
-    /// Nullable scope ref (e.g. a library id).
+    pub origin: JobOrigin,
+    /// Nullable scope ref (e.g. a library id or media item id).
     pub subject: Option<String>,
-    /// Opaque JSON payload (empty for scheduled runs; a queue fills it).
+    /// Opaque JSON payload (empty for scheduled runs; the queue fills it).
     pub config: serde_json::Value,
     pub now: i64,
+    /// Progress cursor. A no-op for scheduled runs.
+    pub progress: ProgressReporter,
+    /// Cooperative stop signal. Never cancelled for scheduled runs.
+    pub cancel: CancelToken,
+}
+
+impl JobContext {
+    /// The queue job id, when this run came from the queue.
+    pub fn job_id(&self) -> Option<&JobId> {
+        match &self.origin {
+            JobOrigin::Queued(id) => Some(id),
+            JobOrigin::Scheduled(_) => None,
+        }
+    }
+
+    /// The scheduled-task id, when this run came from the scheduler.
+    pub fn task_id(&self) -> Option<&ScheduledTaskId> {
+        match &self.origin {
+            JobOrigin::Scheduled(id) => Some(id),
+            JobOrigin::Queued(_) => None,
+        }
+    }
+
+    /// Whether the run has been asked to stop.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
 }
 
 /// What a successful run reports (for the run history + logs).
@@ -34,9 +75,13 @@ pub struct JobKindInfo {
     pub label: &'static str,
     pub requires_subject: bool,
     pub default_spec: Option<ScheduleSpec>,
+    /// Whether the kind can be enqueued as a one-off job.
+    pub queueable: bool,
+    /// Per-kind in-flight limit when queueable.
+    pub concurrency: Option<usize>,
 }
 
-/// An executor failure. The message is surfaced in the admin run history.
+/// An executor failure. The message is surfaced in the run history.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct JobError(pub String);
@@ -50,7 +95,7 @@ impl JobError {
 /// The unit of work behind a task kind.
 #[async_trait::async_trait]
 pub trait JobExecutor: Send + Sync {
-    /// Stable token stored in `scheduled_tasks.kind`.
+    /// Stable token stored in `scheduled_tasks.kind` / `jobs.kind`.
     fn kind(&self) -> &'static str;
     /// Human label for the admin UI.
     fn label(&self) -> &'static str;
@@ -61,6 +106,10 @@ pub trait JobExecutor: Send + Sync {
     /// Whether the task must carry a `subject`.
     fn requires_subject(&self) -> bool {
         false
+    }
+    /// How the on-demand queue runs this kind. `None` = schedule-only.
+    fn queue_policy(&self) -> Option<QueuePolicy> {
+        None
     }
     async fn run(&self, ctx: JobContext) -> Result<JobOutcome, JobError>;
 }
@@ -86,6 +135,7 @@ pub struct Job {
     label: &'static str,
     requires_subject: bool,
     default_spec: Option<ScheduleSpec>,
+    queue: Option<QueuePolicy>,
     handler: Option<Arc<Handler>>,
 }
 
@@ -96,6 +146,7 @@ impl Job {
             label,
             requires_subject: false,
             default_spec: None,
+            queue: None,
             handler: None,
         }
     }
@@ -125,6 +176,12 @@ impl Job {
             hour,
             minute,
         });
+        self
+    }
+
+    /// Make this kind enqueueable as a one-off job with `policy`.
+    pub fn queue(mut self, policy: QueuePolicy) -> Self {
+        self.queue = Some(policy);
         self
     }
 
@@ -160,6 +217,10 @@ impl JobExecutor for Job {
 
     fn requires_subject(&self) -> bool {
         self.requires_subject
+    }
+
+    fn queue_policy(&self) -> Option<QueuePolicy> {
+        self.queue
     }
 
     async fn run(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
