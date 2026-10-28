@@ -44,9 +44,10 @@ use mariner_core::services::{
     FavoriteService, GenreService, HlsService, HomeService, ImageService, ItemService,
     LibraryService, MarkerService, MusicService, OidcService, OverrideService, PartyRegistry,
     PartyService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool, ProfileService,
-    RemuxService, ScheduleService, SchedulerService, SearchService, SettingsService, ShareService,
-    ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
-    TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
+    QueueService, RemuxService, ScheduleService, SchedulerService, SearchService, SettingsService,
+    ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService,
+    SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool, UserService,
+    WebhookService,
 };
 use mariner_core::Mechanism;
 use sqlx::SqlitePool;
@@ -265,6 +266,11 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::downloads::list_downloads,
         routes::downloads::list_admin_downloads,
         routes::downloads::delete_admin_download,
+        routes::jobs::list_jobs,
+        routes::jobs::get_job,
+        routes::jobs::list_job_runs,
+        routes::jobs::cancel_job,
+        routes::jobs::retry_job,
         routes::items::delete_item,
         routes::sessions::list_sessions,
         routes::sessions::revoke_all_sessions,
@@ -371,6 +377,10 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::users::SetLibrariesRequest,
             routes::dto::HlsSessionResponse,
             routes::dto::DownloadResponse,
+            routes::dto::JobResponse,
+            routes::dto::JobProgressResponse,
+            routes::dto::JobListResponse,
+            routes::dto::JobRunResponse,
             routes::dto::DownloadOptionsResponse,
             routes::dto::DownloadTierResponse,
             routes::downloads::DownloadRequest,
@@ -464,6 +474,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "share-tokens", description = "Guest share token management — issue, list, and revoke time-limited share links"),
         (name = "share", description = "Guest access — token-scoped browse and stream via a share link"),
         (name = "downloads", description = "Offline downloads — request, serve, and manage cached download files"),
+        (name = "jobs", description = "On-demand background jobs — inspect, cancel, and retry queued work"),
         (name = "events", description = "Real-time domain events — SSE stream and the persisted activity feed"),
         (name = "webhooks", description = "Admin-managed webhook destinations for domain events"),
         (name = "admin", description = "Admin diagnostics — duplicates and media health"),
@@ -540,6 +551,8 @@ pub struct AppState {
     pub remux_service: RemuxService,
     /// Offline download orchestration: transcode, cache, track, serve.
     pub download_service: DownloadService,
+    /// On-demand background jobs: enqueue, dispatch, progress, cancel, retry.
+    pub queue_service: QueueService,
     /// Webhook configuration + delivery.
     pub webhook_service: WebhookService,
     /// Activity-feed persistence + pruning.
@@ -662,6 +675,7 @@ impl AppState {
         let schedule_service = ScheduleService::new(pool.clone());
         // Empty scheduler — the binary registers the executors and replaces it.
         let scheduler_service = SchedulerService::new(pool.clone(), ExecutorRegistry::new());
+        let queue_service = QueueService::new(pool.clone(), ExecutorRegistry::new());
 
         // Party rooms: one registry shared between the party service
         // and the HLS serving gate (no core-service cycle), and the party
@@ -787,6 +801,7 @@ impl AppState {
             ),
             schedule_service,
             scheduler_service,
+            queue_service,
         }
     }
 
@@ -807,6 +822,13 @@ impl AppState {
     /// executors are registered.
     pub fn with_scheduler_service(mut self, service: SchedulerService) -> Self {
         self.scheduler_service = service;
+        self
+    }
+
+    /// Replace the on-demand queue — called from `main.rs` so it shares the
+    /// scheduler's executor registry, the event bus and the real config.
+    pub fn with_queue_service(mut self, service: QueueService) -> Self {
+        self.queue_service = service;
         self
     }
 
@@ -1301,6 +1323,12 @@ impl axum::extract::FromRef<AppState> for ScheduleService {
 impl axum::extract::FromRef<AppState> for SchedulerService {
     fn from_ref(state: &AppState) -> Self {
         state.scheduler_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for QueueService {
+    fn from_ref(state: &AppState) -> Self {
+        state.queue_service.clone()
     }
 }
 

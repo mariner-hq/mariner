@@ -5,7 +5,7 @@ area: backend
 date: 2026-10-04
 status: amended
 enforced_by:
-  - crates/core/src/services/ops/scheduler/tests.rs
+  - crates/core/src/services/ops/jobs/scheduler/tests.rs
 ---
 
 # ADR-079: One generic background-job scheduler
@@ -71,6 +71,14 @@ lands). The queue engine and a leaf `mariner-jobs` crate (holding the pure
 primitives) are the follow-up, per ADR-073's earning-a-crate bar. The queue
 engine is tracked as **MAR-160**; the downloads redesign that consumes it is
 **MAR-161**.
+
+### Amendment (2026-10-28)
+
+The queue shipped (ADR-088): no `mariner-jobs` crate (ADR-073 §7), storage
+stays split (`scheduled_tasks` = recurrence, `jobs` = one-off), the catalog is
+shared via `.queue(QueuePolicy)`, and the scheduler module moved to
+`ops/jobs/scheduler` behind a path-preserving façade. The trickplay/marker/probe
+pools keep their own dispatch until the MAR-160 follow-up.
 
 ## Enforcement
 

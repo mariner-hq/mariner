@@ -927,8 +927,8 @@ async fn run() {
     // due while the server was down runs within seconds.
     {
         use mariner_core::services::{
-            builtin_jobs, DbMaintenance, ExecutorRegistry, ImageMaintenance, JobDeps,
-            ScheduleService, SchedulerService,
+            builtin_jobs, DbMaintenance, ExecutorRegistry, ImageMaintenance, JobDeps, QueueConfig,
+            QueueService, ScheduleService, SchedulerService,
         };
 
         let schedule_service = ScheduleService::new(pool.clone())
@@ -958,6 +958,28 @@ async fn run() {
                 .pre_extract
                 .then(|| state.subtitle_service.clone()),
         }));
+
+        // The on-demand queue resolves the same catalog through the same
+        // registry: a job is defined once and can be scheduled, queued, or
+        // both. Nothing is queueable yet; `start()` only recovers stale rows
+        // and prepares the dispatcher until a feature enqueues work.
+        let queue = QueueService::new(pool.clone(), registry.clone())
+            .with_write_actor(write_actor_handle.clone())
+            .with_events(state.events.clone())
+            .with_config(QueueConfig {
+                max_concurrent: config.jobs.max_concurrent.max(1),
+                retry_base_seconds: 30,
+            });
+        {
+            // Only kinds whose policy opts into politeness consult this gate;
+            // it counts live HLS transcode sessions, not direct play.
+            let hls = state.hls_service.clone();
+            queue.set_politeness(std::sync::Arc::new(move || hls.active_sessions() > 0));
+        }
+        if let Err(e) = queue.start().await {
+            tracing::warn!(error = %e, "job queue failed to start");
+        }
+        state = state.with_queue_service(queue);
 
         let scheduler = SchedulerService::new(pool.clone(), registry)
             .with_write_actor(write_actor_handle.clone())
@@ -1051,6 +1073,9 @@ async fn run() {
         }
     }
 
+    // Captured before `state` moves into the router: a shutdown signal drains
+    // the queue (running jobs are requeued as interruptions, not failed).
+    let queue_for_shutdown = state.queue_service.clone();
     let router = create_router(state, config.server.trusted_proxies.clone());
 
     // Direct TLS is not implemented yet — the config fields exist and are
@@ -1088,10 +1113,47 @@ async fn run() {
         // client falls back to the shared `unknown` bucket.
         router.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        tracing::info!("shutdown signal received — draining the job queue");
+        queue_for_shutdown.shutdown().await;
+    })
     .await
     {
         tracing::error!("server error: {e}");
         std::process::exit(1);
+    }
+}
+
+/// Resolve on the first shutdown signal (Ctrl-C or SIGTERM).
+///
+/// Docker sends SIGTERM on every deploy; without this the process is killed
+/// abruptly and running jobs are recovered by boot reconciliation only.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            tracing::warn!(error = %e, "cannot listen for Ctrl-C");
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
     }
 }
 

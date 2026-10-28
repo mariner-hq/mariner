@@ -5,6 +5,7 @@
 
 
 ## Lane 1 — Table Stakes
+- MAR-160 — On-demand job queue engine (ADR-088): persisted `jobs` + `job_runs` (verdict-`attempts` vs `interruptions`, active-scoped dedupe, numeric progress, waiting reason, cancel flag), the shared job catalog with a run origin + progress/cancel capabilities, an event-driven `QueueService` (zero DB work when idle, per-kind/global concurrency, politeness with grace, timeouts, retries, panic containment, boot reconciliation, Ctrl-C/SIGTERM drain), and the admin `/admin/jobs` API + `/admin/queue` panel. The existing trickplay/marker/probe pools remain for the MAR-160 follow-up.
 - MAR-067 — Generic background-job scheduler (ADR-079): `scheduled_tasks`/`task_runs`, `SchedulerService` + executor registry, one 60s tick replacing the ad-hoc loops, scan scheduling migrated off `scan_schedules`, admin CRUD + Scheduled tasks page
 - MAR-089 — Grandparent mode (ADR-078): declarative shell variants — tile nav, large targets, forced easy reading via `data-persona`
 - MAR-069 — Watch-time stats (per-user + admin): lifetime totals, completion rate, in-progress, per-library breakdown, top titles + monthly chart on `/users/{id}/stats`; self-service `/me/stats`/`ActivityCard`

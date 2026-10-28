@@ -13,8 +13,8 @@ use mariner_core::scanner::{ScanError, ScanOrchestratorError};
 use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
     ActivityFeedError, BackupError, DownloadServiceError, EnrichmentError, HlsServiceError,
-    MarkerServiceError, PartyError, RemuxError, ScheduleError, ServiceError, SettingsError,
-    StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
+    MarkerServiceError, PartyError, QueueError, RemuxError, ScheduleError, ServiceError,
+    SettingsError, StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
 };
 use mariner_core::ModelError;
 use mariner_core::TranscodeError;
@@ -456,6 +456,28 @@ impl From<ScheduleError> for ApiError {
                 ApiError::Model(ModelError::ScanScheduleNotFound(e.to_string()))
             }
             ScheduleError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
+        }
+    }
+}
+
+impl From<QueueError> for ApiError {
+    fn from(error: QueueError) -> Self {
+        match error {
+            QueueError::NotFound(id) => ApiError::Model(ModelError::JobNotFound(id)),
+            QueueError::UnknownKind(kind) | QueueError::NotQueueable(kind) => {
+                ApiError::UnprocessableEntity(format!("job kind is not queueable: {kind}"))
+            }
+            QueueError::InvalidPayload => {
+                ApiError::UnprocessableEntity("job payload must be a JSON object".to_owned())
+            }
+            QueueError::Full => ApiError::TooManyRequests("the job queue is full".to_owned()),
+            QueueError::NotRetryable(status) => {
+                ApiError::Conflict(format!("job in state '{status}' cannot be retried"))
+            }
+            QueueError::Database(message) => ApiError::Internal(message),
+            QueueError::WriteActorNotConfigured => {
+                ApiError::Internal("write actor not configured".to_owned())
+            }
         }
     }
 }

@@ -670,6 +670,16 @@ metadata_language = "en-US"
 # Environment variable: MARINER_SCHEDULER__MAX_CONCURRENT_JOBS
 max_concurrent_jobs = 2
 
+# ── [jobs] ───────────────────────────────────────────────────────────────────
+# On-demand job queue (MAR-160). Feature services enqueue one-off work (e.g. a
+# download transcode); this global cap bounds how many run at once. Each job
+# kind also has its own concurrency/priority policy declared with its handler.
+[jobs]
+# Maximum concurrent queued jobs across every kind.
+# Default: 4
+# Environment variable: MARINER_JOBS__MAX_CONCURRENT
+max_concurrent = 4
+
 # ── [auth] ───────────────────────────────────────────────────────────────────
 # Session expiry in hours. Login sessions are valid for this duration
 # after creation (no sliding renewal in v1).

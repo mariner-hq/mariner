@@ -333,6 +333,10 @@ pub struct Config {
     #[serde(default)]
     pub scheduler: SchedulerConfig,
 
+    /// On-demand job queue configuration.
+    #[serde(default)]
+    pub jobs: JobsConfig,
+
     /// Provider gateway configuration.
     #[serde(default)]
     pub providers: ProvidersConfig,
@@ -1706,6 +1710,18 @@ impl Config {
                 });
             }
             self.scheduler.max_concurrent_jobs = n as usize;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_JOBS__MAX_CONCURRENT") {
+            let n = parse_env_u32("MARINER_JOBS__MAX_CONCURRENT", &val)?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_JOBS__MAX_CONCURRENT".into(),
+                    value: val,
+                    detail: "must be at least 1".into(),
+                });
+            }
+            self.jobs.max_concurrent = n as usize;
         }
 
         Ok(())
