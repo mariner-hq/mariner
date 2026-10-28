@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { render, screen, within } from "@testing-library/react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -9,7 +9,12 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { AdminSidebarNav } from "@/components/admin/AdminSidebarNav";
+import { usePendingRequestCount } from "@/features/requests/hooks/use-admin-requests";
 import { strings } from "@/lib/strings";
+
+vi.mock("@/features/requests/hooks/use-admin-requests", () => ({
+  usePendingRequestCount: vi.fn(() => ({ data: 0 })),
+}));
 
 function renderAdminSidebarNav(initialEntries = ["/admin"]) {
   const rootRoute = createRootRoute({ component: Outlet });
@@ -50,5 +55,16 @@ describe("AdminSidebarNav", () => {
 
     expect(await screen.findByRole("link", { name: strings.admin.nav.overview })).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("link", { name: strings.admin.nav.users })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("shows the pending request count on the Requests entry", async () => {
+    vi.mocked(usePendingRequestCount).mockReturnValue({ data: 3 } as never);
+    renderAdminSidebarNav();
+
+    const link = await screen.findByRole("link", {
+      name: `${strings.admin.nav.requests} (3)`,
+    });
+    expect(within(link).getByText("3")).toBeInTheDocument();
+    vi.mocked(usePendingRequestCount).mockReturnValue({ data: 0 } as never);
   });
 });

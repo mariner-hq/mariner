@@ -242,6 +242,28 @@ export const shareTokenKeys = {
   items: (libraryId: string) => ["share-tokens", "items", libraryId] as const,
 };
 
+/** Media requests — the user's inbox, provider search/preview, and admin queue. */
+export const requestKeys = {
+  all: ["requests"] as const,
+  /** Provider meta-search, keyed by media type + submitted query. */
+  search: (mediaType: string, query: string) =>
+    ["requests", "search", mediaType, query] as const,
+  /** One selected candidate's server-fetched snapshot. */
+  preview: (provider: string, providerId: string, mediaType: string) =>
+    ["requests", "preview", provider, providerId, mediaType] as const,
+  /** The caller's own requests, paginated. */
+  mine: (page: number) => ["requests", "mine", page] as const,
+  /** Invalidation prefix for every page of the caller's inbox. */
+  mineAll: ["requests", "mine"] as const,
+  /** The admin inbox, keyed by status filter + page. */
+  admin: (filter: string, page: number) =>
+    ["requests", "admin", filter, page] as const,
+  /** Invalidation prefix for every admin inbox page + the pending badge. */
+  adminAll: ["requests", "admin"] as const,
+  /** The admin rail badge — the inbox list response carries pending_count. */
+  pendingCount: ["requests", "admin", "pending-count"] as const,
+};
+
 export const metaKeys = {
   roadmap: ["roadmap"] as const,
 };

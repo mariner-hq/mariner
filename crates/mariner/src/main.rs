@@ -571,6 +571,8 @@ async fn run() {
     .with_hardware_if(direct_transcode_mech, encode_device);
     // Inject the WriteActor handle into all migrated services.
     state = state.with_write_actor_all(&write_actor_handle);
+    // Request facts ride the fully-populated bus (SSE, activity feed, webhooks).
+    state.request_service = state.request_service.clone().with_events(events.clone());
     // Attach the runtime config store to the hot-read services.
     state.auth_service = state.auth_service.with_config_store(config_store.clone());
 

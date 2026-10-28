@@ -786,6 +786,35 @@ impl EnrichmentService {
         self.gateway.default_provider_for(library_type)
     }
 
+    /// Meta-search across every configured match provider for a media type —
+    /// the non-admin request dialog's search step. Returns a bounded,
+    /// deduped shortlist tagged with each hit's provider.
+    pub async fn search_candidates(
+        &self,
+        query: &str,
+        library_type: LibraryType,
+    ) -> Result<Vec<ProviderCandidate>, EnrichmentError> {
+        self.gateway
+            .search_candidates(query, &library_type)
+            .await
+            .map_err(EnrichmentError::Gateway)
+    }
+
+    /// Fetch a provider candidate's full details without an existing media
+    /// item — the request preview/create step. The caller normally has the
+    /// provider name from [`Self::search_candidates`].
+    pub async fn fetch_candidate_details(
+        &self,
+        provider: &str,
+        provider_id: &str,
+        library_type: LibraryType,
+    ) -> Result<ProviderMetadata, EnrichmentError> {
+        self.gateway
+            .fetch_provider_details(provider, provider_id, &library_type)
+            .await
+            .map_err(EnrichmentError::Gateway)
+    }
+
     /// Run a raw search against one named provider for an item's library type,
     /// returning every candidate. The admin picks from these in the health
     /// page's manual-resolve modal — the gateway's auto-selection is bypassed.

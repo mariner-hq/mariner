@@ -26,6 +26,7 @@ function renderAppShell(initialEntry = "/") {
   const shellRoute = createRoute({ getParentRoute: () => rootRoute, id: "shell", component: AppShell });
   const homeRoute = createRoute({ getParentRoute: () => shellRoute, path: "/", component: Outlet });
   const adminRoute = createRoute({ getParentRoute: () => shellRoute, path: "/admin", component: Outlet });
+  const requestsRoute = createRoute({ getParentRoute: () => shellRoute, path: "/requests", component: Outlet });
   const searchRoute = createRoute({
     getParentRoute: () => shellRoute,
     path: "/search",
@@ -41,7 +42,7 @@ function renderAppShell(initialEntry = "/") {
   const fallbackRoute = createRoute({ getParentRoute: () => shellRoute, path: "/$", component: Outlet });
   const router = createRouter({
     routeTree: rootRoute.addChildren([
-      shellRoute.addChildren([homeRoute, adminRoute, searchRoute, fallbackRoute]),
+      shellRoute.addChildren([homeRoute, adminRoute, requestsRoute, searchRoute, fallbackRoute]),
     ]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
   });
@@ -79,6 +80,23 @@ describe("AppShell", () => {
     expect(screen.getAllByText("Libraries").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Favorites").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Admin").length).toBeGreaterThan(0);
+  });
+
+  it("shows the request inbox to standard users, not admins", async () => {
+    vi.mocked(useCurrentUser).mockReturnValue(
+      authSession({ username: "alice", display_name: "Alice", is_admin: false }) as never,
+    );
+    renderAppShell();
+
+    // Rail + mobile bottom nav both carry the destination.
+    expect((await screen.findAllByText(strings.requests.title)).length).toBeGreaterThan(0);
+  });
+
+  it("keeps the request inbox out of the admin nav", async () => {
+    renderAppShell();
+
+    expect(await screen.findByText("Downloads")).toBeInTheDocument();
+    expect(screen.queryByText(strings.requests.title)).not.toBeInTheDocument();
   });
 
   it("swaps the rail to the grouped admin nav while on an admin page", async () => {

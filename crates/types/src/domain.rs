@@ -239,6 +239,7 @@ id_type!(
     DuplicateResolutionId,
     "A duplicate-review resolution row's unique identifier."
 );
+id_type!(MediaRequestId, "A media request row's unique identifier.");
 
 #[cfg(test)]
 mod tests {

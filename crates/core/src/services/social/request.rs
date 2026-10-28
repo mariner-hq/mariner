@@ -1,0 +1,609 @@
+//! Media requests — the non-admin wishlist inbox.
+//!
+//! One capability: create/read/withdraw requests and let an admin resolve
+//! them. A provider request stores a server-fetched provider snapshot; a
+//! manual request is the provider-unavailable fallback with a user-supplied
+//! title and description. Neither creates or mutates a catalog row.
+
+use crate::events::{EventBus, MediaRequestCreated, MediaRequestResolved, MediaRequestWithdrawn};
+use crate::services::ServiceError;
+use crate::util;
+use crate::{MediaRequestId, UserId};
+use mariner_db::models::error::ModelError;
+use mariner_db::models::media_request::{
+    self, AdminMediaRequest, MediaRequest, NewMediaRequest, RequestMediaType, RequestSource,
+    RequestStatus,
+};
+use mariner_db::write_actor::WriteActorHandle;
+use mariner_providers::{ProviderMediaType, ProviderMetadata};
+use sqlx::SqlitePool;
+
+/// Default page size for the user/admin request lists.
+pub const DEFAULT_PAGE_SIZE: i64 = 20;
+/// Hard maximum page size for the request lists.
+pub const MAX_PAGE_SIZE: i64 = 100;
+/// Maximum title length (provider snapshots are truncated; manual input is
+/// rejected when longer).
+pub const MAX_TITLE_CHARS: usize = 500;
+/// Maximum optional note length.
+pub const MAX_NOTE_CHARS: usize = 1000;
+/// Maximum manual description length.
+pub const MAX_DESCRIPTION_CHARS: usize = 4000;
+/// Maximum provider synopsis length stored on a request snapshot.
+pub const MAX_OVERVIEW_CHARS: usize = 4000;
+
+/// Media-request capability.
+#[derive(Clone)]
+pub struct MediaRequestService {
+    pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
+    events: Option<EventBus>,
+}
+
+impl MediaRequestService {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self {
+            pool,
+            write_actor: None,
+            events: None,
+        }
+    }
+
+    /// Attach the serial writer. Called from `main.rs` after AppState
+    /// construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    /// Attach the event bus so request facts reach the SSE/feed subscribers.
+    pub fn with_events(mut self, events: EventBus) -> Self {
+        self.events = Some(events);
+        self
+    }
+
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
+    }
+
+    /// Create a request from a **server-fetched** provider snapshot.
+    ///
+    /// The client only selected a candidate; all snapshot fields come from
+    /// `metadata`. Music/other results are not requestable.
+    pub async fn create_from_provider(
+        &self,
+        requested_by: UserId,
+        metadata: &ProviderMetadata,
+        note: Option<&str>,
+    ) -> Result<MediaRequest, ServiceError> {
+        let media_type = provider_media_type(&metadata.media_type)?;
+        let provider = metadata.provider.trim().to_ascii_lowercase();
+        let provider_id = metadata.provider_id.trim().to_owned();
+        let title = metadata.title.trim();
+        if provider.is_empty() {
+            return Err(ServiceError::InvalidInput(
+                "provider returned an empty provider name".into(),
+            ));
+        }
+        if provider_id.is_empty() {
+            return Err(ServiceError::InvalidInput(
+                "provider returned an empty provider id".into(),
+            ));
+        }
+        if title.is_empty() {
+            return Err(ServiceError::InvalidInput(
+                "provider returned an empty title".into(),
+            ));
+        }
+
+        let now = util::now_secs()?;
+        let new = NewMediaRequest {
+            requested_by,
+            source: RequestSource::Provider,
+            provider: Some(provider),
+            provider_id: Some(provider_id),
+            media_type: Some(media_type),
+            title: truncate(title, MAX_TITLE_CHARS),
+            description: None,
+            overview: metadata
+                .overview
+                .as_deref()
+                .map(|value| truncate(value, MAX_OVERVIEW_CHARS)),
+            year: metadata.year,
+            poster_url: metadata.poster_url.clone(),
+            runtime_minutes: metadata.runtime,
+            release_date: metadata.release_date.clone(),
+            content_rating: metadata.content_rating.clone(),
+            vote_average: metadata.vote_average,
+            vote_count: metadata.vote_count,
+            note: normalize_note(note)?,
+            created_at: now,
+            updated_at: now,
+        };
+        let request = media_request::insert(self.wa()?, &new).await?;
+        self.publish_created(&request).await;
+        tracing::info!(request_id = %request.id, source = "provider", "media request created");
+        Ok(request)
+    }
+
+    /// Create the provider-unavailable fallback: a user-supplied title and
+    /// optional description. No provider snapshot is accepted.
+    pub async fn create_manual(
+        &self,
+        requested_by: UserId,
+        title: &str,
+        description: Option<&str>,
+    ) -> Result<MediaRequest, ServiceError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(ModelError::InvalidFieldValue {
+                field_name: "title".into(),
+                message: "title must not be empty".into(),
+            }
+            .into());
+        }
+        if title.chars().count() > MAX_TITLE_CHARS {
+            return Err(ModelError::InvalidFieldValue {
+                field_name: "title".into(),
+                message: format!("title must be at most {MAX_TITLE_CHARS} characters"),
+            }
+            .into());
+        }
+        let description = match description.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(value) if value.chars().count() > MAX_DESCRIPTION_CHARS => {
+                return Err(ModelError::InvalidFieldValue {
+                    field_name: "description".into(),
+                    message: format!(
+                        "description must be at most {MAX_DESCRIPTION_CHARS} characters"
+                    ),
+                }
+                .into());
+            }
+            Some(value) => Some(value.to_owned()),
+            None => None,
+        };
+
+        let now = util::now_secs()?;
+        let new = NewMediaRequest {
+            requested_by,
+            source: RequestSource::Manual,
+            provider: None,
+            provider_id: None,
+            media_type: None,
+            title: title.to_owned(),
+            description,
+            overview: None,
+            year: None,
+            poster_url: None,
+            runtime_minutes: None,
+            release_date: None,
+            content_rating: None,
+            vote_average: None,
+            vote_count: None,
+            note: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let request = media_request::insert(self.wa()?, &new).await?;
+        self.publish_created(&request).await;
+        tracing::info!(request_id = %request.id, source = "manual", "media request created");
+        Ok(request)
+    }
+
+    /// The caller's own requests, newest first.
+    pub async fn list_own(
+        &self,
+        user_id: UserId,
+        page: i64,
+        per_page: i64,
+    ) -> Result<(Vec<MediaRequest>, i64), ServiceError> {
+        let (offset, limit) = page_bounds(page, per_page);
+        let items =
+            media_request::list_by_requester(&self.pool, user_id.clone(), offset, limit).await?;
+        let total = media_request::count_by_requester(&self.pool, user_id).await?;
+        Ok((items, total))
+    }
+
+    /// Withdraw one own pending request. Foreign/missing ids are the same 404
+    /// (a foreign id is a 404); a resolved request is a 409.
+    pub async fn withdraw(&self, id: MediaRequestId, user_id: UserId) -> Result<(), ServiceError> {
+        let request = media_request::find_by_id(&self.pool, id.clone()).await?;
+        if request.requested_by != user_id {
+            return Err(ModelError::MediaRequestNotFound(id.to_string()).into());
+        }
+        if !request.status.is_pending() {
+            return Err(ModelError::MediaRequestNotPending(id.to_string()).into());
+        }
+        let rows = media_request::delete_pending(self.wa()?, id.clone()).await?;
+        if rows == 0 {
+            return Err(ModelError::MediaRequestNotPending(id.to_string()).into());
+        }
+        self.publish_withdrawn(&request).await;
+        tracing::info!(request_id = %id, "media request withdrawn");
+        Ok(())
+    }
+
+    /// Admin inbox, newest first, optionally filtered by status.
+    pub async fn list_admin(
+        &self,
+        status: Option<RequestStatus>,
+        page: i64,
+        per_page: i64,
+    ) -> Result<(Vec<AdminMediaRequest>, i64), ServiceError> {
+        let (offset, limit) = page_bounds(page, per_page);
+        let items = media_request::list_admin(&self.pool, status, offset, limit).await?;
+        let total = media_request::count_admin(&self.pool, status).await?;
+        Ok((items, total))
+    }
+
+    /// Number of pending requests — the admin rail badge.
+    pub async fn pending_count(&self) -> Result<i64, ServiceError> {
+        Ok(media_request::count_pending(&self.pool).await?)
+    }
+
+    /// Resolve a pending request. `Pending` is rejected as an action; a
+    /// second resolve is a 409.
+    pub async fn resolve(
+        &self,
+        id: MediaRequestId,
+        admin_id: UserId,
+        status: RequestStatus,
+    ) -> Result<MediaRequest, ServiceError> {
+        if status.is_pending() {
+            return Err(ServiceError::InvalidInput(
+                "pending is not a resolution action".into(),
+            ));
+        }
+        let request = media_request::find_by_id(&self.pool, id.clone()).await?;
+        if !request.status.is_pending() {
+            return Err(ModelError::MediaRequestNotPending(id.to_string()).into());
+        }
+        let now = util::now_secs()?;
+        let resolved =
+            media_request::resolve(&self.pool, self.wa()?, id, status, admin_id, now).await?;
+        self.publish_resolved(&resolved, status).await;
+        tracing::info!(
+            request_id = %resolved.id,
+            status = status.as_str(),
+            "media request resolved"
+        );
+        Ok(resolved)
+    }
+
+    async fn publish_created(&self, request: &MediaRequest) {
+        if let Some(bus) = &self.events {
+            bus.publish(&MediaRequestCreated {
+                request_id: request.id.clone(),
+                user_id: request.requested_by.clone(),
+            })
+            .await;
+        }
+    }
+
+    async fn publish_resolved(&self, request: &MediaRequest, status: RequestStatus) {
+        if let Some(bus) = &self.events {
+            bus.publish(&MediaRequestResolved {
+                request_id: request.id.clone(),
+                user_id: request.requested_by.clone(),
+                status: status.as_str().to_owned(),
+            })
+            .await;
+        }
+    }
+
+    async fn publish_withdrawn(&self, request: &MediaRequest) {
+        if let Some(bus) = &self.events {
+            bus.publish(&MediaRequestWithdrawn {
+                request_id: request.id.clone(),
+                user_id: request.requested_by.clone(),
+            })
+            .await;
+        }
+    }
+}
+
+/// Map a provider hit type to a requestable type; music/other are rejected.
+fn provider_media_type(media_type: &ProviderMediaType) -> Result<RequestMediaType, ServiceError> {
+    match media_type {
+        ProviderMediaType::Movie => Ok(RequestMediaType::Movie),
+        ProviderMediaType::Tv => Ok(RequestMediaType::Tv),
+        ProviderMediaType::Music | ProviderMediaType::Other(_) => Err(ServiceError::InvalidInput(
+            "only movies and TV shows can be requested".into(),
+        )),
+    }
+}
+
+/// Trim an optional note and enforce its bound.
+fn normalize_note(note: Option<&str>) -> Result<Option<String>, ServiceError> {
+    match note.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(value) if value.chars().count() > MAX_NOTE_CHARS => {
+            Err(ModelError::InvalidFieldValue {
+                field_name: "note".into(),
+                message: format!("note must be at most {MAX_NOTE_CHARS} characters"),
+            }
+            .into())
+        }
+        Some(value) => Ok(Some(value.to_owned())),
+        None => Ok(None),
+    }
+}
+
+/// Truncate provider-provided text to a character bound. Provider responses
+/// are upstream, but a request row must stay bounded.
+fn truncate(value: &str, max_chars: usize) -> String {
+    mariner_types::truncate_chars(value, max_chars).to_owned()
+}
+
+/// Clamp page/per_page into the API contract and return `(offset, limit)`.
+fn page_bounds(page: i64, per_page: i64) -> (i64, i64) {
+    let page = page.max(0);
+    let limit = per_page.clamp(1, MAX_PAGE_SIZE);
+    (page.saturating_mul(limit), limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::UserService;
+    use crate::test_support;
+    use mariner_providers::ProviderMetadata;
+    use std::sync::Arc;
+
+    fn provider_metadata(media_type: ProviderMediaType) -> ProviderMetadata {
+        ProviderMetadata {
+            provider_id: "tmdb-movie-27205".into(),
+            title: "Inception".into(),
+            year: Some(2010),
+            media_type,
+            runtime: Some(148),
+            overview: Some("A thief who steals corporate secrets…".into()),
+            poster_url: Some("https://image.example/inception.jpg".into()),
+            provider: "tmdb".into(),
+            release_date: Some("2010-07-16".into()),
+            vote_average: Some(8.8),
+            vote_count: Some(2_500_000),
+            content_rating: Some("PG-13".into()),
+            ..Default::default()
+        }
+    }
+
+    fn service(db: &test_support::TestDb) -> MediaRequestService {
+        MediaRequestService::new(db.pool.clone()).with_write_actor(db.handle.clone())
+    }
+
+    #[derive(Default, Clone)]
+    struct RecordingSubscriber {
+        names: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::events::EventSubscriber for RecordingSubscriber {
+        fn interested_in(&self, _event: &dyn crate::events::DomainEvent) -> bool {
+            true
+        }
+
+        async fn handle(&self, event: &dyn crate::events::DomainEvent) {
+            self.names
+                .lock()
+                .expect("event names lock")
+                .push(event.event_name().to_owned());
+        }
+    }
+
+    async fn standard_user(db: &test_support::TestDb, name: &str) -> UserId {
+        UserService::new(db.pool.clone())
+            .with_write_actor(db.handle.clone())
+            .create_user(name, "password", None, false)
+            .await
+            .expect("create user")
+            .id
+    }
+
+    #[tokio::test]
+    async fn provider_request_stores_the_snapshot() {
+        let db = test_support::test_db().await;
+        let user = standard_user(&db, "viewer").await;
+        let request = service(&db)
+            .create_from_provider(
+                user.clone(),
+                &provider_metadata(ProviderMediaType::Movie),
+                Some("  please  "),
+            )
+            .await
+            .expect("create request");
+
+        assert_eq!(request.requested_by, user);
+        assert_eq!(request.source, RequestSource::Provider);
+        assert_eq!(request.status, RequestStatus::Pending);
+        assert_eq!(request.provider.as_deref(), Some("tmdb"));
+        assert_eq!(request.provider_id.as_deref(), Some("tmdb-movie-27205"));
+        assert_eq!(request.media_type, Some(RequestMediaType::Movie));
+        assert_eq!(request.title, "Inception");
+        assert_eq!(request.year, Some(2010));
+        assert_eq!(request.note.as_deref(), Some("please"));
+        assert_eq!(
+            request.poster_url.as_deref(),
+            Some("https://image.example/inception.jpg")
+        );
+    }
+
+    #[tokio::test]
+    async fn manual_request_stores_title_and_description_without_provider_fields() {
+        let db = test_support::test_db().await;
+        let user = standard_user(&db, "viewer").await;
+        let request = service(&db)
+            .create_manual(user, "  A rare film  ", Some("  1999 director's cut  "))
+            .await
+            .expect("create manual request");
+
+        assert_eq!(request.source, RequestSource::Manual);
+        assert_eq!(request.title, "A rare film");
+        assert_eq!(request.description.as_deref(), Some("1999 director's cut"));
+        assert_eq!(request.provider, None);
+        assert_eq!(request.provider_id, None);
+        assert_eq!(request.media_type, None);
+    }
+
+    #[tokio::test]
+    async fn manual_request_rejects_an_empty_title() {
+        let db = test_support::test_db().await;
+        let user = standard_user(&db, "viewer").await;
+        let err = service(&db)
+            .create_manual(user, "   ", None)
+            .await
+            .expect_err("empty title");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::InvalidFieldValue { field_name, .. })
+                if field_name == "title"
+        ));
+    }
+
+    #[tokio::test]
+    async fn provider_request_rejects_music() {
+        let db = test_support::test_db().await;
+        let user = standard_user(&db, "viewer").await;
+        let err = service(&db)
+            .create_from_provider(user, &provider_metadata(ProviderMediaType::Music), None)
+            .await
+            .expect_err("music is not requestable");
+        assert!(matches!(err, ServiceError::InvalidInput(_)));
+    }
+
+    #[tokio::test]
+    async fn list_own_is_scoped_and_newest_first() {
+        let db = test_support::test_db().await;
+        let alice = standard_user(&db, "alice").await;
+        let bob = standard_user(&db, "bob").await;
+        let svc = service(&db);
+        let first = svc
+            .create_manual(alice.clone(), "First", None)
+            .await
+            .expect("first");
+        let second = svc
+            .create_manual(alice.clone(), "Second", None)
+            .await
+            .expect("second");
+        svc.create_manual(bob, "Bob's", None).await.expect("bob");
+
+        let (items, total) = svc.list_own(alice, 0, 20).await.expect("list");
+        assert_eq!(total, 2);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "Second");
+        assert_eq!(items[1].title, "First");
+        assert_ne!(first.id, second.id);
+    }
+
+    #[tokio::test]
+    async fn withdraw_only_works_for_the_owner_while_pending() {
+        let db = test_support::test_db().await;
+        let alice = standard_user(&db, "alice").await;
+        let bob = standard_user(&db, "bob").await;
+        let svc = service(&db);
+        let request = svc
+            .create_manual(alice.clone(), "Withdraw me", None)
+            .await
+            .expect("request");
+
+        let err = svc
+            .withdraw(request.id.clone(), bob)
+            .await
+            .expect_err("foreign id");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::MediaRequestNotFound(_))
+        ));
+
+        svc.withdraw(request.id.clone(), alice.clone())
+            .await
+            .expect("owner withdraw");
+        let (items, total) = svc.list_own(alice, 0, 20).await.expect("list");
+        assert_eq!(total, 0);
+        assert!(items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn admin_resolve_is_pending_only_and_sets_the_terminal_state() {
+        let db = test_support::test_db().await;
+        let admin = test_support::seed_user(&db.handle, "admin", true).await;
+        let viewer = standard_user(&db, "viewer").await;
+        let svc = service(&db);
+        let request = svc
+            .create_manual(viewer, "Resolve me", None)
+            .await
+            .expect("request");
+
+        let resolved = svc
+            .resolve(request.id.clone(), admin.id.clone(), RequestStatus::Exists)
+            .await
+            .expect("resolve");
+        assert_eq!(resolved.status, RequestStatus::Exists);
+        assert_eq!(resolved.resolved_by, Some(admin.id.clone()));
+        assert!(resolved.resolved_at.is_some());
+
+        let err = svc
+            .resolve(request.id, admin.id, RequestStatus::Added)
+            .await
+            .expect_err("already resolved");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::MediaRequestNotPending(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn publishes_created_resolved_and_withdrawn_events() {
+        let db = test_support::test_db().await;
+        let admin = test_support::seed_user(&db.handle, "admin", true).await;
+        let viewer = standard_user(&db, "viewer").await;
+        let subscriber = RecordingSubscriber::default();
+        let mut bus = crate::events::EventBus::new();
+        bus.subscribe(subscriber.clone());
+        let svc = service(&db).with_events(bus);
+
+        let first = svc
+            .create_manual(viewer.clone(), "Event request", None)
+            .await
+            .expect("create");
+        svc.resolve(first.id.clone(), admin.id, RequestStatus::Declined)
+            .await
+            .expect("resolve");
+        let second = svc
+            .create_manual(viewer.clone(), "Withdraw request", None)
+            .await
+            .expect("create second");
+        svc.withdraw(second.id, viewer)
+            .await
+            .expect("owner withdraw");
+
+        let names = subscriber.names.lock().expect("names").clone();
+        assert_eq!(
+            names,
+            vec![
+                "media_request.created".to_owned(),
+                "media_request.resolved".to_owned(),
+                "media_request.created".to_owned(),
+                "media_request.withdrawn".to_owned(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn admin_list_includes_requester_identity_and_manual_rows() {
+        let db = test_support::test_db().await;
+        let viewer = standard_user(&db, "viewer").await;
+        let svc = service(&db);
+        svc.create_manual(viewer, "Manual title", Some("details"))
+            .await
+            .expect("request");
+
+        let (items, total) = svc.list_admin(None, 0, 20).await.expect("admin list");
+        assert_eq!(total, 1);
+        assert_eq!(items[0].requester_username, "viewer");
+        assert_eq!(items[0].request.title, "Manual title");
+        assert_eq!(items[0].existing_entity_id, None);
+        assert_eq!(svc.pending_count().await.expect("count"), 1);
+    }
+}

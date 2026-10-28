@@ -272,6 +272,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin inbox, newest first, optionally filtered by status. */
+        get: operations["list_admin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve a pending request as added, declined, or exists. Admin only. */
+        post: operations["resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/scheduled-tasks": {
         parameters: {
             query?: never;
@@ -2324,6 +2358,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the caller's own requests, newest first. */
+        get: operations["list_own"];
+        put?: never;
+        /** Create a request from a selected provider candidate. */
+        post: operations["create_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a manual request — the provider-unavailable fallback.
+         * @description This endpoint does not require providers and accepts no provider fields.
+         *     The UI only reveals this form when search/preview/create failed; the server
+         *     enforces the shape, not the outage history.
+         */
+        post: operations["create_manual"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fetch the full provider snapshot for one selected candidate. */
+        get: operations["preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search every configured match provider for movies or TV shows. */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Withdraw one of the caller's own pending requests. */
+        delete: operations["withdraw"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scan-schedules": {
         parameters: {
             query?: never;
@@ -3272,6 +3397,34 @@ export interface components {
             user_id: string;
             username: string;
         };
+        /** @description The admin inbox, including the pending badge count. */
+        AdminMediaRequestListResponse: {
+            items: components["schemas"]["AdminMediaRequestResponse"][];
+            /** Format: int64 */
+            page: number;
+            /** Format: int64 */
+            pending_count: number;
+            /** Format: int64 */
+            per_page: number;
+            /** Format: int64 */
+            total: number;
+        };
+        /**
+         * @description An admin inbox row: the request plus requester identity and an optional
+         *     existing-library entity match.
+         */
+        AdminMediaRequestResponse: {
+            /**
+             * @description The library entity (`media_items.id` or `tv_shows.id`) whose provider
+             *     key matches this provider request. Null for manual requests and for
+             *     unenriched library titles.
+             */
+            existing_entity_id?: string | null;
+            request: components["schemas"]["MediaRequestResponse"];
+            requested_by: string;
+            requester_display_name?: string | null;
+            requester_username: string;
+        };
         /** @description Rich watch stats for one user — the admin user-detail Stats tab. */
         AdminUserStatsResponse: {
             /** Format: int64 */
@@ -3529,6 +3682,25 @@ export interface components {
             path: string;
             /** @description `movie`, `tv`, `music` or `other`. */
             type: string;
+        };
+        /**
+         * @description Body for `POST /api/v1/requests/manual` — the provider-unavailable
+         *     fallback. The server accepts no provider snapshot here.
+         */
+        CreateManualMediaRequestRequest: {
+            description?: string | null;
+            title: string;
+        };
+        /** @description Body for `POST /api/v1/requests` — the selected provider candidate. */
+        CreateMediaRequestRequest: {
+            /** @description `"movie"` or `"tv"`. */
+            media_type: string;
+            /** @description Optional note for the admin. */
+            note?: string | null;
+            /** @description Provider display name returned by the search. */
+            provider: string;
+            /** @description Provider candidate id returned by the search. */
+            provider_id: string;
         };
         /** @description Request body for `POST /parties`. */
         CreatePartyRequest: {
@@ -4303,6 +4475,82 @@ export interface components {
              */
             markers: components["schemas"]["MarkerDto"][];
         };
+        /** @description One provider search hit shown in the request dialog. */
+        MediaRequestCandidateResponse: {
+            /** @description `"movie"` or `"tv"`. */
+            media_type: string;
+            /** @description Provider display name (lowercase, e.g. `"tmdb"`). */
+            provider: string;
+            /** @description Provider-specific candidate id, used by preview/create. */
+            provider_id: string;
+            title: string;
+            /** Format: int64 */
+            year?: number | null;
+        };
+        /** @description The caller's own requests. */
+        MediaRequestListResponse: {
+            items: components["schemas"]["MediaRequestResponse"][];
+            /** Format: int64 */
+            page: number;
+            /** Format: int64 */
+            per_page: number;
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description The server-fetched provider snapshot previewed before submitting. */
+        MediaRequestPreviewResponse: {
+            content_rating?: string | null;
+            media_type: string;
+            overview?: string | null;
+            poster_url?: string | null;
+            provider: string;
+            provider_id: string;
+            release_date?: string | null;
+            /** Format: int64 */
+            runtime_minutes?: number | null;
+            title: string;
+            /** Format: double */
+            vote_average?: number | null;
+            /** Format: int64 */
+            vote_count?: number | null;
+            /** Format: int64 */
+            year?: number | null;
+        };
+        /** @description One request row, shared by the requester list and the admin inbox. */
+        MediaRequestResponse: {
+            content_rating?: string | null;
+            /** Format: int64 */
+            created_at: number;
+            /** @description Manual fallback only. */
+            description?: string | null;
+            id: string;
+            /** @description `"movie"` / `"tv"`; null for manual requests. */
+            media_type?: string | null;
+            note?: string | null;
+            /** @description Provider synopsis only. */
+            overview?: string | null;
+            poster_url?: string | null;
+            provider?: string | null;
+            provider_id?: string | null;
+            release_date?: string | null;
+            /** Format: int64 */
+            resolved_at?: number | null;
+            /** Format: int64 */
+            runtime_minutes?: number | null;
+            /** @description `"provider"` or `"manual"`. */
+            source: string;
+            /** @description `"pending"`, `"added"`, `"declined"`, or `"exists"`. */
+            status: string;
+            title: string;
+            /** Format: int64 */
+            updated_at: number;
+            /** Format: double */
+            vote_average?: number | null;
+            /** Format: int64 */
+            vote_count?: number | null;
+            /** Format: int64 */
+            year?: number | null;
+        };
         MergeDeviceRequest: {
             /** @description The device to merge this one into (both must belong to the caller). */
             target_id: string;
@@ -4791,6 +5039,11 @@ export interface components {
             group_key: string;
             /** @description Members to delete when `action` is `remove`; ignored otherwise. */
             item_ids?: string[];
+        };
+        /** @description Body for the admin resolve action. */
+        ResolveMediaRequestRequest: {
+            /** @description `"added"`, `"declined"`, or `"exists"`. */
+            action: string;
         };
         /** @description Restore-accepted response — the UI shows the restart banner. */
         RestoreAcceptedResponse: {
@@ -6264,6 +6517,132 @@ export interface operations {
                 content?: never;
             };
             /** @description Invalid type / page / limit */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_admin: {
+        parameters: {
+            query?: {
+                /** @description all, pending, added, declined, or exists */
+                status?: string;
+                /** @description 0-based page (default 0) */
+                page?: number;
+                /** @description Page size (default 20, max 100) */
+                per_page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All requests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMediaRequestListResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid status */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media request id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveMediaRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Request resolved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaRequestResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Request not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Request was already resolved */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id or action */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -12088,6 +12467,368 @@ export interface operations {
             };
             /** @description No headshot for this person */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_own: {
+        parameters: {
+            query?: {
+                /** @description 0-based page (default 0) */
+                page?: number;
+                /** @description Page size (default 20, max 100) */
+                per_page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's requests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaRequestListResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMediaRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Request created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaRequestResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Candidate not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Provider rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Provider failure */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No metadata providers configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_manual: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateManualMediaRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Manual request created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaRequestResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid title or description */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview: {
+        parameters: {
+            query: {
+                /** @description Provider display name */
+                provider: string;
+                /** @description Provider candidate id */
+                provider_id: string;
+                /** @description movie or tv */
+                media_type: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Provider snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaRequestPreviewResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Candidate not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid provider id or media type */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Provider rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Provider failure */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No metadata providers configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    search: {
+        parameters: {
+            query: {
+                /** @description Free-text title search */
+                query: string;
+                /** @description movie or tv */
+                media_type: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Provider candidates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaRequestCandidateResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid query or media type */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Provider rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Provider failure */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No metadata providers configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    withdraw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media request id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Request withdrawn */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Request not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Request was already resolved */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

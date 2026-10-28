@@ -3,7 +3,7 @@ import { Link, useLocation } from "@tanstack/react-router";
 import { Home, Shield } from "lucide-react";
 import { AdminSidebarNav } from "@/components/admin/AdminSidebarNav";
 import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
-import { isActive, PRIMARY_NAV, RailLink } from "@/components/shell/ShellNav";
+import { isActive, PRIMARY_NAV, REQUESTS_NAV, RailLink } from "@/components/shell/ShellNav";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -57,7 +57,7 @@ export const ShellRail = memo(function ShellRail({
         <AdminSidebarNav collapsed={collapsed} />
       ) : (
         <div className="scrollbar-hidden min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-2">
-          {PRIMARY_NAV.map((item) => (
+          {(isAdmin ? PRIMARY_NAV : [...PRIMARY_NAV, REQUESTS_NAV]).map((item) => (
             <RailLink key={item.to} {...item} collapsed={collapsed} />
           ))}
         </div>

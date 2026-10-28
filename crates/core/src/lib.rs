@@ -38,8 +38,8 @@ pub use mariner_providers::subtitles::{
 };
 pub use mariner_providers::traits::{ArtworkFetcher, FieldEnricher, MatchProvider};
 pub use mariner_providers::{
-    build_http_client, Gateway, GatewayError, HttpClient, NfoError, ProviderError,
-    ProviderSearchResult,
+    build_http_client, Gateway, GatewayError, HttpClient, NfoError, ProviderCandidate,
+    ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
 };
 // Database surface re-exported by name for the API and binary.
 pub use mariner_db::models::{
@@ -47,26 +47,27 @@ pub use mariner_db::models::{
     PersonSort, ShowHealthItem, ShowMetadataGaps,
 };
 pub use mariner_db::models::{
-    ActivityFeedEntry, AdminUserWatchStats, Album, AnalysisStatus, AppSetting, Artist,
-    AttemptCountOp, Backup, BrowseQuery, BrowseScope, CastWithPerson, Collection, CollectionItem,
-    Company, Conjunction, CrewWithPerson, Device, DeviceWithCounts, DeviceWithUser, Download,
-    DownloadWithUser, DuplicateAction, DuplicateGroup, DuplicateItem, DuplicateResolution,
-    EffectiveMetadata, FilterField, FilterNode, FilterOperator, FilterValue,
+    ActivityFeedEntry, AdminMediaRequest, AdminUserWatchStats, Album, AnalysisStatus, AppSetting,
+    Artist, AttemptCountOp, Backup, BrowseQuery, BrowseScope, CastWithPerson, Collection,
+    CollectionItem, Company, Conjunction, CrewWithPerson, Device, DeviceWithCounts, DeviceWithUser,
+    Download, DownloadWithUser, DuplicateAction, DuplicateGroup, DuplicateItem,
+    DuplicateResolution, EffectiveMetadata, FilterField, FilterNode, FilterOperator, FilterValue,
     FindByAlbumIdPaginated, FindByArtistIdPaginated, FindByGenrePaginated, FindByPersonPaginated,
     FindBySeasonIdPaginated, FindByShowIdPaginated, FindItemsByGenreParams, Genre, GenreArtwork,
     Library, LibraryWatchStat, LinkToAlbumParams, LinkToSeasonParams, MarkerAnalysis,
     MediaAudioTrack, MediaImage, MediaItem, MediaItemCast, MediaItemCompany, MediaItemCrew,
-    MediaItemGenre, MediaItemWithLibrary, MediaMarker, MediaMetadata, MediaTechnicalInfo,
-    MetadataOverride, ModelError, MonthlyWatchStat, NewAlbum, NewArtist, NewCollection,
-    NewCollectionItem, NewCompany, NewGenre, NewLibrary, NewMarker, NewMediaItem, NewMediaItemCast,
-    NewMediaItemCompany, NewMediaItemCrew, NewMediaItemGenre, NewMediaMetadata,
-    NewMetadataOverride, NewPerson, NewProfile, NewProviderId, NewSession, NewShareToken,
-    NewSmartPlaylist, NewSubtitle, NewTvSeason, NewTvShow, NewUser, NewWebhookConfig, Person,
-    PipelineStatus, PlaybackState, Profile, ProfilePreference, ProviderId, ProviderIdEntity,
-    ResultKind, ScanPreload, ScanStatus, SearchMatch, Session, SessionWithUser, ShareScope,
-    ShareToken, SmartPlaylist, SortDirection, SortField, SortKey, Subtitle, SubtitleSource,
-    TopWatchedTitle, Trailer, TrickplayData, TrickplaySpriteResult, TvSeason, TvShow,
-    UncreditCastParams, UncreditCrewParams, UpdateAdminProfile, UpdateMediaMetadata, UpdateProfile,
+    MediaItemGenre, MediaItemWithLibrary, MediaMarker, MediaMetadata, MediaRequest,
+    MediaTechnicalInfo, MetadataOverride, ModelError, MonthlyWatchStat, NewAlbum, NewArtist,
+    NewCollection, NewCollectionItem, NewCompany, NewGenre, NewLibrary, NewMarker, NewMediaItem,
+    NewMediaItemCast, NewMediaItemCompany, NewMediaItemCrew, NewMediaItemGenre, NewMediaMetadata,
+    NewMediaRequest, NewMetadataOverride, NewPerson, NewProfile, NewProviderId, NewSession,
+    NewShareToken, NewSmartPlaylist, NewSubtitle, NewTvSeason, NewTvShow, NewUser,
+    NewWebhookConfig, Person, PipelineStatus, PlaybackState, Profile, ProfilePreference,
+    ProviderId, ProviderIdEntity, RequestMediaType, RequestSource, RequestStatus, ResultKind,
+    ScanPreload, ScanStatus, SearchMatch, Session, SessionWithUser, ShareScope, ShareToken,
+    SmartPlaylist, SortDirection, SortField, SortKey, Subtitle, SubtitleSource, TopWatchedTitle,
+    Trailer, TrickplayData, TrickplaySpriteResult, TvSeason, TvShow, UncreditCastParams,
+    UncreditCrewParams, UpdateAdminProfile, UpdateMediaMetadata, UpdateProfile,
     UpsertPlaybackState, User, UserFavorite, UserLibrary, UserWatchStats, WebhookConfig,
     OVERRIDE_FIELDS,
 };
@@ -122,10 +123,10 @@ pub use mariner_types::{
     ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, CompanyId,
     DetectionMethod, DeviceId, DownloadId, GenreId, ImageId, ItemId, LibraryId, LibraryType,
     MarkerKind, MarkerSource, MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId,
-    MediaItemCrewId, MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaTechnicalInfoId,
-    MetadataOverrideId, PartyId, PersonId, PlaybackStateId, ProfileId, ProviderIdRowId,
-    ScheduledTaskId, SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId, TaskRunId,
-    TrailerId, TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
+    MediaItemCrewId, MediaItemGenreId, MediaMarkerId, MediaMetadataId, MediaRequestId,
+    MediaTechnicalInfoId, MetadataOverrideId, PartyId, PersonId, PlaybackStateId, ProfileId,
+    ProviderIdRowId, ScheduledTaskId, SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId,
+    TaskRunId, TrailerId, TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
 };
 pub use parental::ContentRestriction;
 pub use profile::{ProfileError, ProfileKind};
@@ -134,14 +135,14 @@ pub use services::{
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
     GenreService, GenreWithCount, HlsService, HlsServiceError, HlsSessionInfo, LibraryItem,
     LibraryService, LibraryWithCount, MarkerAnalysisService, MarkerPoolStatus, MarkerService,
-    MarkerServiceError, MarkerTask, MarkerTimes, MarkerWorkerPool, PaginatedItemsResult,
-    PaginatedLibraryResult, ParseRangeResult, PartyActor, PartyControl, PartyError, PartyRegistry,
-    PartyService, PartyState, PartySummary, PartyTransportView, PartyView, PersonService,
-    PersonWithCount, PlaybackService, PositionUpdate, ScanSchedule, SearchService, ServiceError,
-    StreamError, StreamMetadata, StreamService, SubtitleService, SubtitleServiceError,
-    TranscodeProfile, TranscodeService, TrickplayPoolStatus, TrickplayService,
-    TrickplayServiceError, TrickplayTask, TrickplayWorkerPool, TvSeasonEntry, TvShowEntry, Viewer,
-    WebhookError, WebhookService,
+    MarkerServiceError, MarkerTask, MarkerTimes, MarkerWorkerPool, MediaRequestService,
+    PaginatedItemsResult, PaginatedLibraryResult, ParseRangeResult, PartyActor, PartyControl,
+    PartyError, PartyRegistry, PartyService, PartyState, PartySummary, PartyTransportView,
+    PartyView, PersonService, PersonWithCount, PlaybackService, PositionUpdate, ScanSchedule,
+    SearchService, ServiceError, StreamError, StreamMetadata, StreamService, SubtitleService,
+    SubtitleServiceError, TranscodeProfile, TranscodeService, TrickplayPoolStatus,
+    TrickplayService, TrickplayServiceError, TrickplayTask, TrickplayWorkerPool, TvSeasonEntry,
+    TvShowEntry, Viewer, WebhookError, WebhookService,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs`, etc.

@@ -155,16 +155,18 @@ use crate::models::smart_playlist::NewSmartPlaylist;
 use crate::models::ModelError;
 use crate::models::{
     activity_feed, collection, download, favorite, library, media_item, media_metadata,
-    metadata_override, playback_state, session, share_token, smart_playlist, subtitle, tv_season,
-    user, webhook_config, ActivityFeedEntry, Album, Artist, Collection, Company, Download, Genre,
-    Library, LibraryType, LinkToAlbumParams, LinkToSeasonParams, MediaItem, MediaItemCast,
-    MediaItemCrew, MediaItemGenre, MediaMetadata, MetadataOverride, NewAlbum, NewArtist,
-    NewCollection, NewGenre, NewLibrary, NewMediaItem, NewMediaItemCast, NewMediaItemCrew,
-    NewMediaItemGenre, NewMediaMetadata, NewMetadataOverride, NewPerson, NewSession, NewShareToken,
-    NewSubtitle, NewTvSeason, NewTvShow, NewUser, NewWebhookConfig, Person, PlaybackState, Session,
-    ShareScope, ShareToken, SmartPlaylist, Subtitle, SubtitleSource, TvSeason, TvShow,
-    UncreditCastParams, UncreditCrewParams, UpdateMediaMetadata, UpsertPlaybackState, User,
-    UserFavorite, WebhookConfig,
+    media_request, metadata_override, playback_state, provider_id, session, share_token,
+    smart_playlist, subtitle, tv_season, user, webhook_config, ActivityFeedEntry, Album, Artist,
+    Collection, Company, Download, Genre, Library, LibraryType, LinkToAlbumParams,
+    LinkToSeasonParams, MediaItem, MediaItemCast, MediaItemCrew, MediaItemGenre, MediaMetadata,
+    MediaRequest, MetadataOverride, NewAlbum, NewArtist, NewCollection, NewGenre, NewLibrary,
+    NewMediaItem, NewMediaItemCast, NewMediaItemCrew, NewMediaItemGenre, NewMediaMetadata,
+    NewMediaRequest, NewMetadataOverride, NewPerson, NewProviderId, NewSession, NewShareToken,
+    NewSubtitle, NewTvSeason, NewTvShow, NewUser, NewWebhookConfig, Person, PlaybackState,
+    ProviderIdEntity, RequestMediaType, RequestSource, Session, ShareScope, ShareToken,
+    SmartPlaylist, Subtitle, SubtitleSource, TvSeason, TvShow, UncreditCastParams,
+    UncreditCrewParams, UpdateMediaMetadata, UpsertPlaybackState, User, UserFavorite,
+    WebhookConfig,
 };
 use crate::write_actor::{SqlValue, TableName, WritePriority};
 use crate::{
@@ -1273,6 +1275,100 @@ pub async fn seed_share_token_server(
     )
     .await
     .expect("seed_share_token_server: insert must succeed")
+}
+
+/// Seed a provider-snapshot media request (pending).
+pub async fn seed_media_request_provider(
+    handle: &crate::write_actor::WriteActorHandle,
+    requested_by: &UserId,
+    provider: &str,
+    provider_id: &str,
+    title: &str,
+    year: Option<i64>,
+) -> MediaRequest {
+    let now = now_secs();
+    media_request::insert(
+        handle,
+        &NewMediaRequest {
+            requested_by: requested_by.clone(),
+            source: RequestSource::Provider,
+            provider: Some(provider.to_owned()),
+            provider_id: Some(provider_id.to_owned()),
+            media_type: Some(RequestMediaType::Movie),
+            title: title.to_owned(),
+            description: None,
+            overview: None,
+            year,
+            poster_url: None,
+            runtime_minutes: None,
+            release_date: None,
+            content_rating: None,
+            vote_average: None,
+            vote_count: None,
+            note: None,
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .await
+    .expect("seed_media_request_provider: insert must succeed")
+}
+
+/// Seed a manual media request (pending).
+pub async fn seed_media_request_manual(
+    handle: &crate::write_actor::WriteActorHandle,
+    requested_by: &UserId,
+    title: &str,
+    description: Option<&str>,
+) -> MediaRequest {
+    let now = now_secs();
+    media_request::insert(
+        handle,
+        &NewMediaRequest {
+            requested_by: requested_by.clone(),
+            source: RequestSource::Manual,
+            provider: None,
+            provider_id: None,
+            media_type: None,
+            title: title.to_owned(),
+            description: description.map(str::to_owned),
+            overview: None,
+            year: None,
+            poster_url: None,
+            runtime_minutes: None,
+            release_date: None,
+            content_rating: None,
+            vote_average: None,
+            vote_count: None,
+            note: None,
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .await
+    .expect("seed_media_request_manual: insert must succeed")
+}
+
+/// Seed one `provider_ids` row — used to prove the admin inbox's
+/// “already in library” link.
+pub async fn seed_provider_id(
+    handle: &crate::write_actor::WriteActorHandle,
+    entity_type: ProviderIdEntity,
+    entity_id: &str,
+    provider: &str,
+    provider_key: &str,
+) {
+    provider_id::upsert_many(
+        handle,
+        &[NewProviderId {
+            entity_type,
+            entity_id: entity_id.to_owned(),
+            provider: provider.to_owned(),
+            provider_key: provider_key.to_owned(),
+        }],
+    )
+    .await
+    .expect("seed_provider_id: upsert must succeed");
 }
 
 /// Seed an embedded subtitle track (e.g. probed from the container).

@@ -483,6 +483,37 @@ Admins can issue time-limited share tokens scoped to a single library or
 item (see the `share-tokens` tag in the OpenAPI spec). Guests access the
 shared content through unauthenticated routes under `/api/v1/share/{token}`.
 
+### 3.7 Media requests
+
+A standard user can search the configured metadata providers and ask the
+server owner for a title:
+
+```bash
+# 1. Search movies (or media_type=tv)
+curl -b cookies.txt \
+  'http://localhost:7797/api/v1/requests/search?query=Inception&media_type=movie'
+
+# 2. Preview the selected candidate's server-fetched snapshot
+curl -b cookies.txt \
+  'http://localhost:7797/api/v1/requests/preview?provider=tmdb&provider_id=tmdb-movie-27205&media_type=movie'
+
+# 3. Submit the request (note is optional)
+curl -b cookies.txt -X POST http://localhost:7797/api/v1/requests \
+  -H 'content-type: application/json' \
+  -d '{"provider":"tmdb","provider_id":"tmdb-movie-27205","media_type":"movie","note":"please"}'
+```
+
+If providers are disabled or failing, the client can fall back to
+`POST /api/v1/requests/manual` with `{"title":"...","description":"..."}`. The
+manual form is a UI fallback, not a general free-text path.
+
+A user reads their own inbox with `GET /api/v1/requests` and withdraws a
+pending request with `DELETE /api/v1/requests/{id}`. Admins use
+`GET /api/v1/admin/requests` and
+`POST /api/v1/admin/requests/{id}/resolve` with
+`{"action":"added"|"declined"|"exists"}`. Requests never add media to the
+library automatically.
+
 ## 4. Versioning stance
 
 Mariner uses `/api/v1` as the current API prefix. The commitment for

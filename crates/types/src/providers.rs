@@ -63,6 +63,27 @@ pub struct ProviderSearchResult {
     pub media_type: ProviderMediaType,
 }
 
+/// A search hit tagged with the provider that returned it.
+///
+/// `ProviderSearchResult` deliberately stays provider-agnostic (every
+/// provider builds one). The gateway's meta-search needs provenance so a
+/// caller can fetch details from the right provider and the UI can show the
+/// source. This is the gateway-level candidate, never a provider return type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderCandidate {
+    /// Provider display name (lowercase, e.g. `"tmdb"`).
+    pub provider: String,
+    /// Provider-specific id, including its media-type prefix where the
+    /// provider uses one (e.g. `tmdb-movie-27205`).
+    pub provider_id: String,
+    /// Display title of the matched item.
+    pub title: String,
+    /// Release year, if known.
+    pub year: Option<i64>,
+    /// The media type this result represents.
+    pub media_type: ProviderMediaType,
+}
+
 /// The media type classification for a provider result.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ProviderMediaType {

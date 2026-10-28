@@ -37,6 +37,9 @@ const KIND_BY_EVENT: Partial<Record<EventName, ActivityKind>> = {
   "trickplay.generated": "enrich",
   "trickplay.failed": "enrich",
   "trickplay.batch_progress": "enrich",
+  "media_request.created": "share",
+  "media_request.resolved": "share",
+  "media_request.withdrawn": "share",
 };
 
 function activityKindFor(eventName: string): ActivityKind {

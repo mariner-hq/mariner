@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import {
   createMemoryHistory,
@@ -9,6 +9,10 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { AdminNav } from "@/components/admin/AdminNav";
+
+vi.mock("@/features/requests/hooks/use-admin-requests", () => ({
+  usePendingRequestCount: () => ({ data: 0 }),
+}));
 
 function renderAdminNav() {
   const rootRoute = createRootRoute({ component: Outlet });

@@ -25,7 +25,8 @@ use mariner_db::write_actor::{
 use mariner_naming::parse_filename;
 use mariner_providers::gateway::Gateway;
 use mariner_providers::{
-    GatewayError, NfoError, ProviderError, ProviderMetadata, ProviderSearchResult,
+    GatewayError, NfoError, ProviderCandidate, ProviderError, ProviderMetadata,
+    ProviderSearchResult,
 };
 use mariner_types::ParsedFilename;
 use sqlx::SqlitePool;

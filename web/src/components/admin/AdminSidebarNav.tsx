@@ -1,5 +1,6 @@
 import { ADMIN_NAV_GROUPS, ADMIN_NAV_OVERVIEW } from "@/components/admin/admin-nav";
 import { RailLink } from "@/components/shell/ShellNav";
+import { usePendingRequestCount } from "@/features/requests/hooks/use-admin-requests";
 import { cn } from "@/lib/utils";
 
 /** Grouped admin navigation for the desktop rail (lg+). Replaces the primary
@@ -7,6 +8,7 @@ import { cn } from "@/lib/utils";
  *  the same item definitions (`components/admin/admin-nav.ts`). When the rail
  *  is docked (`collapsed`) the group headers drop and the entries center. */
 export function AdminSidebarNav({ collapsed = false }: { collapsed?: boolean }) {
+  const { data: pendingRequests = 0 } = usePendingRequestCount();
   return (
     <div
       className={cn(
@@ -29,7 +31,14 @@ export function AdminSidebarNav({ collapsed = false }: { collapsed?: boolean }) 
             <p className="px-4 text-label-md uppercase tracking-wider text-on-surface-variant/70">{group.label}</p>
           )}
           {group.items.map((item) => (
-            <RailLink key={item.to} to={item.to} label={item.label} icon={item.icon} collapsed={collapsed} />
+            <RailLink
+              key={item.to}
+              to={item.to}
+              label={item.label}
+              icon={item.icon}
+              collapsed={collapsed}
+              badge={item.to === "/admin/requests" ? pendingRequests : undefined}
+            />
           ))}
         </div>
       ))}

@@ -4,12 +4,14 @@ import { Outlet, useNavigate } from "@tanstack/react-router";
 import { ShellBottomNav } from "@/components/shell/ShellBottomNav";
 import { ShellRail } from "@/components/shell/ShellRail";
 import { ShellTopBar } from "@/components/shell/ShellTopBar";
+import { BOTTOM_NAV, REQUESTS_NAV } from "@/components/shell/ShellNav";
 import { RouteFallback } from "@/components/ui/RouteFallback";
 import { PosterHoverProvider } from "@/components/media/PosterHoverProvider";
 import { useActivityEntries } from "@/hooks/use-activity";
 import { useCurrentUser, useLogout } from "@/hooks/use-auth";
 import { useRailCollapsed } from "@/hooks/use-rail-collapsed";
 import { usePartyPresenceSync } from "@/features/party/hooks/use-party-presence";
+import { useRequestEventsSync } from "@/features/requests/hooks/use-admin-requests";
 import { useCurrentProfile } from "@/features/profile/hooks/use-profile";
 import { useResetPreference } from "@/features/profile/hooks/use-preferences";
 import { useEasyReading, EasyReadingProvider } from "@/features/profile/hooks/use-easy-reading";
@@ -42,6 +44,9 @@ function AppShellChrome() {
   // on the nav indicator and item-page join affordance for non-members — the
   // global SSE feed is mounted with the shell so every shell page observes it.
   usePartyPresenceSync();
+  // Request facts refresh both the requester list and the admin badge from the
+  // same SSE connection the party presence hook already opened.
+  useRequestEventsSync();
   // Read state lives in the query cache (useActivityEntries), so the bell and
   // the activity page share one "mark all read" source.
   const { entries: feed, markAllRead } = useActivityEntries();
@@ -72,6 +77,14 @@ function AppShellChrome() {
   // attribute drives the CSS token/scale overrides (grandparent type scale).
   const persona = asPersonaKind(profile?.kind);
   const variant = shellFor(persona);
+  // Standard non-admins get the request inbox in the mobile bar too; admins
+  // already have the admin rail, and persona shells keep their simple nav.
+  const bottomItems =
+    variant.layout === "rail"
+      ? isAdmin
+        ? BOTTOM_NAV
+        : [...BOTTOM_NAV, REQUESTS_NAV]
+      : variant.nav;
 
   useEffect(() => {
     document.documentElement.dataset.persona = persona;
@@ -171,7 +184,7 @@ function AppShellChrome() {
         </main>
         <ShellBottomNav
           isAdmin={isAdmin}
-          items={variant.layout === "rail" ? undefined : variant.nav}
+          items={bottomItems}
           largeTargets={variant.capabilities.largeTargets}
         />
         </div>

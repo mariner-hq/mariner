@@ -19,10 +19,11 @@ management, feature backends, wire-up, new pages, cleanup) — plan at
 | Duplicates | `GET /admin/duplicates`, `POST /admin/duplicates/resolve`, `GET /admin/duplicates/resolved`, `POST /admin/duplicates/undo` | identity-first groups; one Resolve action — acknowledge (keep all) or remove selected members (file stays on disk) — persisted so the group never returns; subtle undo list |
 | Devices | `GET /devices`, `POST /devices/{id}/revoke` | one row per device (browser/app installation), labelled from the User-Agent, grouped by user with a device-level sign-out that removes the device |
 | Health | `GET /admin/health`, `GET /admin/metadata/providers`, `POST /admin/metadata/{id}/search`, `POST /admin/metadata/{id}/apply` | needs-review + missing-files buckets, missing-metadata buckets (media items / seasons / shows), manual metadata resolve modal (pick provider → search or provider id → apply) |
+| Requests | `GET /admin/requests`, `POST /admin/requests/{id}/resolve` | the user request inbox (provider snapshots + manual fallbacks), pending badge, requester identity, and mark added/exists/declined actions |
 | Share links | `GET/POST /share-tokens`, `DELETE /share-tokens/{token}` (revoke), `DELETE /share-tokens/{token}/purge` (delete) | create share links (guest UI page `/share/{token}`), revoke (keeps row) or delete (removes row) |
 | Webhooks | `/webhooks` CRUD | create/delete, per-webhook test delivery; event names render human-readable |
 | Settings | `GET/PUT/DELETE /settings/{key}`, `DELETE /sessions` | card grid with editable registry + value source, search, read-only server rows with tooltips, late "restart required" badges (shown only after saving that option), "End all other sessions" |
-| Import / Requests / Sync / Bandwidth / Power | — | honest `ComingSoonPanel` (MAR-061 / MAR-079 / MAR-047) — roadmap opens in a modal |
+| Import / Sync / Bandwidth / Power | — | honest `ComingSoonPanel` (MAR-061 / MAR-047) — roadmap opens in a modal |
 
 ## Settings subsystem (config management)
 
@@ -129,9 +130,11 @@ that card's restart-required options — fields themselves never show it.
 ## New events
 
 `settings.updated`, `session.revoked`, `backup.created`,
-`backup.restored`, `scan_schedule.updated` (see `crates/core/src/events/mod.rs`
-for the exact `EVENT_NAME` constants) — published on the same EventBus as
-the existing scan/enrichment/stream events.
+`backup.restored`, `scan_schedule.updated`, `media_request.created`,
+`media_request.resolved`, `media_request.withdrawn` (see
+`crates/core/src/events/mod.rs` for the exact `EVENT_NAME` constants) —
+published on the same EventBus as the existing scan/enrichment/stream events.
+The request events deliberately carry only ids/status, never request content.
 
 ## Frontend conventions
 

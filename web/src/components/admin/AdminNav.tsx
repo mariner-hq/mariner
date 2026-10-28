@@ -1,5 +1,6 @@
 import { Link, useLocation } from "@tanstack/react-router";
 import { ADMIN_NAV_ITEMS } from "@/components/admin/admin-nav";
+import { usePendingRequestCount } from "@/features/requests/hooks/use-admin-requests";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
@@ -8,6 +9,7 @@ import { strings } from "@/lib/strings";
  *  items as the rail (`components/admin/admin-nav.ts`). */
 export function AdminNav({ className }: { className?: string }) {
   const { pathname } = useLocation();
+  const { data: pendingRequests = 0 } = usePendingRequestCount();
   return (
     <nav
       className={cn("scrollbar-hidden -mx-1 mb-6 flex gap-2 overflow-x-auto px-1 pb-1", className)}
@@ -19,6 +21,11 @@ export function AdminNav({ className }: { className?: string }) {
           <Link
             key={to}
             to={to}
+            aria-label={
+              to === "/admin/requests" && pendingRequests > 0
+                ? `${label} (${pendingRequests})`
+                : undefined
+            }
             className={cn(
               "flex shrink-0 items-center gap-2 rounded-full border px-4 py-1.5 text-label-md transition-colors",
               active
@@ -28,6 +35,14 @@ export function AdminNav({ className }: { className?: string }) {
           >
             <Icon className="h-4 w-4" aria-hidden="true" />
             {label}
+            {to === "/admin/requests" && pendingRequests > 0 && (
+              <span
+                aria-hidden="true"
+                className="rounded-full bg-accent-sea-glass px-1.5 text-[10px] font-semibold text-on-primary"
+              >
+                {pendingRequests > 99 ? "99+" : pendingRequests}
+              </span>
+            )}
           </Link>
         );
       })}

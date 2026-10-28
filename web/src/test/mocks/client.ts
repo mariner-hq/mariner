@@ -269,6 +269,17 @@ export function createClientMockShape() {
       },
       stats: { get: vi.fn() },
     },
+    requests: {
+      admin: {
+        list: { get: vi.fn() },
+        resolve: { post: vi.fn() },
+      },
+      deleteById: { delete: vi.fn() },
+      list: { get: vi.fn(), post: vi.fn() },
+      manual: { post: vi.fn() },
+      preview: { get: vi.fn() },
+      search: { get: vi.fn() },
+    },
     share: {
       getById: { get: vi.fn() },
       items: {

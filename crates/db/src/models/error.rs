@@ -123,6 +123,15 @@ pub enum ModelError {
     #[error("device not found: {0}")]
     DeviceNotFound(String),
 
+    /// A media request with the given identifier was not found (or is not
+    /// visible to the caller — same 404, no existence leak).
+    #[error("media request not found: {0}")]
+    MediaRequestNotFound(String),
+
+    /// A media request was already resolved, so an admin action cannot apply.
+    #[error("media request is already resolved: {0}")]
+    MediaRequestNotPending(String),
+
     /// A scheduled task with the given identifier was not found.
     #[error("scheduled task not found: {0}")]
     ScheduledTaskNotFound(String),

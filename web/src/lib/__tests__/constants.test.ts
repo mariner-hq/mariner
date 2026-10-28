@@ -40,7 +40,9 @@ describe("isRequestFilter", () => {
   it("accepts the vocabulary", () => {
     expect(isRequestFilter("all")).toBe(true);
     expect(isRequestFilter("pending")).toBe(true);
-    expect(isRequestFilter("fulfilled")).toBe(true);
+    expect(isRequestFilter("added")).toBe(true);
+    expect(isRequestFilter("declined")).toBe(true);
+    expect(isRequestFilter("exists")).toBe(true);
   });
 
   it("rejects unknown values", () => {

@@ -1,0 +1,113 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+import { apiOk } from "@/test/api";
+import { renderWithProvider } from "@/test/render-page";
+import { RequestsPage } from "@/features/requests/RequestsPage";
+import { strings } from "@/lib/strings";
+import type { components } from "@/types/api";
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+
+const mocks = createClientMocks(clientRef.current!);
+const listMock = mocks("requests.list.get");
+const deleteMock = mocks("requests.deleteById.delete");
+
+type MediaRequest = components["schemas"]["MediaRequestResponse"];
+
+function makeRequest(overrides: Partial<MediaRequest> = {}): MediaRequest {
+  return {
+    id: "req-1",
+    source: "provider",
+    title: "Inception",
+    year: 2010,
+    description: null,
+    provider: "tmdb",
+    provider_id: "tmdb-movie-27205",
+    media_type: "movie",
+    overview: "A thief who steals corporate secrets.",
+    poster_url: null,
+    runtime_minutes: 148,
+    release_date: "2010-07-16",
+    content_rating: "PG-13",
+    vote_average: 8.8,
+    vote_count: 100,
+    note: "Please add this",
+    status: "pending",
+    created_at: 1_700_000_000,
+    updated_at: 1_700_000_000,
+    resolved_at: null,
+    ...overrides,
+  };
+}
+
+function page(items: MediaRequest[]) {
+  return { items, total: items.length, page: 0, per_page: 20 };
+}
+
+beforeEach(() => {
+  listMock.mockReset();
+  deleteMock.mockReset();
+  listMock.mockResolvedValue(apiOk(page([makeRequest()])));
+});
+
+describe("RequestsPage", () => {
+  it("shows the empty state when the user has no requests", async () => {
+    listMock.mockResolvedValue(apiOk(page([])));
+    renderWithProvider(<RequestsPage />);
+
+    expect(await screen.findByText(strings.requests.emptyTitle)).toBeInTheDocument();
+    expect(screen.getAllByText(strings.requests.emptyBody).length).toBeGreaterThan(0);
+  });
+
+  it("renders provider and manual rows with status badges", async () => {
+    listMock.mockResolvedValue(
+      apiOk(
+        page([
+          makeRequest(),
+          makeRequest({
+            id: "req-2",
+            source: "manual",
+            title: "A rare film",
+            description: "1999 director's cut",
+            provider: null,
+            provider_id: null,
+            media_type: null,
+            overview: null,
+            note: null,
+            status: "added",
+            resolved_at: 1,
+          }),
+        ]),
+      ),
+    );
+    renderWithProvider(<RequestsPage />);
+
+    expect(await screen.findByText("Inception")).toBeInTheDocument();
+    expect(screen.getByText("A rare film")).toBeInTheDocument();
+    expect(screen.getByText("1999 director's cut")).toBeInTheDocument();
+    expect(screen.getByText(strings.requests.statusPending)).toBeInTheDocument();
+    expect(screen.getByText(strings.requests.statusAdded)).toBeInTheDocument();
+    expect(screen.getByText(strings.requests.sourceManual)).toBeInTheDocument();
+  });
+
+  it("withdraws a pending request after confirmation", async () => {
+    deleteMock.mockResolvedValue({ data: undefined, error: undefined, response: new Response() });
+    renderWithProvider(<RequestsPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.requests.withdraw }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(strings.requests.withdrawTitle)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.requests.withdraw }));
+
+    await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("req-1"));
+  });
+});

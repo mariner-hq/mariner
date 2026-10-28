@@ -526,6 +526,40 @@ export const client = {
       },
     },
   },
+  requests: {
+    admin: {
+      list: {
+        get: (query: paths["/api/v1/admin/requests"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/requests", { params: { query }, ...init }),
+      },
+      resolve: {
+        post: (id: string, body: components["schemas"]["ResolveMediaRequestRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/requests/{id}/resolve", { params: { path: { id } }, body, ...init }),
+      },
+    },
+    deleteById: {
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.DELETE("/api/v1/requests/{id}", { params: { path: { id } }, ...init }),
+    },
+    list: {
+      get: (query: paths["/api/v1/requests"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/requests", { params: { query }, ...init }),
+      post: (body: components["schemas"]["CreateMediaRequestRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.POST("/api/v1/requests", { body, ...init }),
+    },
+    manual: {
+      post: (body: components["schemas"]["CreateManualMediaRequestRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.POST("/api/v1/requests/manual", { body, ...init }),
+    },
+    preview: {
+      get: (query: paths["/api/v1/requests/preview"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/requests/preview", { params: { query }, ...init }),
+    },
+    search: {
+      get: (query: paths["/api/v1/requests/search"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/requests/search", { params: { query }, ...init }),
+    },
+  },
   scheduled_tasks: {
     admin: {
       deleteById: {

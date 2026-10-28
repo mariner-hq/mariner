@@ -590,6 +590,7 @@ pub enum TableName {
     MediaMarkers,
     MarkerAnalysis,
     DuplicateResolutions,
+    MediaRequests,
 }
 
 impl TableName {
@@ -642,6 +643,7 @@ impl TableName {
             TableName::MediaMarkers => "media_markers",
             TableName::MarkerAnalysis => "marker_analysis",
             TableName::DuplicateResolutions => "duplicate_resolutions",
+            TableName::MediaRequests => "media_requests",
         }
     }
 }

@@ -28,7 +28,7 @@ pub use ops::{
     activity_feed, backup, cache_cleaner, db_maintenance, duplicates, maintenance, schedule,
     scheduler, settings, system, webhook,
 };
-pub use social::{party, share};
+pub use social::{party, request, share};
 
 pub use access::{
     assert_item_grant, assert_season_grant, assert_show_grant, can_access_library,
@@ -84,6 +84,7 @@ pub use probe::{
 };
 pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
 pub use remux::{GrowingRemux, RemuxError, RemuxRunError, RemuxRunner, RemuxService, RemuxTarget};
+pub use request::{MediaRequestService, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE};
 pub use schedule::{ScanSchedule, ScheduleError, ScheduleService, SCAN_KIND};
 pub use scheduler::{
     builtin_jobs, ExecutorRegistry, Job, JobContext, JobDeps, JobError, JobExecutor, JobKindInfo,

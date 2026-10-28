@@ -26,6 +26,9 @@ export const EVENT_NAMES = [
   "trickplay.generated",
   "trickplay.failed",
   "trickplay.batch_progress",
+  "media_request.created",
+  "media_request.resolved",
+  "media_request.withdrawn",
 ] as const;
 
 export type EventName = (typeof EVENT_NAMES)[number];
@@ -49,6 +52,9 @@ export const EVENT_LABELS: Record<EventName, string> = {
   "trickplay.generated": strings.admin.events.trickplayGenerated,
   "trickplay.failed": strings.admin.events.trickplayFailed,
   "trickplay.batch_progress": strings.admin.events.trickplayBatchProgress,
+  "media_request.created": strings.admin.events.mediaRequestCreated,
+  "media_request.resolved": strings.admin.events.mediaRequestResolved,
+  "media_request.withdrawn": strings.admin.events.mediaRequestWithdrawn,
 };
 
 /** Resolve a human-readable label for an event name — unknown names fall

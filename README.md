@@ -227,15 +227,21 @@ one unified Hardware card: separate encoding and decoding toggles, each with
 a driver dropdown listing the GPUs Mariner detects by name and availability
 (the device index is resolved automatically; applied on restart). Features
 that aren't built yet
-(import, server sync, requests, bandwidth/power) show an honest "not
-available in this build" panel instead of fake data. Deep-dive:
+(import, server sync, bandwidth/power) show an honest "not
+available in this build" panel instead of fake data. The request inbox is
+live: users search the configured metadata providers, preview a snapshot, and
+send a request (with a manual title/description fallback when providers are
+unavailable); admins resolve it as added, already in the library, or declined.
+Deep-dive:
 → **[docs/features/admin-panel.md](docs/features/admin-panel.md)**
 
 ## Web app
 
 The browser UI is a real, server-backed experience: browse libraries,
-search, item/show/season pages, collections, favorites, and saved smart
-playlists (a nested AND/OR rule builder with a live match count), activity feed,
+search, item/show/season pages, collections, favorites, a media-request
+inbox (provider search → preview → request, with a manual fallback when
+providers are unavailable), and saved smart playlists (a nested AND/OR rule
+builder with a live match count), activity feed,
 a self-service profile (name, built-in avatar, playback/subtitle preferences,
 password, and your own device list), and a full-screen video player — it plays your files directly when the
 browser can handle them and adaptively streams (HLS with auto quality

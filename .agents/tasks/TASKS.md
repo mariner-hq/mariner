@@ -11,7 +11,6 @@
 - MAR-088 — Multi-language UI + auto locale detection
 - MAR-061 — Import wizard from Plex/Jellyfin/Emby
 - MAR-068 — Bulk metadata edit
-- MAR-079 — "Request something" inbox for non-admin users
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
 - MAR-089 — Grandparent mode (MAR-155 only declares the profile `kind`; accessible shell/rendering deferred here)
 - MAR-099 — Custom home screen row builder

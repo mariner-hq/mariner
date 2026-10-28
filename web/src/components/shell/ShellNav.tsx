@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- isActive is a plain
    function export consumed by the rail + bottom nav (shadcn-style precedent). */
 import { Link, useLocation } from "@tanstack/react-router";
-import { Download, Film, Heart, Home, Library, Tags, Users } from "lucide-react";
+import { Download, Film, Heart, Home, Inbox, Library, Tags, Users } from "lucide-react";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -16,6 +16,15 @@ export const PRIMARY_NAV = [
   { to: "/downloads", label: strings.downloads.title, icon: Download },
 ] as const;
 
+/** Non-admin request inbox destination. Kept out of `PRIMARY_NAV` because the
+ *  admin already owns an inbox in the admin rail, and the persona shells
+ *  deliberately keep their simplified nav. */
+export const REQUESTS_NAV = {
+  to: "/requests",
+  label: strings.requests.title,
+  icon: Inbox,
+} as const;
+
 /** Bottom-nav subset — Home + Libraries + Favorites, drawn from PRIMARY_NAV
  *  so icons/Labels never drift from the rail. Admin is appended when the
  *  user is an admin (same condition as the rail). */
@@ -23,8 +32,14 @@ export const BOTTOM_NAV = PRIMARY_NAV.filter(
   (item) => item.to === "/" || item.to === "/library" || item.to === "/favorites",
 );
 
-/** A navigation destination (a `PRIMARY_NAV` entry). */
-export type NavItem = (typeof PRIMARY_NAV)[number];
+/** A navigation destination. Structural (not a literal union of `PRIMARY_NAV`
+ *  entries) so feature destinations like the request inbox can join the rail
+ *  without widening the core nav array. */
+export interface NavItem {
+  to: string;
+  label: string;
+  icon: typeof Home;
+}
 
 /** True when `to` matches the current route (`/` matches exactly, others by prefix). */
 export function isActive(pathname: string, to: string): boolean {
@@ -41,15 +56,20 @@ export function RailLink({
   icon: Icon,
   exact,
   collapsed = false,
+  badge,
 }: {
   to: string;
   label: string;
   icon: typeof Home;
   exact?: boolean;
   collapsed?: boolean;
+  /** Optional count pill (the admin request inbox). */
+  badge?: number;
 }) {
   const { pathname } = useLocation();
   const active = exact ? pathname === to : isActive(pathname, to);
+  const showBadge = typeof badge === "number" && badge > 0;
+  const accessibleLabel = showBadge ? `${label} (${badge})` : label;
   return (
     <Link
       to={to}
@@ -57,10 +77,10 @@ export function RailLink({
       // aria-current) in sync with the manual match below: exact for "/" and
       // the admin Overview entry, prefix for everything else.
       activeOptions={{ exact: exact ?? to === "/" }}
-      aria-label={collapsed ? label : undefined}
-      title={collapsed ? label : undefined}
+      aria-label={collapsed || showBadge ? accessibleLabel : undefined}
+      title={collapsed ? accessibleLabel : undefined}
       className={cn(
-        "flex w-full items-center rounded-lg border transition-all active:scale-95",
+        "relative flex w-full items-center rounded-lg border transition-all active:scale-95",
         collapsed ? "h-11 justify-center px-0" : "gap-3 px-4 py-3",
         active
           ? "border-accent-sea-glass/30 bg-accent-sea-glass/15 text-accent-sea-glass"
@@ -69,6 +89,19 @@ export function RailLink({
     >
       <Icon className="h-5 w-5" aria-hidden="true" />
       {!collapsed && <span>{label}</span>}
+      {showBadge && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "inline-flex min-w-5 items-center justify-center rounded-full bg-accent-sea-glass px-1.5 text-[10px] font-semibold leading-5 text-on-primary",
+            collapsed
+              ? "absolute right-1 top-0.5"
+              : "ml-auto",
+          )}
+        >
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
     </Link>
   );
 }

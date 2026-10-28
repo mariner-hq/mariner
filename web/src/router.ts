@@ -12,6 +12,7 @@ import { donateRoute, roadmapRoute, setupRoute } from "@/routes/meta.routes";
 import { partyRoute, remoteRoute } from "@/routes/party.routes";
 import { playerRoute } from "@/routes/player.routes";
 import { profileRoute } from "@/routes/profile.routes";
+import { requestsRoute } from "@/routes/requests.routes";
 import { favoritesRoute, genreRoute, genresListRoute, homeRoute, itemRoute, libraryRoute, personRoute, peopleListRoute, searchRoute, seasonRoute, showRoute } from "@/routes/browse.routes";
 
 // Route definitions live per user flow in routes/*.routes.ts; this file only
@@ -39,6 +40,7 @@ const routeTree = rootRoute.addChildren([
       downloadsRoute,
       partyRoute,
       profileRoute,
+      requestsRoute,
       notFoundRoute,
       adminRoute,
       adminUsersRoute,

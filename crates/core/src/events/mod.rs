@@ -12,7 +12,7 @@
 //! break the scan that published the event.
 
 use crate::scanner::ScanReport;
-use crate::{ItemId, LibraryId, UserId};
+use crate::{ItemId, LibraryId, MediaRequestId, UserId};
 use async_trait::async_trait;
 use std::any::Any;
 use std::fmt::Debug;
@@ -534,6 +534,74 @@ impl TrickplayBatchProgress {
 }
 
 impl DomainEvent for TrickplayBatchProgress {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted when a user creates a media request (provider snapshot or manual).
+///
+/// Payload-minimal on purpose: the global SSE stream is visible to every
+/// authenticated user, so the request title, description, note, and provider
+/// details must never ride it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MediaRequestCreated {
+    pub request_id: MediaRequestId,
+    pub user_id: UserId,
+}
+
+impl MediaRequestCreated {
+    pub const EVENT_NAME: &'static str = "media_request.created";
+}
+
+impl DomainEvent for MediaRequestCreated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted when an admin resolves a pending media request.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MediaRequestResolved {
+    pub request_id: MediaRequestId,
+    pub user_id: UserId,
+    pub status: String,
+}
+
+impl MediaRequestResolved {
+    pub const EVENT_NAME: &'static str = "media_request.resolved";
+}
+
+impl DomainEvent for MediaRequestResolved {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted when a requester withdraws a pending media request.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MediaRequestWithdrawn {
+    pub request_id: MediaRequestId,
+    pub user_id: UserId,
+}
+
+impl MediaRequestWithdrawn {
+    pub const EVENT_NAME: &'static str = "media_request.withdrawn";
+}
+
+impl DomainEvent for MediaRequestWithdrawn {
     fn event_name(&self) -> &'static str {
         Self::EVENT_NAME
     }

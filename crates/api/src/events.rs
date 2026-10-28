@@ -9,7 +9,8 @@
 use async_trait::async_trait;
 use mariner_core::events::{
     BulkEnrichmentProgress, DomainEvent, EventSubscriber, ItemMetadataUpdated, LibraryScanned,
-    ProbeBatchProgress, StreamStarted, TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
+    MediaRequestCreated, MediaRequestResolved, MediaRequestWithdrawn, ProbeBatchProgress,
+    StreamStarted, TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
 };
 
 /// Logs every domain event with structured, event-specific fields.
@@ -87,6 +88,34 @@ impl EventSubscriber for LoggingSubscriber {
         }
         if let Some(e) = event.as_any().downcast_ref::<TrickplayBatchProgress>() {
             log_trickplay_batch_progress(e);
+            return;
+        }
+        if let Some(e) = event.as_any().downcast_ref::<MediaRequestCreated>() {
+            tracing::info!(
+                event = MediaRequestCreated::EVENT_NAME,
+                request_id = %e.request_id,
+                user_id = %e.user_id,
+                "media request created"
+            );
+            return;
+        }
+        if let Some(e) = event.as_any().downcast_ref::<MediaRequestResolved>() {
+            tracing::info!(
+                event = MediaRequestResolved::EVENT_NAME,
+                request_id = %e.request_id,
+                user_id = %e.user_id,
+                status = %e.status,
+                "media request resolved"
+            );
+            return;
+        }
+        if let Some(e) = event.as_any().downcast_ref::<MediaRequestWithdrawn>() {
+            tracing::info!(
+                event = MediaRequestWithdrawn::EVENT_NAME,
+                request_id = %e.request_id,
+                user_id = %e.user_id,
+                "media request withdrawn"
+            );
             return;
         }
         tracing::info!(event = event.event_name(), ?event, "domain event");

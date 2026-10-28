@@ -7,10 +7,12 @@ mod catalog;
 mod identity;
 mod media;
 mod ops;
+mod requests;
 mod social;
 
 pub use catalog::*;
 pub use identity::*;
 pub use media::*;
 pub use ops::*;
+pub use requests::*;
 pub use social::*;

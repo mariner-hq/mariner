@@ -89,9 +89,9 @@ export const ART_BASE_URL = "https://picsum.photos/seed";
  *  dialog so "This Browser" can't drift between them. */
 export const BROWSER_DEVICE_ID = "dev-browser";
 
-/** Request-inbox filter vocabulary — URL-validated on the requests route and
- *  consumed by the page's Tabs. */
-export const REQUEST_FILTERS = ["all", "pending", "fulfilled"] as const;
+/** Request-inbox filter vocabulary — URL-validated on the admin requests route
+ *  and consumed by the page's Tabs. */
+export const REQUEST_FILTERS = ["all", "pending", "added", "declined", "exists"] as const;
 export type RequestFilter = (typeof REQUEST_FILTERS)[number];
 
 /** Narrow an unknown URL-search value to a request filter. */

@@ -94,3 +94,4 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-084](084-duplicate-detection-and-resolution.md) | Duplicate detection is identity-first; resolutions persist and are undoable | backend | accepted | `admin.rs` |
 | [ADR-085](085-guest-share-scopes-and-token-bound-hls.md) | Guest share scopes and token-bound HLS sessions | backend | accepted | `share.rs` |
 | [ADR-086](086-share-invite-qr-uses-a-client-side-encoder.md) | The share invite QR uses a client-side encoder | frontend | accepted | `ShareQr.test.tsx` |
+| [ADR-087](087-media-requests-are-wishlist-rows-never-catalog-entries.md) | Media requests are wishlist rows, never catalog entries | backend | accepted | `request.rs` |

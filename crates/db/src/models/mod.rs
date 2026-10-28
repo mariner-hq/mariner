@@ -24,6 +24,7 @@ pub mod media_image;
 pub mod media_item;
 pub mod media_marker;
 pub mod media_metadata;
+pub mod media_request;
 pub mod metadata_override;
 pub mod person;
 pub mod playback_state;
@@ -75,6 +76,10 @@ pub use media_item::{
 };
 pub use media_marker::{DetectionMethod, MarkerKind, MarkerSource, MediaMarker, NewMarker};
 pub use media_metadata::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata};
+pub use media_request::{
+    AdminMediaRequest, MediaRequest, NewMediaRequest, RequestMediaType, RequestSource,
+    RequestStatus,
+};
 pub use metadata_override::{
     EffectiveMetadata, MetadataOverride, NewMetadataOverride, OVERRIDE_FIELDS,
 };

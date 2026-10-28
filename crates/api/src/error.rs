@@ -489,7 +489,8 @@ impl IntoResponse for ApiError {
                 | ModelError::DeviceNotFound(_)
                 | ModelError::ScheduledTaskNotFound(_)
                 | ModelError::BackupNotFound(_)
-                | ModelError::ScanScheduleNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                | ModelError::ScanScheduleNotFound(_)
+                | ModelError::MediaRequestNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)
                 | ModelError::InvalidFieldValue { .. }
@@ -511,6 +512,9 @@ impl IntoResponse for ApiError {
                 ModelError::DuplicateProfile(_) => (StatusCode::CONFLICT, "conflict"),
                 // Demoting/deleting the last admin would brick the server.
                 ModelError::LastAdminLocked(_) => (StatusCode::CONFLICT, "conflict"),
+                // A request was already resolved (or, on withdraw, is no
+                // longer pending) — the client should refetch.
+                ModelError::MediaRequestNotPending(_) => (StatusCode::CONFLICT, "conflict"),
                 // Invalid share tokens — unknown, expired, and revoked are all
                 // rejected as unauthorized. Distinct machine-readable codes let
                 // the guest UI branch without parsing messages; the unknown
@@ -682,6 +686,23 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["code"], "not_found");
         assert!(body["message"].as_str().unwrap().contains("42"));
+    }
+
+    #[tokio::test]
+    async fn media_request_not_found_returns_404() {
+        let err = ApiError::Model(ModelError::MediaRequestNotFound("42".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+        assert!(body["message"].as_str().unwrap().contains("42"));
+    }
+
+    #[tokio::test]
+    async fn media_request_not_pending_returns_409() {
+        let err = ApiError::Model(ModelError::MediaRequestNotPending("42".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "conflict");
     }
 
     #[tokio::test]

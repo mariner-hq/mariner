@@ -24,9 +24,22 @@ use std::sync::Arc;
 use crate::error::{GatewayError, ProviderError};
 use crate::pacing::RateLimiter;
 use crate::traits::{FieldEnricher, MatchProvider, RateLimit};
-use crate::types::{ProviderMetadata, ProviderSearchResult};
+use crate::types::{ProviderCandidate, ProviderMediaType, ProviderMetadata, ProviderSearchResult};
 use mariner_types::LibraryType;
 use mariner_types::ParsedFilename;
+
+/// Cap on the user-facing provider meta-search. The request dialog shows a
+/// shortlist, not the whole provider catalog.
+pub const MAX_SEARCH_CANDIDATES: usize = 20;
+
+/// Whether a provider hit belongs to the media type the user asked for.
+/// `Other` results (music, podcasts, …) are never requestable in v1.
+fn media_type_matches(result: &ProviderMediaType, wanted: &LibraryType) -> bool {
+    matches!(
+        (result, wanted),
+        (ProviderMediaType::Movie, LibraryType::Movie) | (ProviderMediaType::Tv, LibraryType::Tv)
+    )
+}
 
 // ── Gateway ─────────────────────────────────────────────────────────────────
 
@@ -171,6 +184,88 @@ impl Gateway {
             .get(library_type)
             .and_then(|providers| providers.first())
             .map(|p| p.name().to_owned())
+    }
+
+    /// The configured match-provider names for one library type, in config
+    /// order. Empty when that type has no providers.
+    pub fn match_provider_names_for(&self, library_type: &LibraryType) -> Vec<String> {
+        self.match_providers
+            .get(library_type)
+            .map(|providers| providers.iter().map(|p| p.name().to_owned()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Best-effort meta-search across every configured match provider for one
+    /// library type — the request dialog's provider search.
+    ///
+    /// Unlike [`Gateway::resolve`], this never picks a match: it returns a
+    /// shortlist for a human. A single provider failing must not hide results
+    /// from another, so failures are logged and skipped; only a completely
+    /// failed search surfaces the last error. Empty results from all providers
+    /// are `Ok(vec![])` (the UI renders "no matches").
+    ///
+    /// Results are filtered to the requested media type, deduped by
+    /// normalized title + year (first provider wins), and capped at
+    /// [`MAX_SEARCH_CANDIDATES`].
+    pub async fn search_candidates(
+        &self,
+        query: &str,
+        library_type: &LibraryType,
+    ) -> Result<Vec<ProviderCandidate>, GatewayError> {
+        let providers = self
+            .match_providers
+            .get(library_type)
+            .ok_or(GatewayError::NoMatchProvider(*library_type))?;
+
+        let mut candidates = Vec::new();
+        let mut seen: HashSet<(String, Option<i64>)> = HashSet::new();
+        let mut last_error: Option<ProviderError> = None;
+
+        for provider in providers {
+            self.pace(provider.name()).await;
+            match provider.search(query, library_type).await {
+                Ok(results) => {
+                    for result in results {
+                        if !media_type_matches(&result.media_type, library_type) {
+                            continue;
+                        }
+                        let key = (result.title.trim().to_lowercase(), result.year);
+                        if !seen.insert(key) {
+                            continue;
+                        }
+                        candidates.push(ProviderCandidate {
+                            provider: provider.name().to_owned(),
+                            provider_id: result.provider_id,
+                            title: result.title,
+                            year: result.year,
+                            media_type: result.media_type,
+                        });
+                        if candidates.len() >= MAX_SEARCH_CANDIDATES {
+                            return Ok(candidates);
+                        }
+                    }
+                }
+                Err(ProviderError::NotFound(_)) => {
+                    // No hits from this provider is a normal empty arm.
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        provider = provider.name(),
+                        query = %mariner_types::truncate_chars(query, 200),
+                        error = %e,
+                        "provider search failed — continuing with other providers"
+                    );
+                    last_error = Some(e);
+                }
+            }
+        }
+
+        if candidates.is_empty() {
+            if let Some(error) = last_error {
+                return Err(GatewayError::Aborted(error));
+            }
+        }
+        Ok(candidates)
     }
 
     /// Run a raw search against **one** named provider (case-insensitive),
@@ -1568,6 +1663,158 @@ mod tests {
             None,
             "unconfigured type has no default"
         );
+    }
+
+    struct CandidateProvider {
+        name: &'static str,
+        results: Vec<ProviderSearchResult>,
+        failure: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl MatchProvider for CandidateProvider {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        async fn search(
+            &self,
+            _query: &str,
+            _media_type: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            if self.failure {
+                Err(ProviderError::ProviderFailure(format!(
+                    "{} is down",
+                    self.name
+                )))
+            } else {
+                Ok(self.results.clone())
+            }
+        }
+
+        async fn fetch_details(
+            &self,
+            provider_id: &str,
+        ) -> Result<ProviderMetadata, ProviderError> {
+            Err(ProviderError::NotFound(provider_id.to_owned()))
+        }
+    }
+
+    fn result(
+        provider_id: &str,
+        title: &str,
+        year: i64,
+        media_type: ProviderMediaType,
+    ) -> ProviderSearchResult {
+        ProviderSearchResult {
+            provider_id: provider_id.into(),
+            title: title.into(),
+            year: Some(year),
+            media_type,
+        }
+    }
+
+    #[tokio::test]
+    async fn search_candidates_aggregates_filters_and_dedupes() {
+        let alpha = Arc::new(CandidateProvider {
+            name: "alpha",
+            results: vec![
+                result("alpha-movie-1", "Inception", 2010, ProviderMediaType::Movie),
+                result("alpha-music-1", "Song", 2010, ProviderMediaType::Music),
+            ],
+            failure: false,
+        });
+        let beta = Arc::new(CandidateProvider {
+            name: "beta",
+            results: vec![
+                result("beta-movie-9", "Inception", 2010, ProviderMediaType::Movie),
+                result("beta-movie-2", "Beta", 2020, ProviderMediaType::Movie),
+            ],
+            failure: false,
+        });
+        let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![alpha, beta]);
+
+        assert_eq!(
+            gateway.match_provider_names_for(&LibraryType::Movie),
+            vec!["alpha".to_owned(), "beta".to_owned()]
+        );
+        let candidates = gateway
+            .search_candidates("inception", &LibraryType::Movie)
+            .await
+            .expect("search");
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].provider, "alpha");
+        assert_eq!(candidates[0].provider_id, "alpha-movie-1");
+        assert_eq!(candidates[1].title, "Beta");
+    }
+
+    #[tokio::test]
+    async fn search_candidates_returns_empty_when_all_providers_have_no_hits() {
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![stub_not_found()]);
+        let candidates = gateway
+            .search_candidates("nothing", &LibraryType::Movie)
+            .await
+            .expect("empty is not an error");
+        assert!(candidates.is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_candidates_continues_after_one_provider_fails() {
+        let broken = Arc::new(CandidateProvider {
+            name: "broken",
+            results: Vec::new(),
+            failure: true,
+        });
+        let working = Arc::new(CandidateProvider {
+            name: "working",
+            results: vec![result("working-1", "Found", 2024, ProviderMediaType::Movie)],
+            failure: false,
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![broken, working]);
+        let candidates = gateway
+            .search_candidates("found", &LibraryType::Movie)
+            .await
+            .expect("partial search");
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].provider, "working");
+    }
+
+    #[tokio::test]
+    async fn search_candidates_errors_when_all_providers_fail() {
+        let first = Arc::new(CandidateProvider {
+            name: "first",
+            results: Vec::new(),
+            failure: true,
+        });
+        let second = Arc::new(CandidateProvider {
+            name: "second",
+            results: Vec::new(),
+            failure: true,
+        });
+        let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![first, second]);
+        let err = gateway
+            .search_candidates("found", &LibraryType::Movie)
+            .await
+            .expect_err("all failed");
+        assert!(matches!(
+            err,
+            GatewayError::Aborted(ProviderError::ProviderFailure(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn search_candidates_requires_a_configured_provider() {
+        let gateway = Gateway::new();
+        let err = gateway
+            .search_candidates("found", &LibraryType::Movie)
+            .await
+            .expect_err("no provider");
+        assert!(matches!(
+            err,
+            GatewayError::NoMatchProvider(LibraryType::Movie)
+        ));
     }
 
     #[tokio::test]

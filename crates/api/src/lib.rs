@@ -42,11 +42,12 @@ use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
     DeviceService, DownloadService, DuplicateService, EnrichmentService, ExecutorRegistry,
     FavoriteService, GenreService, HlsService, HomeService, ImageService, ItemService,
-    LibraryService, MarkerService, MusicService, OidcService, OverrideService, PartyRegistry,
-    PartyService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool, ProfileService,
-    RemuxService, ScheduleService, SchedulerService, SearchService, SettingsService, ShareService,
-    ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
-    TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
+    LibraryService, MarkerService, MediaRequestService, MusicService, OidcService, OverrideService,
+    PartyRegistry, PartyService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool,
+    ProfileService, RemuxService, ScheduleService, SchedulerService, SearchService,
+    SettingsService, ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService,
+    SubtitleService, SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool,
+    UserService, WebhookService,
 };
 use mariner_core::Mechanism;
 use sqlx::SqlitePool;
@@ -206,6 +207,14 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::share::get_guest_season_image,
         routes::share::get_guest_subtitles,
         routes::share::get_guest_subtitle_track,
+        routes::request::search,
+        routes::request::preview,
+        routes::request::list_own,
+        routes::request::create_provider,
+        routes::request::create_manual,
+        routes::request::withdraw,
+        routes::request::list_admin,
+        routes::request::resolve,
         routes::auth::login,
         routes::auth::logout,
         routes::auth::register,
@@ -355,6 +364,15 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::me::UpdatePreferenceRequest,
             routes::dto::ShareTokenResponse,
             routes::dto::GuestShareResponse,
+            routes::dto::MediaRequestCandidateResponse,
+            routes::dto::MediaRequestPreviewResponse,
+            routes::dto::CreateMediaRequestRequest,
+            routes::dto::CreateManualMediaRequestRequest,
+            routes::dto::MediaRequestResponse,
+            routes::dto::AdminMediaRequestResponse,
+            routes::dto::MediaRequestListResponse,
+            routes::dto::AdminMediaRequestListResponse,
+            routes::dto::ResolveMediaRequestRequest,
             routes::smart_playlists::SmartPlaylistRequest,
             routes::collections::CollectionRequest,
             routes::collections::AddCollectionItemRequest,
@@ -463,6 +481,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "enrichment", description = "Metadata enrichment — trigger single-item enrichment"),
         (name = "share-tokens", description = "Guest share token management — issue, list, and revoke time-limited share links"),
         (name = "share", description = "Guest access — token-scoped browse and stream via a share link"),
+        (name = "requests", description = "Media requests — provider search, manual fallback, and the admin inbox"),
         (name = "downloads", description = "Offline downloads — request, serve, and manage cached download files"),
         (name = "events", description = "Real-time domain events — SSE stream and the persisted activity feed"),
         (name = "webhooks", description = "Admin-managed webhook destinations for domain events"),
@@ -520,6 +539,9 @@ pub struct AppState {
     /// Guest sharing: admin-issued, time-limited share tokens scoped to one
     /// library or one item, plus guest scope resolution.
     pub share_service: ShareService,
+    /// Non-admin media requests: provider snapshots, manual fallback, admin
+    /// inbox, and resolution.
+    pub request_service: MediaRequestService,
     /// OIDC single sign-on. None when OIDC is not configured.
     pub oidc_service: Option<OidcService>,
     /// Direct-play streaming: item lookup, content-type, range parsing.
@@ -700,6 +722,7 @@ impl AppState {
             profile_service: ProfileService::new(pool.clone()),
             device_service: DeviceService::new(pool.clone()),
             share_service: ShareService::new(pool.clone()),
+            request_service: MediaRequestService::new(pool.clone()),
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
             subtitle_service: SubtitleService::new(pool.clone()),
@@ -896,6 +919,7 @@ impl AppState {
         self.smart_playlist_service = self.smart_playlist_service.with_write_actor(h.clone());
         self.auth_service = self.auth_service.with_write_actor(h.clone());
         self.share_service = self.share_service.with_write_actor(h.clone());
+        self.request_service = self.request_service.with_write_actor(h.clone());
         self.download_service = self.download_service.with_write_actor(h.clone());
         self.override_service = self.override_service.with_write_actor(h.clone());
         self.subtitle_service = self.subtitle_service.with_write_actor(h.clone());
@@ -1133,6 +1157,12 @@ impl axum::extract::FromRef<AppState> for DeviceService {
 impl axum::extract::FromRef<AppState> for ShareService {
     fn from_ref(state: &AppState) -> Self {
         state.share_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for MediaRequestService {
+    fn from_ref(state: &AppState) -> Self {
+        state.request_service.clone()
     }
 }
 
