@@ -488,6 +488,7 @@ impl IntoResponse for ApiError {
                 | ModelError::SessionNotFound(_)
                 | ModelError::DeviceNotFound(_)
                 | ModelError::ScheduledTaskNotFound(_)
+                | ModelError::JobNotFound(_)
                 | ModelError::BackupNotFound(_)
                 | ModelError::ScanScheduleNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)

@@ -127,6 +127,10 @@ pub enum ModelError {
     #[error("scheduled task not found: {0}")]
     ScheduledTaskNotFound(String),
 
+    /// An on-demand job with the given identifier was not found.
+    #[error("job not found: {0}")]
+    JobNotFound(String),
+
     /// The provided string is not a valid UUID identifier.
     ///
     /// The stored value is truncated to 100 characters to bound error
