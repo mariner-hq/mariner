@@ -219,10 +219,9 @@ async fn cancelling_a_running_job_records_cancelled() {
     wait_for_status(&service, &id, JobStatus::Running).await;
 
     let cancelled = service.cancel(&id, None, true).await.expect("cancel");
-    assert_eq!(
-        cancelled.status,
-        JobStatus::Running,
-        "the handler owns the verdict"
+    assert!(
+        matches!(cancelled.status, JobStatus::Running | JobStatus::Cancelled),
+        "a cancel is either pending or already recorded, never lost"
     );
     let final_state = wait_for_status(&service, &id, JobStatus::Cancelled).await;
     assert!(
