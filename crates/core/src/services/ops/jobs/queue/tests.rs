@@ -229,8 +229,19 @@ async fn cancelling_a_running_job_records_cancelled() {
         "the stop request is persisted"
     );
 
-    let runs = service.runs(&id, 10).await.expect("runs");
-    assert_eq!(runs[0].status, "cancelled");
+    // The verdict is persisted before the attempt-history row; poll briefly.
+    let mut runs = Vec::new();
+    for _ in 0..100 {
+        runs = service.runs(&id, 10).await.expect("runs");
+        if !runs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        runs.first().map(|run| run.status.as_str()),
+        Some("cancelled")
+    );
     service.shutdown().await;
 }
 
