@@ -7,15 +7,13 @@
 //! signal and per-kind counters are caches rebuilt from it at boot.
 
 use super::super::{
-    CancelToken, ExecutorRegistry, JobContext, JobError, JobKindInfo, JobOrigin, JobOutcome,
-    JobProgressUpdate, ProgressReporter, ProgressSink, RecoverPolicy,
+    CancelToken, ExecutorRegistry, JobContext, JobError, JobKindInfo, JobOrigin, ProgressReporter,
+    RecoverPolicy,
 };
-use crate::events::{EventBus, JobProgressChanged, JobStateChanged};
+use crate::events::{EventBus, JobStateChanged};
 use crate::{JobId, JobStatus, UserId, WaitingReason};
 use mariner_db::models::error::ModelError;
-use mariner_db::models::job::{
-    self, Job as JobRow, JobFilter, JobProgress, JobRun, NewJob, NewJobRun,
-};
+use mariner_db::models::job::{self, Job as JobRow, NewJobRun};
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -29,18 +27,14 @@ use tokio::sync::Notify;
 
 use futures_util::FutureExt;
 
+use super::run_support::{retry_backoff_seconds, QueueProgressSink, Verdict};
+
 /// Hard ceiling on queued+running jobs, so a runaway caller cannot grow the
 /// table without bound. Per-owner quotas are the calling feature's business.
-const MAX_QUEUED_JOBS: i64 = 1_000;
+pub(super) const MAX_QUEUED_JOBS: i64 = 1_000;
 
 /// Bounded wait for running handlers to unwind during shutdown.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
-
-/// Retry backoff: `base`, 2×, 4× … capped at one hour.
-fn retry_backoff_seconds(base: i64, attempts: i64) -> i64 {
-    let exponent = attempts.saturating_sub(1).clamp(0, 7) as u32;
-    base.max(0).saturating_mul(1_i64 << exponent).min(3_600)
-}
 
 /// Errors from the queue. Mapped to HTTP statuses by the API layer.
 #[derive(Debug, Error)]
@@ -166,7 +160,7 @@ impl EnqueueOutcome {
 
 /// Bumped by the dispatcher to decide when to wake.
 #[derive(Debug, Default)]
-struct QueueSignal {
+pub(super) struct QueueSignal {
     queued: AtomicU64,
     next_available_at: AtomicI64,
 }
@@ -187,9 +181,9 @@ impl QueueSignal {
     }
 }
 
-struct RunningEntry {
+pub(super) struct RunningEntry {
     kind: &'static str,
-    cancel: CancelToken,
+    pub(super) cancel: CancelToken,
 }
 
 /// The politeness predicate: `true` means "defer queue work right now".
@@ -198,19 +192,19 @@ type PolitenessGate = Arc<dyn Fn() -> bool + Send + Sync>;
 /// On-demand job engine. Cheap to clone (all state is shared).
 #[derive(Clone)]
 pub struct QueueService {
-    pool: SqlitePool,
-    write_actor: Option<WriteActorHandle>,
-    registry: ExecutorRegistry,
-    config: QueueConfig,
-    events: Option<EventBus>,
-    signal: Arc<QueueSignal>,
-    notify: Arc<Notify>,
+    pub(super) pool: SqlitePool,
+    pub(super) write_actor: Option<WriteActorHandle>,
+    pub(super) registry: ExecutorRegistry,
+    pub(super) config: QueueConfig,
+    pub(super) events: Option<EventBus>,
+    pub(super) signal: Arc<QueueSignal>,
+    pub(super) notify: Arc<Notify>,
     stopping: CancelToken,
     shutting_down: Arc<AtomicBool>,
     started: Arc<AtomicBool>,
-    running: Arc<Mutex<HashMap<JobId, RunningEntry>>>,
+    pub(super) running: Arc<Mutex<HashMap<JobId, RunningEntry>>>,
     /// kind → instant it started parking.
-    parked: Arc<Mutex<HashMap<String, Instant>>>,
+    pub(super) parked: Arc<Mutex<HashMap<String, Instant>>>,
     politeness: Arc<Mutex<Option<PolitenessGate>>>,
 }
 
@@ -257,13 +251,13 @@ impl QueueService {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(gate);
     }
 
-    fn wa(&self) -> Result<&WriteActorHandle, QueueError> {
+    pub(super) fn wa(&self) -> Result<&WriteActorHandle, QueueError> {
         self.write_actor
             .as_ref()
             .ok_or(QueueError::WriteActorNotConfigured)
     }
 
-    fn now() -> i64 {
+    pub(super) fn now() -> i64 {
         crate::util::now_secs().unwrap_or(0)
     }
 
@@ -275,208 +269,6 @@ impl QueueService {
     /// Every registered kind with its queue metadata (admin discovery).
     pub fn job_kinds(&self) -> Vec<JobKindInfo> {
         self.registry.kind_infos()
-    }
-
-    // ------------------------------------------------------------------
-    // Producer surface
-    // ------------------------------------------------------------------
-
-    /// Enqueue one-off work. Coalesces on `dedupe_key` while a job is active.
-    pub async fn enqueue(&self, request: EnqueueRequest) -> Result<EnqueueOutcome, QueueError> {
-        let executor = self
-            .registry
-            .get(&request.kind)
-            .ok_or_else(|| QueueError::UnknownKind(request.kind.clone()))?;
-        let policy = executor
-            .queue_policy()
-            .ok_or_else(|| QueueError::NotQueueable(request.kind.clone()))?;
-        if !request.config.is_object() {
-            return Err(QueueError::InvalidPayload);
-        }
-        if executor.requires_subject() && request.subject.is_none() {
-            return Err(QueueError::InvalidPayload);
-        }
-        let wa = self.wa()?;
-
-        if let Some(key) = request.dedupe_key.as_deref() {
-            if let Some(existing) = job::find_active_by_dedupe_key(&self.pool, key).await? {
-                // Coalescing is owner-scoped: never hand one account another
-                // account's job row.
-                if existing.owner_user_id != request.owner_user_id {
-                    return Err(QueueError::InvalidPayload);
-                }
-                return Ok(EnqueueOutcome::Existing(existing));
-            }
-        }
-
-        let queued = job::queued_stats(&self.pool).await?.queued;
-        if queued + self.running_count() as i64 >= MAX_QUEUED_JOBS {
-            return Err(QueueError::Full);
-        }
-
-        let now = Self::now();
-        let new = NewJob {
-            id: JobId::new(),
-            kind: request.kind.clone(),
-            subject: request.subject,
-            config: request.config.to_string(),
-            priority: request.priority_override.unwrap_or(policy.priority),
-            available_at: now,
-            max_attempts: policy.max_attempts,
-            max_interruptions: policy.max_interruptions,
-            dedupe_key: request.dedupe_key,
-            owner_user_id: request.owner_user_id,
-            created_at: now,
-        };
-        let job = match job::insert(wa, &new).await {
-            Ok(job) => job,
-            // A racing enqueue won the dedupe key — return its job.
-            Err(error) => {
-                if let Some(key) = new.dedupe_key.as_deref() {
-                    if let Some(existing) = job::find_active_by_dedupe_key(&self.pool, key).await? {
-                        if existing.owner_user_id == new.owner_user_id {
-                            return Ok(EnqueueOutcome::Existing(existing));
-                        }
-                        return Err(QueueError::InvalidPayload);
-                    }
-                }
-                return Err(error.into());
-            }
-        };
-
-        let is_parked = self
-            .parked
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains_key(job.kind.as_str());
-        if is_parked {
-            let _ = job::set_waiting_reason(wa, &job.id, Some(WaitingReason::PlaybackActive), now)
-                .await;
-        }
-        self.publish_state(&job.id, JobStatus::Queued).await;
-        self.refresh_signal().await;
-        self.notify.notify_one();
-        Ok(EnqueueOutcome::Created(job))
-    }
-
-    // ------------------------------------------------------------------
-    // Admin/read surface
-    // ------------------------------------------------------------------
-
-    pub async fn list(
-        &self,
-        filter: JobFilter,
-    ) -> Result<(Vec<mariner_db::models::JobListRow>, i64), QueueError> {
-        let rows = job::list(&self.pool, &filter).await?;
-        let total = job::count(&self.pool, &filter).await?;
-        Ok((rows, total))
-    }
-
-    pub async fn get(&self, id: &JobId) -> Result<JobRow, QueueError> {
-        job::find_by_id(&self.pool, id)
-            .await?
-            .ok_or_else(|| QueueError::NotFound(id.to_string()))
-    }
-
-    /// Detail with the owner's name (admin detail/cancel/retry responses).
-    pub async fn get_with_owner(
-        &self,
-        id: &JobId,
-    ) -> Result<mariner_db::models::JobListRow, QueueError> {
-        job::find_by_id_with_owner(&self.pool, id)
-            .await?
-            .ok_or_else(|| QueueError::NotFound(id.to_string()))
-    }
-
-    pub async fn runs(&self, id: &JobId, limit: i64) -> Result<Vec<JobRun>, QueueError> {
-        Ok(job::recent_runs(&self.pool, id, limit).await?)
-    }
-
-    /// Cancel a job: queued jobs transition immediately; running jobs are asked
-    /// to stop and the handler records the verdict. Terminal jobs are returned
-    /// unchanged (idempotent).
-    pub async fn cancel(
-        &self,
-        id: &JobId,
-        viewer: Option<&UserId>,
-        is_admin: bool,
-    ) -> Result<JobRow, QueueError> {
-        // Read first: a missing job is a 404 even on a misconfigured writer.
-        let current = self.get(id).await?;
-        if let Some(viewer) = viewer {
-            if !is_admin && current.owner_user_id.as_ref() != Some(viewer) {
-                return Err(QueueError::NotFound(id.to_string()));
-            }
-        }
-        let wa = self.wa()?;
-        let now = Self::now();
-        match current.status {
-            JobStatus::Queued => {
-                if !job::cancel_queued(wa, id, now).await? {
-                    // It was claimed between our read and the guarded write.
-                    job::request_cancel(wa, id, now).await?;
-                    self.cancel_running_token(id);
-                }
-            }
-            JobStatus::Running => {
-                job::request_cancel(wa, id, now).await?;
-                self.cancel_running_token(id);
-            }
-            JobStatus::Succeeded | JobStatus::Failed | JobStatus::Cancelled => {}
-        }
-        let updated = self.get(id).await?;
-        self.publish_state(&updated.id, updated.status).await;
-        self.refresh_signal().await;
-        Ok(updated)
-    }
-
-    /// Retry a failed/cancelled job in place: same row, fresh budgets, history
-    /// preserved in `job_runs`.
-    pub async fn retry(
-        &self,
-        id: &JobId,
-        viewer: Option<&UserId>,
-        is_admin: bool,
-    ) -> Result<JobRow, QueueError> {
-        let current = self.get(id).await?;
-        if let Some(viewer) = viewer {
-            if !is_admin && current.owner_user_id.as_ref() != Some(viewer) {
-                return Err(QueueError::NotFound(id.to_string()));
-            }
-        }
-        let queueable = self
-            .registry
-            .get(&current.kind)
-            .is_some_and(|executor| executor.queue_policy().is_some());
-        if !queueable {
-            return Err(QueueError::NotQueueable(current.kind.clone()));
-        }
-        let wa = self.wa()?;
-        if !matches!(current.status, JobStatus::Failed | JobStatus::Cancelled) {
-            return Err(QueueError::NotRetryable(current.status));
-        }
-        if !job::reset_for_retry(&self.pool, wa, id, Self::now()).await? {
-            // Lost a race with another transition — report the current state.
-            return Err(QueueError::NotRetryable(self.get(id).await?.status));
-        }
-        let updated = self.get(id).await?;
-        self.publish_state(&updated.id, updated.status).await;
-        self.refresh_signal().await;
-        self.notify.notify_one();
-        Ok(updated)
-    }
-
-    /// Cancel the in-memory token for a running job, when this process owns it.
-    fn cancel_running_token(&self, id: &JobId) {
-        let token = self
-            .running
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(id)
-            .map(|entry| entry.cancel.clone());
-        if let Some(token) = token {
-            token.cancel();
-        }
     }
 
     // ------------------------------------------------------------------
@@ -959,7 +751,7 @@ impl QueueService {
         self.notify.notify_waiters();
     }
 
-    fn running_count(&self) -> usize {
+    pub(super) fn running_count(&self) -> usize {
         self.running
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -987,14 +779,14 @@ impl QueueService {
             .is_some_and(|gate| gate())
     }
 
-    async fn refresh_signal(&self) {
+    pub(super) async fn refresh_signal(&self) {
         if let Ok(stats) = job::queued_stats(&self.pool).await {
             self.signal
                 .set(stats.queued.max(0) as u64, stats.min_available_at);
         }
     }
 
-    async fn publish_state(&self, id: &JobId, status: JobStatus) {
+    pub(super) async fn publish_state(&self, id: &JobId, status: JobStatus) {
         if let Some(events) = &self.events {
             events
                 .publish(&JobStateChanged {
@@ -1036,97 +828,6 @@ impl QueueService {
         .await
         {
             tracing::warn!(job_id = %row.id, error = %error, "queue: run history write failed");
-        }
-    }
-}
-
-/// Outcome of one run, after unwinding and timeout handling.
-enum Verdict {
-    Succeeded(JobOutcome),
-    Failed(String),
-    Cancelled,
-    Panicked(String),
-}
-
-impl Verdict {
-    fn from_run(
-        result: Result<Result<JobOutcome, JobError>, Box<dyn std::any::Any + Send>>,
-    ) -> Self {
-        match result {
-            Ok(Ok(outcome)) => Verdict::Succeeded(outcome),
-            Ok(Err(error)) => Verdict::Failed(error.to_string()),
-            Err(panic) => {
-                let message = panic
-                    .downcast_ref::<&str>()
-                    .map(|value| (*value).to_owned())
-                    .or_else(|| panic.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "unknown panic".to_owned());
-                Verdict::Panicked(message)
-            }
-        }
-    }
-}
-
-/// Persists a handler's progress (throttled) and publishes the numeric event.
-struct QueueProgressSink {
-    service: QueueService,
-    last_write: Mutex<Option<Instant>>,
-    last_update: Mutex<Option<JobProgressUpdate>>,
-}
-
-impl QueueProgressSink {
-    fn new(service: QueueService) -> Self {
-        Self {
-            service,
-            last_write: Mutex::new(None),
-            last_update: Mutex::new(None),
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl ProgressSink for QueueProgressSink {
-    async fn report(&self, job_id: JobId, update: JobProgressUpdate) {
-        {
-            let mut last = self
-                .last_update
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if last.as_ref() == Some(&update) {
-                return;
-            }
-            *last = Some(update);
-        }
-        {
-            let mut last = self
-                .last_write
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if last.is_some_and(|instant| instant.elapsed() < Duration::from_secs(1)) {
-                return;
-            }
-            *last = Some(Instant::now());
-        }
-        let Ok(wa) = self.service.wa() else {
-            return;
-        };
-        let now = QueueService::now();
-        let stored = JobProgress {
-            done: update.done,
-            total: update.total,
-            unit: update.unit,
-            rate: update.rate,
-        };
-        let _ = job::set_progress(wa, &job_id, &stored, now).await;
-        if let Some(events) = &self.service.events {
-            events
-                .publish(&JobProgressChanged {
-                    job_id: job_id.to_string(),
-                    done: update.done,
-                    total: update.total,
-                    unit: update.unit.as_str().to_owned(),
-                })
-                .await;
         }
     }
 }
