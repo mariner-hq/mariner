@@ -4,7 +4,7 @@
 //! far along it is, why it is waiting, and the attempt history. Progress is
 //! numeric so the client owns every user-facing string.
 
-use mariner_core::{Job, JobListRow, JobRun};
+use mariner_core::{JobListRow, JobRun};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -47,40 +47,6 @@ pub struct JobResponse {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
-}
-
-impl JobResponse {
-    /// Build a DTO from a domain row plus its catalog label.
-    pub fn from_job(job: &Job, label: &str) -> Self {
-        let progress = job.progress_done.and_then(|done| {
-            job.progress_unit.as_ref().map(|unit| JobProgressResponse {
-                done,
-                total: job.progress_total,
-                unit: unit.as_str().to_owned(),
-                rate: job.progress_rate,
-            })
-        });
-        Self {
-            id: job.id.to_string(),
-            kind: job.kind.clone(),
-            label: label.to_owned(),
-            subject: job.subject.clone(),
-            status: job.status.as_str().to_owned(),
-            priority: job.priority,
-            attempts: job.attempts,
-            max_attempts: job.max_attempts,
-            interruptions: job.interruptions,
-            max_interruptions: job.max_interruptions,
-            owner_user_id: job.owner_user_id.as_ref().map(ToString::to_string),
-            owner_username: None,
-            progress,
-            waiting_reason: job.waiting_reason.map(|reason| reason.as_str().to_owned()),
-            error: job.error.clone(),
-            created_at: job.created_at,
-            started_at: job.started_at,
-            finished_at: job.finished_at,
-        }
-    }
 }
 
 impl JobResponse {

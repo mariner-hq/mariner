@@ -122,6 +122,9 @@ pub struct SchedulerService {
     events: Option<crate::events::EventBus>,
     running: Arc<Mutex<HashSet<ScheduledTaskId>>>,
     dispatch_slots: Arc<Semaphore>,
+    /// Set after the queue exists (the queue needs the registry this service
+    /// also owns): `run_now` enqueues queueable kinds through it.
+    queue: Option<Arc<tokio::sync::OnceCell<crate::services::QueueService>>>,
 }
 
 impl SchedulerService {
@@ -133,7 +136,17 @@ impl SchedulerService {
             events: None,
             running: Arc::new(Mutex::new(HashSet::new())),
             dispatch_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_DISPATCH)),
+            queue: None,
         }
+    }
+
+    /// Attach the lazily-initialised queue handle (wired from `main.rs`).
+    pub fn with_queue(
+        mut self,
+        queue: Arc<tokio::sync::OnceCell<crate::services::QueueService>>,
+    ) -> Self {
+        self.queue = Some(queue);
+        self
     }
 
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
@@ -253,6 +266,27 @@ impl SchedulerService {
                     id.to_string(),
                 ))
             })?;
+        // A queueable kind must run through the queue; otherwise
+        // an operator-triggered run bypasses timeout/cancel/politeness.
+        if let Some(queue) = self.queue.as_ref().and_then(|cell| cell.get()).cloned() {
+            if self
+                .registry
+                .get(&task.kind)
+                .is_some_and(|executor| executor.queue_policy().is_some())
+            {
+                let config =
+                    serde_json::from_str(&task.config).unwrap_or_else(|_| serde_json::json!({}));
+                queue
+                    .enqueue(
+                        super::super::queue::EnqueueRequest::new(task.kind.clone())
+                            .subject(task.subject.clone())
+                            .config(config),
+                    )
+                    .await
+                    .map_err(|e| ServiceError::InvalidInput(e.to_string()))?;
+                return Ok(());
+            }
+        }
         let this = self.clone();
         let slots = Arc::clone(&self.dispatch_slots);
         tokio::spawn(async move {

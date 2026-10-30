@@ -16,7 +16,7 @@
 --     blocks a fresh request; the service reuses a ready artifact instead.
 --   - The claim index leads with `priority DESC` to match the dispatcher's
 --     ORDER BY exactly. It is partial (`status = 'queued'`) so terminal history
---     never enters it; `crates/db/src/models/job/tests.rs` asserts the plan.
+--     never enters it.
 --   - `owner_user_id` CASCADEs with the account: a deleted user's one-off jobs
 --     have no independent identity worth preserving (ADR-074, allowlisted).
 --   - `job_runs` mirrors `task_runs`: one row per attempt, bounded history, and

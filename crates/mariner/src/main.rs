@@ -979,12 +979,15 @@ async fn run() {
         if let Err(e) = queue.start().await {
             tracing::warn!(error = %e, "job queue failed to start");
         }
+        let queue_cell = std::sync::Arc::new(tokio::sync::OnceCell::new());
+        let _ = queue_cell.set(queue.clone());
         state = state.with_queue_service(queue);
 
         let scheduler = SchedulerService::new(pool.clone(), registry)
             .with_write_actor(write_actor_handle.clone())
             .with_events(state.events.clone())
-            .with_max_concurrent_jobs(config.scheduler.max_concurrent_jobs);
+            .with_max_concurrent_jobs(config.scheduler.max_concurrent_jobs)
+            .with_queue(queue_cell);
         if let Err(e) = scheduler.ensure_seeded().await {
             tracing::warn!(error = %e, "scheduled-task seeding failed");
         }

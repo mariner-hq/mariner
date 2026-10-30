@@ -526,6 +526,8 @@ impl QueueService {
                 Ok(None) => break,
                 Err(error) => {
                     tracing::warn!(error = %error, "queue: claim failed");
+                    // Nobody will notify for a transient DB failure; retry soon.
+                    self.signal.set(self.signal.queued(), Some(now + 5));
                     break;
                 }
             };
@@ -829,6 +831,8 @@ impl QueueService {
         {
             tracing::warn!(job_id = %row.id, error = %error, "queue: run history write failed");
         }
+        // Keep the per-job history bounded.
+        let _ = job::prune_runs(&self.pool, wa, &row.id, 50).await;
     }
 }
 
