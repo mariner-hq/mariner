@@ -70,6 +70,12 @@ describe("request hooks", () => {
     expect(searchMock).toHaveBeenCalledWith({ query: "Inception", media_type: "movie" });
   });
 
+  it("searches both media types when the filter is all", async () => {
+    const { result } = renderHookWithProvider(() => useRequestSearch("all", "Matrix"));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(searchMock).toHaveBeenCalledWith({ query: "Matrix" });
+  });
+
   it("lists the caller's page and withdraws by id", async () => {
     const mine = renderHookWithProvider(() => useMyRequests(0));
     await waitFor(() => expect(mine.result.current.isSuccess).toBe(true));

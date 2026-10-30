@@ -2,7 +2,6 @@ import { Badge } from "@/components/ui/Badge";
 import { ArtImage } from "@/components/ui/ArtImage";
 import type { MediaRequestCandidate } from "@/features/requests/hooks/use-requests";
 import { mediaTypeLabel } from "@/features/requests/lib/request-utils";
-import { formatProvider } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +15,6 @@ export function RequestResultCard({
   candidate: MediaRequestCandidate;
   onSelect: (candidate: MediaRequestCandidate) => void;
 }) {
-  const provider = formatProvider(candidate.provider) ?? candidate.provider;
   const mediaType = mediaTypeLabel(candidate.media_type) ?? candidate.media_type;
 
   return (
@@ -46,10 +44,15 @@ export function RequestResultCard({
             )}
           </h3>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <Badge variant="outline">{provider}</Badge>
             <Badge variant="outline">{mediaType}</Badge>
             {candidate.in_library && (
-              <Badge variant="accent">{strings.requests.inLibrary}</Badge>
+              <Badge
+                variant="accent"
+                title={strings.requests.inLibraryTitle}
+                className="px-1.5 py-0 text-[10px] uppercase"
+              >
+                {strings.requests.inLibrary}
+              </Badge>
             )}
           </div>
         </div>

@@ -186,16 +186,16 @@ describe("AdminHealthPage", () => {
 
     // Page 1: first movie row, "Page 1 of 2" label, Next enabled.
     expect(await screen.findByText("/media/movies/Odd File (2010).mkv")).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.pageLabel(1, 2))).toBeInTheDocument();
-    const next = screen.getByRole("button", { name: strings.admin.healthReal.nextPage });
+    expect(screen.getByText(strings.common.pagination.pageLabel(1, 2))).toBeInTheDocument();
+    const next = screen.getByRole("button", { name: strings.common.pagination.next });
     expect(next).not.toBeDisabled();
 
     // Advance to page 2: second movie row appears, Previous enabled, Next disabled.
     fireEvent.click(next);
     expect(await screen.findByText("/media/movies/Stuck File.mkv")).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.pageLabel(2, 2))).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: strings.admin.healthReal.prevPage })).not.toBeDisabled();
-    expect(screen.getByRole("button", { name: strings.admin.healthReal.nextPage })).toBeDisabled();
+    expect(screen.getByText(strings.common.pagination.pageLabel(2, 2))).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.common.pagination.previous })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: strings.common.pagination.next })).toBeDisabled();
   });
 
   it("opens the manual-resolve dialog for a movie row and a show row", async () => {
@@ -243,6 +243,6 @@ describe("AdminHealthPage", () => {
     // Both columns + the missing bucket show the empty state.
     expect(screen.getAllByText(strings.admin.healthReal.empty)).toHaveLength(3);
     // No pagination controls when a column has a single page.
-    expect(screen.queryByRole("button", { name: strings.admin.healthReal.nextPage })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.common.pagination.next })).not.toBeInTheDocument();
   });
 });

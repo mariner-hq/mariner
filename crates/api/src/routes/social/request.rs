@@ -70,17 +70,23 @@ pub struct AdminRequestQuery {
 #[derive(Debug, Deserialize)]
 pub struct SearchRequestsQuery {
     pub query: String,
-    pub media_type: String,
+    /// `movie`, `tv`, or omitted to search both types in one request.
+    #[serde(default)]
+    pub media_type: Option<String>,
 }
 
-/// Search every configured match provider for movies or TV shows.
+/// Search every configured match provider for movies and/or TV shows.
 #[utoipa::path(
     get,
     path = "/api/v1/requests/search",
     tag = "requests",
     params(
         ("query" = String, Query, description = "Free-text title search"),
-        ("media_type" = String, Query, description = "movie or tv"),
+        (
+            "media_type" = Option<String>,
+            Query,
+            description = "movie, tv, or omit to search both"
+        ),
     ),
     responses(
         (status = 200, description = "Provider candidates", body = Vec<MediaRequestCandidateResponse>),
@@ -98,31 +104,52 @@ async fn search(
     Query(query): Query<SearchRequestsQuery>,
 ) -> Result<Json<Vec<MediaRequestCandidateResponse>>, ApiError> {
     let enrichment = enrichment.ok_or_else(provider_unavailable)?;
-    let library_type = parse_library_type(&query.media_type)?;
+    let library_types = parse_search_types(query.media_type.as_deref())?;
     let query_text = validate_query(&query.query)?;
-    let candidates = enrichment
-        .search_candidates(&query_text, library_type)
-        .await
-        .map_err(provider_error)?;
 
-    let request_type = match library_type {
-        LibraryType::Movie => RequestMediaType::Movie,
-        LibraryType::Tv => RequestMediaType::Tv,
-        _ => {
-            return Err(ApiError::UnprocessableEntity(
-                "media_type must be 'movie' or 'tv'".into(),
-            ))
-        }
-    };
-    let keys: Vec<(String, String)> = candidates
+    // The two type searches are independent provider calls — run them
+    // concurrently so "all" is not slower than one type.
+    let searches = library_types
         .iter()
-        .map(|candidate| (candidate.provider.clone(), candidate.provider_id.clone()))
-        .collect();
+        .map(|library_type| enrichment.search_candidates(&query_text, *library_type));
+    let results = futures::future::join_all(searches).await;
+
+    let mut candidates = Vec::new();
+    let mut last_error: Option<EnrichmentError> = None;
+    for outcome in results {
+        match outcome {
+            Ok(mut hits) => candidates.append(&mut hits),
+            // One type having no configured providers must not hide the other
+            // type's results when the caller asked for both.
+            Err(EnrichmentError::Gateway(GatewayError::NoMatchProvider(_)))
+                if library_types.len() > 1 => {}
+            Err(error) => last_error = Some(error),
+        }
+    }
+    if candidates.is_empty() {
+        if let Some(error) = last_error {
+            return Err(provider_error(error));
+        }
+    }
+
     let viewer = auth.viewer(&state.library_service).await?;
-    let in_library = state
-        .request_service
-        .existing_library_keys(request_type, &keys, &viewer)
-        .await?;
+    let mut in_library = std::collections::HashSet::new();
+    for media_type in [RequestMediaType::Movie, RequestMediaType::Tv] {
+        let keys: Vec<(String, String)> = candidates
+            .iter()
+            .filter(|candidate| request_media_type(&candidate.media_type) == Some(media_type))
+            .map(|candidate| (candidate.provider.clone(), candidate.provider_id.clone()))
+            .collect();
+        if keys.is_empty() {
+            continue;
+        }
+        in_library.extend(
+            state
+                .request_service
+                .existing_library_keys(media_type, &keys, &viewer)
+                .await?,
+        );
+    }
 
     Ok(Json(
         candidates
@@ -163,7 +190,7 @@ async fn create_provider(
     validate_provider_name(&body.provider)?;
     validate_provider_id(&body.provider_id)?;
     let metadata = enrichment
-        .fetch_candidate_details(&body.provider, &body.provider_id, library_type)
+        .fetch_candidate_summary(&body.provider, &body.provider_id, library_type)
         .await
         .map_err(provider_error)?;
     ensure_metadata_matches(&metadata.media_type, library_type)?;
@@ -370,6 +397,25 @@ fn parse_library_type(value: &str) -> Result<LibraryType, ApiError> {
     }
 }
 
+/// Search types for the explorer. An explicit `movie`/`tv` narrows the search;
+/// omitting the parameter searches both — the UI defaults to "all".
+fn parse_search_types(value: Option<&str>) -> Result<Vec<LibraryType>, ApiError> {
+    match value.map(str::trim) {
+        None | Some("") | Some("all") => Ok(vec![LibraryType::Movie, LibraryType::Tv]),
+        Some(other) => Ok(vec![parse_library_type(other)?]),
+    }
+}
+
+/// The request media type of a provider result; music/other are not
+/// requestable.
+fn request_media_type(media_type: &ProviderMediaType) -> Option<RequestMediaType> {
+    match media_type {
+        ProviderMediaType::Movie => Some(RequestMediaType::Movie),
+        ProviderMediaType::Tv => Some(RequestMediaType::Tv),
+        ProviderMediaType::Music | ProviderMediaType::Other(_) => None,
+    }
+}
+
 fn validate_query(value: &str) -> Result<String, ApiError> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -540,6 +586,26 @@ mod tests {
         assert_eq!(body[0]["in_library"], false);
         assert!(body[0]["overview"].as_str().unwrap().contains("dream"));
         assert!(body[0]["poster_url"].as_str().is_some());
+    }
+
+    #[tokio::test]
+    async fn search_without_a_media_type_returns_movies_and_tv() {
+        let (state, _admin_token, _db) = state_with_stub_providers().await;
+        let token = standard_session(&state, "viewer").await;
+        let res = app(state)
+            .oneshot(get("/api/v1/requests/search?query=Matrix", &token))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let types: Vec<&str> = body
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["media_type"].as_str())
+            .collect();
+        assert!(types.contains(&"movie"), "expected a movie hit: {types:?}");
+        assert!(types.contains(&"tv"), "expected a TV hit: {types:?}");
     }
 
     #[tokio::test]

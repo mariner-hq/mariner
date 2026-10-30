@@ -347,6 +347,7 @@ impl MatchProvider for StubProvider {
                         .and_then(|meta| meta.overview.clone())
                         .filter(|value| !value.trim().is_empty()),
                     poster_url: detail.and_then(|meta| meta.poster_url),
+                    alternate_titles: Vec::new(),
                     result,
                 }
             })

@@ -5,7 +5,7 @@ import type { MediaRequest } from "@/features/requests/hooks/use-requests";
 import { mediaTypeLabel } from "@/features/requests/lib/request-utils";
 import { RequestStatusBadge } from "@/features/requests/components/RequestStatusBadge";
 import { RequestThumb } from "@/features/requests/components/RequestThumb";
-import { formatDate, formatProvider } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
 /** One row of the requester's own inbox. */
@@ -16,15 +16,14 @@ export function RequestCard({
   request: MediaRequest;
   onWithdraw: (request: MediaRequest) => void;
 }) {
-  const provider = formatProvider(request.provider);
   const type = mediaTypeLabel(request.media_type);
   const detail =
     request.source === "manual" ? request.description : request.overview;
-  const source =
-    request.source === "manual"
-      ? strings.requests.sourceManual
-      : (provider ?? strings.requests.sourceProvider);
-  const meta = type ?? "";
+  // One badge after the title, on both the user and admin surfaces: the media
+  // type, or "Manual" for a fallback row that has none. The provider name is
+  // not useful to a requester.
+  const badge =
+    type ?? (request.source === "manual" ? strings.requests.sourceManual : null);
 
   return (
     <article className="flex gap-4 rounded-xl border border-outline-variant/30 bg-surface-container p-4">
@@ -40,10 +39,11 @@ export function RequestCard({
                 </span>
               )}
             </h2>
-            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-on-surface-variant">
-              <Badge variant="outline">{source}</Badge>
-              {meta && <span>{meta}</span>}
-            </p>
+            {badge && (
+              <p className="mt-1 text-xs text-on-surface-variant">
+                <Badge variant="outline">{badge}</Badge>
+              </p>
+            )}
           </div>
           <RequestStatusBadge status={request.status} />
         </div>

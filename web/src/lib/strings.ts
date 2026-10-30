@@ -31,6 +31,12 @@ export const strings = {
     scrollLeft: "Scroll left",
     scrollRight: "Scroll right",
     activeNow: "Active now",
+    pagination: {
+      label: "Pagination",
+      previous: "Previous",
+      next: "Next",
+      pageLabel: (page: number, totalPages: number) => `Page ${page} of ${totalPages}`,
+    },
   },
   /** Library-type chip labels — shared by the setup wizard and admin. */
   libraryTypes: {
@@ -1009,7 +1015,6 @@ export const strings = {
         declined: "Declined",
         exists: "In library",
       },
-      source: "Source",
       request: "Request",
       requestedBy: "Requested by",
       requested: "Requested",
@@ -1030,7 +1035,6 @@ export const strings = {
       error: "Couldn't update that request.",
       alreadyHandled: "That request was already handled.",
       manual: "Manual",
-      provider: "Provider",
     },
     comingSoon: {
       title: "Not available in this build",
@@ -1266,10 +1270,6 @@ export const strings = {
       extrasBadge: (n: number) => `${n} unassigned extra file${n === 1 ? "" : "s"}`,
       /** Aggregated info line for standalone TV files with no parent show. */
       orphanExtras: (n: number) => `${n} unassigned file${n === 1 ? "" : "s"} with no parent show`,
-      /** Real pagination on the Movies / TV shows columns. */
-      prevPage: "Previous",
-      nextPage: "Next",
-      pageLabel: (page: number, totalPages: number) => `Page ${page} of ${totalPages}`,
       pipeline: "Library pipeline status",
       remove: "Remove from library",
       retry: "Retry",
@@ -1598,19 +1598,21 @@ export const strings = {
   requests: {
     title: "Requests",
     body: "Ask for a movie or show that isn't in the library yet.",
-    requestSomething: "Request something",
     requestTitle: (title: string) => `Request ${title}`,
     tabs: {
       mine: "My requests",
       explore: "Explore",
     },
     exploreIntroTitle: "Find something to request",
-    exploreIntroBody: "Search the configured metadata providers for movies or TV shows.",
-    inLibrary: "In library",
+    exploreIntroBody:
+      "Search the configured metadata providers for movies and TV shows at once, or narrow it down.",
+    inLibrary: "Owned",
+    inLibraryTitle: "Already in the library",
     alreadyInLibrary: "This title is already in your library — you can still request it.",
     composerTitle: "Request this title",
     composerBody: "Send it to the server owner with an optional note.",
     mediaType: "Type",
+    allTypes: "All",
     movies: "Movies",
     tvShows: "TV shows",
     searchLabel: "Search titles",
@@ -1641,12 +1643,11 @@ export const strings = {
     withdrawing: "Withdrawing…",
     emptyTitle: "No requests yet",
     emptyBody: "Ask for a movie or show that isn't in the library yet.",
-    sourceProvider: "Provider",
     sourceManual: "Manual",
     statusPending: "Waiting",
     statusAdded: "Added!",
     statusDeclined: "Declined",
-    statusExists: "Already in the library",
+    statusExists: "Owned",
     requested: (date: string) => `Requested ${date}`,
     mediaTypeLabels: {
       movie: "Movie",
@@ -1657,9 +1658,6 @@ export const strings = {
     providerNotConfigured: "Search isn't configured on this server.",
     tooManySearches: "Too many searches — try again in a moment.",
     previewNotFound: "That title is no longer available — search again.",
-    pageLabel: (page: number, total: number) => `Page ${page} of ${total}`,
-    previous: "Previous",
-    next: "Next",
   },
   downloads: {
     title: "Downloads",

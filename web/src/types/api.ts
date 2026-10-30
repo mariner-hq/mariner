@@ -2405,7 +2405,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Search every configured match provider for movies or TV shows. */
+        /** Search every configured match provider for movies and/or TV shows. */
         get: operations["search"];
         put?: never;
         post?: never;
@@ -12608,8 +12608,8 @@ export interface operations {
             query: {
                 /** @description Free-text title search */
                 query: string;
-                /** @description movie or tv */
-                media_type: string;
+                /** @description movie, tv, or omit to search both */
+                media_type?: string;
             };
             header?: never;
             path?: never;

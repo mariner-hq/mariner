@@ -11,8 +11,15 @@ export type MediaRequestList = components["schemas"]["MediaRequestListResponse"]
 /** Page size for the user's own request list. */
 export const REQUEST_PAGE_SIZE = 20;
 
+/** Fixed page size for the Explore results — the gateway caps the upstream
+ *  shortlist, so the page is sliced locally. */
+export const EXPLORE_PAGE_SIZE = 12;
+
+/** Explore's type filter; "all" searches movies and TV in one request. */
+export type RequestMediaTypeFilter = "all" | "movie" | "tv";
+
 /** Provider meta-search, run only for an explicitly submitted query. */
-export function useRequestSearch(mediaType: string, query: string) {
+export function useRequestSearch(mediaType: RequestMediaTypeFilter, query: string) {
   const text = query.trim();
   return useQuery({
     queryKey: requestKeys.search(mediaType, text),
@@ -20,7 +27,7 @@ export function useRequestSearch(mediaType: string, query: string) {
       assertOk(
         await client.requests.search.get({
           query: text,
-          media_type: mediaType,
+          ...(mediaType === "all" ? {} : { media_type: mediaType }),
         }),
       ),
     enabled: text.length >= 2,

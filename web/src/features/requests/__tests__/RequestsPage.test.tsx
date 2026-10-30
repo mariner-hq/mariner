@@ -136,6 +136,13 @@ describe("RequestsPage", () => {
     expect(screen.getByText(strings.requests.sourceManual)).toBeInTheDocument();
   });
 
+  it("shows one type badge per row and no provider badge", async () => {
+    renderRequests();
+    expect(await screen.findByText("Inception")).toBeInTheDocument();
+    expect(screen.getByText(strings.requests.mediaTypeLabels.movie)).toBeInTheDocument();
+    expect(screen.queryByText("TMDb")).not.toBeInTheDocument();
+  });
+
   it("withdraws a pending request after confirmation", async () => {
     deleteMock.mockResolvedValue({ data: undefined, error: undefined, response: new Response() });
     renderRequests();

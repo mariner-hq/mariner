@@ -800,17 +800,17 @@ impl EnrichmentService {
             .map_err(EnrichmentError::Gateway)
     }
 
-    /// Fetch a provider candidate's full details without an existing media
-    /// item — the request preview/create step. The caller normally has the
-    /// provider name from [`Self::search_candidates`].
-    pub async fn fetch_candidate_details(
+    /// Fetch the lightweight display summary for a selected provider
+    /// candidate — the request create step. Deliberately avoids the full
+    /// detail fetch's credits/people fan-out, which can take seconds.
+    pub async fn fetch_candidate_summary(
         &self,
         provider: &str,
         provider_id: &str,
         library_type: LibraryType,
     ) -> Result<ProviderMetadata, EnrichmentError> {
         self.gateway
-            .fetch_provider_details(provider, provider_id, &library_type)
+            .fetch_provider_summary(provider, provider_id, &library_type)
             .await
             .map_err(EnrichmentError::Gateway)
     }

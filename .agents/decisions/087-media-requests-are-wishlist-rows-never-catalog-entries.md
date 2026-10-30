@@ -17,11 +17,14 @@ A media request records what a non-admin wants, not what the server owns.
 1. A provider request stores a **server-fetched snapshot** of the provider
    item (provider, canonical provider id, movie/TV type, title, year,
    overview, poster, runtime, release date, rating data). The client never
-   supplies the snapshot; it only selects a provider candidate.
+   supplies the snapshot; it only selects a provider candidate. The create
+   path fetches the provider's **lightweight display summary** only — never
+   the full enrichment fetch (credits/people fan-out), which is unrelated to
+   the stored snapshot and can take seconds.
 2. A **manual request** is the provider-unavailable fallback: the user supplies
    a title and an optional description. It is only exposed by the UI when
-   provider search/preview/create is disabled or failing; a healthy search
-   with no matches does not offer it.
+   provider search/create is disabled or failing; a healthy search with no
+   matches does not offer it.
 3. Neither source creates, reserves, or mutates a `media_items` row, a
    library, or any catalog table. Mariner does not acquire media. The admin
    adds the file and scans it, then marks the request `added`.
@@ -33,9 +36,10 @@ A media request records what a non-admin wants, not what the server owns.
 6. There are no per-user quotas, pending caps, duplicate guards, or per-user
    provider-search rate limits in v1. Input-size validation and the provider
    gateway's existing pacing are the only bounds.
-7. `provider_ids` may be read at inbox time to show an informational
-   "in library" link for provider requests. It is not a precondition for
-   `exists` and never applies to manual requests.
+7. `provider_ids` may be read at search/inbox time to show an informational
+   "owned" tag (scoped to the viewer's granted libraries) and an "in library"
+   action for provider requests. It is not a precondition for `exists` and
+   never applies to manual requests.
 
 ## Consequences
 

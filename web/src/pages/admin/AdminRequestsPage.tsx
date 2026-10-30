@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { Pagination } from "@/components/ui/Pagination";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { Tabs } from "@/components/ui/Tabs";
 import { RequestStatusBadge } from "@/features/requests/components/RequestStatusBadge";
@@ -20,7 +21,7 @@ import {
 } from "@/features/requests/hooks/use-admin-requests";
 import { mediaTypeLabel } from "@/features/requests/lib/request-utils";
 import { isApiError } from "@/lib/api";
-import { formatProvider, formatRelativeTime } from "@/lib/format";
+import { formatRelativeTime } from "@/lib/format";
 import { REQUEST_FILTERS, type RequestFilter } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 
@@ -134,36 +135,40 @@ export function AdminRequestsPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>{strings.admin.requests.request}</TableHead>
-                <TableHead>{strings.admin.requests.requestedBy}</TableHead>
-                <TableHead>{strings.admin.requests.requested}</TableHead>
-                <TableHead>{strings.admin.requests.status}</TableHead>
-                <TableHead className="text-right">{strings.admin.requests.actions}</TableHead>
+                <TableHead className="w-[42%]">{strings.admin.requests.request}</TableHead>
+                <TableHead className="w-[20%]">{strings.admin.requests.requestedBy}</TableHead>
+                <TableHead className="w-[14%]">{strings.admin.requests.requested}</TableHead>
+                <TableHead className="w-[12%]">{strings.admin.requests.status}</TableHead>
+                <TableHead className="w-[12%] text-right">
+                  {strings.admin.requests.actions}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {items.map((row) => {
                 const request = row.request;
-                const provider = formatProvider(request.provider);
                 const type = mediaTypeLabel(request.media_type);
-                const source =
-                  request.source === "manual"
-                    ? strings.admin.requests.manual
-                    : (provider ?? strings.admin.requests.provider);
+                // One badge after the title on both surfaces: the media type,
+                // or "Manual" for a fallback row that has none.
+                const badge =
+                  type ??
+                  (request.source === "manual" ? strings.admin.requests.manual : null);
                 const detail =
                   request.source === "manual" ? request.description : request.overview;
                 const libraryTarget =
                   request.media_type === "tv" ? "/show/$id" : "/item/$id";
+                const requester =
+                  row.requester_display_name ?? row.requester_username;
                 return (
                   <TableRow key={request.id} className="align-top">
                     <TableCell>
-                      <div className="flex gap-3">
+                      <div className="flex min-w-0 gap-3">
                         {request.source === "provider" && (
                           <RequestThumb src={request.poster_url} title={request.title} />
                         )}
                         <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-medium text-on-surface">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <span className="truncate font-medium text-on-surface">
                               {request.title}
                               {request.year != null && (
                                 <span className="ml-1 font-normal text-on-surface-variant">
@@ -171,10 +176,15 @@ export function AdminRequestsPage() {
                                 </span>
                               )}
                             </span>
-                            <Badge variant="outline">{source}</Badge>
-                            {type && <Badge variant="outline">{type}</Badge>}
+                            {badge && <Badge variant="outline">{badge}</Badge>}
                             {request.source === "provider" && row.existing_entity_id && (
-                              <Badge variant="accent">{strings.admin.requests.inLibrary}</Badge>
+                              <Badge
+                                variant="accent"
+                                title={strings.admin.requests.inLibrary}
+                                className="px-1.5 py-0 text-[10px] uppercase"
+                              >
+                                {strings.requests.inLibrary}
+                              </Badge>
                             )}
                           </div>
                           {detail && (
@@ -183,30 +193,30 @@ export function AdminRequestsPage() {
                             </p>
                           )}
                           {request.note && (
-                            <p className="whitespace-pre-line text-xs text-on-surface-variant">
+                            <p className="line-clamp-2 whitespace-pre-line text-xs text-on-surface-variant">
                               {request.note}
                             </p>
                           )}
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">
+                    <TableCell className="truncate whitespace-nowrap">
                       <span
-                        className="block font-medium"
+                        className="block truncate font-medium"
                         title={strings.shell.atUsername(row.requester_username)}
                       >
-                        {row.requester_display_name ?? row.requester_username}
+                        {requester}
                       </span>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-on-surface-variant">
+                    <TableCell className="whitespace-nowrap text-xs text-on-surface-variant">
                       {formatRelativeTime(request.created_at)}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="whitespace-nowrap">
                       <RequestStatusBadge status={request.status} />
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="whitespace-nowrap text-right">
                       {request.status === "pending" ? (
-                        <div className="flex justify-end gap-1">
+                        <div className="flex flex-nowrap justify-end gap-1">
                           {row.existing_entity_id ? (
                             <Button asChild variant="outline" size="icon">
                               <Link
@@ -278,29 +288,12 @@ export function AdminRequestsPage() {
             </TableBody>
           </Table>
 
-          {totalPages > 1 && (
-            <div className="mt-4 flex items-center justify-between gap-3 border-t border-outline-variant/20 pt-4">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={page <= 0}
-                onClick={() => setPage((current) => Math.max(0, current - 1))}
-              >
-                {strings.requests.previous}
-              </Button>
-              <span className="text-label-md text-on-surface-variant">
-                {strings.requests.pageLabel(page + 1, totalPages)}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={page >= totalPages - 1}
-                onClick={() => setPage((current) => current + 1)}
-              >
-                {strings.requests.next}
-              </Button>
-            </div>
-          )}
+          <Pagination
+            page={page + 1}
+            totalPages={totalPages}
+            onPrevious={() => setPage((current) => Math.max(0, current - 1))}
+            onNext={() => setPage((current) => current + 1)}
+          />
         </>
       )}
 

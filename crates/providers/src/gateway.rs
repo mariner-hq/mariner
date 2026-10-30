@@ -24,7 +24,9 @@ use std::sync::Arc;
 use crate::error::{GatewayError, ProviderError};
 use crate::pacing::RateLimiter;
 use crate::traits::{FieldEnricher, MatchProvider, RateLimit};
-use crate::types::{ProviderCandidate, ProviderMediaType, ProviderMetadata, ProviderSearchResult};
+use crate::types::{
+    ProviderCandidate, ProviderMediaType, ProviderMetadata, ProviderSearchHit, ProviderSearchResult,
+};
 use mariner_types::LibraryType;
 use mariner_types::ParsedFilename;
 
@@ -48,6 +50,62 @@ fn years_compatible(a: Option<i64>, b: Option<i64>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => (a - b).abs() <= 1,
         _ => true,
+    }
+}
+
+/// Show-equality for titles: exact after normalization, or equal once the
+/// leading article is dropped ("The Matrix" / "Matrix").
+fn titles_similar(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    strip_leading_article(a) == strip_leading_article(b)
+}
+
+fn strip_leading_article(title: &str) -> &str {
+    title
+        .strip_prefix("the ")
+        .or_else(|| title.strip_prefix("a "))
+        .or_else(|| title.strip_prefix("an "))
+        .unwrap_or(title)
+}
+
+/// Whether an incoming provider hit is the same title as an existing
+/// candidate. Providers localize titles differently — TMDb returns the
+/// English title plus the original-language one as an alias, TVDb may return
+/// only the localized title — so any normalized title or alias overlap counts
+/// as the same work.
+fn titles_overlap(candidate: &ProviderCandidate, title: &str, aliases: &[String]) -> bool {
+    let existing: Vec<String> = std::iter::once(candidate.title.as_str())
+        .chain(candidate.title_aliases.iter().map(String::as_str))
+        .map(normalize_title)
+        .filter(|value| !value.is_empty())
+        .collect();
+    if existing.is_empty() {
+        return false;
+    }
+    std::iter::once(title)
+        .chain(aliases.iter().map(String::as_str))
+        .map(normalize_title)
+        .filter(|value| !value.is_empty())
+        .any(|incoming| {
+            existing
+                .iter()
+                .any(|known| titles_similar(known, &incoming))
+        })
+}
+
+/// Merge one title into a candidate's alias set without duplicates.
+fn push_alias(aliases: &mut Vec<String>, title: &str) {
+    let normalized = normalize_title(title);
+    if normalized.is_empty() {
+        return;
+    }
+    let already_known = aliases
+        .iter()
+        .any(|existing| titles_similar(&normalize_title(existing), &normalized));
+    if !already_known {
+        aliases.push(title.to_owned());
     }
 }
 
@@ -238,7 +296,12 @@ impl Gateway {
             match provider.search_with_details(query, library_type).await {
                 Ok(hits) => {
                     for hit in hits {
-                        let result = hit.result;
+                        let ProviderSearchHit {
+                            result,
+                            overview,
+                            poster_url,
+                            alternate_titles,
+                        } = hit;
                         if !media_type_matches(&result.media_type, library_type) {
                             continue;
                         }
@@ -247,17 +310,21 @@ impl Gateway {
                             continue;
                         }
                         if let Some(existing) = candidates.iter_mut().find(|candidate| {
-                            normalize_title(&candidate.title) == normalized
-                                && years_compatible(candidate.year, result.year)
+                            years_compatible(candidate.year, result.year)
+                                && titles_overlap(candidate, &result.title, &alternate_titles)
                         }) {
                             if existing.year.is_none() {
                                 existing.year = result.year;
                             }
                             if existing.overview.is_none() {
-                                existing.overview = hit.overview;
+                                existing.overview = overview;
                             }
                             if existing.poster_url.is_none() {
-                                existing.poster_url = hit.poster_url;
+                                existing.poster_url = poster_url;
+                            }
+                            push_alias(&mut existing.title_aliases, &result.title);
+                            for alias in alternate_titles {
+                                push_alias(&mut existing.title_aliases, &alias);
                             }
                             continue;
                         }
@@ -267,8 +334,9 @@ impl Gateway {
                             title: result.title,
                             year: result.year,
                             media_type: result.media_type,
-                            overview: hit.overview,
-                            poster_url: hit.poster_url,
+                            overview,
+                            poster_url,
+                            title_aliases: alternate_titles,
                         });
                         if candidates.len() >= MAX_SEARCH_CANDIDATES {
                             return Ok(candidates);
@@ -310,6 +378,21 @@ impl Gateway {
         let provider = self.find_match_provider(name, library_type)?;
         self.pace(provider.name()).await;
         Ok(provider.search(query, library_type).await?)
+    }
+
+    /// Fetch the lightweight display summary for a provider id through one
+    /// named provider. Used when submitting a request so a slow full-detail
+    /// fetch (credits/people fan-out) never blocks the HTTP create.
+    pub async fn fetch_provider_summary(
+        &self,
+        name: &str,
+        provider_id: &str,
+        library_type: &LibraryType,
+    ) -> Result<ProviderMetadata, GatewayError> {
+        let provider = self.find_match_provider(name, library_type)?;
+        self.pace(provider.name()).await;
+        let canonical_id = provider.canonical_provider_id(provider_id, library_type);
+        Ok(provider.fetch_summary(&canonical_id).await?)
     }
 
     /// Fetch full details for a provider id through **one** named provider
@@ -1695,6 +1778,63 @@ mod tests {
         );
     }
 
+    /// A provider whose search payload carries localized title aliases — the
+    /// shape TMDb returns (`title` + `original_title`).
+    struct AliasProvider {
+        name: &'static str,
+        title: &'static str,
+        aliases: &'static [&'static str],
+    }
+
+    #[async_trait::async_trait]
+    impl MatchProvider for AliasProvider {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        async fn search(
+            &self,
+            _query: &str,
+            _media_type: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Ok(vec![result(
+                "alias-1",
+                self.title,
+                2024,
+                ProviderMediaType::Movie,
+            )])
+        }
+
+        async fn search_with_details(
+            &self,
+            query: &str,
+            media_type: &LibraryType,
+        ) -> Result<Vec<ProviderSearchHit>, ProviderError> {
+            Ok(self
+                .search(query, media_type)
+                .await?
+                .into_iter()
+                .map(|result| ProviderSearchHit {
+                    result,
+                    overview: None,
+                    poster_url: None,
+                    alternate_titles: self
+                        .aliases
+                        .iter()
+                        .map(|alias| (*alias).to_owned())
+                        .collect(),
+                })
+                .collect())
+        }
+
+        async fn fetch_details(
+            &self,
+            provider_id: &str,
+        ) -> Result<ProviderMetadata, ProviderError> {
+            Err(ProviderError::NotFound(provider_id.to_owned()))
+        }
+    }
+
     struct CandidateProvider {
         name: &'static str,
         results: Vec<ProviderSearchResult>,
@@ -1808,6 +1948,29 @@ mod tests {
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].provider, "alpha");
         assert_eq!(candidates[0].provider_id, "alpha-1");
+    }
+
+    #[tokio::test]
+    async fn search_candidates_merges_localized_titles_through_aliases() {
+        let english = Arc::new(AliasProvider {
+            name: "tmdb",
+            title: "Can't Complain",
+            aliases: &["\u{0645}\u{0627}\u{0641}\u{064a}\u{0634} \u{062d}\u{0627}\u{062c}\u{0629} \u{062a}\u{0636}\u{062d}\u{0643}"],
+        });
+        let arabic = Arc::new(AliasProvider {
+            name: "tvdb",
+            title: "\u{0645}\u{0627}\u{0641}\u{064a}\u{0634} \u{062d}\u{0627}\u{062c}\u{0629} \u{062a}\u{0636}\u{062d}\u{0643}",
+            aliases: &[],
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![english, arabic]);
+        let candidates = gateway
+            .search_candidates("can't complain", &LibraryType::Movie)
+            .await
+            .expect("search");
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].title, "Can't Complain");
+        assert_eq!(candidates[0].provider, "tmdb");
     }
 
     #[tokio::test]

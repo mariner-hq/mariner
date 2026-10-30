@@ -103,6 +103,12 @@ struct TmdbSearchResult {
     overview: Option<String>,
     #[serde(default)]
     poster_path: Option<String>,
+    /// Original-language title (TMDb movie `original_title`).
+    #[serde(default)]
+    original_title: Option<String>,
+    /// Original-language name (TMDb TV `original_name`).
+    #[serde(default)]
+    original_name: Option<String>,
 }
 
 /// Response for `/3/movie/{movie_id}`.
@@ -664,6 +670,12 @@ impl TmdbProvider {
                     .as_ref()
                     .and_then(|d| d.split('-').next())
                     .and_then(|y| y.parse::<i64>().ok());
+                let mut alternate_titles = Vec::new();
+                if let Some(original) = r.original_title.or(r.original_name) {
+                    if !original.trim().is_empty() && !original.eq_ignore_ascii_case(&title) {
+                        alternate_titles.push(original);
+                    }
+                }
 
                 ProviderSearchHit {
                     result: ProviderSearchResult {
@@ -674,6 +686,7 @@ impl TmdbProvider {
                     },
                     overview: r.overview.filter(|value| !value.trim().is_empty()),
                     poster_url: Self::poster_url(r.poster_path.as_deref()),
+                    alternate_titles,
                 }
             })
             .collect();
@@ -686,6 +699,74 @@ impl TmdbProvider {
         }
 
         Ok(hits)
+    }
+
+    /// One-call display summary for request submission. Never asks for
+    /// credits, videos, external ids, release dates, or images — the request
+    /// stores only the display fields and must not wait on the enrichment
+    /// workload.
+    async fn fetch_summary_internal(
+        &self,
+        provider_id: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        let lang = self.language.as_str();
+        if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
+            let detail: TmdbMovieDetail = self
+                .get_json(&format!("movie/{id_str}"), &[("language", lang)])
+                .await
+                .map_err(|e| match e {
+                    ProviderError::NotFound(_) => ProviderError::NotFound(provider_id.to_string()),
+                    other => other,
+                })?;
+            let year = detail
+                .release_date
+                .as_ref()
+                .and_then(|d| d.split('-').next())
+                .and_then(|y| y.parse::<i64>().ok());
+            Ok(ProviderMetadata {
+                provider_id: provider_id.to_string(),
+                title: detail.title.unwrap_or_default(),
+                year,
+                media_type: ProviderMediaType::Movie,
+                runtime: detail.runtime.map(|r| r as i64),
+                overview: detail.overview,
+                poster_url: Self::poster_url(detail.poster_path.as_deref()),
+                provider: "tmdb".to_string(),
+                release_date: detail.release_date,
+                vote_average: detail.vote_average,
+                vote_count: detail.vote_count.map(|v| v as i64),
+                ..Default::default()
+            })
+        } else if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_TV_PREFIX) {
+            let detail: TmdbTvDetail = self
+                .get_json(&format!("tv/{id_str}"), &[("language", lang)])
+                .await
+                .map_err(|e| match e {
+                    ProviderError::NotFound(_) => ProviderError::NotFound(provider_id.to_string()),
+                    other => other,
+                })?;
+            let year = detail
+                .first_air_date
+                .as_ref()
+                .and_then(|d| d.split('-').next())
+                .and_then(|y| y.parse::<i64>().ok());
+            Ok(ProviderMetadata {
+                provider_id: provider_id.to_string(),
+                title: detail.name.unwrap_or_default(),
+                year,
+                media_type: ProviderMediaType::Tv,
+                runtime: detail.episode_run_time.first().map(|r| *r as i64),
+                overview: detail.overview,
+                poster_url: Self::poster_url(detail.poster_path.as_deref()),
+                provider: "tmdb".to_string(),
+                release_date: detail.first_air_date,
+                vote_average: detail.vote_average,
+                vote_count: detail.vote_count.map(|v| v as i64),
+                ..Default::default()
+            })
+        } else {
+            Err(ProviderError::NotFound(provider_id.to_string()))
+        }
     }
 
     /// Pick the best content rating from a list of release-date results.
@@ -972,6 +1053,10 @@ impl MatchProvider for TmdbProvider {
         media_type: &LibraryType,
     ) -> Result<Vec<ProviderSearchHit>, ProviderError> {
         self.search_hits(query, media_type).await
+    }
+
+    async fn fetch_summary(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        self.fetch_summary_internal(provider_id).await
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
@@ -1778,6 +1863,33 @@ mod tests {
             .poster_url
             .as_deref()
             .is_some_and(|value| value.contains("image.tmdb.org")));
+    }
+
+    #[tokio::test]
+    async fn tmdb_fetch_summary_uses_the_single_detail_call() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/3/movie/27205"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(inception_detail_body()))
+            .mount(&server)
+            .await;
+
+        let summary = provider
+            .fetch_summary("tmdb-movie-27205")
+            .await
+            .expect("summary should succeed");
+        assert_eq!(summary.title, "Inception");
+        assert_eq!(summary.year, Some(2010));
+        assert_eq!(summary.runtime, Some(148));
+        assert!(summary
+            .overview
+            .as_deref()
+            .is_some_and(|v| v.contains("Cobb")));
+        assert!(summary
+            .poster_url
+            .as_deref()
+            .is_some_and(|v| v.contains("image.tmdb.org")));
     }
 
     #[tokio::test]

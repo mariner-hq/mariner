@@ -75,6 +75,10 @@ pub struct ProviderSearchHit {
     pub result: ProviderSearchResult,
     pub overview: Option<String>,
     pub poster_url: Option<String>,
+    /// Alternate-language titles the provider exposes on its search payload
+    /// (e.g. TMDb `original_title`/`original_name`). Used only for
+    /// cross-provider dedupe — never shown in the UI.
+    pub alternate_titles: Vec<String>,
 }
 
 impl From<ProviderSearchResult> for ProviderSearchHit {
@@ -83,6 +87,7 @@ impl From<ProviderSearchResult> for ProviderSearchHit {
             result,
             overview: None,
             poster_url: None,
+            alternate_titles: Vec::new(),
         }
     }
 }
@@ -110,6 +115,8 @@ pub struct ProviderCandidate {
     pub overview: Option<String>,
     /// Poster/artwork URL from the provider's search payload, when available.
     pub poster_url: Option<String>,
+    /// Alternate-language titles used for cross-provider dedupe.
+    pub title_aliases: Vec<String>,
 }
 
 /// The media type classification for a provider result.

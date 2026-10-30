@@ -887,6 +887,7 @@ impl TvdbProvider {
                     },
                     overview: r.overview.filter(|value| !value.trim().is_empty()),
                     poster_url: Self::absolutize_image_url(r.image_url),
+                    alternate_titles: Vec::new(),
                 }
             })
             .collect();
@@ -896,6 +897,76 @@ impl TvdbProvider {
         }
 
         Ok(hits)
+    }
+
+    /// One-call display summary for request submission. No cast, people
+    /// remote-id fan-out, artworks, seasons, or episodes.
+    async fn fetch_summary_internal(
+        &self,
+        provider_id: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        self.ensure_token().await?;
+        let (tvdb_id, media_type) =
+            if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
+                (id_str, ProviderMediaType::Movie)
+            } else if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_TV_PREFIX) {
+                (id_str, ProviderMediaType::Tv)
+            } else {
+                return Err(ProviderError::NotFound(provider_id.to_string()));
+            };
+
+        match media_type {
+            ProviderMediaType::Movie => {
+                let detail: TvdbMovieExtendedDetail = self
+                    .get_json(&format!("movies/{tvdb_id}/extended"), &[])
+                    .await
+                    .map_err(|e| match e {
+                        ProviderError::NotFound(_) => {
+                            ProviderError::NotFound(provider_id.to_string())
+                        }
+                        other => other,
+                    })?;
+                Ok(ProviderMetadata {
+                    provider_id: provider_id.to_string(),
+                    title: detail.name.unwrap_or_default(),
+                    year: detail.year.as_ref().and_then(|y| y.parse::<i64>().ok()),
+                    media_type: ProviderMediaType::Movie,
+                    runtime: detail.runtime.map(|r| r as i64),
+                    overview: detail.overview,
+                    poster_url: Self::absolutize_image_url(detail.image),
+                    provider: "tvdb".to_string(),
+                    content_rating: Self::pick_content_rating(&detail.content_ratings),
+                    ..Default::default()
+                })
+            }
+            ProviderMediaType::Tv => {
+                let detail: TvdbSeriesExtendedDetail = self
+                    .get_json(&format!("series/{tvdb_id}/extended"), &[])
+                    .await
+                    .map_err(|e| match e {
+                        ProviderError::NotFound(_) => {
+                            ProviderError::NotFound(provider_id.to_string())
+                        }
+                        other => other,
+                    })?;
+                Ok(ProviderMetadata {
+                    provider_id: provider_id.to_string(),
+                    title: detail.name.unwrap_or_default(),
+                    year: detail.year.as_ref().and_then(|y| y.parse::<i64>().ok()),
+                    media_type: ProviderMediaType::Tv,
+                    runtime: detail.average_runtime.map(|r| r as i64),
+                    overview: detail.overview,
+                    poster_url: Self::absolutize_image_url(detail.image),
+                    provider: "tvdb".to_string(),
+                    release_date: detail.first_aired,
+                    content_rating: Self::pick_content_rating(&detail.content_ratings),
+                    ..Default::default()
+                })
+            }
+            ProviderMediaType::Music | ProviderMediaType::Other(_) => {
+                Err(ProviderError::NotFound(provider_id.to_string()))
+            }
+        }
     }
 
     /// Send a GET request without token refresh (used for the retry).
@@ -1001,6 +1072,10 @@ impl MatchProvider for TvdbProvider {
         media_type: &LibraryType,
     ) -> Result<Vec<ProviderSearchHit>, ProviderError> {
         self.search_hits(query, media_type).await
+    }
+
+    async fn fetch_summary(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        self.fetch_summary_internal(provider_id).await
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
@@ -1763,6 +1838,29 @@ mod tests {
             hits[0].poster_url.as_deref(),
             Some("https://artworks.thetvdb.com/poster.jpg")
         );
+    }
+
+    #[tokio::test]
+    async fn tvdb_fetch_summary_uses_the_single_extended_call() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/movies/12345/extended"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(movie_detail_body()))
+            .mount(&server)
+            .await;
+
+        let summary = provider
+            .fetch_summary("tvdb-movie-12345")
+            .await
+            .expect("summary should succeed");
+        assert_eq!(summary.title, "Inception");
+        assert_eq!(summary.year, Some(2010));
+        assert_eq!(summary.runtime, Some(148));
+        assert!(summary
+            .poster_url
+            .as_deref()
+            .is_some_and(|v| v.contains("artworks.thetvdb.com")));
     }
 
     #[tokio::test]

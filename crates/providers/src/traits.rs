@@ -54,6 +54,14 @@ pub trait MatchProvider: Send + Sync {
     /// Fetch full metadata for the item identified by `provider_id`.
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError>;
 
+    /// Fetch only the display summary used when a request is submitted
+    /// (title/year/overview/poster/runtime/date/rating). Providers that can
+    /// answer this with a lighter endpoint override it; the default is the
+    /// full detail fetch.
+    async fn fetch_summary(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        self.fetch_details(provider_id).await
+    }
+
     /// Return `id` in canonical scoped form for this provider — e.g. TMDB
     /// returns `tmdb-movie-<id>` for a movie library. If `id` already carries
     /// this provider's prefix(es) for any media type, it is returned unchanged

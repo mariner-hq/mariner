@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { Pagination } from "@/components/ui/Pagination";
 import { useHealth, useNeedsReviewPage, useRemoveHealthItem } from "@/hooks/use-health";
 import { isApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
@@ -222,29 +223,13 @@ function NeedsReviewColumn({
             <p className="mt-3 text-xs text-on-surface-variant">{strings.admin.healthReal.orphanExtras(data.orphan_extras)}</p>
           )}
 
-          {totalPages > 1 && (
-            <div className="mt-3 flex items-center justify-between gap-2 border-t border-outline-variant/20 pt-3">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                {strings.admin.healthReal.prevPage}
-              </Button>
-              <span className="text-label-md text-on-surface-variant">
-                {strings.admin.healthReal.pageLabel(page, totalPages)}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                {strings.admin.healthReal.nextPage}
-              </Button>
-            </div>
-          )}
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            onPrevious={() => setPage((current) => Math.max(1, current - 1))}
+            onNext={() => setPage((current) => current + 1)}
+            className="mt-3"
+          />
         </>
       )}
     </div>

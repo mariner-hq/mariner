@@ -112,6 +112,26 @@ describe("ExploreTab", () => {
     expect(onCreated).toHaveBeenCalled();
   });
 
+  it("pages a fixed-size result set", async () => {
+    searchMock.mockResolvedValue(
+      apiOk(
+        Array.from({ length: 13 }, (_, index) => ({
+          ...candidate,
+          provider_id: `tmdb-movie-${index}`,
+          title: `Title ${index + 1}`,
+        })),
+      ),
+    );
+    renderExplore();
+    search("Title");
+
+    expect(await screen.findByText("Title 1")).toBeInTheDocument();
+    expect(screen.queryByText("Title 13")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.common.pagination.next }));
+    expect(await screen.findByText("Title 13")).toBeInTheDocument();
+    expect(screen.queryByText("Title 1")).not.toBeInTheDocument();
+  });
+
   it("clears the active results when the search input is cleared", async () => {
     renderExplore();
     search("Inception");

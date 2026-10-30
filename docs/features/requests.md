@@ -15,15 +15,25 @@ retry/cleanup work must be a declarative scheduler `Job`).
 2. The page has two tabs:
    - **My requests** — the caller's own wishlist, newest first, with status
      and a **Withdraw** action while pending;
-   - **Explore** — pick **Movies** or **TV shows**, search the configured
-     metadata providers, and request a result.
+   - **Explore** — search the configured metadata providers across **All** /
+     **Movies** / **TV shows** (default **All**, one request per search) and
+     request a result.
 3. The Explore search returns rich cards in the same request: poster, title,
-   year, synopsis, provider, media type, and an accent **In library** tag when
-   the provider key already maps to a library entity the viewer can see.
+   year, synopsis, media type, and a small accent **Owned** tag when the
+   provider key already maps to a library entity the viewer can see. The
+   provider name is not shown to requesters; the media type badge is the only
+   badge after the title.
    Selecting a card opens a small note/send composer; closing it preserves the
-   search results. There is no second preview fetch.
-4. A resolved request reads `Added!`, `Already in the library`, or
-   `Declined`.
+   search results. There is no second preview fetch, and submitting re-fetches
+   only the lightweight provider summary.
+4. Explore results page locally at a fixed size (12 cards). **My requests**
+   and the admin inbox page server-side with the shared Previous / Next
+   footer.
+5. Duplicate titles across providers are merged when the normalized title (or
+   a localized alias the provider returns) and the release years match, so one
+   work is one card.
+6. A resolved request reads `Added!`, `Owned`, or `Declined`; `Declined` uses
+   the error/danger chip, not a muted one.
 
 ### Manual fallback
 
@@ -44,17 +54,18 @@ lifecycle; it simply has no provider snapshot.
 The admin rail opens **Requests** with a pending-count badge. The inbox has
 tabs for `All / Waiting / Added / Declined / In library` and shows:
 
-- provider rows: poster, title/year, the actual provider badge (e.g. TMDb),
-  media type, provider synopsis;
+- provider rows: poster, title/year, the media type badge, provider synopsis;
 - manual rows: title + the requester's description, a **Manual** badge;
 - the requester's display name on one line (username in the hover title);
 - the optional note;
-- requested/resolved times;
-- for provider rows, an accent **In library** badge when `provider_ids`
+- requested/resolved times in the same type scale;
+- for provider rows, a small accent **Owned** badge when `provider_ids`
   already maps the provider key to a local item/show, and an **Open in
   library** action.
 
-Pending rows offer a compact one-row action group: **Find/Open**, **Mark
+Column widths are fixed (request 42%, requested by 20%, requested 14%,
+status 12%, actions 12%) so the requester and the actions never wrap, and
+pending rows offer a compact one-row action group: **Find/Open**, **Mark
 added**, **Mark exists**, **Decline**. The action labels are icon buttons with
 tooltips/accessible names so the group never wraps across two rows.
 
@@ -82,10 +93,11 @@ update is conditional on `status = 'pending'`, so the second admin gets a
 
 `GET /api/v1/requests/search` returns the provider's own search payload —
 title, year, synopsis, poster, provider, media type — plus the viewer-scoped
-`in_library` flag. `POST /api/v1/requests` accepts only the selected provider
-name/id and media type (plus an optional note). The server fetches the full
-provider details again and snapshots them; the client cannot supply title,
-overview, poster, or any other provider field.
+`in_library` flag. Omitting `media_type` (or passing `all`) searches movies
+and TV in one request. `POST /api/v1/requests` accepts only the selected
+provider name/id and media type (plus an optional note). The server re-fetches
+the provider's lightweight display summary and snapshots it; the client cannot
+supply title, overview, poster, or any other provider field.
 
 ## Data and privacy
 
@@ -100,8 +112,8 @@ overview, poster, or any other provider field.
 Requests are private to the requester; admins see all. There is no guest
 request surface. The SSE/activity-feed events carry only request id, requester
 id, and terminal status — never the title, description, note, poster, or
-provider. The admin inbox's “In library” link is informational only and is not
-computed for manual requests.
+provider. The “Owned” tag / “In library” action is informational only and is
+not computed for manual requests.
 
 ## Deliberate v1 limits
 

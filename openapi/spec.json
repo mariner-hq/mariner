@@ -7832,7 +7832,7 @@
         "tags": [
           "requests"
         ],
-        "summary": "Search every configured match provider for movies or TV shows.",
+        "summary": "Search every configured match provider for movies and/or TV shows.",
         "operationId": "search",
         "parameters": [
           {
@@ -7847,8 +7847,8 @@
           {
             "name": "media_type",
             "in": "query",
-            "description": "movie or tv",
-            "required": true,
+            "description": "movie, tv, or omit to search both",
+            "required": false,
             "schema": {
               "type": "string"
             }

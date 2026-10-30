@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { Pagination } from "@/components/ui/Pagination";
 import { RequestCard } from "@/features/requests/components/RequestCard";
 import {
   REQUEST_PAGE_SIZE,
@@ -86,29 +87,13 @@ export function MyRequestsTab({ onExplore }: { onExplore: () => void }) {
         ))
       )}
 
-      {totalPages > 1 && (
-        <div className="mt-6 flex items-center justify-between gap-3 border-t border-outline-variant/20 pt-4">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page <= 0}
-            onClick={() => setPage((current) => Math.max(0, current - 1))}
-          >
-            {strings.requests.previous}
-          </Button>
-          <span className="text-label-md text-on-surface-variant">
-            {strings.requests.pageLabel(page + 1, totalPages)}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= totalPages - 1}
-            onClick={() => setPage((current) => current + 1)}
-          >
-            {strings.requests.next}
-          </Button>
-        </div>
-      )}
+      <Pagination
+        page={page + 1}
+        totalPages={totalPages}
+        onPrevious={() => setPage((current) => Math.max(0, current - 1))}
+        onNext={() => setPage((current) => current + 1)}
+        className="mt-6"
+      />
 
       <ConfirmDialog
         open={withdrawTarget !== null}

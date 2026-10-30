@@ -17,7 +17,6 @@ import {
   providerErrorCopy,
   REQUEST_NOTE_MAX,
 } from "@/features/requests/lib/request-utils";
-import { formatProvider } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
 /** The small note/send composer for one selected explore result. Closing it
@@ -33,7 +32,6 @@ export function RequestComposerDialog({
 }) {
   const create = useCreateRequest();
   const [note, setNote] = useState("");
-  const provider = formatProvider(candidate.provider) ?? candidate.provider;
   const mediaType = mediaTypeLabel(candidate.media_type) ?? candidate.media_type;
   const showManual = create.isError && isProviderUnavailable(create.error);
 
@@ -101,10 +99,15 @@ export function RequestComposerDialog({
                 )}
               </h3>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Badge variant="outline">{provider}</Badge>
                 <Badge variant="outline">{mediaType}</Badge>
                 {candidate.in_library && (
-                  <Badge variant="accent">{strings.requests.inLibrary}</Badge>
+                  <Badge
+                    variant="accent"
+                    title={strings.requests.inLibraryTitle}
+                    className="px-1.5 py-0 text-[10px] uppercase"
+                  >
+                    {strings.requests.inLibrary}
+                  </Badge>
                 )}
               </div>
               {candidate.overview && (

@@ -1,84 +1,98 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
+import { Pagination } from "@/components/ui/Pagination";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ManualRequestForm } from "@/features/requests/components/ManualRequestForm";
 import { RequestComposerDialog } from "@/features/requests/components/RequestComposerDialog";
 import { RequestResultCard } from "@/features/requests/components/RequestResultCard";
 import {
+  EXPLORE_PAGE_SIZE,
   useRequestSearch,
   type MediaRequest,
   type MediaRequestCandidate,
+  type RequestMediaTypeFilter,
 } from "@/features/requests/hooks/use-requests";
 import {
   isProviderUnavailable,
   providerErrorCopy,
 } from "@/features/requests/lib/request-utils";
 import { strings } from "@/lib/strings";
-import { cn } from "@/lib/utils";
 
-const MEDIA_TYPES = [
+const MEDIA_TYPES: { value: RequestMediaTypeFilter; label: string }[] = [
+  { value: "all", label: strings.requests.allTypes },
   { value: "movie", label: strings.requests.movies },
   { value: "tv", label: strings.requests.tvShows },
-] as const;
+];
 
 const SEARCH_SKELETON_IDS = ["one", "two", "three", "four", "five", "six"] as const;
 
-/** The Explore tab: one provider search that already carries title, year,
- *  synopsis, poster, and the in-library tag. Selecting a result opens a small
- *  note/send composer; the results stay put. */
+/** The Explore tab: one provider search across movies and TV (or one type),
+ *  returning cards that already carry title, year, synopsis, poster, and the
+ *  viewer-scoped owned tag. Selecting a card opens a small note/send composer;
+ *  the results stay put. Results page locally over a fixed shortlist size —
+ *  the provider gateway caps the upstream fetch. */
 export function ExploreTab({ onCreated }: { onCreated: (request: MediaRequest) => void }) {
-  const [mediaType, setMediaType] = useState<string>("movie");
+  const [mediaType, setMediaType] = useState<RequestMediaTypeFilter>("all");
   const [typedQuery, setTypedQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
+  const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<MediaRequestCandidate | null>(null);
   const search = useRequestSearch(mediaType, submittedQuery);
 
   const providerUnavailable = search.isError && isProviderUnavailable(search.error);
+  const results = useMemo(() => search.data ?? [], [search.data]);
+  const totalPages = Math.max(1, Math.ceil(results.length / EXPLORE_PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages - 1);
+  const visible = results.slice(
+    currentPage * EXPLORE_PAGE_SIZE,
+    currentPage * EXPLORE_PAGE_SIZE + EXPLORE_PAGE_SIZE,
+  );
+
+  function resetResults() {
+    setSubmittedQuery("");
+    setPage(0);
+    setSelected(null);
+  }
 
   function runSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = typedQuery.trim();
     if (text.length < 2) return;
     setSelected(null);
+    setPage(0);
     setSubmittedQuery(text);
   }
 
   function changeQuery(value: string) {
     setTypedQuery(value);
     // The native search-clear X must clear the active result set too.
-    if (!value.trim()) {
-      setSubmittedQuery("");
-      setSelected(null);
-    }
+    if (!value.trim()) resetResults();
   }
 
-  function changeMediaType(value: string) {
+  function changeMediaType(value: RequestMediaTypeFilter) {
     setMediaType(value);
-    setSubmittedQuery("");
-    setSelected(null);
+    resetResults();
   }
 
   return (
     <div className="space-y-5">
       <div className="rounded-xl border border-outline-variant/30 bg-surface-container p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div role="group" aria-label={strings.requests.mediaType} className="flex gap-2">
-            {MEDIA_TYPES.map((option) => (
-              <Button
-                key={option.value}
-                type="button"
-                size="sm"
-                variant={mediaType === option.value ? "accent" : "outline"}
-                aria-pressed={mediaType === option.value}
-                onClick={() => changeMediaType(option.value)}
-              >
-                {option.label}
-              </Button>
-            ))}
-          </div>
+        <div role="group" aria-label={strings.requests.mediaType} className="flex gap-2">
+          {MEDIA_TYPES.map((option) => (
+            <Button
+              key={option.value}
+              type="button"
+              size="sm"
+              variant={mediaType === option.value ? "accent" : "outline"}
+              aria-pressed={mediaType === option.value}
+              onClick={() => changeMediaType(option.value)}
+            >
+              {option.label}
+            </Button>
+          ))}
         </div>
 
         <form className="mt-4 space-y-2" onSubmit={runSearch}>
@@ -122,7 +136,7 @@ export function ExploreTab({ onCreated }: { onCreated: (request: MediaRequest) =
             onCreated={onCreated}
             onCancel={() => {
               setTypedQuery("");
-              setSubmittedQuery("");
+              resetResults();
             }}
           />
         </div>
@@ -136,20 +150,20 @@ export function ExploreTab({ onCreated }: { onCreated: (request: MediaRequest) =
             <Skeleton key={id} className="h-36 w-full rounded-xl" />
           ))}
         </div>
-      ) : search.isSuccess && search.data.length === 0 && submittedQuery ? (
+      ) : search.isSuccess && results.length === 0 && submittedQuery ? (
         <div className="rounded-xl border border-outline-variant/30 bg-surface-container p-8 text-center">
           <p className="font-medium text-on-surface">{strings.requests.noResultsTitle}</p>
           <p className="mt-1 text-sm text-on-surface-variant">
             {strings.requests.noResultsBody}
           </p>
         </div>
-      ) : search.isSuccess && search.data.length > 0 ? (
+      ) : results.length > 0 ? (
         <div className="space-y-2">
-          <p className="text-label-md uppercase tracking-wider text-on-surface-variant">
+          <p className="text-xs uppercase tracking-wider text-on-surface-variant">
             {strings.requests.results}
           </p>
-          <div className={cn("grid gap-3", "md:grid-cols-2")}>
-            {search.data.map((candidate) => (
+          <div className="grid gap-3 md:grid-cols-2">
+            {visible.map((candidate) => (
               <RequestResultCard
                 key={`${candidate.provider}:${candidate.provider_id}`}
                 candidate={candidate}
@@ -157,6 +171,12 @@ export function ExploreTab({ onCreated }: { onCreated: (request: MediaRequest) =
               />
             ))}
           </div>
+          <Pagination
+            page={currentPage + 1}
+            totalPages={totalPages}
+            onPrevious={() => setPage(Math.max(0, currentPage - 1))}
+            onNext={() => setPage(Math.min(totalPages - 1, currentPage + 1))}
+          />
         </div>
       ) : (
         <div className="rounded-xl border border-dashed border-outline-variant/50 px-6 py-12 text-center">

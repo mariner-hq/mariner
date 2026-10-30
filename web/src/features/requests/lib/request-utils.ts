@@ -46,7 +46,7 @@ export function requestStatusVariant(status: string): RequestBadgeVariant {
       return "outline";
     case "declined":
     default:
-      return "muted";
+      return "destructive";
   }
 }
 
@@ -57,7 +57,7 @@ export function mediaTypeLabel(mediaType: string | null | undefined): string | n
   return mediaType ?? null;
 }
 
-/** True when the error means the provider path is unavailable, so the dialog
+/** True when the error means the provider path is unavailable, so Explore
  *  should offer the manual fallback. Empty search results are data (`[]`),
  *  never this path. */
 export function isProviderUnavailable(error: unknown): boolean {
@@ -70,7 +70,7 @@ export function isProviderUnavailable(error: unknown): boolean {
   );
 }
 
-/** Copy for a provider search/preview/create failure. */
+/** Copy for a provider search/create failure. */
 export function providerErrorCopy(error: unknown): string {
   if (!isApiError(error)) return strings.requests.providerError;
   switch (error.code) {
