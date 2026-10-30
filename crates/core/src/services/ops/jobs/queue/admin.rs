@@ -1,6 +1,6 @@
 //! Producer and admin surface: enqueue, list, detail, cancel, retry.
 //!
-//! Split out of the engine (ADR-075); it shares the engine's state through
+//! It shares the engine state through
 //! `pub(super)` fields and never touches the dispatcher.
 
 use super::engine::{EnqueueOutcome, EnqueueRequest, QueueError, QueueService, MAX_QUEUED_JOBS};

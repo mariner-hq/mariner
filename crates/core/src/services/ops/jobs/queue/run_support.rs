@@ -1,5 +1,5 @@
 //! Run-support types: the verdict classifier, retry backoff and the progress
-//! sink. Split out of the engine (ADR-075) — they are self-contained.
+//! sink. They are self-contained.
 
 use super::super::{JobError, JobOutcome, JobProgressUpdate, ProgressSink};
 use super::engine::QueueService;
