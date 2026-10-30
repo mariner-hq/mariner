@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Check, Library, X } from "lucide-react";
+import { Check, ExternalLink, Library, Search, X } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -18,7 +18,7 @@ import {
   useResolveRequest,
   type AdminMediaRequest,
 } from "@/features/requests/hooks/use-admin-requests";
-import { mediaTypeLabel, requestSourceLabel } from "@/features/requests/lib/request-utils";
+import { mediaTypeLabel } from "@/features/requests/lib/request-utils";
 import { isApiError } from "@/lib/api";
 import { formatProvider, formatRelativeTime } from "@/lib/format";
 import { REQUEST_FILTERS, type RequestFilter } from "@/lib/constants";
@@ -146,9 +146,14 @@ export function AdminRequestsPage() {
                 const request = row.request;
                 const provider = formatProvider(request.provider);
                 const type = mediaTypeLabel(request.media_type);
-                const meta = [provider, type].filter(Boolean).join(" · ");
+                const source =
+                  request.source === "manual"
+                    ? strings.admin.requests.manual
+                    : (provider ?? strings.admin.requests.provider);
                 const detail =
                   request.source === "manual" ? request.description : request.overview;
+                const libraryTarget =
+                  request.media_type === "tv" ? "/show/$id" : "/item/$id";
                 return (
                   <TableRow key={request.id} className="align-top">
                     <TableCell>
@@ -166,9 +171,12 @@ export function AdminRequestsPage() {
                                 </span>
                               )}
                             </span>
-                            <Badge variant="outline">{requestSourceLabel(request.source)}</Badge>
+                            <Badge variant="outline">{source}</Badge>
+                            {type && <Badge variant="outline">{type}</Badge>}
+                            {request.source === "provider" && row.existing_entity_id && (
+                              <Badge variant="accent">{strings.admin.requests.inLibrary}</Badge>
+                            )}
                           </div>
-                          {meta && <p className="text-xs text-on-surface-variant">{meta}</p>}
                           {detail && (
                             <p className="line-clamp-2 whitespace-pre-line text-xs text-on-surface-variant">
                               {detail}
@@ -179,34 +187,15 @@ export function AdminRequestsPage() {
                               {request.note}
                             </p>
                           )}
-                          {request.source === "provider" && row.existing_entity_id && (
-                            <Link
-                              to={request.media_type === "tv" ? "/show/$id" : "/item/$id"}
-                              params={{ id: row.existing_entity_id }}
-                              className="inline-flex items-center gap-1 text-xs text-accent-sea-glass hover:underline"
-                            >
-                              <Library className="h-3.5 w-3.5" aria-hidden="true" />
-                              {strings.admin.requests.openInLibrary}
-                            </Link>
-                          )}
-                          {request.status === "pending" && !row.existing_entity_id && (
-                            <Link
-                              to="/search"
-                              search={{ q: request.title, filter: "all" }}
-                              className="text-xs text-on-surface-variant hover:text-accent-sea-glass"
-                            >
-                              {strings.admin.requests.findInLibrary}
-                            </Link>
-                          )}
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell>
-                      <span className="block font-medium">
+                    <TableCell className="whitespace-nowrap">
+                      <span
+                        className="block font-medium"
+                        title={strings.shell.atUsername(row.requester_username)}
+                      >
                         {row.requester_display_name ?? row.requester_username}
-                      </span>
-                      <span className="block text-xs text-on-surface-variant">
-                        {strings.shell.atUsername(row.requester_username)}
                       </span>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-on-surface-variant">
@@ -217,39 +206,62 @@ export function AdminRequestsPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       {request.status === "pending" ? (
-                        <div className="flex flex-wrap justify-end gap-1.5">
+                        <div className="flex justify-end gap-1">
+                          {row.existing_entity_id ? (
+                            <Button asChild variant="outline" size="icon">
+                              <Link
+                                to={libraryTarget}
+                                params={{ id: row.existing_entity_id }}
+                                aria-label={strings.admin.requests.openInLibrary}
+                                title={strings.admin.requests.openInLibrary}
+                              >
+                                <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                              </Link>
+                            </Button>
+                          ) : (
+                            <Button asChild variant="outline" size="icon">
+                              <Link
+                                to="/search"
+                                search={{ q: request.title, filter: "all" }}
+                                aria-label={strings.admin.requests.findInLibrary}
+                                title={strings.admin.requests.findInLibrary}
+                              >
+                                <Search className="h-4 w-4" aria-hidden="true" />
+                              </Link>
+                            </Button>
+                          )}
                           <Button
                             variant="outline"
-                            size="sm"
-                            className="gap-1"
+                            size="icon"
+                            aria-label={strings.admin.requests.markAdded}
+                            title={strings.admin.requests.markAdded}
                             disabled={resolve.isPending}
                             onClick={() => mark(row, "added")}
                           >
-                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                            {strings.admin.requests.markAdded}
+                            <Check className="h-4 w-4" aria-hidden="true" />
                           </Button>
                           <Button
                             variant="outline"
-                            size="sm"
-                            className="gap-1"
+                            size="icon"
+                            aria-label={strings.admin.requests.markExists}
+                            title={strings.admin.requests.markExists}
                             disabled={resolve.isPending}
                             onClick={() => mark(row, "exists")}
                           >
-                            <Library className="h-3.5 w-3.5" aria-hidden="true" />
-                            {strings.admin.requests.markExists}
+                            <Library className="h-4 w-4" aria-hidden="true" />
                           </Button>
                           <Button
                             variant="ghost"
-                            size="sm"
-                            className="gap-1"
+                            size="icon"
+                            aria-label={strings.admin.requests.decline}
+                            title={strings.admin.requests.decline}
                             disabled={resolve.isPending}
                             onClick={() => {
                               setDeclineError(false);
                               setDeclineTarget(row);
                             }}
                           >
-                            <X className="h-3.5 w-3.5" aria-hidden="true" />
-                            {strings.admin.requests.decline}
+                            <X className="h-4 w-4" aria-hidden="true" />
                           </Button>
                         </div>
                       ) : (

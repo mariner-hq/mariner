@@ -277,7 +277,6 @@ export function createClientMockShape() {
       deleteById: { delete: vi.fn() },
       list: { get: vi.fn(), post: vi.fn() },
       manual: { post: vi.fn() },
-      preview: { get: vi.fn() },
       search: { get: vi.fn() },
     },
     share: {

@@ -41,6 +41,16 @@ fn media_type_matches(result: &ProviderMediaType, wanted: &LibraryType) -> bool 
     )
 }
 
+/// A missing year is compatible with anything; two present years within one
+/// year are treated as the same release (providers disagree on the exact
+/// release/first-air date). Larger gaps are different titles.
+fn years_compatible(a: Option<i64>, b: Option<i64>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => (a - b).abs() <= 1,
+        _ => true,
+    }
+}
+
 // ── Gateway ─────────────────────────────────────────────────────────────────
 
 /// The provider gateway: resolves metadata by walking the configured pipeline
@@ -204,9 +214,12 @@ impl Gateway {
     /// failed search surfaces the last error. Empty results from all providers
     /// are `Ok(vec![])` (the UI renders "no matches").
     ///
-    /// Results are filtered to the requested media type, deduped by
-    /// normalized title + year (first provider wins), and capped at
-    /// [`MAX_SEARCH_CANDIDATES`].
+    /// Results are filtered to the requested media type, merged across
+    /// providers when the normalized title and release year are compatible
+    /// (the same title often appears once per provider, sometimes with a
+    /// missing or one-year-off date), and capped at
+    /// [`MAX_SEARCH_CANDIDATES`]. The first provider in config order wins the
+    /// identity; later hits only fill missing year/overview/poster fields.
     pub async fn search_candidates(
         &self,
         query: &str,
@@ -217,20 +230,35 @@ impl Gateway {
             .get(library_type)
             .ok_or(GatewayError::NoMatchProvider(*library_type))?;
 
-        let mut candidates = Vec::new();
-        let mut seen: HashSet<(String, Option<i64>)> = HashSet::new();
+        let mut candidates: Vec<ProviderCandidate> = Vec::new();
         let mut last_error: Option<ProviderError> = None;
 
         for provider in providers {
             self.pace(provider.name()).await;
-            match provider.search(query, library_type).await {
-                Ok(results) => {
-                    for result in results {
+            match provider.search_with_details(query, library_type).await {
+                Ok(hits) => {
+                    for hit in hits {
+                        let result = hit.result;
                         if !media_type_matches(&result.media_type, library_type) {
                             continue;
                         }
-                        let key = (result.title.trim().to_lowercase(), result.year);
-                        if !seen.insert(key) {
+                        let normalized = normalize_title(&result.title);
+                        if normalized.is_empty() {
+                            continue;
+                        }
+                        if let Some(existing) = candidates.iter_mut().find(|candidate| {
+                            normalize_title(&candidate.title) == normalized
+                                && years_compatible(candidate.year, result.year)
+                        }) {
+                            if existing.year.is_none() {
+                                existing.year = result.year;
+                            }
+                            if existing.overview.is_none() {
+                                existing.overview = hit.overview;
+                            }
+                            if existing.poster_url.is_none() {
+                                existing.poster_url = hit.poster_url;
+                            }
                             continue;
                         }
                         candidates.push(ProviderCandidate {
@@ -239,6 +267,8 @@ impl Gateway {
                             title: result.title,
                             year: result.year,
                             media_type: result.media_type,
+                            overview: hit.overview,
+                            poster_url: hit.poster_url,
                         });
                         if candidates.len() >= MAX_SEARCH_CANDIDATES {
                             return Ok(candidates);
@@ -1746,6 +1776,58 @@ mod tests {
         assert_eq!(candidates[0].provider, "alpha");
         assert_eq!(candidates[0].provider_id, "alpha-movie-1");
         assert_eq!(candidates[1].title, "Beta");
+    }
+
+    #[tokio::test]
+    async fn search_candidates_merges_same_title_with_compatible_years() {
+        let alpha = Arc::new(CandidateProvider {
+            name: "alpha",
+            results: vec![result(
+                "alpha-1",
+                "Boushkash",
+                2024,
+                ProviderMediaType::Movie,
+            )],
+            failure: false,
+        });
+        let beta = Arc::new(CandidateProvider {
+            name: "beta",
+            results: vec![result(
+                "beta-1",
+                "Boushkash!",
+                2025,
+                ProviderMediaType::Movie,
+            )],
+            failure: false,
+        });
+        let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![alpha, beta]);
+        let candidates = gateway
+            .search_candidates("boushkash", &LibraryType::Movie)
+            .await
+            .expect("search");
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].provider, "alpha");
+        assert_eq!(candidates[0].provider_id, "alpha-1");
+    }
+
+    #[tokio::test]
+    async fn search_candidates_keeps_same_title_with_distant_years() {
+        let alpha = Arc::new(CandidateProvider {
+            name: "alpha",
+            results: vec![result("alpha-1", "Dune", 1984, ProviderMediaType::Movie)],
+            failure: false,
+        });
+        let beta = Arc::new(CandidateProvider {
+            name: "beta",
+            results: vec![result("beta-1", "Dune", 2021, ProviderMediaType::Movie)],
+            failure: false,
+        });
+        let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![alpha, beta]);
+        let candidates = gateway
+            .search_candidates("dune", &LibraryType::Movie)
+            .await
+            .expect("search");
+        assert_eq!(candidates.len(), 2);
     }
 
     #[tokio::test]

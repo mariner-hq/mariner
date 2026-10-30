@@ -63,6 +63,30 @@ pub struct ProviderSearchResult {
     pub media_type: ProviderMediaType,
 }
 
+/// A provider search hit with the optional display fields the provider
+/// already returns in its search payload (synopsis + artwork).
+///
+/// `ProviderSearchResult` stays provider-agnostic; this richer shape lets the
+/// request explorer render title/year/description/poster in one search request
+/// without fetching details for every candidate. The default provider
+/// implementation builds it from `search` with no extras.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderSearchHit {
+    pub result: ProviderSearchResult,
+    pub overview: Option<String>,
+    pub poster_url: Option<String>,
+}
+
+impl From<ProviderSearchResult> for ProviderSearchHit {
+    fn from(result: ProviderSearchResult) -> Self {
+        Self {
+            result,
+            overview: None,
+            poster_url: None,
+        }
+    }
+}
+
 /// A search hit tagged with the provider that returned it.
 ///
 /// `ProviderSearchResult` deliberately stays provider-agnostic (every
@@ -82,6 +106,10 @@ pub struct ProviderCandidate {
     pub year: Option<i64>,
     /// The media type this result represents.
     pub media_type: ProviderMediaType,
+    /// Short synopsis from the provider's search payload, when available.
+    pub overview: Option<String>,
+    /// Poster/artwork URL from the provider's search payload, when available.
+    pub poster_url: Option<String>,
 }
 
 /// The media type classification for a provider result.

@@ -115,11 +115,11 @@ describe("AdminRequestsPage", () => {
     renderAdminRequests();
 
     expect(await screen.findByText("Inception")).toBeInTheDocument();
-    expect(screen.getByText("Alice")).toBeInTheDocument();
-    expect(screen.getByText("@alice")).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.requests.markAdded)).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.requests.markExists)).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.requests.decline)).toBeInTheDocument();
+    expect(screen.getByText("Alice")).toHaveAttribute("title", "@alice");
+    expect(screen.getByRole("button", { name: strings.admin.requests.markAdded })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.admin.requests.markExists })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.admin.requests.decline })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: strings.admin.requests.findInLibrary })).toBeInTheDocument();
   });
 
   it("resolves a request as added", async () => {

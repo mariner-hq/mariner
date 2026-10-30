@@ -11,29 +11,31 @@ retry/cleanup work must be a declarative scheduler `Job`).
 
 ## User flow
 
-1. **Requests** in the rail (or the mobile bottom nav) opens the user inbox.
-2. **Request something** opens a dialog:
-   - pick **Movies** or **TV shows**;
-   - search the configured metadata providers;
-   - pick a result and preview the server-fetched snapshot (poster, title,
-     year, overview, runtime, rating where available);
-   - add an optional note and send.
-3. The inbox lists the caller's own requests, newest first, with status and a
-   **Withdraw** action while the request is still pending.
+1. **Requests** in the rail (or the mobile bottom nav) opens the page.
+2. The page has two tabs:
+   - **My requests** — the caller's own wishlist, newest first, with status
+     and a **Withdraw** action while pending;
+   - **Explore** — pick **Movies** or **TV shows**, search the configured
+     metadata providers, and request a result.
+3. The Explore search returns rich cards in the same request: poster, title,
+   year, synopsis, provider, media type, and an accent **In library** tag when
+   the provider key already maps to a library entity the viewer can see.
+   Selecting a card opens a small note/send composer; closing it preserves the
+   search results. There is no second preview fetch.
 4. A resolved request reads `Added!`, `Already in the library`, or
    `Declined`.
 
 ### Manual fallback
 
 Provider search is the primary path. When the provider path is **disabled,
-failing, rate-limited, or unreachable**, the dialog shows a calm warning and
-a manual form with:
+failing, rate-limited, or unreachable**, the Explore tab shows a calm warning
+and a manual form with:
 
 - **Title** (required)
 - **Info / description** (optional)
 
 The manual form is intentionally **not** offered when a healthy search simply
-returns no matches — in that case the dialog shows “No matches” and asks for a
+returns no matches — in that case Explore shows “No matches” and asks for a
 different search. A manual request is a first-class request row with the same
 lifecycle; it simply has no provider snapshot.
 
@@ -42,15 +44,19 @@ lifecycle; it simply has no provider snapshot.
 The admin rail opens **Requests** with a pending-count badge. The inbox has
 tabs for `All / Waiting / Added / Declined / In library` and shows:
 
-- provider rows: poster, title/year, provider, media type, provider synopsis;
-- manual rows: title + the requester's description;
-- the requester (display name + username);
+- provider rows: poster, title/year, the actual provider badge (e.g. TMDb),
+  media type, provider synopsis;
+- manual rows: title + the requester's description, a **Manual** badge;
+- the requester's display name on one line (username in the hover title);
 - the optional note;
 - requested/resolved times;
-- for provider rows, an **In library** link when `provider_ids` already maps
-  the provider key to a local item/show.
+- for provider rows, an accent **In library** badge when `provider_ids`
+  already maps the provider key to a local item/show, and an **Open in
+  library** action.
 
-Pending rows offer exactly three actions:
+Pending rows offer a compact one-row action group: **Find/Open**, **Mark
+added**, **Mark exists**, **Decline**. The action labels are icon buttons with
+tooltips/accessible names so the group never wraps across two rows.
 
 | Action | Status | Meaning |
 |---|---|---|
@@ -67,7 +73,6 @@ update is conditional on `status = 'pending'`, so the second admin gets a
 | Method | Path | Auth |
 |---|---|---|
 | `GET` | `/api/v1/requests/search?query=&media_type=` | user |
-| `GET` | `/api/v1/requests/preview?provider=&provider_id=&media_type=` | user |
 | `GET` | `/api/v1/requests?page=&per_page=` | user |
 | `POST` | `/api/v1/requests` | user |
 | `POST` | `/api/v1/requests/manual` | user |
@@ -75,10 +80,12 @@ update is conditional on `status = 'pending'`, so the second admin gets a
 | `GET` | `/api/v1/admin/requests?status=&page=&per_page=` | admin |
 | `POST` | `/api/v1/admin/requests/{id}/resolve` | admin |
 
-`POST /api/v1/requests` accepts only the selected provider name/id and media
-type (plus an optional note). The server fetches the provider details and
-snapshots them; the client cannot supply title, overview, poster, or any other
-provider field.
+`GET /api/v1/requests/search` returns the provider's own search payload —
+title, year, synopsis, poster, provider, media type — plus the viewer-scoped
+`in_library` flag. `POST /api/v1/requests` accepts only the selected provider
+name/id and media type (plus an optional note). The server fetches the full
+provider details again and snapshots them; the client cannot supply title,
+overview, poster, or any other provider field.
 
 ## Data and privacy
 
@@ -106,3 +113,6 @@ computed for manual requests.
   verifiable after the fact.
 - No background job runs for requests. A future retry/notification/cleanup
   job must be added through `services/ops/scheduler/builtins.rs` (ADR-079).
+- The Explore tab currently starts with the provider search. A sectioned
+  discovery home (trending/popular/upcoming) is a follow-up because it needs
+  a provider discovery capability, not just search; see **MAR-164**.

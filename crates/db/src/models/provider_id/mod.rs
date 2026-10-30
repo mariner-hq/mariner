@@ -11,8 +11,9 @@
 
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
-use crate::{CompanyId, GenreId, ItemId, PersonId, ProviderIdRowId, SeasonId, ShowId};
+use crate::{CompanyId, GenreId, ItemId, LibraryId, PersonId, ProviderIdRowId, SeasonId, ShowId};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
+use std::collections::HashMap;
 
 /// The kind of entity a provider-id row points at. Mirrors the `entity_type`
 /// CHECK constraint in `20260824000001_provider_ids.sql`.
@@ -147,6 +148,69 @@ pub async fn find_entity_ids_by_key(
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(rows.into_iter().map(|r| r.entity_id).collect())
+}
+
+/// Resolve which of several `(provider, provider_key)` candidates already
+/// exist in the viewer's library scope — the request explorer's “In library”
+/// tag.
+///
+/// Only movies/shows participate (the entities a request can point at). The
+/// optional `allowed_libraries` slice is the standard-account grant filter;
+/// `None` means an admin (unrestricted). An empty grant list returns no
+/// matches without touching the database.
+pub async fn find_existing_keys(
+    pool: &SqlitePool,
+    entity_type: ProviderIdEntity,
+    candidates: &[(String, String)],
+    allowed_libraries: Option<&[LibraryId]>,
+) -> Result<HashMap<(String, String), String>, ModelError> {
+    if candidates.is_empty() {
+        return Ok(HashMap::new());
+    }
+    if allowed_libraries.is_some_and(|libraries| libraries.is_empty()) {
+        return Ok(HashMap::new());
+    }
+    let table = match entity_type {
+        ProviderIdEntity::Movie => "media_items",
+        ProviderIdEntity::Show => "tv_shows",
+        // The other entity types cannot be the target of a request.
+        ProviderIdEntity::Season
+        | ProviderIdEntity::Episode
+        | ProviderIdEntity::Person
+        | ProviderIdEntity::Genre
+        | ProviderIdEntity::Company => return Ok(HashMap::new()),
+    };
+
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+        "SELECT pi.provider, pi.provider_key, pi.entity_id \
+         FROM provider_ids pi \
+         JOIN {table} e ON e.id = pi.entity_id \
+         WHERE pi.entity_type = "
+    ));
+    builder.push_bind(entity_type.as_str());
+    builder.push(" AND (pi.provider, pi.provider_key) IN ");
+    builder.push_tuples(candidates, |mut bound, (provider, key)| {
+        // Provider SOURCE names are normalized at the registry boundary
+        // (insert side); lowercase for symmetry.
+        bound.push_bind(provider.to_ascii_lowercase());
+        bound.push_bind(key);
+    });
+    if let Some(libraries) = allowed_libraries {
+        builder.push(" AND e.library_id IN ");
+        builder.push_tuples(libraries, |mut bound, library_id| {
+            bound.push_bind(library_id.to_string());
+        });
+    }
+
+    let rows: Vec<(String, String, String)> = builder
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(|(provider, key, entity_id)| ((provider, key), entity_id))
+        .collect())
 }
 
 /// Resolve the internal entity id(s) bound to any of several candidate

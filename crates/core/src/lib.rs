@@ -39,7 +39,7 @@ pub use mariner_providers::subtitles::{
 pub use mariner_providers::traits::{ArtworkFetcher, FieldEnricher, MatchProvider};
 pub use mariner_providers::{
     build_http_client, Gateway, GatewayError, HttpClient, NfoError, ProviderCandidate,
-    ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
+    ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchHit, ProviderSearchResult,
 };
 // Database surface re-exported by name for the API and binary.
 pub use mariner_db::models::{

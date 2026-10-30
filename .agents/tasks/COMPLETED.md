@@ -5,7 +5,7 @@
 
 
 ## Lane 1 — Table Stakes
-- MAR-079 — "Request something" inbox: provider meta-search → server-fetched snapshot request, manual title/description fallback only when providers are disabled/failing, requester withdrawal, admin inbox with mark added/exists/declined + pending badge; `media_requests` wishlist table (ADR-087)
+- MAR-079 — "Request something" inbox: two-tab My requests / Explore page, rich provider search cards (title/year/synopsis/poster + in-library tag, no preview refetch), server-fetched snapshot request, manual title/description fallback only when providers are disabled/failing, requester withdrawal, admin inbox with mark added/exists/declined + pending badge; `media_requests` wishlist table (ADR-087). Explore discovery sections follow in MAR-164.
 - MAR-067 — Generic background-job scheduler (ADR-079): `scheduled_tasks`/`task_runs`, `SchedulerService` + executor registry, one 60s tick replacing the ad-hoc loops, scan scheduling migrated off `scan_schedules`, admin CRUD + Scheduled tasks page
 - MAR-089 — Grandparent mode (ADR-078): declarative shell variants — tile nav, large targets, forced easy reading via `data-persona`
 - MAR-069 — Watch-time stats (per-user + admin): lifetime totals, completion rate, in-progress, per-library breakdown, top titles + monthly chart on `/users/{id}/stats`; self-service `/me/stats`/`ActivityCard`

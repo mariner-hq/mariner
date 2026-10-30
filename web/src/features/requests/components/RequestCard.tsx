@@ -2,10 +2,7 @@ import { X } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import type { MediaRequest } from "@/features/requests/hooks/use-requests";
-import {
-  mediaTypeLabel,
-  requestSourceLabel,
-} from "@/features/requests/lib/request-utils";
+import { mediaTypeLabel } from "@/features/requests/lib/request-utils";
 import { RequestStatusBadge } from "@/features/requests/components/RequestStatusBadge";
 import { RequestThumb } from "@/features/requests/components/RequestThumb";
 import { formatDate, formatProvider } from "@/lib/format";
@@ -23,7 +20,11 @@ export function RequestCard({
   const type = mediaTypeLabel(request.media_type);
   const detail =
     request.source === "manual" ? request.description : request.overview;
-  const meta = [provider, type].filter(Boolean).join(" · ");
+  const source =
+    request.source === "manual"
+      ? strings.requests.sourceManual
+      : (provider ?? strings.requests.sourceProvider);
+  const meta = type ?? "";
 
   return (
     <article className="flex gap-4 rounded-xl border border-outline-variant/30 bg-surface-container p-4">
@@ -40,7 +41,7 @@ export function RequestCard({
               )}
             </h2>
             <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-on-surface-variant">
-              <Badge variant="outline">{requestSourceLabel(request.source)}</Badge>
+              <Badge variant="outline">{source}</Badge>
               {meta && <span>{meta}</span>}
             </p>
           </div>

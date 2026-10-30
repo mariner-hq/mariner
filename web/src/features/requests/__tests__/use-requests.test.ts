@@ -6,7 +6,6 @@ import { renderHookWithProvider } from "@/test/render-page";
 import {
   useCreateManualRequest,
   useMyRequests,
-  useRequestPreview,
   useRequestSearch,
   useWithdrawRequest,
 } from "@/features/requests/hooks/use-requests";
@@ -28,7 +27,6 @@ vi.mock("@/lib/client", () => {
 
 const mocks = createClientMocks(clientRef.current!);
 const searchMock = mocks("requests.search.get");
-const previewMock = mocks("requests.preview.get");
 const mineMock = mocks("requests.list.get");
 const createMock = mocks("requests.list.post");
 const manualMock = mocks("requests.manual.post");
@@ -41,7 +39,6 @@ const emptyPage = { items: [], total: 0, page: 0, per_page: 20 };
 beforeEach(() => {
   for (const mock of [
     searchMock,
-    previewMock,
     mineMock,
     createMock,
     manualMock,
@@ -52,7 +49,6 @@ beforeEach(() => {
     mock.mockReset();
   }
   searchMock.mockResolvedValue(apiOk([]));
-  previewMock.mockResolvedValue(apiOk({}));
   mineMock.mockResolvedValue(apiOk(emptyPage));
   createMock.mockResolvedValue(apiOk({}));
   manualMock.mockResolvedValue(apiOk({}));
@@ -72,22 +68,6 @@ describe("request hooks", () => {
     const { result } = renderHookWithProvider(() => useRequestSearch("movie", "Inception"));
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(searchMock).toHaveBeenCalledWith({ query: "Inception", media_type: "movie" });
-  });
-
-  it("previews only a selected candidate", async () => {
-    const { result } = renderHookWithProvider(() =>
-      useRequestPreview({
-        provider: "tmdb",
-        providerId: "tmdb-movie-27205",
-        mediaType: "movie",
-      }),
-    );
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(previewMock).toHaveBeenCalledWith({
-      provider: "tmdb",
-      provider_id: "tmdb-movie-27205",
-      media_type: "movie",
-    });
   });
 
   it("lists the caller's page and withdraws by id", async () => {

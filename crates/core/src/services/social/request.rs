@@ -6,7 +6,7 @@
 //! title and description. Neither creates or mutates a catalog row.
 
 use crate::events::{EventBus, MediaRequestCreated, MediaRequestResolved, MediaRequestWithdrawn};
-use crate::services::ServiceError;
+use crate::services::{ServiceError, Viewer};
 use crate::util;
 use crate::{MediaRequestId, UserId};
 use mariner_db::models::error::ModelError;
@@ -14,9 +14,11 @@ use mariner_db::models::media_request::{
     self, AdminMediaRequest, MediaRequest, NewMediaRequest, RequestMediaType, RequestSource,
     RequestStatus,
 };
+use mariner_db::models::provider_id::{self, ProviderIdEntity};
 use mariner_db::write_actor::WriteActorHandle;
 use mariner_providers::{ProviderMediaType, ProviderMetadata};
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 
 /// Default page size for the user/admin request lists.
 pub const DEFAULT_PAGE_SIZE: i64 = 20;
@@ -204,6 +206,29 @@ impl MediaRequestService {
             media_request::list_by_requester(&self.pool, user_id.clone(), offset, limit).await?;
         let total = media_request::count_by_requester(&self.pool, user_id).await?;
         Ok((items, total))
+    }
+
+    /// Which provider candidates already exist in this viewer's library
+    /// scope. The request explorer uses this for its “In library” tag; a
+    /// standard viewer only sees matches inside granted libraries.
+    pub async fn existing_library_keys(
+        &self,
+        media_type: RequestMediaType,
+        candidates: &[(String, String)],
+        viewer: &Viewer,
+    ) -> Result<HashSet<(String, String)>, ServiceError> {
+        let entity_type = match media_type {
+            RequestMediaType::Movie => ProviderIdEntity::Movie,
+            RequestMediaType::Tv => ProviderIdEntity::Show,
+        };
+        let existing = provider_id::find_existing_keys(
+            &self.pool,
+            entity_type,
+            candidates,
+            viewer.allowed_libraries(),
+        )
+        .await?;
+        Ok(existing.into_keys().collect())
     }
 
     /// Withdraw one own pending request. Foreign/missing ids are the same 404
@@ -588,6 +613,49 @@ mod tests {
                 "media_request.withdrawn".to_owned(),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn existing_library_keys_respects_the_viewer_grants() {
+        use crate::services::Viewer;
+        use crate::LibraryType;
+
+        let db = test_support::test_db().await;
+        let library =
+            test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item =
+            test_support::seed_media_item(&db.handle, &library.id, "/media/inception.mkv").await;
+        test_support::seed_provider_id(
+            &db.handle,
+            mariner_db::models::ProviderIdEntity::Movie,
+            item.id.as_str(),
+            "stub",
+            "stub-movie-inception",
+        )
+        .await;
+
+        let svc = service(&db);
+        let keys = vec![("stub".to_owned(), "stub-movie-inception".to_owned())];
+        let admin = Viewer::admin(UserId::new());
+        assert!(svc
+            .existing_library_keys(RequestMediaType::Movie, &keys, &admin)
+            .await
+            .expect("admin")
+            .contains(&keys[0]));
+
+        let granted = Viewer::standard(UserId::new(), None, vec![library.id.clone()]);
+        assert!(svc
+            .existing_library_keys(RequestMediaType::Movie, &keys, &granted)
+            .await
+            .expect("granted")
+            .contains(&keys[0]));
+
+        let ungranted = Viewer::standard(UserId::new(), None, Vec::new());
+        assert!(svc
+            .existing_library_keys(RequestMediaType::Movie, &keys, &ungranted)
+            .await
+            .expect("ungranted")
+            .is_empty());
     }
 
     #[tokio::test]

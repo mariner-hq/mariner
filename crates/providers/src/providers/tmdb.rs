@@ -43,7 +43,7 @@ use crate::traits::{MatchProvider, RateLimit};
 use crate::types::{
     ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderCrewMember,
     ProviderEpisode, ProviderGenre, ProviderImage, ProviderMediaType, ProviderMetadata,
-    ProviderRemoteId, ProviderSearchResult, ProviderSeason, ProviderTrailer,
+    ProviderRemoteId, ProviderSearchHit, ProviderSearchResult, ProviderSeason, ProviderTrailer,
 };
 use mariner_types::LibraryType;
 
@@ -99,6 +99,10 @@ struct TmdbSearchResult {
     release_date: Option<String>,
     #[serde(default)]
     first_air_date: Option<String>,
+    #[serde(default)]
+    overview: Option<String>,
+    #[serde(default)]
+    poster_path: Option<String>,
 }
 
 /// Response for `/3/movie/{movie_id}`.
@@ -625,6 +629,65 @@ impl TmdbProvider {
         }
     }
 
+    /// Search returns the provider's own search payload, including the
+    /// synopsis/poster fields TMDb already ships on search results. Shared by
+    /// the plain search and the request explorer's richer search.
+    async fn search_hits(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchHit>, ProviderError> {
+        let (endpoint, provider_media_type, prefix) = match media_type {
+            LibraryType::Movie => (
+                "search/movie",
+                ProviderMediaType::Movie,
+                PROVIDER_ID_MOVIE_PREFIX,
+            ),
+            LibraryType::Tv => ("search/tv", ProviderMediaType::Tv, PROVIDER_ID_TV_PREFIX),
+            other => {
+                return Err(ProviderError::ProviderFailure(format!(
+                    "TMDb search does not support media type: {other:?}"
+                )))
+            }
+        };
+
+        let body: TmdbSearchResponse = self.get_json(endpoint, &[("query", query)]).await?;
+
+        let hits: Vec<ProviderSearchHit> = body
+            .results
+            .into_iter()
+            .map(|r| {
+                let title = r.title.or(r.name).unwrap_or_default();
+                let year = r
+                    .release_date
+                    .or(r.first_air_date)
+                    .as_ref()
+                    .and_then(|d| d.split('-').next())
+                    .and_then(|y| y.parse::<i64>().ok());
+
+                ProviderSearchHit {
+                    result: ProviderSearchResult {
+                        provider_id: format!("{prefix}{}", r.id),
+                        title,
+                        year,
+                        media_type: provider_media_type.clone(),
+                    },
+                    overview: r.overview.filter(|value| !value.trim().is_empty()),
+                    poster_url: Self::poster_url(r.poster_path.as_deref()),
+                }
+            })
+            .collect();
+
+        if hits.is_empty() {
+            // Match the stub provider's contract: zero results = NotFound,
+            // so callers don't need to know which concrete provider they're
+            // talking to just to handle "nothing matched."
+            return Err(ProviderError::NotFound(query.to_string()));
+        }
+
+        Ok(hits)
+    }
+
     /// Pick the best content rating from a list of release-date results.
     ///
     /// Prefers the US certification; falls back to the first non-empty
@@ -895,51 +958,20 @@ impl MatchProvider for TmdbProvider {
         query: &str,
         media_type: &LibraryType,
     ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
-        let (endpoint, provider_media_type, prefix) = match media_type {
-            LibraryType::Movie => (
-                "search/movie",
-                ProviderMediaType::Movie,
-                PROVIDER_ID_MOVIE_PREFIX,
-            ),
-            LibraryType::Tv => ("search/tv", ProviderMediaType::Tv, PROVIDER_ID_TV_PREFIX),
-            other => {
-                return Err(ProviderError::ProviderFailure(format!(
-                    "TMDb search does not support media type: {other:?}"
-                )))
-            }
-        };
-
-        let body: TmdbSearchResponse = self.get_json(endpoint, &[("query", query)]).await?;
-
-        let results: Vec<ProviderSearchResult> = body
-            .results
+        Ok(self
+            .search_hits(query, media_type)
+            .await?
             .into_iter()
-            .map(|r| {
-                let title = r.title.or(r.name).unwrap_or_default();
-                let year = r
-                    .release_date
-                    .or(r.first_air_date)
-                    .as_ref()
-                    .and_then(|d| d.split('-').next())
-                    .and_then(|y| y.parse::<i64>().ok());
+            .map(|hit| hit.result)
+            .collect())
+    }
 
-                ProviderSearchResult {
-                    provider_id: format!("{prefix}{}", r.id),
-                    title,
-                    year,
-                    media_type: provider_media_type.clone(),
-                }
-            })
-            .collect();
-
-        if results.is_empty() {
-            // Match the stub provider's contract: zero results = NotFound,
-            // so callers don't need to know which concrete provider they're
-            // talking to just to handle "nothing matched."
-            return Err(ProviderError::NotFound(query.to_string()));
-        }
-
-        Ok(results)
+    async fn search_with_details(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchHit>, ProviderError> {
+        self.search_hits(query, media_type).await
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
@@ -1720,6 +1752,32 @@ mod tests {
         assert_eq!(results[0].title, "Inception");
         assert_eq!(results[0].year, Some(2010));
         assert_eq!(results[0].media_type, ProviderMediaType::Movie);
+    }
+
+    #[tokio::test]
+    async fn tmdb_search_with_details_returns_overview_and_poster() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "Inception"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(inception_search_body()))
+            .mount(&server)
+            .await;
+
+        let hits = provider
+            .search_with_details("Inception", &LibraryType::Movie)
+            .await
+            .expect("search should succeed");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0]
+            .overview
+            .as_deref()
+            .is_some_and(|value| value.contains("Cobb")));
+        assert!(hits[0]
+            .poster_url
+            .as_deref()
+            .is_some_and(|value| value.contains("image.tmdb.org")));
     }
 
     #[tokio::test]

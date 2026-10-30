@@ -229,18 +229,20 @@ a driver dropdown listing the GPUs Mariner detects by name and availability
 that aren't built yet
 (import, server sync, bandwidth/power) show an honest "not
 available in this build" panel instead of fake data. The request inbox is
-live: users search the configured metadata providers, preview a snapshot, and
-send a request (with a manual title/description fallback when providers are
-unavailable); admins resolve it as added, already in the library, or declined.
+live: users search the configured metadata providers and get rich results
+(poster, synopsis, in-library tag) in one query, then send a request (with a
+manual title/description fallback when providers are unavailable); admins
+resolve it as added, already in the library, or declined.
 Deep-dive:
 → **[docs/features/admin-panel.md](docs/features/admin-panel.md)**
 
 ## Web app
 
 The browser UI is a real, server-backed experience: browse libraries,
-search, item/show/season pages, collections, favorites, a media-request
-inbox (provider search → preview → request, with a manual fallback when
-providers are unavailable), and saved smart playlists (a nested AND/OR rule
+search, item/show/season pages, collections, favorites, a two-tab media-request
+inbox (My requests + Explore provider search with rich cards and in-library
+tags, with a manual fallback when providers are unavailable), and saved smart
+playlists (a nested AND/OR rule
 builder with a live match count), activity feed,
 a self-service profile (name, built-in avatar, playback/subtitle preferences,
 password, and your own device list), and a full-screen video player — it plays your files directly when the

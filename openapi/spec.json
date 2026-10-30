@@ -7827,116 +7827,6 @@
         }
       }
     },
-    "/api/v1/requests/preview": {
-      "get": {
-        "tags": [
-          "requests"
-        ],
-        "summary": "Fetch the full provider snapshot for one selected candidate.",
-        "operationId": "preview",
-        "parameters": [
-          {
-            "name": "provider",
-            "in": "query",
-            "description": "Provider display name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "provider_id",
-            "in": "query",
-            "description": "Provider candidate id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "media_type",
-            "in": "query",
-            "description": "movie or tv",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Provider snapshot",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MediaRequestPreviewResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication required",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Candidate not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid provider id or media type",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Provider rate limit",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Provider failure",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "No metadata providers configured",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/requests/search": {
       "get": {
         "tags": [
@@ -13852,17 +13742,36 @@
       },
       "MediaRequestCandidateResponse": {
         "type": "object",
-        "description": "One provider search hit shown in the request dialog.",
+        "description": "One provider search hit shown in the request explorer.",
         "required": [
           "provider",
           "provider_id",
           "title",
-          "media_type"
+          "media_type",
+          "in_library"
         ],
         "properties": {
+          "in_library": {
+            "type": "boolean",
+            "description": "True when the provider key already maps to a library entity the\nviewer may see."
+          },
           "media_type": {
             "type": "string",
             "description": "`\"movie\"` or `\"tv\"`."
+          },
+          "overview": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Short synopsis from the provider search payload, when available."
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Poster/artwork URL from the provider search payload, when available."
           },
           "provider": {
             "type": "string",
@@ -13870,7 +13779,7 @@
           },
           "provider_id": {
             "type": "string",
-            "description": "Provider-specific candidate id, used by preview/create."
+            "description": "Provider-specific candidate id, used by create."
           },
           "title": {
             "type": "string"
@@ -13910,82 +13819,6 @@
           },
           "total": {
             "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "MediaRequestPreviewResponse": {
-        "type": "object",
-        "description": "The server-fetched provider snapshot previewed before submitting.",
-        "required": [
-          "provider",
-          "provider_id",
-          "media_type",
-          "title"
-        ],
-        "properties": {
-          "content_rating": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "media_type": {
-            "type": "string"
-          },
-          "overview": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "poster_url": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "provider": {
-            "type": "string"
-          },
-          "provider_id": {
-            "type": "string"
-          },
-          "release_date": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "runtime_minutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "title": {
-            "type": "string"
-          },
-          "vote_average": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double"
-          },
-          "vote_count": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "year": {
-            "type": [
-              "integer",
-              "null"
-            ],
             "format": "int64"
           }
         }

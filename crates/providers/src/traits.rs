@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use std::time::Duration;
 
 use crate::error::ProviderError;
-use crate::types::{ArtworkResult, ProviderMetadata, ProviderSearchResult};
+use crate::types::{ArtworkResult, ProviderMetadata, ProviderSearchHit, ProviderSearchResult};
 use mariner_types::LibraryType;
 
 /// Per-provider rate limit configuration.
@@ -33,6 +33,23 @@ pub trait MatchProvider: Send + Sync {
         query: &str,
         library_type: &LibraryType,
     ) -> Result<Vec<ProviderSearchResult>, ProviderError>;
+
+    /// Search with the optional display fields the provider already returns
+    /// in its search payload. Defaults to [`Self::search`] with no extras;
+    /// providers whose search response includes a synopsis/artwork override
+    /// this so the request explorer does not need a detail fetch per result.
+    async fn search_with_details(
+        &self,
+        query: &str,
+        library_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchHit>, ProviderError> {
+        Ok(self
+            .search(query, library_type)
+            .await?
+            .into_iter()
+            .map(ProviderSearchHit::from)
+            .collect())
+    }
 
     /// Fetch full metadata for the item identified by `provider_id`.
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError>;

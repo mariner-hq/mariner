@@ -489,15 +489,13 @@ A standard user can search the configured metadata providers and ask the
 server owner for a title:
 
 ```bash
-# 1. Search movies (or media_type=tv)
+# 1. Search movies (or media_type=tv). Each result already carries the
+#    provider's title/year/overview/poster and a viewer-scoped in_library flag.
 curl -b cookies.txt \
   'http://localhost:7797/api/v1/requests/search?query=Inception&media_type=movie'
 
-# 2. Preview the selected candidate's server-fetched snapshot
-curl -b cookies.txt \
-  'http://localhost:7797/api/v1/requests/preview?provider=tmdb&provider_id=tmdb-movie-27205&media_type=movie'
-
-# 3. Submit the request (note is optional)
+# 2. Submit the request (note is optional). The server re-fetches the full
+#    provider details for the stored snapshot.
 curl -b cookies.txt -X POST http://localhost:7797/api/v1/requests \
   -H 'content-type: application/json' \
   -d '{"provider":"tmdb","provider_id":"tmdb-movie-27205","media_type":"movie","note":"please"}'

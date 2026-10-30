@@ -5,18 +5,11 @@ import { requestKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
 
 export type MediaRequestCandidate = components["schemas"]["MediaRequestCandidateResponse"];
-export type MediaRequestPreview = components["schemas"]["MediaRequestPreviewResponse"];
 export type MediaRequest = components["schemas"]["MediaRequestResponse"];
 export type MediaRequestList = components["schemas"]["MediaRequestListResponse"];
 
 /** Page size for the user's own request list. */
 export const REQUEST_PAGE_SIZE = 20;
-
-export interface RequestSelection {
-  provider: string;
-  providerId: string;
-  mediaType: string;
-}
 
 /** Provider meta-search, run only for an explicitly submitted query. */
 export function useRequestSearch(mediaType: string, query: string) {
@@ -31,29 +24,6 @@ export function useRequestSearch(mediaType: string, query: string) {
         }),
       ),
     enabled: text.length >= 2,
-  });
-}
-
-/** Server-fetched provider snapshot for the selected candidate. */
-export function useRequestPreview(selection: RequestSelection | null) {
-  return useQuery({
-    queryKey: requestKeys.preview(
-      selection?.provider ?? "",
-      selection?.providerId ?? "",
-      selection?.mediaType ?? "",
-    ),
-    queryFn: async () =>
-      assertOk(
-        await client.requests.preview.get({
-          provider: selection?.provider ?? "",
-          provider_id: selection?.providerId ?? "",
-          media_type: selection?.mediaType ?? "",
-        }),
-      ),
-    enabled: selection !== null,
-    // Provider metadata is stable for a dialog session; only the explicit
-    // search/selection changes the candidate.
-    staleTime: 5 * 60 * 1000,
   });
 }
 

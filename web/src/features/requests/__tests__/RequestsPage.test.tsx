@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { apiOk } from "@/test/api";
 import { renderWithProvider } from "@/test/render-page";
@@ -53,6 +61,25 @@ function page(items: MediaRequest[]) {
   return { items, total: items.length, page: 0, per_page: 20 };
 }
 
+function renderRequests(initialEntry = "/requests") {
+  const rootRoute = createRootRoute({ component: Outlet });
+  const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
+  const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
+  const requestsRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/requests",
+    validateSearch: (search: Record<string, unknown>) => ({
+      tab: search.tab === "explore" ? "explore" : "mine",
+    }),
+    component: RequestsPage,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([requestsRoute])])]),
+    history: createMemoryHistory({ initialEntries: [initialEntry] }),
+  });
+  return renderWithProvider(<RouterProvider router={router} />);
+}
+
 beforeEach(() => {
   listMock.mockReset();
   deleteMock.mockReset();
@@ -60,9 +87,19 @@ beforeEach(() => {
 });
 
 describe("RequestsPage", () => {
+  it("switches between My requests and Explore", async () => {
+    renderRequests();
+
+    expect(await screen.findByText("Inception")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: strings.requests.tabs.explore }));
+
+    expect(await screen.findByText(strings.requests.exploreIntroTitle)).toBeInTheDocument();
+    expect(screen.queryByText("Inception")).not.toBeInTheDocument();
+  });
+
   it("shows the empty state when the user has no requests", async () => {
     listMock.mockResolvedValue(apiOk(page([])));
-    renderWithProvider(<RequestsPage />);
+    renderRequests();
 
     expect(await screen.findByText(strings.requests.emptyTitle)).toBeInTheDocument();
     expect(screen.getAllByText(strings.requests.emptyBody).length).toBeGreaterThan(0);
@@ -89,7 +126,7 @@ describe("RequestsPage", () => {
         ]),
       ),
     );
-    renderWithProvider(<RequestsPage />);
+    renderRequests();
 
     expect(await screen.findByText("Inception")).toBeInTheDocument();
     expect(screen.getByText("A rare film")).toBeInTheDocument();
@@ -101,7 +138,7 @@ describe("RequestsPage", () => {
 
   it("withdraws a pending request after confirmation", async () => {
     deleteMock.mockResolvedValue({ data: undefined, error: undefined, response: new Response() });
-    renderWithProvider(<RequestsPage />);
+    renderRequests();
 
     fireEvent.click(await screen.findByRole("button", { name: strings.requests.withdraw }));
     const dialog = await screen.findByRole("dialog");

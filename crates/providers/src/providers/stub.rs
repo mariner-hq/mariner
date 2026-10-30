@@ -8,7 +8,7 @@ use async_trait::async_trait;
 
 use crate::error::ProviderError;
 use crate::traits::MatchProvider;
-use crate::types::{ProviderMediaType, ProviderMetadata, ProviderSearchResult};
+use crate::types::{ProviderMediaType, ProviderMetadata, ProviderSearchHit, ProviderSearchResult};
 use mariner_types::LibraryType;
 
 /// A stub metadata provider that returns fixed, in-memory data.
@@ -329,6 +329,28 @@ impl MatchProvider for StubProvider {
         }
 
         Ok(results)
+    }
+
+    async fn search_with_details(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchHit>, ProviderError> {
+        let results = self.search(query, media_type).await?;
+        Ok(results
+            .into_iter()
+            .map(|result| {
+                let detail = self.find_by_id(&result.provider_id);
+                ProviderSearchHit {
+                    overview: detail
+                        .as_ref()
+                        .and_then(|meta| meta.overview.clone())
+                        .filter(|value| !value.trim().is_empty()),
+                    poster_url: detail.and_then(|meta| meta.poster_url),
+                    result,
+                }
+            })
+            .collect())
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {

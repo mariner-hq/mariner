@@ -2398,23 +2398,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/requests/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch the full provider snapshot for one selected candidate. */
-        get: operations["preview"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/requests/search": {
         parameters: {
             query?: never;
@@ -4475,13 +4458,22 @@ export interface components {
              */
             markers: components["schemas"]["MarkerDto"][];
         };
-        /** @description One provider search hit shown in the request dialog. */
+        /** @description One provider search hit shown in the request explorer. */
         MediaRequestCandidateResponse: {
+            /**
+             * @description True when the provider key already maps to a library entity the
+             *     viewer may see.
+             */
+            in_library: boolean;
             /** @description `"movie"` or `"tv"`. */
             media_type: string;
+            /** @description Short synopsis from the provider search payload, when available. */
+            overview?: string | null;
+            /** @description Poster/artwork URL from the provider search payload, when available. */
+            poster_url?: string | null;
             /** @description Provider display name (lowercase, e.g. `"tmdb"`). */
             provider: string;
-            /** @description Provider-specific candidate id, used by preview/create. */
+            /** @description Provider-specific candidate id, used by create. */
             provider_id: string;
             title: string;
             /** Format: int64 */
@@ -4496,25 +4488,6 @@ export interface components {
             per_page: number;
             /** Format: int64 */
             total: number;
-        };
-        /** @description The server-fetched provider snapshot previewed before submitting. */
-        MediaRequestPreviewResponse: {
-            content_rating?: string | null;
-            media_type: string;
-            overview?: string | null;
-            poster_url?: string | null;
-            provider: string;
-            provider_id: string;
-            release_date?: string | null;
-            /** Format: int64 */
-            runtime_minutes?: number | null;
-            title: string;
-            /** Format: double */
-            vote_average?: number | null;
-            /** Format: int64 */
-            vote_count?: number | null;
-            /** Format: int64 */
-            year?: number | null;
         };
         /** @description One request row, shared by the requester list and the admin inbox. */
         MediaRequestResponse: {
@@ -12621,87 +12594,6 @@ export interface operations {
             };
             /** @description Invalid title or description */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    preview: {
-        parameters: {
-            query: {
-                /** @description Provider display name */
-                provider: string;
-                /** @description Provider candidate id */
-                provider_id: string;
-                /** @description movie or tv */
-                media_type: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Provider snapshot */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MediaRequestPreviewResponse"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Candidate not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Invalid provider id or media type */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Provider rate limit */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Provider failure */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No metadata providers configured */
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };

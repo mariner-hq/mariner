@@ -551,10 +551,6 @@ export const client = {
       post: (body: components["schemas"]["CreateManualMediaRequestRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/requests/manual", { body, ...init }),
     },
-    preview: {
-      get: (query: paths["/api/v1/requests/preview"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/requests/preview", { params: { query }, ...init }),
-    },
     search: {
       get: (query: paths["/api/v1/requests/search"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/requests/search", { params: { query }, ...init }),

@@ -99,6 +99,14 @@ export function isRequestFilter(value: unknown): value is RequestFilter {
   return typeof value === "string" && REQUEST_FILTERS.some((filter) => filter === value);
 }
 
+/** User request page tabs — URL-validated on the requests route. */
+export const REQUEST_TABS = ["mine", "explore"] as const;
+export type RequestTab = (typeof REQUEST_TABS)[number];
+
+export function isRequestTab(value: unknown): value is RequestTab {
+  return typeof value === "string" && REQUEST_TABS.some((tab) => tab === value);
+}
+
 /** Shared input/Select/textarea styling — one definition for every form in
  *  the app (: token utilities + cn() only). */
 export const FIELD_INPUT_CLASSES =

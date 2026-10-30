@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { POSTER_ASPECTS, itemPosterAspect, isMediaFilter, isRequestFilter, isViewMode } from "@/lib/constants";
+import {
+  POSTER_ASPECTS,
+  itemPosterAspect,
+  isMediaFilter,
+  isRequestFilter,
+  isRequestTab,
+  isViewMode,
+} from "@/lib/constants";
 
 describe("itemPosterAspect", () => {
   it("maps TV items (season_id) to the video aspect", () => {
@@ -48,6 +55,15 @@ describe("isRequestFilter", () => {
   it("rejects unknown values", () => {
     expect(isRequestFilter("review")).toBe(false);
     expect(isRequestFilter(null)).toBe(false);
+  });
+});
+
+describe("isRequestTab", () => {
+  it("accepts the two request tabs", () => {
+    expect(isRequestTab("mine")).toBe(true);
+    expect(isRequestTab("explore")).toBe(true);
+    expect(isRequestTab("admin")).toBe(false);
+    expect(isRequestTab(null)).toBe(false);
   });
 });
 

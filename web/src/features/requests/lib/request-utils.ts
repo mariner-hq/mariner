@@ -50,10 +50,6 @@ export function requestStatusVariant(status: string): RequestBadgeVariant {
   }
 }
 
-export function requestSourceLabel(source: string): string {
-  return source === "manual" ? strings.requests.sourceManual : strings.requests.sourceProvider;
-}
-
 /** Movie / TV label for provider rows; manual rows have no type. */
 export function mediaTypeLabel(mediaType: string | null | undefined): string | null {
   if (mediaType === "movie") return strings.requests.mediaTypeLabels.movie;

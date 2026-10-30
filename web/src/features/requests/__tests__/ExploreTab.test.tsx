@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { apiOk } from "@/test/api";
 import { renderWithProvider } from "@/test/render-page";
-import { RequestDialog } from "@/features/requests/components/RequestDialog";
+import { ExploreTab } from "@/features/requests/components/ExploreTab";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -19,13 +19,11 @@ vi.mock("@/lib/client", () => {
 
 const mocks = createClientMocks(clientRef.current!);
 const searchMock = mocks("requests.search.get");
-const previewMock = mocks("requests.preview.get");
 const createMock = mocks("requests.list.post");
 const manualMock = mocks("requests.manual.post");
 
-type MediaRequest = components["schemas"]["MediaRequestResponse"];
 type Candidate = components["schemas"]["MediaRequestCandidateResponse"];
-type Preview = components["schemas"]["MediaRequestPreviewResponse"];
+type MediaRequest = components["schemas"]["MediaRequestResponse"];
 
 const candidate: Candidate = {
   provider: "tmdb",
@@ -33,21 +31,9 @@ const candidate: Candidate = {
   title: "Inception",
   year: 2010,
   media_type: "movie",
-};
-
-const preview: Preview = {
-  provider: "tmdb",
-  provider_id: "tmdb-movie-27205",
-  media_type: "movie",
-  title: "Inception",
-  year: 2010,
-  overview: "A thief who steals corporate secrets.",
-  poster_url: null,
-  runtime_minutes: 148,
-  release_date: "2010-07-16",
-  content_rating: "PG-13",
-  vote_average: 8.8,
-  vote_count: 100,
+  overview: "A thief who steals corporate secrets through dream-sharing.",
+  poster_url: "https://image.example/inception.jpg",
+  in_library: true,
 };
 
 function created(): MediaRequest {
@@ -60,8 +46,8 @@ function created(): MediaRequest {
     provider: "tmdb",
     provider_id: "tmdb-movie-27205",
     media_type: "movie",
-    overview: preview.overview,
-    poster_url: null,
+    overview: candidate.overview,
+    poster_url: candidate.poster_url,
     runtime_minutes: 148,
     release_date: "2010-07-16",
     content_rating: "PG-13",
@@ -75,37 +61,41 @@ function created(): MediaRequest {
   };
 }
 
-function renderDialog() {
-  const onClose = vi.fn();
+function renderExplore() {
   const onCreated = vi.fn();
-  renderWithProvider(<RequestDialog onClose={onClose} onCreated={onCreated} />);
-  return { onClose, onCreated };
+  renderWithProvider(<ExploreTab onCreated={onCreated} />);
+  return { onCreated };
+}
+
+function search(query: string) {
+  fireEvent.change(screen.getByLabelText(strings.requests.searchLabel), {
+    target: { value: query },
+  });
+  fireEvent.click(screen.getByRole("button", { name: strings.requests.search }));
 }
 
 beforeEach(() => {
   searchMock.mockReset();
-  previewMock.mockReset();
   createMock.mockReset();
   manualMock.mockReset();
   searchMock.mockResolvedValue(apiOk([candidate]));
-  previewMock.mockResolvedValue(apiOk(preview));
   createMock.mockResolvedValue(apiOk(created()));
   manualMock.mockResolvedValue(apiOk(created()));
 });
 
-describe("RequestDialog", () => {
-  it("searches, previews, and submits a provider request", async () => {
-    const { onCreated, onClose } = renderDialog();
-
-    fireEvent.change(screen.getByLabelText(strings.requests.searchLabel), {
-      target: { value: "Inception" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: strings.requests.search }));
+describe("ExploreTab", () => {
+  it("shows rich results and submits a request without a preview fetch", async () => {
+    const { onCreated } = renderExplore();
+    search("Inception");
 
     expect(await screen.findByText("Inception")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Inception/ }));
+    expect(
+      screen.getByText("A thief who steals corporate secrets through dream-sharing."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(strings.requests.inLibrary)).toBeInTheDocument();
 
-    expect(await screen.findByText(preview.overview!)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.requests.requestTitle("Inception") }));
+    await screen.findByRole("dialog");
     fireEvent.change(screen.getByLabelText(strings.requests.note), {
       target: { value: "please" },
     });
@@ -120,47 +110,43 @@ describe("RequestDialog", () => {
       }),
     );
     expect(onCreated).toHaveBeenCalled();
-    expect(onClose).toHaveBeenCalled();
-    expect(searchMock).toHaveBeenCalledWith({ query: "Inception", media_type: "movie" });
-    expect(previewMock).toHaveBeenCalledWith({
-      provider: "tmdb",
-      provider_id: "tmdb-movie-27205",
-      media_type: "movie",
-    });
   });
 
-  it("shows no matches without revealing the manual fallback", async () => {
-    searchMock.mockResolvedValue(apiOk([]));
-    renderDialog();
+  it("clears the active results when the search input is cleared", async () => {
+    renderExplore();
+    search("Inception");
+    expect(await screen.findByText("Inception")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(strings.requests.searchLabel), {
-      target: { value: "Unknown" },
+      target: { value: "" },
     });
-    fireEvent.click(screen.getByRole("button", { name: strings.requests.search }));
+
+    expect(screen.queryByText("Inception")).not.toBeInTheDocument();
+    expect(screen.getByText(strings.requests.exploreIntroTitle)).toBeInTheDocument();
+  });
+
+  it("shows no matches without the manual form", async () => {
+    searchMock.mockResolvedValue(apiOk([]));
+    renderExplore();
+    search("Unknown");
 
     expect(await screen.findByText(strings.requests.noResultsTitle)).toBeInTheDocument();
     expect(screen.queryByLabelText(strings.requests.manualTitle)).not.toBeInTheDocument();
   });
 
-  it("offers the manual form when the provider is unavailable", async () => {
+  it("offers the manual fallback when providers are unavailable", async () => {
     searchMock.mockResolvedValue({
       data: undefined,
       error: { code: "service_unavailable", message: "no providers" },
       response: new Response(),
     });
-    renderDialog();
-
-    fireEvent.change(screen.getByLabelText(strings.requests.searchLabel), {
-      target: { value: "Inception" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: strings.requests.search }));
+    renderExplore();
+    search("Inception");
 
     expect(
       await screen.findByText(strings.requests.providerUnavailableTitle),
     ).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(strings.requests.manualTitle), {
-      target: { value: "Inception" },
-    });
+    expect(screen.getByLabelText(strings.requests.manualTitle)).toHaveValue("Inception");
     fireEvent.change(screen.getByLabelText(strings.requests.manualDescription), {
       target: { value: "2010, Nolan" },
     });

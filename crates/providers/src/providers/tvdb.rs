@@ -41,8 +41,8 @@ use crate::http_client::{build_http_client, HttpClient};
 use crate::traits::{MatchProvider, RateLimit};
 use crate::types::{
     ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderEpisode, ProviderGenre,
-    ProviderImage, ProviderMediaType, ProviderMetadata, ProviderRemoteId, ProviderSearchResult,
-    ProviderSeason, ProviderTrailer,
+    ProviderImage, ProviderMediaType, ProviderMetadata, ProviderRemoteId, ProviderSearchHit,
+    ProviderSearchResult, ProviderSeason, ProviderTrailer,
 };
 use mariner_types::LibraryType;
 
@@ -127,11 +127,9 @@ struct TvdbSearchResult {
     year: Option<String>,
     /// Poster image URL.
     #[serde(default)]
-    #[allow(dead_code)]
     image_url: Option<String>,
     /// Short synopsis.
     #[serde(default)]
-    #[allow(dead_code)]
     overview: Option<String>,
 }
 
@@ -850,6 +848,56 @@ impl TvdbProvider {
         })
     }
 
+    /// Search with TVDb's search-payload image/overview fields; shared by the
+    /// plain search and the request explorer's richer search.
+    async fn search_hits(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchHit>, ProviderError> {
+        // Lazy login on first use.
+        self.ensure_token().await?;
+
+        let (tvdb_type, provider_media_type, prefix) = match media_type {
+            LibraryType::Movie => ("movie", ProviderMediaType::Movie, PROVIDER_ID_MOVIE_PREFIX),
+            LibraryType::Tv => ("series", ProviderMediaType::Tv, PROVIDER_ID_TV_PREFIX),
+            other => {
+                return Err(ProviderError::ProviderFailure(format!(
+                    "TVDb search does not support media type: {other:?}"
+                )))
+            }
+        };
+
+        let results: Vec<TvdbSearchResult> = self
+            .get_json("search", &[("query", query), ("type", tvdb_type)])
+            .await?;
+
+        let hits: Vec<ProviderSearchHit> = results
+            .into_iter()
+            .map(|r| {
+                let tvdb_id = r.tvdb_id.or(r.id).unwrap_or_default();
+                let title = r.name.unwrap_or_default();
+                let year = r.year.as_ref().and_then(|y| y.parse::<i64>().ok());
+                ProviderSearchHit {
+                    result: ProviderSearchResult {
+                        provider_id: format!("{prefix}{tvdb_id}"),
+                        title,
+                        year,
+                        media_type: provider_media_type.clone(),
+                    },
+                    overview: r.overview.filter(|value| !value.trim().is_empty()),
+                    poster_url: Self::absolutize_image_url(r.image_url),
+                }
+            })
+            .collect();
+
+        if hits.is_empty() {
+            return Err(ProviderError::NotFound(query.to_string()));
+        }
+
+        Ok(hits)
+    }
+
     /// Send a GET request without token refresh (used for the retry).
     async fn send_get_retry<T: for<'de> Deserialize<'de>>(
         &self,
@@ -939,44 +987,20 @@ impl MatchProvider for TvdbProvider {
         query: &str,
         media_type: &LibraryType,
     ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
-        // Lazy login on first use.
-        self.ensure_token().await?;
-
-        let (tvdb_type, provider_media_type, prefix) = match media_type {
-            LibraryType::Movie => ("movie", ProviderMediaType::Movie, PROVIDER_ID_MOVIE_PREFIX),
-            LibraryType::Tv => ("series", ProviderMediaType::Tv, PROVIDER_ID_TV_PREFIX),
-            other => {
-                return Err(ProviderError::ProviderFailure(format!(
-                    "TVDb search does not support media type: {other:?}"
-                )))
-            }
-        };
-
-        let results: Vec<TvdbSearchResult> = self
-            .get_json("search", &[("query", query), ("type", tvdb_type)])
-            .await?;
-
-        let mapped: Vec<ProviderSearchResult> = results
+        Ok(self
+            .search_hits(query, media_type)
+            .await?
             .into_iter()
-            .map(|r| {
-                let tvdb_id = r.tvdb_id.or(r.id).unwrap_or_default();
-                let title = r.name.unwrap_or_default();
-                let year = r.year.as_ref().and_then(|y| y.parse::<i64>().ok());
+            .map(|hit| hit.result)
+            .collect())
+    }
 
-                ProviderSearchResult {
-                    provider_id: format!("{prefix}{tvdb_id}"),
-                    title,
-                    year,
-                    media_type: provider_media_type.clone(),
-                }
-            })
-            .collect();
-
-        if mapped.is_empty() {
-            return Err(ProviderError::NotFound(query.to_string()));
-        }
-
-        Ok(mapped)
+    async fn search_with_details(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchHit>, ProviderError> {
+        self.search_hits(query, media_type).await
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
@@ -1712,6 +1736,33 @@ mod tests {
         assert_eq!(results[0].title, "Inception");
         assert_eq!(results[0].year, Some(2010));
         assert_eq!(results[0].media_type, ProviderMediaType::Movie);
+    }
+
+    #[tokio::test]
+    async fn tvdb_search_with_details_returns_overview_and_poster() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .and(query_param("query", "Inception"))
+            .and(query_param("type", "movie"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(movie_search_body()))
+            .mount(&server)
+            .await;
+
+        let hits = provider
+            .search_with_details("Inception", &LibraryType::Movie)
+            .await
+            .expect("search should succeed");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0]
+            .overview
+            .as_deref()
+            .is_some_and(|value| value.contains("Cobb")));
+        assert_eq!(
+            hits[0].poster_url.as_deref(),
+            Some("https://artworks.thetvdb.com/poster.jpg")
+        );
     }
 
     #[tokio::test]

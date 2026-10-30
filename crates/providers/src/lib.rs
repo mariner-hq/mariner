@@ -46,5 +46,6 @@ pub use types::{
     ArtworkResult, ParseProviderMediaTypeError, ProviderArtistCredit, ProviderCandidate,
     ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderCrewMember,
     ProviderEpisode, ProviderGenre, ProviderId, ProviderImage, ProviderKind, ProviderMediaType,
-    ProviderMetadata, ProviderRemoteId, ProviderSearchResult, ProviderSeason, ProviderTrailer,
+    ProviderMetadata, ProviderRemoteId, ProviderSearchHit, ProviderSearchResult, ProviderSeason,
+    ProviderTrailer,
 };

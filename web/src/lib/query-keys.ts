@@ -248,9 +248,6 @@ export const requestKeys = {
   /** Provider meta-search, keyed by media type + submitted query. */
   search: (mediaType: string, query: string) =>
     ["requests", "search", mediaType, query] as const,
-  /** One selected candidate's server-fetched snapshot. */
-  preview: (provider: string, providerId: string, mediaType: string) =>
-    ["requests", "preview", provider, providerId, mediaType] as const,
   /** The caller's own requests, paginated. */
   mine: (page: number) => ["requests", "mine", page] as const,
   /** Invalidation prefix for every page of the caller's inbox. */

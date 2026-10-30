@@ -1,68 +1,40 @@
 //! Media-request DTOs — provider search, manual fallback, and the two inboxes.
 
-use mariner_core::{
-    AdminMediaRequest, MediaRequest, ProviderCandidate, ProviderMediaType, ProviderMetadata,
-};
+use mariner_core::{AdminMediaRequest, MediaRequest, ProviderCandidate, ProviderMediaType};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-/// One provider search hit shown in the request dialog.
+/// One provider search hit shown in the request explorer.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct MediaRequestCandidateResponse {
     /// Provider display name (lowercase, e.g. `"tmdb"`).
     pub provider: String,
-    /// Provider-specific candidate id, used by preview/create.
+    /// Provider-specific candidate id, used by create.
     pub provider_id: String,
     pub title: String,
     pub year: Option<i64>,
     /// `"movie"` or `"tv"`.
     pub media_type: String,
+    /// Short synopsis from the provider search payload, when available.
+    pub overview: Option<String>,
+    /// Poster/artwork URL from the provider search payload, when available.
+    pub poster_url: Option<String>,
+    /// True when the provider key already maps to a library entity the
+    /// viewer may see.
+    pub in_library: bool,
 }
 
 impl MediaRequestCandidateResponse {
-    pub fn from_candidate(candidate: &ProviderCandidate) -> Self {
+    pub fn from_candidate(candidate: &ProviderCandidate, in_library: bool) -> Self {
         Self {
             provider: candidate.provider.clone(),
             provider_id: candidate.provider_id.clone(),
             title: candidate.title.clone(),
             year: candidate.year,
             media_type: provider_media_type(&candidate.media_type),
-        }
-    }
-}
-
-/// The server-fetched provider snapshot previewed before submitting.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct MediaRequestPreviewResponse {
-    pub provider: String,
-    pub provider_id: String,
-    pub media_type: String,
-    pub title: String,
-    pub year: Option<i64>,
-    pub overview: Option<String>,
-    pub poster_url: Option<String>,
-    pub runtime_minutes: Option<i64>,
-    pub release_date: Option<String>,
-    pub content_rating: Option<String>,
-    pub vote_average: Option<f64>,
-    pub vote_count: Option<i64>,
-}
-
-impl MediaRequestPreviewResponse {
-    pub fn from_metadata(metadata: &ProviderMetadata) -> Self {
-        Self {
-            provider: metadata.provider.to_ascii_lowercase(),
-            provider_id: metadata.provider_id.clone(),
-            media_type: provider_media_type(&metadata.media_type),
-            title: metadata.title.clone(),
-            year: metadata.year,
-            overview: metadata.overview.clone(),
-            poster_url: metadata.poster_url.clone(),
-            runtime_minutes: metadata.runtime,
-            release_date: metadata.release_date.clone(),
-            content_rating: metadata.content_rating.clone(),
-            vote_average: metadata.vote_average,
-            vote_count: metadata.vote_count,
+            overview: candidate.overview.clone(),
+            poster_url: candidate.poster_url.clone(),
+            in_library,
         }
     }
 }

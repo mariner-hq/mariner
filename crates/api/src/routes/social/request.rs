@@ -10,7 +10,7 @@ use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
     AdminMediaRequestListResponse, AdminMediaRequestResponse, CreateManualMediaRequestRequest,
     CreateMediaRequestRequest, MediaRequestCandidateResponse, MediaRequestListResponse,
-    MediaRequestPreviewResponse, MediaRequestResponse, ResolveMediaRequestRequest,
+    MediaRequestResponse, ResolveMediaRequestRequest,
 };
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -20,7 +20,9 @@ use mariner_core::services::{
     EnrichmentError, EnrichmentService, MediaRequestService, ServiceError, DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
 };
-use mariner_core::{GatewayError, LibraryType, MediaRequestId, ProviderMediaType, RequestStatus};
+use mariner_core::{
+    GatewayError, LibraryType, MediaRequestId, ProviderMediaType, RequestMediaType, RequestStatus,
+};
 use serde::Deserialize;
 use std::str::FromStr;
 
@@ -33,7 +35,6 @@ pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/requests", get(list_own).post(create_provider))
         .route("/api/v1/requests/search", get(search))
-        .route("/api/v1/requests/preview", get(preview))
         .route("/api/v1/requests/manual", post(create_manual))
         .route("/api/v1/requests/:id", delete(withdraw))
         .route("/api/v1/admin/requests", get(list_admin))
@@ -72,13 +73,6 @@ pub struct SearchRequestsQuery {
     pub media_type: String,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct PreviewRequestQuery {
-    pub provider: String,
-    pub provider_id: String,
-    pub media_type: String,
-}
-
 /// Search every configured match provider for movies or TV shows.
 #[utoipa::path(
     get,
@@ -98,11 +92,11 @@ pub struct PreviewRequestQuery {
     )
 )]
 async fn search(
+    State(state): State<crate::AppState>,
     State(enrichment): State<Option<EnrichmentService>>,
     auth: AuthUser,
     Query(query): Query<SearchRequestsQuery>,
 ) -> Result<Json<Vec<MediaRequestCandidateResponse>>, ApiError> {
-    let _ = auth;
     let enrichment = enrichment.ok_or_else(provider_unavailable)?;
     let library_type = parse_library_type(&query.media_type)?;
     let query_text = validate_query(&query.query)?;
@@ -110,50 +104,36 @@ async fn search(
         .search_candidates(&query_text, library_type)
         .await
         .map_err(provider_error)?;
+
+    let request_type = match library_type {
+        LibraryType::Movie => RequestMediaType::Movie,
+        LibraryType::Tv => RequestMediaType::Tv,
+        _ => {
+            return Err(ApiError::UnprocessableEntity(
+                "media_type must be 'movie' or 'tv'".into(),
+            ))
+        }
+    };
+    let keys: Vec<(String, String)> = candidates
+        .iter()
+        .map(|candidate| (candidate.provider.clone(), candidate.provider_id.clone()))
+        .collect();
+    let viewer = auth.viewer(&state.library_service).await?;
+    let in_library = state
+        .request_service
+        .existing_library_keys(request_type, &keys, &viewer)
+        .await?;
+
     Ok(Json(
         candidates
             .iter()
-            .map(MediaRequestCandidateResponse::from_candidate)
+            .map(|candidate| {
+                let exists = in_library
+                    .contains(&(candidate.provider.clone(), candidate.provider_id.clone()));
+                MediaRequestCandidateResponse::from_candidate(candidate, exists)
+            })
             .collect(),
     ))
-}
-
-/// Fetch the full provider snapshot for one selected candidate.
-#[utoipa::path(
-    get,
-    path = "/api/v1/requests/preview",
-    tag = "requests",
-    params(
-        ("provider" = String, Query, description = "Provider display name"),
-        ("provider_id" = String, Query, description = "Provider candidate id"),
-        ("media_type" = String, Query, description = "movie or tv"),
-    ),
-    responses(
-        (status = 200, description = "Provider snapshot", body = MediaRequestPreviewResponse),
-        (status = 401, description = "Authentication required", body = ErrorBody),
-        (status = 404, description = "Candidate not found", body = ErrorBody),
-        (status = 422, description = "Invalid provider id or media type", body = ErrorBody),
-        (status = 429, description = "Provider rate limit", body = ErrorBody),
-        (status = 502, description = "Provider failure", body = ErrorBody),
-        (status = 503, description = "No metadata providers configured", body = ErrorBody),
-    )
-)]
-async fn preview(
-    State(enrichment): State<Option<EnrichmentService>>,
-    auth: AuthUser,
-    Query(query): Query<PreviewRequestQuery>,
-) -> Result<Json<MediaRequestPreviewResponse>, ApiError> {
-    let _ = auth;
-    let enrichment = enrichment.ok_or_else(provider_unavailable)?;
-    let library_type = parse_library_type(&query.media_type)?;
-    validate_provider_name(&query.provider)?;
-    validate_provider_id(&query.provider_id)?;
-    let metadata = enrichment
-        .fetch_candidate_details(&query.provider, &query.provider_id, library_type)
-        .await
-        .map_err(provider_error)?;
-    ensure_metadata_matches(&metadata.media_type, library_type)?;
-    Ok(Json(MediaRequestPreviewResponse::from_metadata(&metadata)))
 }
 
 /// Create a request from a selected provider candidate.
@@ -557,6 +537,38 @@ mod tests {
         assert!(!body.as_array().unwrap().is_empty());
         assert_eq!(body[0]["provider"], "stub");
         assert_eq!(body[0]["media_type"], "movie");
+        assert_eq!(body[0]["in_library"], false);
+        assert!(body[0]["overview"].as_str().unwrap().contains("dream"));
+        assert!(body[0]["poster_url"].as_str().is_some());
+    }
+
+    #[tokio::test]
+    async fn search_marks_a_title_already_in_the_library() {
+        let (state, admin_token, db) = state_with_stub_providers().await;
+        let library =
+            test_support::seed_library(&db.handle, "Movies", mariner_core::LibraryType::Movie, "")
+                .await;
+        let item =
+            test_support::seed_media_item(&db.handle, &library.id, "/media/inception.mkv").await;
+        test_support::seed_provider_id(
+            &db.handle,
+            mariner_core::ProviderIdEntity::Movie,
+            item.id.as_str(),
+            "stub",
+            "stub-movie-inception",
+        )
+        .await;
+
+        let res = app(state)
+            .oneshot(get(
+                "/api/v1/requests/search?query=Inception&media_type=movie",
+                &admin_token,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body[0]["in_library"], true);
     }
 
     #[tokio::test]
@@ -596,39 +608,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    }
-
-    #[tokio::test]
-    async fn preview_returns_the_stub_snapshot() {
-        let (state, _admin_token, _db) = state_with_stub_providers().await;
-        let token = standard_session(&state, "viewer").await;
-        let res = app(state)
-            .oneshot(get(
-                "/api/v1/requests/preview?provider=stub&provider_id=stub-movie-inception&media_type=movie",
-                &token,
-            ))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let body = body_json(res).await;
-        assert_eq!(body["title"], "Inception");
-        assert_eq!(body["provider"], "stub");
-        assert_eq!(body["media_type"], "movie");
-        assert!(body["overview"].as_str().unwrap().contains("dream"));
-    }
-
-    #[tokio::test]
-    async fn preview_rejects_a_stale_provider_id_as_404() {
-        let (state, _admin_token, _db) = state_with_stub_providers().await;
-        let token = standard_session(&state, "viewer").await;
-        let res = app(state)
-            .oneshot(get(
-                "/api/v1/requests/preview?provider=stub&provider_id=stub-movie-nope&media_type=movie",
-                &token,
-            ))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
