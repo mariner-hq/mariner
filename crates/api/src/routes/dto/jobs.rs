@@ -8,14 +8,6 @@ use mariner_core::{Job, JobListRow, JobRun};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-/// Whole-percent completion, when a total is known.
-fn percent(done: i64, total: Option<i64>) -> Option<f64> {
-    match total {
-        Some(total) if total > 0 => Some((done as f64 / total as f64 * 100.0).clamp(0.0, 100.0)),
-        _ => None,
-    }
-}
-
 /// The progress cursor of a running job.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct JobProgressResponse {
@@ -23,7 +15,6 @@ pub struct JobProgressResponse {
     pub total: Option<i64>,
     /// `us` | `bytes` | `items` | `percent`.
     pub unit: String,
-    pub percent: Option<f64>,
     /// Throughput in `unit` units per second, when the handler reports it.
     pub rate: Option<f64>,
 }
@@ -66,7 +57,6 @@ impl JobResponse {
                 done,
                 total: job.progress_total,
                 unit: unit.as_str().to_owned(),
-                percent: percent(done, job.progress_total),
                 rate: job.progress_rate,
             })
         });
@@ -101,7 +91,6 @@ impl JobResponse {
                 done,
                 total: row.progress_total,
                 unit: unit.as_str().to_owned(),
-                percent: percent(done, row.progress_total),
                 rate: row.progress_rate,
             })
         });

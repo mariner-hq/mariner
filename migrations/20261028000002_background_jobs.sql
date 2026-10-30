@@ -16,8 +16,7 @@
 --     blocks a fresh request; the service reuses a ready artifact instead.
 --   - The claim index leads with `priority DESC` to match the dispatcher's
 --     ORDER BY exactly. It is partial (`status = 'queued'`) so terminal history
---     never enters it. `available_at` remains a range predicate (residual
---     filter, no sort) — measured in the claim-latency evidence test.
+--     never enters it; `crates/db/src/models/job/tests.rs` asserts the plan.
 --   - `owner_user_id` CASCADEs with the account: a deleted user's one-off jobs
 --     have no independent identity worth preserving (ADR-074, allowlisted).
 --   - `job_runs` mirrors `task_runs`: one row per attempt, bounded history, and
@@ -64,8 +63,12 @@ CREATE UNIQUE INDEX idx_jobs_dedupe_active
 -- Per-user job history / admin filtering.
 CREATE INDEX idx_jobs_owner ON jobs(owner_user_id, created_at DESC);
 
--- Admin list filters and terminal-prune scans.
-CREATE INDEX idx_jobs_status ON jobs(status, updated_at);
+-- Admin list ordering (newest first, with the id tiebreaker the query uses).
+CREATE INDEX idx_jobs_created ON jobs(created_at DESC, id DESC);
+CREATE INDEX idx_jobs_status_created ON jobs(status, created_at DESC, id DESC);
+CREATE INDEX idx_jobs_kind_created ON jobs(kind, created_at DESC);
+
+-- Terminal-prune scan (finished_at) — the hourly retention pass.
 CREATE INDEX idx_jobs_finished ON jobs(status, finished_at);
 
 -- One row per dispatched attempt: the "Attempt N of M" history the admin queue

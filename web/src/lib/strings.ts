@@ -1177,6 +1177,17 @@ export const strings = {
       historyTitle: "Attempt history",
       historyEmpty: "No attempts recorded yet.",
       attempt: (n: number, max: number) => (max > 0 ? `Attempt ${n} of ${max}` : `Attempt ${n}`),
+      attemptOnly: (n: number) => `Attempt ${n}`,
+      showing: (shown: number, total: number) =>
+        total > shown ? `Showing ${shown} of ${total} jobs` : `${total} jobs`,
+      unknownStatus: "Unknown",
+      tryAgain: "Try again",
+      runStatusLabels: {
+        succeeded: "Succeeded",
+        failed: "Failed",
+        cancelled: "Cancelled",
+        interrupted: "Interrupted",
+      } as Record<string, string>,
       waiting: "Waiting for playback",
       filterStatus: "Status",
       allStatuses: "All statuses",

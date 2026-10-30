@@ -1148,6 +1148,8 @@ pub struct JobKindResponse {
     pub queueable: bool,
     /// Per-kind in-flight limit when queueable.
     pub concurrency: Option<usize>,
+    /// Per-kind dispatch priority when queueable.
+    pub priority: Option<i64>,
 }
 
 impl JobKindResponse {
@@ -1159,6 +1161,7 @@ impl JobKindResponse {
             default_spec: info.default_spec.as_ref().map(ScheduleSpecDto::from),
             queueable: info.queueable,
             concurrency: info.concurrency,
+            priority: info.priority,
         }
     }
 }

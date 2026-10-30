@@ -12970,6 +12970,14 @@
           "label": {
             "type": "string"
           },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Per-kind dispatch priority when queueable."
+          },
           "queueable": {
             "type": "boolean",
             "description": "Whether the kind can be enqueued as a one-off queue job."
@@ -13010,13 +13018,6 @@
           "done": {
             "type": "integer",
             "format": "int64"
-          },
-          "percent": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double"
           },
           "rate": {
             "type": [

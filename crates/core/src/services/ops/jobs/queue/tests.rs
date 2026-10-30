@@ -6,7 +6,7 @@ use crate::services::ops::jobs::{
     ExecutorRegistry, Job, JobError, JobExecutor, JobOutcome, QueuePolicy,
 };
 use crate::test_support::{now_secs, test_db, TestDb};
-use crate::{JobId, JobStatus};
+use crate::{JobId, JobStatus, WaitingReason};
 use mariner_db::models::job::{self as job_repo, Job as JobRow, NewJob};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -218,7 +218,7 @@ async fn cancelling_a_running_job_records_cancelled() {
         .clone();
     wait_for_status(&service, &id, JobStatus::Running).await;
 
-    let cancelled = service.cancel(&id).await.expect("cancel");
+    let cancelled = service.cancel(&id, None, true).await.expect("cancel");
     assert_eq!(
         cancelled.status,
         JobStatus::Running,
@@ -263,10 +263,16 @@ async fn cancelling_a_queued_job_is_immediate() {
         .job()
         .id
         .clone();
-    let cancelled = service.cancel(&queued).await.expect("cancel queued");
+    let cancelled = service
+        .cancel(&queued, None, true)
+        .await
+        .expect("cancel queued");
     assert_eq!(cancelled.status, JobStatus::Cancelled);
 
-    service.cancel(&running).await.expect("stop the first");
+    service
+        .cancel(&running, None, true)
+        .await
+        .expect("stop the first");
     wait_for_status(&service, &running, JobStatus::Cancelled).await;
     service.shutdown().await;
 }
@@ -453,6 +459,34 @@ async fn shutdown_requeues_running_work_instead_of_failing_it() {
 }
 
 #[tokio::test]
+async fn politeness_parks_without_holding_a_slot() {
+    let echo = Job::new("test_polite", "Polite")
+        .queue(QueuePolicy::new().with_politeness(600))
+        .on(|_| async { Ok(JobOutcome::default()) })
+        .executor();
+    let (service, _db) = service_with(vec![echo]).await;
+    service.set_politeness(Arc::new(|| true));
+    service.start().await.expect("start");
+
+    let id = service
+        .enqueue(EnqueueRequest::new("test_polite"))
+        .await
+        .expect("enqueue")
+        .job()
+        .id
+        .clone();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let parked = service.get(&id).await.expect("read");
+    assert_eq!(
+        parked.status,
+        JobStatus::Queued,
+        "parked work is not claimed"
+    );
+    assert_eq!(parked.waiting_reason, Some(WaitingReason::PlaybackActive));
+    service.shutdown().await;
+}
+
+#[tokio::test]
 async fn unknown_and_non_queueable_kinds_are_rejected() {
     let scheduled_only = Job::new("test_scheduled", "Scheduled only")
         .interval(3600)
@@ -487,13 +521,13 @@ async fn retry_is_only_allowed_for_failed_or_cancelled_jobs() {
 
     // Queued jobs are cancel-only.
     assert!(matches!(
-        service.retry(&id).await,
+        service.retry(&id, None, true).await,
         Err(QueueError::NotRetryable(JobStatus::Queued))
     ));
 
     // Cancelled jobs are retryable and come back as a fresh queued row.
-    service.cancel(&id).await.expect("cancel");
-    let retried = service.retry(&id).await.expect("retry");
+    service.cancel(&id, None, true).await.expect("cancel");
+    let retried = service.retry(&id, None, true).await.expect("retry");
     assert_eq!(retried.status, JobStatus::Queued);
     assert_eq!(retried.attempts, 0);
     assert_eq!(retried.id, id, "the same row is reused");

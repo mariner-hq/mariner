@@ -967,7 +967,7 @@ async fn run() {
             .with_write_actor(write_actor_handle.clone())
             .with_events(state.events.clone())
             .with_config(QueueConfig {
-                max_concurrent: config.jobs.max_concurrent.max(1),
+                max_concurrent: config.jobs.max_concurrent.clamp(1, 8),
                 retry_base_seconds: 30,
             });
         {

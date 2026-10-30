@@ -7,9 +7,9 @@
 
 use crate::events::{
     BackupCreated, BackupRestored, BulkEnrichmentProgress, DomainEvent, ItemMetadataUpdated,
-    LibraryScanned, ProbeBatchProgress, ScanCompleted, ScanScheduleUpdated, ScanStarted,
-    ScanWalkProgress, SessionRevoked, SettingsUpdated, StreamStarted, TrickplayBatchProgress,
-    TrickplayFailed, TrickplayGenerated,
+    JobProgressChanged, JobStateChanged, LibraryScanned, ProbeBatchProgress, ScanCompleted,
+    ScanScheduleUpdated, ScanStarted, ScanWalkProgress, SessionRevoked, SettingsUpdated,
+    StreamStarted, TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
 };
 
 /// Serialize any known event to a JSON object.
@@ -79,7 +79,45 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
     if let Some(e) = event.as_any().downcast_ref::<ScanScheduleUpdated>() {
         return serde_json::to_value(e).ok();
     }
+    if let Some(e) = event.as_any().downcast_ref::<JobProgressChanged>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<JobStateChanged>() {
+        return serde_json::to_value(e).ok();
+    }
     None
+}
+
+#[cfg(test)]
+mod job_event_tests {
+    use super::*;
+
+    #[test]
+    fn job_events_carry_only_ids_and_numbers() {
+        let progress = serialize_event(&JobProgressChanged {
+            job_id: "job-1".to_owned(),
+            done: 5,
+            total: Some(10),
+            unit: "us".to_owned(),
+        })
+        .expect("serialized");
+        assert_eq!(progress["job_id"], "job-1");
+        assert_eq!(progress["event"], "job.progress");
+        // The stream is broadcast to every account: no identity fields.
+        assert!(progress.get("subject").is_none());
+        assert!(progress.get("owner_user_id").is_none());
+        assert!(progress.get("kind").is_none());
+        assert!(progress.get("error").is_none());
+
+        let state = serialize_event(&JobStateChanged {
+            job_id: "job-1".to_owned(),
+            status: "succeeded".to_owned(),
+        })
+        .expect("serialized");
+        assert_eq!(state["event"], "job.state");
+        assert_eq!(state["status"], "succeeded");
+        assert!(state.get("owner_user_id").is_none());
+    }
 }
 
 #[cfg(test)]

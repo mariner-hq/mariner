@@ -82,4 +82,4 @@ pools keep their own dispatch until the MAR-160 follow-up.
 
 ## Enforcement
 
-- `crates/core/src/services/ops/scheduler/tests.rs` — the tests that prove this decision.
+- `crates/core/src/services/ops/jobs/scheduler/tests.rs` — the tests that prove this decision.

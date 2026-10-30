@@ -1721,7 +1721,7 @@ impl Config {
                     detail: "must be at least 1".into(),
                 });
             }
-            self.jobs.max_concurrent = n as usize;
+            self.jobs.max_concurrent = (n as usize).clamp(1, 8);
         }
 
         Ok(())

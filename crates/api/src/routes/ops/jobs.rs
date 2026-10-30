@@ -37,11 +37,6 @@ struct ListRunsQuery {
     limit: Option<i64>,
 }
 
-fn to_response(service: &QueueService, job: &mariner_core::Job) -> JobResponse {
-    let label = service.label_for(&job.kind).unwrap_or(&job.kind);
-    JobResponse::from_job(job, label)
-}
-
 /// List jobs newest-first, optionally filtered.
 #[utoipa::path(
     get,
@@ -78,12 +73,17 @@ async fn list_jobs(
         .as_deref()
         .map(UserId::parse_str)
         .transpose()?;
+    if query.kind.as_ref().is_some_and(|kind| kind.len() > 64) {
+        return Err(ApiError::UnprocessableEntity(
+            "kind must be at most 64 characters".to_owned(),
+        ));
+    }
     let filter = JobFilter {
         status,
         kind: query.kind,
         owner_user_id,
-        limit: query.limit.unwrap_or(50),
-        offset: query.offset.unwrap_or(0),
+        limit: query.limit.unwrap_or(50).clamp(1, 200),
+        offset: query.offset.unwrap_or(0).max(0),
     };
     let (jobs, total) = service.list(filter).await?;
     Ok(Json(JobListResponse::new(
@@ -115,8 +115,9 @@ async fn get_job(
     Path(id): Path<String>,
 ) -> Result<Json<JobResponse>, ApiError> {
     require_admin(&auth)?;
-    let job = service.get(&JobId::parse_str(&id)?).await?;
-    Ok(Json(to_response(&service, &job)))
+    let job = service.get_with_owner(&JobId::parse_str(&id)?).await?;
+    let label = service.label_for(&job.kind).unwrap_or(&job.kind);
+    Ok(Json(JobResponse::from_list_row(&job, label)))
 }
 
 /// Attempt history for one job, newest first.
@@ -142,9 +143,11 @@ async fn list_job_runs(
 ) -> Result<Json<Vec<JobRunResponse>>, ApiError> {
     require_admin(&auth)?;
     let job_id = JobId::parse_str(&id)?;
-    // Existence check so a missing job is a 404 rather than an empty list.
+    // Cheap existence probe so a missing job is a 404, not an empty list.
     service.get(&job_id).await?;
-    let runs = service.runs(&job_id, query.limit.unwrap_or(20)).await?;
+    let runs = service
+        .runs(&job_id, query.limit.unwrap_or(20).clamp(1, 200))
+        .await?;
     Ok(Json(runs.iter().map(JobRunResponse::from_run).collect()))
 }
 
@@ -167,8 +170,13 @@ async fn cancel_job(
     Path(id): Path<String>,
 ) -> Result<Json<JobResponse>, ApiError> {
     require_admin(&auth)?;
-    let job = service.cancel(&JobId::parse_str(&id)?).await?;
-    Ok(Json(to_response(&service, &job)))
+    let job_id = JobId::parse_str(&id)?;
+    service
+        .cancel(&job_id, Some(&auth.user.id), auth.is_admin())
+        .await?;
+    let job = service.get_with_owner(&job_id).await?;
+    let label = service.label_for(&job.kind).unwrap_or(&job.kind);
+    Ok(Json(JobResponse::from_list_row(&job, label)))
 }
 
 /// Retry a failed or cancelled job in place (fresh budgets, history kept).
@@ -190,8 +198,13 @@ async fn retry_job(
     Path(id): Path<String>,
 ) -> Result<Json<JobResponse>, ApiError> {
     require_admin(&auth)?;
-    let job = service.retry(&JobId::parse_str(&id)?).await?;
-    Ok(Json(to_response(&service, &job)))
+    let job_id = JobId::parse_str(&id)?;
+    service
+        .retry(&job_id, Some(&auth.user.id), auth.is_admin())
+        .await?;
+    let job = service.get_with_owner(&job_id).await?;
+    let label = service.label_for(&job.kind).unwrap_or(&job.kind);
+    Ok(Json(JobResponse::from_list_row(&job, label)))
 }
 
 #[cfg(test)]

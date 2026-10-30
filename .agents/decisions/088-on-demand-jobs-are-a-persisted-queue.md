@@ -52,7 +52,7 @@ enforced_by:
   interruption accounting, same-row retry, dedupe scoping, active-only progress.
 - The queue engine tests (landing with `services/ops/jobs/queue`) extend this to
   dispatch, cancellation and boot reconciliation.
-- `crates/core/src/services/ops/scheduler/tests.rs` proves the scheduler still
+- `crates/core/src/services/ops/jobs/scheduler/tests.rs` proves the scheduler still
   behaves identically through the shared catalog.
 
 ## Consequences
@@ -70,3 +70,7 @@ enforced_by:
 ## Amendments
 
 - 2026-10-28 — initial decision.
+- 2026-10-30 — production-readiness review: retention is now enforced (terminal
+  jobs older than 7 days, hourly), `job.*` events are broadcast numeric-only to
+  every authenticated account (documented audience), and percentage rendering is
+  client-side.

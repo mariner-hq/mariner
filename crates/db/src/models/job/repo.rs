@@ -10,7 +10,7 @@ use super::model::{
 };
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
-use crate::{JobId, JobStatus};
+use crate::{JobId, JobStatus, WaitingReason};
 use sqlx::{Sqlite, SqlitePool};
 
 /// The full column list, spelled once. `sqlx::FromRow` maps by name, so the
@@ -20,10 +20,9 @@ const JOB_COLUMNS: &str = "id, kind, subject, config, status, priority, availabl
      progress_total, progress_unit, progress_rate, waiting_reason, error, cancel_requested, \
      created_at, started_at, finished_at, updated_at";
 
-/// How many claim candidates to read before giving up. One is enough today
-/// (the dispatcher claims sequentially); the small window keeps the guarded
-/// update retry-free if a future second claimant races.
-const CLAIM_CANDIDATES: i64 = 8;
+/// The dispatcher claims sequentially, so one candidate is enough; the guarded
+/// update makes a lost race a no-op rather than a double-claim.
+const CLAIM_CANDIDATES: i64 = 1;
 
 /// Default admin page size and its hard cap.
 const DEFAULT_LIMIT: i64 = 50;
@@ -110,6 +109,20 @@ pub async fn insert(write_actor: &WriteActorHandle, new: &NewJob) -> Result<Job,
         finished_at: None,
         updated_at: new.created_at,
     })
+}
+
+/// Delete one job (its runs cascade).
+pub async fn delete_by_id(write_actor: &WriteActorHandle, id: JobId) -> Result<bool, ModelError> {
+    let rows = write_actor
+        .delete(
+            WritePriority::High,
+            TableName::Jobs,
+            vec!["id"],
+            vec![text(&id)],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows > 0)
 }
 
 /// Find a job by id.
@@ -206,7 +219,15 @@ pub async fn claim_next(
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
         if claimed == 1 {
-            return find_by_id(pool, &candidate.id).await;
+            // The guarded update told us exactly what changed; rebuilding the
+            // row avoids a third round trip and a wide re-decode.
+            let mut claimed = candidate;
+            claimed.status = JobStatus::Running;
+            claimed.started_at = Some(now);
+            claimed.attempts = claimed.attempts.saturating_add(1);
+            claimed.waiting_reason = None;
+            claimed.updated_at = now;
+            return Ok(Some(claimed));
         }
     }
     Ok(None)
@@ -280,7 +301,11 @@ pub async fn finish(
     error: Option<&str>,
     now: i64,
 ) -> Result<bool, ModelError> {
-    debug_assert!(status.is_terminal(), "finish expects a terminal status");
+    if !status.is_terminal() {
+        return Err(ModelError::DatabaseError(
+            "finish expects a terminal job status".to_owned(),
+        ));
+    }
     let rows = write_actor
         .update(
             WritePriority::Low,
@@ -347,6 +372,55 @@ pub async fn request_cancel(
             TableName::Jobs,
             vec!["cancel_requested", "updated_at"],
             vec![SqlValue::integer(1), SqlValue::integer(now)],
+            vec!["id", "status"],
+            vec![text(id), text(JobStatus::Running.as_str())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows == 1)
+}
+
+/// Record a terminal state for a run that was lost to process death.
+///
+/// The claim produced no verdict, so `attempts` is undone and `interruptions`
+/// is incremented in the same guarded transition.
+#[allow(clippy::too_many_arguments)]
+pub async fn finish_interrupted(
+    write_actor: &WriteActorHandle,
+    id: &JobId,
+    status: JobStatus,
+    error: Option<&str>,
+    attempts: i64,
+    interruptions: i64,
+    now: i64,
+) -> Result<bool, ModelError> {
+    if !status.is_terminal() {
+        return Err(ModelError::DatabaseError(
+            "finish_interrupted expects a terminal job status".to_owned(),
+        ));
+    }
+    let rows = write_actor
+        .update(
+            WritePriority::Low,
+            TableName::Jobs,
+            vec![
+                "status",
+                "attempts",
+                "interruptions",
+                "error",
+                "finished_at",
+                "waiting_reason",
+                "updated_at",
+            ],
+            vec![
+                text(status.as_str()),
+                SqlValue::integer(attempts.max(0)),
+                SqlValue::integer(interruptions.max(0)),
+                opt_text(error),
+                SqlValue::integer(now),
+                SqlValue::null(),
+                SqlValue::integer(now),
+            ],
             vec!["id", "status"],
             vec![text(id), text(JobStatus::Running.as_str())],
         )
@@ -511,24 +585,70 @@ pub async fn next_candidate(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Clear the parked reason on every queued job of `kind` (the politeness gate
-/// opened again).
+/// Queued job ids of `kind` (bounded) — used to stamp the parked reason.
+pub async fn queued_ids_for_kind(
+    pool: &SqlitePool,
+    kind: &str,
+    limit: i64,
+) -> Result<Vec<JobId>, ModelError> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT id FROM jobs WHERE kind = ?1 AND status = 'queued' \
+         ORDER BY priority DESC, created_at ASC LIMIT ?2",
+    )
+    .bind(kind)
+    .bind(limit.clamp(1, 500))
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .into_iter()
+    .map(|id| JobId::parse_str(&id).map_err(|e| ModelError::DatabaseError(e.to_string())))
+    .collect()
+}
+
+/// Queued job ids of `kind` that carry a waiting reason (bounded).
+pub async fn waiting_ids_for_kind(
+    pool: &SqlitePool,
+    kind: &str,
+    limit: i64,
+) -> Result<Vec<JobId>, ModelError> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT id FROM jobs \
+         WHERE kind = ?1 AND status = 'queued' AND waiting_reason IS NOT NULL \
+         ORDER BY priority DESC, created_at ASC LIMIT ?2",
+    )
+    .bind(kind)
+    .bind(limit.clamp(1, 500))
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .into_iter()
+    .map(|id| JobId::parse_str(&id).map_err(|e| ModelError::DatabaseError(e.to_string())))
+    .collect()
+}
+
+/// Clear the parked reason only on rows that have one (the gate opened again).
 pub async fn clear_waiting_reason(
+    pool: &SqlitePool,
     write_actor: &WriteActorHandle,
     kind: &str,
     now: i64,
 ) -> Result<u64, ModelError> {
-    write_actor
-        .update(
-            WritePriority::Low,
-            TableName::Jobs,
-            vec!["waiting_reason", "updated_at"],
-            vec![SqlValue::null(), SqlValue::integer(now)],
-            vec!["kind", "status"],
-            vec![text(kind), text(JobStatus::Queued.as_str())],
-        )
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let ids = waiting_ids_for_kind(pool, kind, 500).await?;
+    let mut cleared = 0;
+    for id in ids {
+        cleared += write_actor
+            .update(
+                WritePriority::Low,
+                TableName::Jobs,
+                vec!["waiting_reason", "updated_at"],
+                vec![SqlValue::null(), SqlValue::integer(now)],
+                vec!["id", "waiting_reason"],
+                vec![text(&id), text(WaitingReason::PlaybackActive.as_str())],
+            )
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    }
+    Ok(cleared)
 }
 
 /// Requeue a failed running attempt after a backoff delay (automatic retry).
@@ -548,6 +668,7 @@ pub async fn requeue_for_retry(
                 "available_at",
                 "error",
                 "waiting_reason",
+                "cancel_requested",
                 "updated_at",
             ],
             vec![
@@ -555,6 +676,7 @@ pub async fn requeue_for_retry(
                 SqlValue::integer(available_at),
                 opt_text(error),
                 SqlValue::null(),
+                SqlValue::integer(0),
                 SqlValue::integer(now),
             ],
             vec!["id", "status"],
@@ -564,6 +686,111 @@ pub async fn requeue_for_retry(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(rows == 1)
 }
+
+/// Whether a job row exists (a cheap 404 probe).
+pub async fn exists(pool: &SqlitePool, id: &JobId) -> Result<bool, ModelError> {
+    let found = sqlx::query_scalar::<_, i64>("SELECT 1 FROM jobs WHERE id = ?1")
+        .bind(id.as_str())
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(found.is_some())
+}
+
+/// One job with its owner's name (admin detail).
+pub async fn find_by_id_with_owner(
+    pool: &SqlitePool,
+    id: &JobId,
+) -> Result<Option<JobListRow>, ModelError> {
+    sqlx::query_as::<_, JobListRow>(
+        "SELECT jobs.id, jobs.kind, jobs.subject, jobs.status, jobs.priority, \
+                jobs.attempts, jobs.max_attempts, jobs.interruptions, jobs.max_interruptions, \
+                jobs.owner_user_id, u.username AS owner_username, jobs.progress_done, \
+                jobs.progress_total, jobs.progress_unit, jobs.progress_rate, \
+                jobs.waiting_reason, jobs.error, jobs.created_at, jobs.started_at, \
+                jobs.finished_at \
+         FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id WHERE jobs.id = ?1",
+    )
+    .bind(id.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Number of recorded attempts for a job (the next run index).
+pub async fn count_runs(pool: &SqlitePool, job_id: &JobId) -> Result<i64, ModelError> {
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM job_runs WHERE job_id = ?1")
+        .bind(job_id.as_str())
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Delete terminal jobs finished before `before` (bounded per pass).
+///
+/// `job_runs` disappears via `ON DELETE CASCADE`. Callers must not prune rows
+/// still referenced by a live artifact.
+pub async fn prune_terminal(
+    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
+    before: i64,
+    limit: i64,
+) -> Result<usize, ModelError> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM jobs WHERE status IN ('succeeded', 'failed', 'cancelled') \
+         AND finished_at IS NOT NULL AND finished_at < ?1 ORDER BY finished_at ASC LIMIT ?2",
+    )
+    .bind(before)
+    .bind(limit.clamp(1, 1_000))
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let mut removed = 0;
+    for id in ids {
+        let id = JobId::parse_str(&id).map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        if delete_by_id(write_actor, id).await.unwrap_or(false) {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Keep only the newest `keep` run rows of a job.
+pub async fn prune_runs(
+    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
+    job_id: &JobId,
+    keep: i64,
+) -> Result<usize, ModelError> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM job_runs WHERE job_id = ?1 \
+         ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?2",
+    )
+    .bind(job_id.as_str())
+    .bind(keep.max(1))
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let mut removed = 0;
+    for id in ids {
+        let rows = write_actor
+            .delete(
+                WritePriority::Low,
+                TableName::JobRuns,
+                vec!["id"],
+                vec![text(id)],
+            )
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        if rows > 0 {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Cap a `job_runs` page request; the API passes user input through.
+const MAX_RUNS_LIMIT: i64 = 200;
 
 /// Append a filter clause to a builder (`WHERE 1 = 1` keeps `AND`s simple).
 fn push_filters(query: &mut sqlx::QueryBuilder<Sqlite>, filter: &JobFilter) {
@@ -664,7 +891,7 @@ pub async fn recent_runs(
          FROM job_runs WHERE job_id = ?1 ORDER BY started_at DESC, id DESC LIMIT ?2",
     )
     .bind(job_id.as_str())
-    .bind(limit.max(1))
+    .bind(limit.clamp(1, MAX_RUNS_LIMIT))
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

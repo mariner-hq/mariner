@@ -266,20 +266,7 @@ impl SchedulerService {
 
     /// The registered task kinds and their metadata (admin UI discovery).
     pub fn job_kinds(&self) -> Vec<JobKindInfo> {
-        let mut kinds: Vec<JobKindInfo> = self
-            .registry
-            .iter()
-            .map(|executor| JobKindInfo {
-                kind: executor.kind(),
-                label: executor.label(),
-                requires_subject: executor.requires_subject(),
-                default_spec: executor.default_spec(),
-                queueable: executor.queue_policy().is_some(),
-                concurrency: executor.queue_policy().map(|policy| policy.concurrency),
-            })
-            .collect();
-        kinds.sort_by_key(|info| info.kind);
-        kinds
+        self.registry.kind_infos()
     }
 
     /// The most recent runs of a task (newest first).

@@ -33,9 +33,6 @@ use futures_util::FutureExt;
 /// table without bound. Per-owner quotas are the calling feature's business.
 const MAX_QUEUED_JOBS: i64 = 1_000;
 
-/// How often a parked kind re-checks the politeness gate.
-const PARKED_RECHECK_SECONDS: u64 = 15;
-
 /// Bounded wait for running handlers to unwind during shutdown.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
@@ -191,7 +188,7 @@ impl QueueSignal {
 }
 
 struct RunningEntry {
-    kind: String,
+    kind: &'static str,
     cancel: CancelToken,
 }
 
@@ -277,20 +274,7 @@ impl QueueService {
 
     /// Every registered kind with its queue metadata (admin discovery).
     pub fn job_kinds(&self) -> Vec<JobKindInfo> {
-        let mut kinds: Vec<JobKindInfo> = self
-            .registry
-            .iter()
-            .map(|executor| JobKindInfo {
-                kind: executor.kind(),
-                label: executor.label(),
-                requires_subject: executor.requires_subject(),
-                default_spec: executor.default_spec(),
-                queueable: executor.queue_policy().is_some(),
-                concurrency: executor.queue_policy().map(|policy| policy.concurrency),
-            })
-            .collect();
-        kinds.sort_by_key(|info| info.kind);
-        kinds
+        self.registry.kind_infos()
     }
 
     // ------------------------------------------------------------------
@@ -309,16 +293,24 @@ impl QueueService {
         if !request.config.is_object() {
             return Err(QueueError::InvalidPayload);
         }
+        if executor.requires_subject() && request.subject.is_none() {
+            return Err(QueueError::InvalidPayload);
+        }
         let wa = self.wa()?;
 
         if let Some(key) = request.dedupe_key.as_deref() {
             if let Some(existing) = job::find_active_by_dedupe_key(&self.pool, key).await? {
+                // Coalescing is owner-scoped: never hand one account another
+                // account's job row.
+                if existing.owner_user_id != request.owner_user_id {
+                    return Err(QueueError::InvalidPayload);
+                }
                 return Ok(EnqueueOutcome::Existing(existing));
             }
         }
 
         let queued = job::queued_stats(&self.pool).await?.queued;
-        if queued >= MAX_QUEUED_JOBS {
+        if queued + self.running_count() as i64 >= MAX_QUEUED_JOBS {
             return Err(QueueError::Full);
         }
 
@@ -342,16 +334,28 @@ impl QueueService {
             Err(error) => {
                 if let Some(key) = new.dedupe_key.as_deref() {
                     if let Some(existing) = job::find_active_by_dedupe_key(&self.pool, key).await? {
-                        return Ok(EnqueueOutcome::Existing(existing));
+                        if existing.owner_user_id == new.owner_user_id {
+                            return Ok(EnqueueOutcome::Existing(existing));
+                        }
+                        return Err(QueueError::InvalidPayload);
                     }
                 }
                 return Err(error.into());
             }
         };
 
+        let is_parked = self
+            .parked
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(job.kind.as_str());
+        if is_parked {
+            let _ = job::set_waiting_reason(wa, &job.id, Some(WaitingReason::PlaybackActive), now)
+                .await;
+        }
         self.publish_state(&job.id, JobStatus::Queued).await;
         self.refresh_signal().await;
-        self.notify.notify_waiters();
+        self.notify.notify_one();
         Ok(EnqueueOutcome::Created(job))
     }
 
@@ -374,6 +378,16 @@ impl QueueService {
             .ok_or_else(|| QueueError::NotFound(id.to_string()))
     }
 
+    /// Detail with the owner's name (admin detail/cancel/retry responses).
+    pub async fn get_with_owner(
+        &self,
+        id: &JobId,
+    ) -> Result<mariner_db::models::JobListRow, QueueError> {
+        job::find_by_id_with_owner(&self.pool, id)
+            .await?
+            .ok_or_else(|| QueueError::NotFound(id.to_string()))
+    }
+
     pub async fn runs(&self, id: &JobId, limit: i64) -> Result<Vec<JobRun>, QueueError> {
         Ok(job::recent_runs(&self.pool, id, limit).await?)
     }
@@ -381,26 +395,32 @@ impl QueueService {
     /// Cancel a job: queued jobs transition immediately; running jobs are asked
     /// to stop and the handler records the verdict. Terminal jobs are returned
     /// unchanged (idempotent).
-    pub async fn cancel(&self, id: &JobId) -> Result<JobRow, QueueError> {
+    pub async fn cancel(
+        &self,
+        id: &JobId,
+        viewer: Option<&UserId>,
+        is_admin: bool,
+    ) -> Result<JobRow, QueueError> {
         // Read first: a missing job is a 404 even on a misconfigured writer.
         let current = self.get(id).await?;
+        if let Some(viewer) = viewer {
+            if !is_admin && current.owner_user_id.as_ref() != Some(viewer) {
+                return Err(QueueError::NotFound(id.to_string()));
+            }
+        }
         let wa = self.wa()?;
         let now = Self::now();
         match current.status {
             JobStatus::Queued => {
-                job::cancel_queued(wa, id, now).await?;
+                if !job::cancel_queued(wa, id, now).await? {
+                    // It was claimed between our read and the guarded write.
+                    job::request_cancel(wa, id, now).await?;
+                    self.cancel_running_token(id);
+                }
             }
             JobStatus::Running => {
                 job::request_cancel(wa, id, now).await?;
-                let token = self
-                    .running
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .get(id)
-                    .map(|entry| entry.cancel.clone());
-                if let Some(token) = token {
-                    token.cancel();
-                }
+                self.cancel_running_token(id);
             }
             JobStatus::Succeeded | JobStatus::Failed | JobStatus::Cancelled => {}
         }
@@ -412,8 +432,25 @@ impl QueueService {
 
     /// Retry a failed/cancelled job in place: same row, fresh budgets, history
     /// preserved in `job_runs`.
-    pub async fn retry(&self, id: &JobId) -> Result<JobRow, QueueError> {
+    pub async fn retry(
+        &self,
+        id: &JobId,
+        viewer: Option<&UserId>,
+        is_admin: bool,
+    ) -> Result<JobRow, QueueError> {
         let current = self.get(id).await?;
+        if let Some(viewer) = viewer {
+            if !is_admin && current.owner_user_id.as_ref() != Some(viewer) {
+                return Err(QueueError::NotFound(id.to_string()));
+            }
+        }
+        let queueable = self
+            .registry
+            .get(&current.kind)
+            .is_some_and(|executor| executor.queue_policy().is_some());
+        if !queueable {
+            return Err(QueueError::NotQueueable(current.kind.clone()));
+        }
         let wa = self.wa()?;
         if !matches!(current.status, JobStatus::Failed | JobStatus::Cancelled) {
             return Err(QueueError::NotRetryable(current.status));
@@ -425,8 +462,21 @@ impl QueueService {
         let updated = self.get(id).await?;
         self.publish_state(&updated.id, updated.status).await;
         self.refresh_signal().await;
-        self.notify.notify_waiters();
+        self.notify.notify_one();
         Ok(updated)
+    }
+
+    /// Cancel the in-memory token for a running job, when this process owns it.
+    fn cancel_running_token(&self, id: &JobId) {
+        let token = self
+            .running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(id)
+            .map(|entry| entry.cancel.clone());
+        if let Some(token) = token {
+            token.cancel();
+        }
     }
 
     // ------------------------------------------------------------------
@@ -435,13 +485,33 @@ impl QueueService {
 
     /// Recover interrupted work, then start dispatching. Idempotent.
     pub async fn start(&self) -> Result<(), QueueError> {
-        if self.started.swap(true, Ordering::SeqCst) {
+        if self.started.load(Ordering::SeqCst) {
             return Ok(());
         }
+        // Recover before publishing "started": a failed recovery must leave the
+        // queue retryable, not silently dead.
         self.recover().await?;
+        let _ = self.prune_history().await;
+        self.started.store(true, Ordering::SeqCst);
         let this = self.clone();
         tokio::spawn(async move { this.run_loop().await });
+        let pruner = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(3_600)).await;
+                if let Err(error) = pruner.prune_history().await {
+                    tracing::warn!(error = %error, "queue: history prune failed");
+                }
+            }
+        });
         Ok(())
+    }
+
+    /// Retention: terminal jobs older than a week (runs cascade with the job).
+    pub async fn prune_history(&self) -> Result<usize, QueueError> {
+        let wa = self.wa()?;
+        let before = Self::now() - 7 * 86_400;
+        Ok(job::prune_terminal(&self.pool, wa, before, 500).await?)
     }
 
     /// Stop claiming, ask running handlers to stop, and give them a bounded
@@ -471,6 +541,7 @@ impl QueueService {
         {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
+        self.started.store(false, Ordering::SeqCst);
     }
 
     /// Boot reconciliation: a `running` row with no live handler was interrupted
@@ -486,16 +557,19 @@ impl QueueService {
                 .and_then(|executor| executor.queue_policy());
             let recover = policy.map(|policy| policy.recover);
             if row.cancel_requested {
-                job::finish(
+                job::finish_interrupted(
                     wa,
                     &row.id,
                     JobStatus::Cancelled,
                     Some("cancelled before restart"),
+                    row.attempts.saturating_sub(1),
+                    row.interruptions,
                     now,
                 )
                 .await?;
                 self.record_run(&row, "cancelled", Some("cancelled before restart"), None)
                     .await;
+                self.publish_state(&row.id, JobStatus::Cancelled).await;
                 continue;
             }
             let can_requeue = matches!(recover, Some(RecoverPolicy::Requeue))
@@ -511,13 +585,23 @@ impl QueueService {
                 .await?;
                 self.record_run(&row, "interrupted", Some("interrupted by restart"), None)
                     .await;
+                self.publish_state(&row.id, JobStatus::Queued).await;
             } else {
                 let error = "interrupted by restart";
-                job::finish(wa, &row.id, JobStatus::Failed, Some(error), now).await?;
+                job::finish_interrupted(
+                    wa,
+                    &row.id,
+                    JobStatus::Failed,
+                    Some(error),
+                    row.attempts.saturating_sub(1),
+                    row.interruptions + 1,
+                    now,
+                )
+                .await?;
                 self.record_run(&row, "interrupted", Some(error), None)
                     .await;
+                self.publish_state(&row.id, JobStatus::Failed).await;
             }
-            self.publish_state(&row.id, JobStatus::Queued).await;
         }
         self.refresh_signal().await;
         Ok(())
@@ -525,28 +609,32 @@ impl QueueService {
 
     async fn run_loop(self) {
         loop {
+            // Register before dispatching: a release/enqueue during the pass
+            // leaves a permit for the wait instead of being lost.
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
             self.dispatch_available().await;
             if self.stopping.is_cancelled() {
                 break;
             }
-            let wake_at = self.signal.next_available_at();
             let queued = self.signal.queued();
+            let wake_at = self.signal.next_available_at();
+            let now = Self::now();
+            let timed = async {
+                if queued == 0 || wake_at <= now {
+                    // Empty, or work blocked by capacity: wait for a release
+                    // or stop. A timer here would be a poll loop.
+                    pending::<()>().await;
+                } else {
+                    let delay_ms = wake_at.saturating_sub(now).saturating_mul(1_000) as u64;
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                }
+            };
             tokio::select! {
                 biased;
                 _ = self.stopping.cancelled() => break,
-                _ = self.notify.notified() => {}
-                _ = async {
-                    if queued == 0 {
-                        pending::<()>().await;
-                    } else {
-                        let now = Self::now();
-                        let delay_ms = wake_at
-                            .saturating_sub(now)
-                            .saturating_mul(1_000)
-                            .max(1) as u64;
-                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                    }
-                } => {}
+                _ = &mut notified => {}
+                _ = timed => {}
             }
         }
     }
@@ -557,20 +645,22 @@ impl QueueService {
         let Ok(wa) = self.wa() else {
             return;
         };
+        let mut parked_wake: Option<i64> = None;
         loop {
             if self.stopping.is_cancelled() {
-                return;
+                break;
             }
             if self.running_count() >= self.config.max_concurrent {
                 break;
             }
             let now = Self::now();
             let counts = self.running_by_kind();
-            let gate_blocks = self.gate_blocks();
+            // Probe the gate lazily: most kinds never opt into politeness.
+            let mut gate_blocks: Option<bool> = None;
             let mut eligible: Vec<&'static str> = Vec::new();
             let mut newly_parked: Vec<&'static str> = Vec::new();
             let mut unparked: Vec<String> = Vec::new();
-            let mut parked = false;
+            let mut recheck = 0_u64;
             {
                 let mut parked_kinds = self
                     .parked
@@ -584,44 +674,56 @@ impl QueueService {
                     if counts.get(kind).copied().unwrap_or(0) >= policy.concurrency {
                         continue;
                     }
-                    if policy.politeness && gate_blocks {
-                        let grace = Duration::from_secs(policy.politeness_grace_seconds);
-                        let entry = parked_kinds.entry(kind.to_owned()).or_insert_with(|| {
-                            newly_parked.push(kind);
-                            Instant::now()
-                        });
-                        let grace_expired = !grace.is_zero() && entry.elapsed() >= grace;
-                        if !grace_expired {
-                            parked = true;
-                            continue;
+                    if policy.politeness {
+                        let blocks = *gate_blocks.get_or_insert_with(|| self.gate_blocks());
+                        if blocks {
+                            let grace = Duration::from_secs(policy.politeness_grace_seconds);
+                            let started = match parked_kinds.get(kind) {
+                                Some(started) => *started,
+                                None => {
+                                    let started = Instant::now();
+                                    parked_kinds.insert(kind.to_owned(), started);
+                                    newly_parked.push(kind);
+                                    started
+                                }
+                            };
+                            let grace_expired = !grace.is_zero() && started.elapsed() >= grace;
+                            if !grace_expired {
+                                let interval = policy.politeness_recheck_seconds();
+                                recheck = if recheck == 0 {
+                                    interval
+                                } else {
+                                    recheck.min(interval)
+                                };
+                                continue;
+                            }
                         }
-                    } else if parked_kinds.remove(kind).is_some() {
-                        unparked.push(kind.to_owned());
+                        if parked_kinds.remove(kind).is_some() {
+                            unparked.push(kind.to_owned());
+                        }
                     }
                     eligible.push(kind);
                 }
             }
 
             for kind in newly_parked {
-                if let Ok(Some(candidate)) = job::next_candidate(&self.pool, &[kind], now).await {
-                    let _ = job::set_waiting_reason(
-                        wa,
-                        &candidate.id,
-                        Some(WaitingReason::PlaybackActive),
-                        now,
-                    )
-                    .await;
+                if let Ok(ids) = job::queued_ids_for_kind(&self.pool, kind, 100).await {
+                    for id in ids {
+                        let _ = job::set_waiting_reason(
+                            wa,
+                            &id,
+                            Some(WaitingReason::PlaybackActive),
+                            now,
+                        )
+                        .await;
+                    }
                 }
             }
             for kind in unparked {
-                let _ = job::clear_waiting_reason(wa, &kind, now).await;
+                let _ = job::clear_waiting_reason(&self.pool, wa, &kind, now).await;
             }
-            if parked {
-                // Re-check soon; the gate has no completion signal.
-                self.signal.set(
-                    self.signal.queued(),
-                    Some(now + PARKED_RECHECK_SECONDS as i64),
-                );
+            if recheck > 0 {
+                parked_wake = Some(now + recheck as i64);
             }
             if eligible.is_empty() {
                 break;
@@ -648,22 +750,29 @@ impl QueueService {
                 continue;
             };
 
-            self.publish_state(&claimed.id, JobStatus::Running).await;
             let cancel = CancelToken::new();
+            // Register the token BEFORE the state change is observable, so a
+            // cancel that lands after this point always finds it.
             self.running
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .insert(
                     claimed.id.clone(),
                     RunningEntry {
-                        kind: claimed.kind.clone(),
+                        kind: executor.kind(),
                         cancel: cancel.clone(),
                     },
                 );
+            self.publish_state(&claimed.id, JobStatus::Running).await;
             let this = self.clone();
             tokio::spawn(async move {
                 this.run_job(claimed, executor, cancel).await;
             });
+        }
+        self.refresh_signal().await;
+        if let Some(wake) = parked_wake {
+            // Parking is a timed wake; capacity-blocked work waits on notify.
+            self.signal.set(self.signal.queued(), Some(wake));
         }
     }
 
@@ -676,7 +785,23 @@ impl QueueService {
     ) {
         let policy = executor.queue_policy().unwrap_or_default();
         let started_at = Self::now();
-        let config = serde_json::from_str(&row.config).unwrap_or(serde_json::Value::Null);
+        let config = match serde_json::from_str::<serde_json::Value>(&row.config) {
+            Ok(value) if value.is_object() => value,
+            _ => {
+                let Some(wa) = self.write_actor.as_ref() else {
+                    self.finish_local(&row.id);
+                    return;
+                };
+                let now = Self::now();
+                let error = "invalid job payload";
+                let _ = job::finish(wa, &row.id, JobStatus::Failed, Some(error), now).await;
+                self.record_run(&row, "failed", Some(error), None).await;
+                self.publish_state(&row.id, JobStatus::Failed).await;
+                self.finish_local(&row.id);
+                self.refresh_signal().await;
+                return;
+            }
+        };
         let ctx = JobContext {
             origin: JobOrigin::Queued(row.id.clone()),
             subject: row.subject.clone(),
@@ -739,8 +864,16 @@ impl QueueService {
                     self.publish_state(&row.id, JobStatus::Queued).await;
                 } else {
                     let error = "interrupted by shutdown";
-                    let _ =
-                        job::finish(wa, &row.id, JobStatus::Failed, Some(error), finished_at).await;
+                    let _ = job::finish_interrupted(
+                        wa,
+                        &row.id,
+                        JobStatus::Failed,
+                        Some(error),
+                        row.attempts.saturating_sub(1),
+                        row.interruptions + 1,
+                        finished_at,
+                    )
+                    .await;
                     self.record_run(&row, "failed", Some(error), None).await;
                     self.publish_state(&row.id, JobStatus::Failed).await;
                 }
@@ -753,6 +886,21 @@ impl QueueService {
             return;
         }
 
+        // A cancel may have landed while the handler was finishing; the
+        // persisted flag is authoritative over a late Success.
+        let current = job::find_by_id(&self.pool, &row.id).await.ok().flatten();
+        if current
+            .as_ref()
+            .is_some_and(|current| current.cancel_requested || current.status != JobStatus::Running)
+        {
+            let _ = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at).await;
+            self.record_run(&row, "cancelled", None, None).await;
+            self.publish_state(&row.id, JobStatus::Cancelled).await;
+            self.finish_local(&row.id);
+            self.refresh_signal().await;
+            return;
+        }
+
         let (status, error) = match verdict {
             Verdict::Succeeded(outcome) => {
                 summary = outcome.summary;
@@ -760,8 +908,9 @@ impl QueueService {
             }
             Verdict::Failed(error) => (JobStatus::Failed, Some(error)),
             Verdict::Panicked(message) => {
-                let error = format!("job panicked: {message}");
-                (JobStatus::Failed, Some(error))
+                // Persist a stable class; the payload stays in the server log.
+                tracing::warn!(job_id = %row.id, panic = %message, "queue: job panicked");
+                (JobStatus::Failed, Some("job panicked".to_owned()))
             }
             Verdict::Cancelled => (JobStatus::Cancelled, None),
         };
@@ -791,8 +940,12 @@ impl QueueService {
         };
         self.record_run(&row, run_status, error.as_deref(), summary.as_deref())
             .await;
-        self.publish_state(&row.id, if retry { JobStatus::Queued } else { status })
-            .await;
+        let published = self
+            .get(&row.id)
+            .await
+            .map(|current| current.status)
+            .unwrap_or(status);
+        self.publish_state(&row.id, published).await;
         self.finish_local(&row.id);
         self.refresh_signal().await;
     }
@@ -813,15 +966,15 @@ impl QueueService {
             .len()
     }
 
-    fn running_by_kind(&self) -> HashMap<String, usize> {
-        let mut counts: HashMap<String, usize> = HashMap::new();
+    fn running_by_kind(&self) -> HashMap<&'static str, usize> {
+        let mut counts: HashMap<&'static str, usize> = HashMap::new();
         for entry in self
             .running
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .values()
         {
-            *counts.entry(entry.kind.clone()).or_insert(0) += 1;
+            *counts.entry(entry.kind).or_insert(0) += 1;
         }
         counts
     }
@@ -863,12 +1016,16 @@ impl QueueService {
             return;
         };
         let now = Self::now();
-        let _ = job::insert_run(
+        let attempt = job::count_runs(&self.pool, &row.id)
+            .await
+            .unwrap_or(0)
+            .saturating_add(1);
+        if let Err(error) = job::insert_run(
             wa,
             &NewJobRun {
                 id: crate::JobRunId::new(),
                 job_id: row.id.clone(),
-                attempt: row.current_attempt(),
+                attempt,
                 started_at: row.started_at.unwrap_or(now),
                 finished_at: Some(now),
                 status: status.to_owned(),
@@ -876,7 +1033,10 @@ impl QueueService {
                 summary: summary.map(str::to_owned),
             },
         )
-        .await;
+        .await
+        {
+            tracing::warn!(job_id = %row.id, error = %error, "queue: run history write failed");
+        }
     }
 }
 
@@ -911,6 +1071,7 @@ impl Verdict {
 struct QueueProgressSink {
     service: QueueService,
     last_write: Mutex<Option<Instant>>,
+    last_update: Mutex<Option<JobProgressUpdate>>,
 }
 
 impl QueueProgressSink {
@@ -918,6 +1079,7 @@ impl QueueProgressSink {
         Self {
             service,
             last_write: Mutex::new(None),
+            last_update: Mutex::new(None),
         }
     }
 }
@@ -925,6 +1087,16 @@ impl QueueProgressSink {
 #[async_trait::async_trait]
 impl ProgressSink for QueueProgressSink {
     async fn report(&self, job_id: JobId, update: JobProgressUpdate) {
+        {
+            let mut last = self
+                .last_update
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if last.as_ref() == Some(&update) {
+                return;
+            }
+            *last = Some(update);
+        }
         {
             let mut last = self
                 .last_write

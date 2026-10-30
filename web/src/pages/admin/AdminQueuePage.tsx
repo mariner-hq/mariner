@@ -40,7 +40,7 @@ function statusLabel(job: JobRow): string {
   if (job.waiting_reason != null) {
     return strings.admin.queue.waiting;
   }
-  return strings.admin.queue.statusLabels[job.status] ?? job.status;
+  return strings.admin.queue.statusLabels[job.status] ?? strings.admin.queue.unknownStatus;
 }
 
 function statusVariant(job: JobRow): "muted" | "accent" | "warning" | "destructive" | "outline" {
@@ -51,7 +51,11 @@ function statusVariant(job: JobRow): "muted" | "accent" | "warning" | "destructi
 }
 
 function ProgressCell({ job }: { job: JobRow }) {
-  const percent = job.progress?.percent ?? null;
+  const progress = job.progress;
+  const percent =
+    progress != null && progress.total != null && progress.total > 0
+      ? Math.min(100, (progress.done / progress.total) * 100)
+      : null;
   if (job.status === "running") {
     return (
       <div className="w-36">
@@ -70,7 +74,9 @@ function ProgressCell({ job }: { job: JobRow }) {
     return <span className="text-label-md text-on-surface-variant">—</span>;
   }
   return (
-    <span className="text-label-md text-on-surface-variant">{percent == null ? "—" : "100%"}</span>
+    <span className="text-label-md text-on-surface-variant">
+      {percent == null ? "—" : `${Math.round(percent)}%`}
+    </span>
   );
 }
 
@@ -118,6 +124,11 @@ export function AdminQueuePage() {
             className="w-full"
           />
         </div>
+        {data != null && (
+          <p className="text-label-md text-on-surface-variant">
+            {strings.admin.queue.showing(jobs.length, data.total)}
+          </p>
+        )}
       </div>
 
       {isLoading ? (
@@ -130,7 +141,7 @@ export function AdminQueuePage() {
           title={strings.admin.queue.error}
           action={
             <Button variant="outline" onClick={() => void refetch()}>
-              {strings.downloads.retry}
+              {strings.admin.queue.tryAgain}
             </Button>
           }
         />
@@ -181,10 +192,7 @@ export function AdminQueuePage() {
                       <ProgressCell job={job} />
                     </TableCell>
                     <TableCell className="text-on-surface-variant">
-                      {strings.admin.queue.attempt(
-                        Math.max(job.attempts, 1),
-                        Math.max(job.max_attempts, 1),
-                      )}
+                      {strings.admin.queue.attempt(job.attempts, job.max_attempts)}
                     </TableCell>
                     <TableCell className="text-on-surface-variant">
                       {job.started_at == null ? "—" : formatRelativeTime(job.started_at)}
@@ -259,18 +267,18 @@ export function AdminQueuePage() {
               >
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-on-surface">
-                    {strings.admin.queue.attempt(run.attempt, run.attempt)}
+                    {strings.admin.queue.attemptOnly(run.attempt)}
                   </span>
                   <Badge
                     variant={
                       run.status === "succeeded"
                         ? "muted"
-                        : run.status === "cancelled"
+                        : run.status === "cancelled" || run.status === "interrupted"
                           ? "warning"
                           : "destructive"
                     }
                   >
-                    {run.status}
+                    {strings.admin.queue.runStatusLabels[run.status] ?? run.status}
                   </Badge>
                 </div>
                 <p className="mt-1 text-on-surface-variant">

@@ -4181,6 +4181,11 @@ export interface components {
             default_spec?: null | components["schemas"]["ScheduleSpecDto"];
             kind: string;
             label: string;
+            /**
+             * Format: int64
+             * @description Per-kind dispatch priority when queueable.
+             */
+            priority?: number | null;
             /** @description Whether the kind can be enqueued as a one-off queue job. */
             queueable: boolean;
             requires_subject: boolean;
@@ -4195,8 +4200,6 @@ export interface components {
         JobProgressResponse: {
             /** Format: int64 */
             done: number;
-            /** Format: double */
-            percent?: number | null;
             /**
              * Format: double
              * @description Throughput in `unit` units per second, when the handler reports it.

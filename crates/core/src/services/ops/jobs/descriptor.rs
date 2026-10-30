@@ -79,6 +79,8 @@ pub struct JobKindInfo {
     pub queueable: bool,
     /// Per-kind in-flight limit when queueable.
     pub concurrency: Option<usize>,
+    /// Per-kind dispatch priority when queueable.
+    pub priority: Option<i64>,
 }
 
 /// An executor failure. The message is surfaced in the run history.

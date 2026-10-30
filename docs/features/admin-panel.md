@@ -13,6 +13,7 @@ management, feature backends, wire-up, new pages, cleanup) — plan at
 | Users + user detail | `GET /users`, `GET /users/{id}/stats`, `GET /sessions` | create/edit/delete users, library access (admin accounts always see all libraries), watch stats |
 | Libraries | `GET /libraries`, `GET /libraries/detect-folders?path=` | add/edit/delete (modal form), detect-folders follows the typed path, per-library schedule |
 | Scan | `GET /libraries/{id}/trickplay-status`, scan-schedules | scan start/cancel, per-library schedule, manual trickplay generate ("generate thumbnails now") |
+| Job queue | `GET /admin/jobs` (list/detail/runs), `POST /admin/jobs/{id}/cancel\|retry`; `/admin/queue` |
 | Scheduled tasks | `GET/POST/PATCH/DELETE /admin/scheduled-tasks`, `GET /admin/job-kinds` | every background task (scans, cache cleanup, maintenance) with a typed schedule editor, enable/disable, run-now, and run history |
 | Storage | `GET /system/storage`, `GET /admin/downloads` | per-library bytes, caches (capitalised + tooltips), data-dir gauge, per-row download delete |
 | Backups | `/backups` CRUD | create, download, delete, restore (applied on next restart); readable file names (`SERVER_DATE_TIME_mariner_backup.db`) + creator username |
@@ -102,7 +103,7 @@ that card's restart-required options — fields themselves never show it.
 - **Media health.** Missing files + `needs_review` items (each capped at
   50) plus per-library pipeline status; `summary` is `ok` when both buckets
   are empty.
-- **Scheduled tasks (`models/scheduled_task/` + `services/ops/scheduler/`,
+- **Scheduled tasks (`models/scheduled_task/` + `services/ops/jobs/scheduler/`,
   ADR-079).** One generic store runs every periodic task — scans
   (`kind="scan"`, subject = library id, interval ≥ 15 min), image
   maintenance, activity prune, expired-session cleanup, database maintenance,
