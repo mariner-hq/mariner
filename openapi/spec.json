@@ -637,7 +637,7 @@
             "description": "all, pending, added, declined, or exists",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/AdminRequestStatusFilter"
             }
           },
           {
@@ -7888,10 +7888,10 @@
           {
             "name": "media_type",
             "in": "query",
-            "description": "movie, tv, or omit to search both",
+            "description": "all (or omit), movie, or tv",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/SearchMediaType"
             }
           }
         ],
@@ -11226,6 +11226,17 @@
             "type": "string"
           }
         }
+      },
+      "AdminRequestStatusFilter": {
+        "type": "string",
+        "description": "Admin inbox status filter (`all` = every status).",
+        "enum": [
+          "all",
+          "pending",
+          "added",
+          "declined",
+          "exists"
+        ]
       },
       "AdminUserStatsResponse": {
         "type": "object",
@@ -15537,6 +15548,15 @@
             "type": "string"
           }
         }
+      },
+      "SearchMediaType": {
+        "type": "string",
+        "description": "Explore media filter (`all` = movies and TV in one request).",
+        "enum": [
+          "all",
+          "movie",
+          "tv"
+        ]
       },
       "SearchResponse": {
         "type": "object",

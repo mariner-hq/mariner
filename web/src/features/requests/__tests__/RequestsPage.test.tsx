@@ -29,6 +29,7 @@ vi.mock("@/lib/client", () => {
 const mocks = createClientMocks(clientRef.current!);
 const listMock = mocks("requests.list.get");
 const deleteMock = mocks("requests.deleteById.delete");
+const searchMock = mocks("requests.search.get");
 
 type MediaRequest = components["schemas"]["MediaRequestResponse"];
 
@@ -92,7 +93,9 @@ function renderRequests(initialEntry = "/requests") {
 beforeEach(() => {
   listMock.mockReset();
   deleteMock.mockReset();
+  searchMock.mockReset();
   listMock.mockResolvedValue(apiOk(page([makeRequest()])));
+  searchMock.mockResolvedValue(apiOk([]));
 });
 
 describe("RequestsPage", () => {
@@ -104,6 +107,18 @@ describe("RequestsPage", () => {
 
     expect(await screen.findByText(strings.requests.exploreIntroTitle)).toBeInTheDocument();
     expect(screen.queryByText("Inception")).not.toBeInTheDocument();
+  });
+
+  it("reads Explore query, type and page from the URL", async () => {
+    renderRequests("/requests?tab=explore&q=Inception&type=tv&page=2");
+
+    expect(await screen.findByLabelText(strings.requests.searchLabel)).toHaveValue(
+      "Inception",
+    );
+    expect(
+      screen.getByRole("button", { name: strings.requests.tvShows }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(searchMock).toHaveBeenCalledWith({ query: "Inception", media_type: "tv" });
   });
 
   it("shows the empty state when the user has no requests", async () => {

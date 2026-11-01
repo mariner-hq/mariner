@@ -162,6 +162,32 @@ describe("ExploreTab", () => {
     expect(screen.queryByText("Title 1")).not.toBeInTheDocument();
   });
 
+  it("does not dismiss the composer while the create is in flight", async () => {
+    createMock.mockReturnValue(new Promise(() => {}));
+    renderExplore();
+    search("Inception");
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: strings.requests.requestTitle("Inception"),
+      }),
+    );
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: strings.requests.send }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: strings.requests.sending }),
+      ).toBeDisabled(),
+    );
+
+    const closeButtons = screen.getAllByRole("button", {
+      name: strings.common.closeDialog,
+    });
+    fireEvent.click(closeButtons[closeButtons.length - 1]);
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
   it("clears the active results when the search input is cleared", async () => {
     renderExplore();
     search("Inception");

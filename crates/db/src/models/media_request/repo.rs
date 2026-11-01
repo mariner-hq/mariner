@@ -229,12 +229,9 @@ macro_rules! admin_list_sql {
     ($tail:literal) => {
         concat!(
             "SELECT r.*, u.username, p.display_name AS profile_display_name, ",
-            "u.display_name AS account_display_name, pi.entity_id AS existing_entity_id ",
+            "u.display_name AS account_display_name ",
             "FROM media_requests r JOIN users u ON u.id = r.requested_by ",
-            "LEFT JOIN profiles p ON p.user_id = u.id ",
-            "LEFT JOIN provider_ids pi ON r.source = 'provider' ",
-            "AND pi.entity_type = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END ",
-            "AND pi.provider = r.provider AND pi.provider_key = r.provider_id",
+            "LEFT JOIN profiles p ON p.user_id = u.id",
             $tail
         )
     };
@@ -301,16 +298,28 @@ pub async fn count_admin(
     Ok(count)
 }
 
+/// The inputs for one admin resolution.
+#[derive(Debug, Clone)]
+pub struct ResolveMediaRequest {
+    pub id: MediaRequestId,
+    pub status: RequestStatus,
+    pub resolved_by: UserId,
+    pub now: i64,
+}
+
 /// Move a pending request to a terminal status. The conditional filter makes
 /// concurrent admin actions safe: zero rows means someone already resolved it.
 pub async fn resolve(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
-    id: MediaRequestId,
-    status: RequestStatus,
-    resolved_by: UserId,
-    now: i64,
+    request: ResolveMediaRequest,
 ) -> Result<MediaRequest, ModelError> {
+    let ResolveMediaRequest {
+        id,
+        status,
+        resolved_by,
+        now,
+    } = request;
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_high(WriteCommand::GenericUpdate {
@@ -445,7 +454,6 @@ struct AdminMediaRequestRow {
     username: String,
     profile_display_name: Option<String>,
     account_display_name: Option<String>,
-    existing_entity_id: Option<String>,
 }
 
 impl AdminMediaRequestRow {
@@ -478,7 +486,8 @@ impl AdminMediaRequestRow {
             },
             requester_username: self.username,
             requester_display_name,
-            existing_entity_id: self.existing_entity_id,
+            // Attached by the service through the provider-id repository.
+            existing_entity_id: None,
         }
     }
 }

@@ -27,11 +27,11 @@ export const stringifySearch = stringifySearchWith((value: unknown) => JSON.stri
 /** Parse a 1-based page param from either the raw URL string or the router's
  *  coerced number; values below 2 mean "page 1" and are omitted from the URL. */
 export function parsePageParam(value: unknown): number | undefined {
-  const parsed =
-    typeof value === "string"
-      ? Number.parseInt(value, 10)
-      : typeof value === "number"
-        ? value
-        : Number.NaN;
+  let parsed = Number.NaN;
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    parsed = Number(value);
+  } else if (typeof value === "number") {
+    parsed = value;
+  }
   return Number.isInteger(parsed) && parsed > 1 ? parsed : undefined;
 }

@@ -46,6 +46,7 @@ export function AdminRequestsPage() {
   const pendingCount = data?.pending_count ?? 0;
 
   function goToPage(next: number) {
+    setActionError(null);
     void navigate({
       to: "/admin/requests",
       search: { filter, page: next + 1 === 1 ? undefined : next + 1 },

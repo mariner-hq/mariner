@@ -261,6 +261,21 @@ impl MediaRequestService {
         Ok((items, total))
     }
 
+    /// The caller's own page, enriched with the viewer-scoped library link.
+    /// The handler invokes one service instead of composing list + viewer +
+    /// entity lookup itself.
+    pub async fn list_own_for_viewer(
+        &self,
+        user_id: UserId,
+        page: i64,
+        per_page: i64,
+        viewer: &Viewer,
+    ) -> Result<(Vec<(MediaRequest, Option<String>)>, i64), ServiceError> {
+        let (items, total) = self.list_own(user_id, page, per_page).await?;
+        let items = self.with_existing_entities(items, viewer).await?;
+        Ok((items, total))
+    }
+
     /// Which provider candidates already exist in this viewer's library
     /// scope. The request explorer uses this for its “In library” tag; a
     /// standard viewer only sees matches inside granted libraries.
@@ -286,18 +301,64 @@ impl MediaRequestService {
         candidates: &[(String, String)],
         viewer: &Viewer,
     ) -> Result<HashMap<(String, String), String>, ServiceError> {
-        let entity_type = match media_type {
-            RequestMediaType::Movie => ProviderIdEntity::Movie,
-            RequestMediaType::Tv => ProviderIdEntity::Show,
-        };
         Ok(provider_id::find_existing_keys(
             &self.pool,
-            entity_type,
+            provider_entity(media_type),
             candidates,
             viewer.allowed_libraries(),
             viewer.restriction(),
         )
         .await?)
+    }
+
+    /// Attach the library entity behind each admin row. The admin inbox is
+    /// unrestricted, so this is the same provider-id read without a viewer
+    /// scope — never a hand-rolled join in the request repository.
+    pub async fn with_admin_existing_entities(
+        &self,
+        rows: Vec<AdminMediaRequest>,
+    ) -> Result<Vec<AdminMediaRequest>, ServiceError> {
+        let mut existing: HashMap<(String, String), String> = HashMap::new();
+        for media_type in [RequestMediaType::Movie, RequestMediaType::Tv] {
+            let candidates: Vec<(String, String)> = rows
+                .iter()
+                .filter(|row| row.request.media_type == Some(media_type))
+                .filter_map(
+                    |row| match (&row.request.provider, &row.request.provider_id) {
+                        (Some(provider), Some(key)) => Some((provider.clone(), key.clone())),
+                        _ => None,
+                    },
+                )
+                .collect();
+            if candidates.is_empty() {
+                continue;
+            }
+            existing.extend(
+                provider_id::find_existing_keys(
+                    &self.pool,
+                    provider_entity(media_type),
+                    &candidates,
+                    None,
+                    None,
+                )
+                .await?,
+            );
+        }
+
+        Ok(rows
+            .into_iter()
+            .map(|mut row| {
+                row.existing_entity_id = row
+                    .request
+                    .provider
+                    .as_ref()
+                    .zip(row.request.provider_id.as_ref())
+                    .and_then(|(provider, key)| {
+                        existing.get(&(provider.clone(), key.clone())).cloned()
+                    });
+                row
+            })
+            .collect())
     }
 
     /// Explorer search: one provider meta-search per requested media type
@@ -309,10 +370,10 @@ impl MediaRequestService {
         &self,
         enrichment: &EnrichmentService,
         query: &str,
-        media_type: Option<&str>,
+        media_type: Option<RequestMediaType>,
         viewer: &Viewer,
     ) -> Result<Vec<(ProviderCandidate, bool)>, ServiceError> {
-        let library_types = requested_types(media_type)?;
+        let library_types = requested_types(media_type);
 
         // The per-type searches are independent provider calls — run them
         // concurrently so "all" is not slower than one type.
@@ -472,6 +533,7 @@ impl MediaRequestService {
     ) -> Result<(Vec<AdminMediaRequest>, i64), ServiceError> {
         let (offset, limit) = page_bounds(page, per_page);
         let items = media_request::list_admin(&self.pool, status, offset, limit).await?;
+        let items = self.with_admin_existing_entities(items).await?;
         let total = media_request::count_admin(&self.pool, status).await?;
         Ok((items, total))
     }
@@ -499,8 +561,17 @@ impl MediaRequestService {
             return Err(ModelError::MediaRequestNotPending(id.to_string()).into());
         }
         let now = util::now_secs()?;
-        let resolved =
-            media_request::resolve(&self.pool, self.wa()?, id, status, admin_id, now).await?;
+        let resolved = media_request::resolve(
+            &self.pool,
+            self.wa()?,
+            media_request::ResolveMediaRequest {
+                id,
+                status,
+                resolved_by: admin_id,
+                now,
+            },
+        )
+        .await?;
         self.publish_resolved(&resolved, status).await;
         tracing::info!(
             request_id = %resolved.id,
@@ -542,6 +613,14 @@ impl MediaRequestService {
     }
 }
 
+/// The provider-id entity type a request can point at.
+fn provider_entity(media_type: RequestMediaType) -> ProviderIdEntity {
+    match media_type {
+        RequestMediaType::Movie => ProviderIdEntity::Movie,
+        RequestMediaType::Tv => ProviderIdEntity::Show,
+    }
+}
+
 /// The request media type of a provider result; music/other are not
 /// requestable.
 fn request_type_of(media_type: &ProviderMediaType) -> Option<RequestMediaType> {
@@ -553,16 +632,11 @@ fn request_type_of(media_type: &ProviderMediaType) -> Option<RequestMediaType> {
 }
 
 /// Parse the explorer's "all / movie / tv" filter.
-fn requested_types(media_type: Option<&str>) -> Result<Vec<LibraryType>, ServiceError> {
-    match media_type.map(str::trim) {
-        None | Some("") | Some("all") => Ok(vec![LibraryType::Movie, LibraryType::Tv]),
-        Some(media_type) if media_type.eq_ignore_ascii_case("movie") => {
-            Ok(vec![LibraryType::Movie])
-        }
-        Some(media_type) if media_type.eq_ignore_ascii_case("tv") => Ok(vec![LibraryType::Tv]),
-        Some(other) => Err(ServiceError::InvalidInput(format!(
-            "media_type must be 'movie' or 'tv' (got '{other}')"
-        ))),
+fn requested_types(media_type: Option<RequestMediaType>) -> Vec<LibraryType> {
+    match media_type {
+        None => vec![LibraryType::Movie, LibraryType::Tv],
+        Some(RequestMediaType::Movie) => vec![LibraryType::Movie],
+        Some(RequestMediaType::Tv) => vec![LibraryType::Tv],
     }
 }
 

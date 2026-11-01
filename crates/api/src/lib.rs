@@ -22,6 +22,7 @@
 
 pub mod error;
 pub mod events;
+pub mod extract;
 pub mod middleware;
 pub mod routes;
 
@@ -369,6 +370,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::MediaRequestMediaType,
             routes::dto::MediaRequestStatus,
             routes::dto::ResolveAction,
+            routes::request::SearchMediaType,
+            routes::request::AdminRequestStatusFilter,
             routes::dto::CreateMediaRequestRequest,
             routes::dto::CreateManualMediaRequestRequest,
             routes::dto::MediaRequestResponse,

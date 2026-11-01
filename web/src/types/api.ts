@@ -3419,6 +3419,11 @@ export interface components {
             requester_display_name?: string | null;
             requester_username: string;
         };
+        /**
+         * @description Admin inbox status filter (`all` = every status).
+         * @enum {string}
+         */
+        AdminRequestStatusFilter: "all" | "pending" | "added" | "declined" | "exists";
         /** @description Rich watch stats for one user — the admin user-detail Stats tab. */
         AdminUserStatsResponse: {
             /** Format: int64 */
@@ -5147,6 +5152,11 @@ export interface components {
             summary?: string | null;
             task_id: string;
         };
+        /**
+         * @description Explore media filter (`all` = movies and TV in one request).
+         * @enum {string}
+         */
+        SearchMediaType: "all" | "movie" | "tv";
         /** @description Search response: structured library entries plus a capped people list. */
         SearchResponse: {
             /**
@@ -6541,7 +6551,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description all, pending, added, declined, or exists */
-                status?: string;
+                status?: components["schemas"]["AdminRequestStatusFilter"];
                 /** @description 0-based page (default 0) */
                 page?: number;
                 /** @description Page size (default 20, max 100) */
@@ -12683,8 +12693,8 @@ export interface operations {
             query: {
                 /** @description Free-text title search */
                 query: string;
-                /** @description movie, tv, or omit to search both */
-                media_type?: string;
+                /** @description all (or omit), movie, or tv */
+                media_type?: components["schemas"]["SearchMediaType"];
             };
             header?: never;
             path?: never;

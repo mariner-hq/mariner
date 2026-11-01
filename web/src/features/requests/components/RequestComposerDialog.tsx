@@ -59,7 +59,9 @@ export function RequestComposerDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        // The X/backdrop/Escape must not discard the dialog while the create
+        // is in flight — the POST would still complete.
+        if (!open && !create.isPending) onClose();
       }}
       title={showManual ? strings.requests.providerUnavailableTitle : strings.requests.composerTitle}
       description={

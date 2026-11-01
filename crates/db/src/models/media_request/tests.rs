@@ -2,7 +2,7 @@ use super::*;
 use crate::models::error::ModelError;
 use crate::models::user;
 use crate::test_support;
-use crate::{ItemId, UserId};
+use crate::UserId;
 
 async fn seeded_user(handle: &crate::write_actor::WriteActorHandle, name: &str) -> UserId {
     test_support::seed_user(handle, name, false).await.id
@@ -137,10 +137,12 @@ async fn resolve_moves_to_a_terminal_state_once() {
     let resolved = resolve(
         &db.pool,
         &db.handle,
-        request.id.clone(),
-        RequestStatus::Added,
-        admin.clone(),
-        test_support::now_secs(),
+        ResolveMediaRequest {
+            id: request.id.clone(),
+            status: RequestStatus::Added,
+            resolved_by: admin.clone(),
+            now: test_support::now_secs(),
+        },
     )
     .await
     .expect("resolve");
@@ -152,10 +154,12 @@ async fn resolve_moves_to_a_terminal_state_once() {
     let err = resolve(
         &db.pool,
         &db.handle,
-        request.id,
-        RequestStatus::Declined,
-        seeded_user(&db.handle, "other-admin").await,
-        test_support::now_secs(),
+        ResolveMediaRequest {
+            id: request.id,
+            status: RequestStatus::Declined,
+            resolved_by: seeded_user(&db.handle, "other-admin").await,
+            now: test_support::now_secs(),
+        },
     )
     .await
     .expect_err("already resolved");
@@ -189,10 +193,12 @@ async fn delete_pending_only_removes_a_waiting_request() {
     resolve(
         &db.pool,
         &db.handle,
-        other.id.clone(),
-        RequestStatus::Exists,
-        admin,
-        test_support::now_secs(),
+        ResolveMediaRequest {
+            id: other.id.clone(),
+            status: RequestStatus::Exists,
+            resolved_by: admin,
+            now: test_support::now_secs(),
+        },
     )
     .await
     .unwrap();
@@ -200,30 +206,20 @@ async fn delete_pending_only_removes_a_waiting_request() {
 }
 
 #[tokio::test]
-async fn admin_list_links_a_provider_request_to_an_existing_entity() {
+async fn admin_list_includes_requester_identity_and_leaves_linkage_to_the_service() {
     let db = test_support::test_db().await;
     let viewer = seeded_user(&db.handle, "viewer").await;
     let request = insert(&db.handle, &provider_request(&viewer, "Inception"))
         .await
         .unwrap();
-    let item_id = ItemId::new().to_string();
-    test_support::seed_provider_id(
-        &db.handle,
-        crate::models::ProviderIdEntity::Movie,
-        &item_id,
-        "tmdb",
-        "tmdb-movie-27205",
-    )
-    .await;
 
     let rows = list_admin(&db.pool, None, 0, 20).await.expect("admin list");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].requester_username, "viewer");
     assert_eq!(rows[0].request.id, request.id);
-    assert_eq!(
-        rows[0].existing_entity_id.as_deref(),
-        Some(item_id.as_str())
-    );
+    // The provider-key → entity read belongs to the provider-id repository;
+    // the service attaches it (the route/API test proves the wiring).
+    assert_eq!(rows[0].existing_entity_id, None);
 
     let manual = insert(&db.handle, &manual_request(&viewer, "Manual"))
         .await

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSearch, stringifySearch } from "@/lib/search-serialization";
+import { parsePageParam, parseSearch, stringifySearch } from "@/lib/search-serialization";
 
 describe("search serialization", () => {
   it("writes params verbatim so a shared URL is readable", () => {
@@ -38,5 +38,19 @@ describe("search serialization", () => {
     // "[object Object]" if one appears.
     expect(stringifySearch({ schedule: true })).toBe("?schedule=true");
     expect(parseSearch("?schedule=true")).toEqual({ schedule: "true" });
+  });
+});
+
+describe("parsePageParam", () => {
+  it("accepts only strict integers above page one", () => {
+    expect(parsePageParam("2")).toBe(2);
+    expect(parsePageParam("10")).toBe(10);
+    expect(parsePageParam(3)).toBe(3);
+    expect(parsePageParam("1")).toBeUndefined();
+    expect(parsePageParam("0")).toBeUndefined();
+    expect(parsePageParam("-2")).toBeUndefined();
+    expect(parsePageParam("2abc")).toBeUndefined();
+    expect(parsePageParam("2.5")).toBeUndefined();
+    expect(parsePageParam(null)).toBeUndefined();
   });
 });

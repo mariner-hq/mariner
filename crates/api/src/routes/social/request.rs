@@ -6,22 +6,23 @@
 //! requests as added/declined/exists.
 
 use crate::error::ApiError;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
     AdminMediaRequestListResponse, AdminMediaRequestResponse, CreateManualMediaRequestRequest,
     CreateMediaRequestRequest, MediaRequestCandidateResponse, MediaRequestListResponse,
     MediaRequestResponse, PendingRequestCountResponse, ResolveAction, ResolveMediaRequestRequest,
 };
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use mariner_core::services::{
     EnrichmentService, MediaRequestService, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE,
 };
-use mariner_core::{MediaRequestId, RequestStatus};
+use mariner_core::{MediaRequestId, RequestMediaType, RequestStatus};
 use serde::Deserialize;
-use std::str::FromStr;
+use utoipa::ToSchema;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -58,9 +59,51 @@ impl RequestPageQuery {
     }
 }
 
+/// Admin inbox status filter (`all` = every status).
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AdminRequestStatusFilter {
+    All,
+    Pending,
+    Added,
+    Declined,
+    Exists,
+}
+
+impl AdminRequestStatusFilter {
+    fn to_status(self) -> Option<RequestStatus> {
+        match self {
+            Self::All => None,
+            Self::Pending => Some(RequestStatus::Pending),
+            Self::Added => Some(RequestStatus::Added),
+            Self::Declined => Some(RequestStatus::Declined),
+            Self::Exists => Some(RequestStatus::Exists),
+        }
+    }
+}
+
+/// Explore media filter (`all` = movies and TV in one request).
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchMediaType {
+    All,
+    Movie,
+    Tv,
+}
+
+impl SearchMediaType {
+    fn to_request_type(self) -> Option<RequestMediaType> {
+        match self {
+            Self::All => None,
+            Self::Movie => Some(RequestMediaType::Movie),
+            Self::Tv => Some(RequestMediaType::Tv),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct AdminRequestQuery {
-    pub status: Option<String>,
+    pub status: Option<AdminRequestStatusFilter>,
     pub page: Option<i64>,
     pub per_page: Option<i64>,
 }
@@ -68,9 +111,8 @@ pub struct AdminRequestQuery {
 #[derive(Debug, Deserialize)]
 pub struct SearchRequestsQuery {
     pub query: String,
-    /// `movie`, `tv`, or omitted to search both types in one request.
-    #[serde(default)]
-    pub media_type: Option<String>,
+    /// `all` (or omitted) searches both types in one request.
+    pub media_type: Option<SearchMediaType>,
 }
 
 /// Search every configured match provider for movies and/or TV shows.
@@ -81,9 +123,9 @@ pub struct SearchRequestsQuery {
     params(
         ("query" = String, Query, description = "Free-text title search"),
         (
-            "media_type" = Option<String>,
+            "media_type" = Option<SearchMediaType>,
             Query,
-            description = "movie, tv, or omit to search both"
+            description = "all (or omit), movie, or tv"
         ),
     ),
     responses(
@@ -99,7 +141,7 @@ async fn search(
     State(state): State<crate::AppState>,
     State(enrichment): State<Option<EnrichmentService>>,
     auth: AuthUser,
-    Query(query): Query<SearchRequestsQuery>,
+    ApiQuery(query): ApiQuery<SearchRequestsQuery>,
 ) -> Result<Json<Vec<MediaRequestCandidateResponse>>, ApiError> {
     let enrichment = enrichment.ok_or_else(provider_unavailable)?;
     let query_text = validate_query(&query.query)?;
@@ -109,7 +151,7 @@ async fn search(
         .search_candidates(
             &enrichment,
             &query_text,
-            query.media_type.as_deref(),
+            query.media_type.and_then(SearchMediaType::to_request_type),
             &viewer,
         )
         .await?;
@@ -143,7 +185,7 @@ async fn create_provider(
     State(state): State<crate::AppState>,
     State(enrichment): State<Option<EnrichmentService>>,
     auth: AuthUser,
-    Json(body): Json<CreateMediaRequestRequest>,
+    ApiJson(body): ApiJson<CreateMediaRequestRequest>,
 ) -> Result<(StatusCode, Json<MediaRequestResponse>), ApiError> {
     let enrichment = enrichment.ok_or_else(provider_unavailable)?;
     validate_provider_name(&body.provider)?;
@@ -184,7 +226,7 @@ async fn create_provider(
 async fn create_manual(
     State(service): State<MediaRequestService>,
     auth: AuthUser,
-    Json(body): Json<CreateManualMediaRequestRequest>,
+    ApiJson(body): ApiJson<CreateManualMediaRequestRequest>,
 ) -> Result<(StatusCode, Json<MediaRequestResponse>), ApiError> {
     let request = service
         .create_manual(auth.id(), &body.title, body.description.as_deref())
@@ -212,17 +254,13 @@ async fn create_manual(
 async fn list_own(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-    Query(query): Query<RequestPageQuery>,
+    ApiQuery(query): ApiQuery<RequestPageQuery>,
 ) -> Result<Json<MediaRequestListResponse>, ApiError> {
     let (page, per_page) = query.page_and_size();
+    let viewer = auth.viewer(&state.library_service).await?;
     let (items, total) = state
         .request_service
-        .list_own(auth.id(), page, per_page)
-        .await?;
-    let viewer = auth.viewer(&state.library_service).await?;
-    let items = state
-        .request_service
-        .with_existing_entities(items, &viewer)
+        .list_own_for_viewer(auth.id(), page, per_page, &viewer)
         .await?;
     Ok(Json(MediaRequestListResponse::new(
         items
@@ -265,7 +303,11 @@ async fn withdraw(
     path = "/api/v1/admin/requests",
     tag = "requests",
     params(
-        ("status" = Option<String>, Query, description = "all, pending, added, declined, or exists"),
+        (
+            "status" = Option<AdminRequestStatusFilter>,
+            Query,
+            description = "all, pending, added, declined, or exists"
+        ),
         ("page" = Option<i64>, Query, description = "0-based page (default 0)"),
         ("per_page" = Option<i64>, Query, description = "Page size (default 20, max 100)"),
     ),
@@ -279,10 +321,13 @@ async fn withdraw(
 async fn list_admin(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-    Query(query): Query<AdminRequestQuery>,
+    ApiQuery(query): ApiQuery<AdminRequestQuery>,
 ) -> Result<Json<AdminMediaRequestListResponse>, ApiError> {
     require_admin(&auth)?;
-    let status = parse_status_filter(query.status.as_deref())?;
+    let status = query
+        .status
+        .unwrap_or(AdminRequestStatusFilter::All)
+        .to_status();
     let page = query.page.unwrap_or(0).max(0);
     let per_page = query
         .per_page
@@ -351,7 +396,7 @@ async fn resolve(
     State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(id): Path<String>,
-    Json(body): Json<ResolveMediaRequestRequest>,
+    ApiJson(body): ApiJson<ResolveMediaRequestRequest>,
 ) -> Result<Json<MediaRequestResponse>, ApiError> {
     require_admin(&auth)?;
     let status = match body.action {
@@ -404,13 +449,6 @@ fn validate_provider_id(value: &str) -> Result<(), ApiError> {
         ));
     }
     Ok(())
-}
-
-fn parse_status_filter(value: Option<&str>) -> Result<Option<RequestStatus>, ApiError> {
-    match value {
-        None | Some("all") => Ok(None),
-        Some(raw) => Ok(Some(RequestStatus::from_str(raw)?)),
-    }
 }
 
 #[cfg(test)]
@@ -554,6 +592,23 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body_json(res).await["code"], "unprocessable_entity");
+    }
+
+    #[tokio::test]
+    async fn create_rejects_an_unknown_media_type_at_the_boundary() {
+        let (state, _admin_token, _db) = state_with_stub_providers().await;
+        let token = standard_session(&state, "viewer").await;
+        let res = app(state)
+            .oneshot(post(
+                "/api/v1/requests",
+                &token,
+                r#"{"provider":"stub","provider_id":"stub-movie-inception","media_type":"music"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body_json(res).await["code"], "unprocessable_entity");
     }
 
     #[tokio::test]
@@ -921,6 +976,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body_json(res).await["code"], "unprocessable_entity");
     }
 
     #[tokio::test]
@@ -940,11 +996,15 @@ mod tests {
             .unwrap();
         assert_eq!(request.status(), StatusCode::CREATED);
 
-        let item_id = mariner_core::ItemId::new().to_string();
+        let library =
+            test_support::seed_library(&db.handle, "Movies", mariner_core::LibraryType::Movie, "")
+                .await;
+        let item =
+            test_support::seed_media_item(&db.handle, &library.id, "/media/inception.mkv").await;
         test_support::seed_provider_id(
             &db.handle,
             mariner_core::ProviderIdEntity::Movie,
-            &item_id,
+            item.id.as_str(),
             "stub",
             "stub-movie-inception",
         )
@@ -957,7 +1017,7 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(
             body["items"][0]["request"]["existing_entity_id"].as_str(),
-            Some(item_id.as_str())
+            Some(item.id.as_str())
         );
     }
 
