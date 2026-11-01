@@ -280,7 +280,8 @@ impl SchedulerService {
                     .enqueue(
                         super::super::queue::EnqueueRequest::new(task.kind.clone())
                             .subject(task.subject.clone())
-                            .config(config),
+                            .config(config)
+                            .dedupe_key(Some(format!("run-now:{}", task.id))),
                     )
                     .await
                     .map_err(|e| match e {

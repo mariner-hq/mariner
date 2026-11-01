@@ -20,17 +20,7 @@ pub struct JobProgressUpdate {
     pub rate: Option<f64>,
 }
 
-impl JobProgressUpdate {
-    /// Whole-percent completion, when a total is known.
-    pub fn percent(&self) -> Option<f64> {
-        match self.total {
-            Some(total) if total > 0 => {
-                Some((self.done as f64 / total as f64 * 100.0).clamp(0.0, 100.0))
-            }
-            _ => None,
-        }
-    }
-}
+impl JobProgressUpdate {}
 
 /// Where a handler's progress goes. Implemented by the queue engine.
 #[async_trait::async_trait]
@@ -83,27 +73,6 @@ impl ProgressReporter {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn percent_is_clamped_and_requires_a_total() {
-        let update = JobProgressUpdate {
-            done: 25,
-            total: Some(100),
-            unit: ProgressUnit::Microseconds,
-            rate: None,
-        };
-        assert_eq!(update.percent(), Some(25.0));
-        let over = JobProgressUpdate {
-            done: 200,
-            ..update
-        };
-        assert_eq!(over.percent(), Some(100.0));
-        let unknown = JobProgressUpdate {
-            total: None,
-            ..update
-        };
-        assert_eq!(unknown.percent(), None);
-    }
 
     #[tokio::test]
     async fn noop_reports_are_inert() {

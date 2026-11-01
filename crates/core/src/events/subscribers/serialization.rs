@@ -7,9 +7,9 @@
 
 use crate::events::{
     BackupCreated, BackupRestored, BulkEnrichmentProgress, DomainEvent, ItemMetadataUpdated,
-    JobStateChanged, LibraryScanned, ProbeBatchProgress, ScanCompleted, ScanScheduleUpdated,
-    ScanStarted, ScanWalkProgress, SessionRevoked, SettingsUpdated, StreamStarted,
-    TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
+    LibraryScanned, ProbeBatchProgress, ScanCompleted, ScanScheduleUpdated, ScanStarted,
+    ScanWalkProgress, SessionRevoked, SettingsUpdated, StreamStarted, TrickplayBatchProgress,
+    TrickplayFailed, TrickplayGenerated,
 };
 
 /// Serialize any known event to a JSON object.
@@ -79,32 +79,7 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
     if let Some(e) = event.as_any().downcast_ref::<ScanScheduleUpdated>() {
         return serde_json::to_value(e).ok();
     }
-    if let Some(e) = event.as_any().downcast_ref::<JobStateChanged>() {
-        return serde_json::to_value(e).ok();
-    }
     None
-}
-
-#[cfg(test)]
-mod job_event_tests {
-    use super::*;
-
-    #[test]
-    fn job_state_carries_only_ids_and_status() {
-        let state = serialize_event(&JobStateChanged {
-            job_id: "job-1".to_owned(),
-            status: "succeeded".to_owned(),
-        })
-        .expect("serialized");
-        assert_eq!(state["event"], "job.state");
-        assert_eq!(state["job_id"], "job-1");
-        assert_eq!(state["status"], "succeeded");
-        // The stream is broadcast to every account: no identity fields.
-        assert!(state.get("subject").is_none());
-        assert!(state.get("owner_user_id").is_none());
-        assert!(state.get("kind").is_none());
-        assert!(state.get("error").is_none());
-    }
 }
 
 #[cfg(test)]

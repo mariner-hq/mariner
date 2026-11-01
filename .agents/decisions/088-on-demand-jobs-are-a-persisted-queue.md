@@ -73,6 +73,7 @@ enforced_by:
 - 2026-10-30 — production-readiness review: retention is now enforced (terminal
   jobs older than 7 days, hourly), job events carry no identities, and
   percentage rendering is client-side.
-- 2026-11-01 — the admin panel polls the list (2 s while a row is active);
-  `job.progress` is not an event (progress lives in the row and is polled), and
-  `job.state` remains the only job event for observers.
+- 2026-11-01 — the admin panel polls the list (2 s while a row is active).
+  The queue emits no public events: progress and state live on the job row and
+  are read through the admin list, so no job activity reaches non-admin
+  accounts.

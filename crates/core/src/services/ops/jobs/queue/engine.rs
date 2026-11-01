@@ -10,7 +10,6 @@ use super::super::{
     CancelToken, ExecutorRegistry, JobContext, JobError, JobKindInfo, JobOrigin, ProgressReporter,
     RecoverPolicy,
 };
-use crate::events::{EventBus, JobStateChanged};
 use crate::{JobId, JobStatus, UserId, WaitingReason};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::job::{self, Job as JobRow, NewJobRun};
@@ -196,7 +195,6 @@ pub struct QueueService {
     pub(super) write_actor: Option<WriteActorHandle>,
     pub(super) registry: ExecutorRegistry,
     pub(super) config: QueueConfig,
-    pub(super) events: Option<EventBus>,
     pub(super) signal: Arc<QueueSignal>,
     pub(super) notify: Arc<Notify>,
     stopping: CancelToken,
@@ -215,7 +213,6 @@ impl QueueService {
             write_actor: None,
             registry,
             config: QueueConfig::default(),
-            events: None,
             signal: Arc::new(QueueSignal::default()),
             notify: Arc::new(Notify::new()),
             stopping: CancelToken::new(),
@@ -229,11 +226,6 @@ impl QueueService {
 
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
-        self
-    }
-
-    pub fn with_events(mut self, events: EventBus) -> Self {
-        self.events = Some(events);
         self
     }
 
@@ -361,7 +353,6 @@ impl QueueService {
                 .await?;
                 self.record_run(&row, "cancelled", Some("cancelled before restart"), None)
                     .await;
-                self.publish_state(&row.id, JobStatus::Cancelled).await;
                 continue;
             }
             let can_requeue = matches!(recover, Some(RecoverPolicy::Requeue))
@@ -377,7 +368,6 @@ impl QueueService {
                 .await?;
                 self.record_run(&row, "interrupted", Some("interrupted by restart"), None)
                     .await;
-                self.publish_state(&row.id, JobStatus::Queued).await;
             } else {
                 let error = "interrupted by restart";
                 job::finish_interrupted(
@@ -392,7 +382,6 @@ impl QueueService {
                 .await?;
                 self.record_run(&row, "interrupted", Some(error), None)
                     .await;
-                self.publish_state(&row.id, JobStatus::Failed).await;
             }
         }
         self.refresh_signal().await;
@@ -557,7 +546,6 @@ impl QueueService {
                         cancel: cancel.clone(),
                     },
                 );
-            self.publish_state(&claimed.id, JobStatus::Running).await;
             let this = self.clone();
             tokio::spawn(async move {
                 this.run_job(claimed, executor, cancel).await;
@@ -590,7 +578,6 @@ impl QueueService {
                 let error = "invalid job payload";
                 let _ = job::finish(wa, &row.id, JobStatus::Failed, Some(error), now).await;
                 self.record_run(&row, "failed", Some(error), None).await;
-                self.publish_state(&row.id, JobStatus::Failed).await;
                 self.finish_local(&row.id);
                 self.refresh_signal().await;
                 return;
@@ -655,7 +642,6 @@ impl QueueService {
                 if requeued {
                     self.record_run(&row, "interrupted", Some("interrupted by shutdown"), None)
                         .await;
-                    self.publish_state(&row.id, JobStatus::Queued).await;
                 } else {
                     let error = "interrupted by shutdown";
                     let _ = job::finish_interrupted(
@@ -669,12 +655,10 @@ impl QueueService {
                     )
                     .await;
                     self.record_run(&row, "failed", Some(error), None).await;
-                    self.publish_state(&row.id, JobStatus::Failed).await;
                 }
             } else {
                 let _ = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at).await;
                 self.record_run(&row, "cancelled", None, None).await;
-                self.publish_state(&row.id, JobStatus::Cancelled).await;
             }
             self.finish_local(&row.id);
             return;
@@ -689,7 +673,6 @@ impl QueueService {
         {
             let _ = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at).await;
             self.record_run(&row, "cancelled", None, None).await;
-            self.publish_state(&row.id, JobStatus::Cancelled).await;
             self.finish_local(&row.id);
             self.refresh_signal().await;
             return;
@@ -734,12 +717,6 @@ impl QueueService {
         };
         self.record_run(&row, run_status, error.as_deref(), summary.as_deref())
             .await;
-        let published = self
-            .get(&row.id)
-            .await
-            .map(|current| current.status)
-            .unwrap_or(status);
-        self.publish_state(&row.id, published).await;
         self.finish_local(&row.id);
         self.refresh_signal().await;
     }
@@ -785,17 +762,6 @@ impl QueueService {
         if let Ok(stats) = job::queued_stats(&self.pool).await {
             self.signal
                 .set(stats.queued.max(0) as u64, stats.min_available_at);
-        }
-    }
-
-    pub(super) async fn publish_state(&self, id: &JobId, status: JobStatus) {
-        if let Some(events) = &self.events {
-            events
-                .publish(&JobStateChanged {
-                    job_id: id.to_string(),
-                    status: status.as_str().to_owned(),
-                })
-                .await;
         }
     }
 

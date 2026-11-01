@@ -84,7 +84,6 @@ impl QueueService {
             let _ = job::set_waiting_reason(wa, &job.id, Some(WaitingReason::PlaybackActive), now)
                 .await;
         }
-        self.publish_state(&job.id, JobStatus::Queued).await;
         self.refresh_signal().await;
         self.notify.notify_one();
         Ok(EnqueueOutcome::Created(job))
@@ -156,7 +155,6 @@ impl QueueService {
             JobStatus::Succeeded | JobStatus::Failed | JobStatus::Cancelled => {}
         }
         let updated = self.get(id).await?;
-        self.publish_state(&updated.id, updated.status).await;
         self.refresh_signal().await;
         Ok(updated)
     }
@@ -191,7 +189,6 @@ impl QueueService {
             return Err(QueueError::NotRetryable(self.get(id).await?.status));
         }
         let updated = self.get(id).await?;
-        self.publish_state(&updated.id, updated.status).await;
         self.refresh_signal().await;
         self.notify.notify_one();
         Ok(updated)

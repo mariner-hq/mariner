@@ -965,7 +965,6 @@ async fn run() {
         // and prepares the dispatcher until a feature enqueues work.
         let queue = QueueService::new(pool.clone(), registry.clone())
             .with_write_actor(write_actor_handle.clone())
-            .with_events(state.events.clone())
             .with_config(QueueConfig {
                 max_concurrent: config.jobs.max_concurrent.clamp(1, 8),
                 retry_base_seconds: 30,
@@ -977,7 +976,10 @@ async fn run() {
             queue.set_politeness(std::sync::Arc::new(move || hls.active_sessions() > 0));
         }
         if let Err(e) = queue.start().await {
-            tracing::warn!(error = %e, "job queue failed to start");
+            // A queue that cannot recover is not a degraded mode: every queued
+            // feature would silently stall, so fail the boot instead.
+            tracing::error!(error = %e, "job queue failed to start");
+            std::process::exit(1);
         }
         let queue_cell = std::sync::Arc::new(tokio::sync::OnceCell::new());
         let _ = queue_cell.set(queue.clone());

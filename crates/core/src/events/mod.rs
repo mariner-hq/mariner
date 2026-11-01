@@ -543,32 +543,6 @@ impl DomainEvent for TrickplayBatchProgress {
     }
 }
 
-/// Emitted on every on-demand job state transition.
-///
-/// Payload-minimal on purpose: the stream is broadcast to every authenticated
-/// user, so it carries only the opaque job id and the status — never a subject,
-/// kind, message, error or owner.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct JobStateChanged {
-    pub job_id: String,
-    /// `queued`, `running`, `succeeded`, `failed` or `cancelled`.
-    pub status: String,
-}
-
-impl JobStateChanged {
-    pub const EVENT_NAME: &'static str = "job.state";
-}
-
-impl DomainEvent for JobStateChanged {
-    fn event_name(&self) -> &'static str {
-        Self::EVENT_NAME
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
