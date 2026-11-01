@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { jobKeys } from "@/lib/query-keys";
-import { useSseEvents } from "@/hooks/use-event-source";
 import type { components } from "@/types/api";
 
 export type JobRow = components["schemas"]["JobResponse"];
@@ -17,47 +16,13 @@ export interface JobListFilter {
   offset?: number;
 }
 
-/** State transitions arrive on the shared SSE stream; the list is the source of
- *  truth, so a transition just invalidates it. Progress numbers are polled only
- *  while a row is active — the queue persists them at most once per second. */
-const JOB_EVENTS = ["job.state", "job.progress"] as const;
-
-/** One page of the on-demand job queue (admin only). */
+/** One page of the on-demand job queue (admin only).
+ *
+ * Polling is deliberate: job state and progress are persisted at most once per
+ * second, so a 2 s poll while work is active is indistinguishable from a push —
+ * without a global event stream, cache patching, or a second source of truth.
+ * The interval stops as soon as no row is active. */
 export function useJobs(filter: JobListFilter = {}) {
-  const queryClient = useQueryClient();
-  useSseEvents(JOB_EVENTS, (payload) => {
-    if (
-      payload.event === "job.progress" &&
-      typeof payload.job_id === "string" &&
-      typeof payload.done === "number"
-    ) {
-      // Patch in place: progress is numeric and the row identity is stable.
-      queryClient.setQueriesData<JobList>({ queryKey: jobKeys.all }, (current) =>
-        current == null
-          ? current
-          : {
-              ...current,
-              jobs: current.jobs.map((job) =>
-                job.id === payload.job_id
-                  ? {
-                      ...job,
-                      status: "running",
-                      progress: {
-                        done: payload.done as number,
-                        total: (payload.total as number | null | undefined) ?? null,
-                        unit: String(payload.unit ?? "us"),
-                        rate: null,
-                      },
-                    }
-                  : job,
-              ),
-            },
-      );
-      return;
-    }
-    // Any state transition is authoritative only after a refetch.
-    void queryClient.invalidateQueries({ queryKey: jobKeys.all });
-  });
   return useQuery({
     queryKey: jobKeys.list(filter),
     queryFn: async () =>
@@ -70,12 +35,13 @@ export function useJobs(filter: JobListFilter = {}) {
         }),
       ),
     refetchInterval: (query) => {
-      const data = query.state.data;
-      const active = data?.jobs.some(
+      const jobs = query.state.data?.jobs;
+      const active = jobs?.some(
         (job) => job.status === "queued" || job.status === "running",
       );
-      return active ? 5_000 : false;
+      return active ? 2_000 : false;
     },
+    refetchOnWindowFocus: true,
   });
 }
 

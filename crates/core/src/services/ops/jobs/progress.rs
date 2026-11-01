@@ -1,8 +1,8 @@
 //! Progress reporting handed to a job handler.
 //!
-//! The handler reports numbers; the engine persists them and publishes the
-//! `job.progress` event. No user-facing string is ever produced here — the web
-//! client formats percentages, ETAs and "waiting" labels from the numbers.
+//! The handler reports numbers; the engine persists them on the job row and the
+//! admin panel polls them. No user-facing string is ever produced here — the
+//! web client formats percentages, ETAs and "waiting" labels from the numbers.
 
 use std::sync::Arc;
 

@@ -3,7 +3,6 @@
 
 use super::super::{JobError, JobOutcome, JobProgressUpdate, ProgressSink};
 use super::engine::QueueService;
-use crate::events::JobProgressChanged;
 use crate::JobId;
 use mariner_db::models::job::{self, JobProgress};
 use std::sync::Mutex;
@@ -93,15 +92,5 @@ impl ProgressSink for QueueProgressSink {
             rate: update.rate,
         };
         let _ = job::set_progress(wa, &job_id, &stored, now).await;
-        if let Some(events) = &self.service.events {
-            events
-                .publish(&JobProgressChanged {
-                    job_id: job_id.to_string(),
-                    done: update.done,
-                    total: update.total,
-                    unit: update.unit.as_str().to_owned(),
-                })
-                .await;
-        }
     }
 }

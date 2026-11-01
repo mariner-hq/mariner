@@ -71,6 +71,8 @@ enforced_by:
 
 - 2026-10-28 — initial decision.
 - 2026-10-30 — production-readiness review: retention is now enforced (terminal
-  jobs older than 7 days, hourly), `job.*` events are broadcast numeric-only to
-  every authenticated account (documented audience), and percentage rendering is
-  client-side.
+  jobs older than 7 days, hourly), job events carry no identities, and
+  percentage rendering is client-side.
+- 2026-11-01 — the admin panel polls the list (2 s while a row is active);
+  `job.progress` is not an event (progress lives in the row and is polled), and
+  `job.state` remains the only job event for observers.

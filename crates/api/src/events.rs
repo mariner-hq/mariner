@@ -8,9 +8,9 @@
 
 use async_trait::async_trait;
 use mariner_core::events::{
-    BulkEnrichmentProgress, DomainEvent, EventSubscriber, ItemMetadataUpdated, JobProgressChanged,
-    JobStateChanged, LibraryScanned, ProbeBatchProgress, StreamStarted, TrickplayBatchProgress,
-    TrickplayFailed, TrickplayGenerated,
+    BulkEnrichmentProgress, DomainEvent, EventSubscriber, ItemMetadataUpdated, JobStateChanged,
+    LibraryScanned, ProbeBatchProgress, StreamStarted, TrickplayBatchProgress, TrickplayFailed,
+    TrickplayGenerated,
 };
 
 /// Logs every domain event with structured, event-specific fields.
@@ -96,18 +96,6 @@ impl EventSubscriber for LoggingSubscriber {
                 job_id = %e.job_id,
                 status = %e.status,
                 "job state"
-            );
-            return;
-        }
-        if let Some(e) = event.as_any().downcast_ref::<JobProgressChanged>() {
-            // Progress ticks are periodic: debug, like enrichment/probe ticks.
-            tracing::debug!(
-                event = JobProgressChanged::EVENT_NAME,
-                job_id = %e.job_id,
-                done = e.done,
-                total = ?e.total,
-                unit = %e.unit,
-                "job progress"
             );
             return;
         }
