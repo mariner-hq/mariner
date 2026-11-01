@@ -283,7 +283,14 @@ impl SchedulerService {
                             .config(config),
                     )
                     .await
-                    .map_err(|e| ServiceError::InvalidInput(e.to_string()))?;
+                    .map_err(|e| match e {
+                        crate::services::QueueError::Full => {
+                            ServiceError::Unavailable("the job queue is full".to_owned())
+                        }
+                        other => ServiceError::Repository(
+                            mariner_db::models::ModelError::DatabaseError(other.to_string()),
+                        ),
+                    })?;
                 return Ok(());
             }
         }

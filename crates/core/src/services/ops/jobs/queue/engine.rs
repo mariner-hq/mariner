@@ -307,7 +307,8 @@ impl QueueService {
     }
 
     /// Stop claiming, ask running handlers to stop, and give them a bounded
-    /// window to unwind. Running jobs are requeued as interruptions (bounded by
+    /// window to unwind. Shutdown is terminal for this process: the queue is
+    /// not restarted in place (the binary exits after draining). Running jobs are requeued as interruptions (bounded by
     /// their policy) so a deploy does not lose work.
     pub async fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::SeqCst);
@@ -333,7 +334,6 @@ impl QueueService {
         {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        self.started.store(false, Ordering::SeqCst);
     }
 
     /// Boot reconciliation: a `running` row with no live handler was interrupted

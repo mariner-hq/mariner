@@ -41,6 +41,11 @@ function ensureSource(): EventSource {
 
 /** Subscribe to one SSE event name. Returns an unsubscribe function. */
 export function subscribeToEvents(name: string, handler: Handler): () => void {
+  // Non-browser runtimes (SSR, jsdom without a polyfill) get no live updates;
+  // queries remain the source of truth.
+  if (typeof EventSource === "undefined") {
+    return () => {};
+  }
   const es = ensureSource();
   const listener = (event: MessageEvent<string>) => {
     let payload: SsePayload;

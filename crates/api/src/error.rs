@@ -142,6 +142,7 @@ impl From<ServiceError> for ApiError {
             // The worker pool is attached by the binary; a miss is a wiring
             // error, so 500 (the route 503s first when trickplay is off).
             ServiceError::TrickplayPoolNotConfigured => ApiError::Internal(e.to_string()),
+            ServiceError::Unavailable(msg) => ApiError::ServiceUnavailable(msg),
             ServiceError::InvalidInput(msg) => ApiError::UnprocessableEntity(msg),
         }
     }

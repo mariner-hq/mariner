@@ -20,12 +20,42 @@ export interface JobListFilter {
 /** State transitions arrive on the shared SSE stream; the list is the source of
  *  truth, so a transition just invalidates it. Progress numbers are polled only
  *  while a row is active — the queue persists them at most once per second. */
-const JOB_STATE_EVENTS = ["job.state"] as const;
+const JOB_EVENTS = ["job.state", "job.progress"] as const;
 
 /** One page of the on-demand job queue (admin only). */
 export function useJobs(filter: JobListFilter = {}) {
   const queryClient = useQueryClient();
-  useSseEvents(JOB_STATE_EVENTS, () => {
+  useSseEvents(JOB_EVENTS, (payload) => {
+    if (
+      payload.event === "job.progress" &&
+      typeof payload.job_id === "string" &&
+      typeof payload.done === "number"
+    ) {
+      // Patch in place: progress is numeric and the row identity is stable.
+      queryClient.setQueriesData<JobList>({ queryKey: jobKeys.all }, (current) =>
+        current == null
+          ? current
+          : {
+              ...current,
+              jobs: current.jobs.map((job) =>
+                job.id === payload.job_id
+                  ? {
+                      ...job,
+                      status: "running",
+                      progress: {
+                        done: payload.done as number,
+                        total: (payload.total as number | null | undefined) ?? null,
+                        unit: String(payload.unit ?? "us"),
+                        rate: null,
+                      },
+                    }
+                  : job,
+              ),
+            },
+      );
+      return;
+    }
+    // Any state transition is authoritative only after a refetch.
     void queryClient.invalidateQueries({ queryKey: jobKeys.all });
   });
   return useQuery({
@@ -44,7 +74,7 @@ export function useJobs(filter: JobListFilter = {}) {
       const active = data?.jobs.some(
         (job) => job.status === "queued" || job.status === "running",
       );
-      return active ? 2_000 : false;
+      return active ? 5_000 : false;
     },
   });
 }
