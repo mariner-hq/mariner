@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -32,18 +32,44 @@ const EMPTY_CANDIDATES: MediaRequestCandidate[] = [];
 
 /** The Explore tab: one provider search across movies and TV (or one type),
  *  returning cards that already carry title, year, synopsis, poster, and the
- *  viewer-scoped owned tag. Selecting a card opens a small note/send composer;
- *  the results stay put. Results page locally over a fixed shortlist size —
- *  the provider gateway caps the upstream fetch. */
-export function ExploreTab({ onCreated }: { onCreated: (request: MediaRequest) => void }) {
-  const [mediaType, setMediaType] = useState<RequestMediaTypeFilter>("all");
-  const [typedQuery, setTypedQuery] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
-  const [page, setPage] = useState(0);
+ *  viewer-scoped owned tag. The page state is URL-owned; this component keeps
+ *  only the draft query and the composer selection. */
+export function ExploreTab({
+  mediaType,
+  submittedQuery,
+  page,
+  onMediaTypeChange,
+  onSubmit,
+  onClear,
+  onPageChange,
+  onCreated,
+}: {
+  mediaType: RequestMediaTypeFilter;
+  submittedQuery: string;
+  page: number;
+  onMediaTypeChange: (value: RequestMediaTypeFilter) => void;
+  onSubmit: (query: string) => void;
+  onClear: () => void;
+  onPageChange: (page: number) => void;
+  onCreated: (request: MediaRequest) => void;
+}) {
+  const [typedQuery, setTypedQuery] = useState(submittedQuery);
   const [selected, setSelected] = useState<MediaRequestCandidate | null>(null);
   const search = useRequestSearch(mediaType, submittedQuery);
 
-  const providerUnavailable = search.isError && isProviderUnavailable(search.error);
+  // Back/forward or a tab switch can change the URL-owned query underneath the
+  // draft field.
+  useEffect(() => {
+    setTypedQuery(submittedQuery);
+  }, [submittedQuery]);
+
+  // Only a failure with no data replaces the results with the manual fallback;
+  // a failed background refetch keeps the last good results on screen.
+  const providerUnavailable =
+    search.isError &&
+    search.data === undefined &&
+    isProviderUnavailable(search.error);
+  const failed = search.isError && search.data === undefined;
   const results = search.data ?? EMPTY_CANDIDATES;
   const totalPages = Math.max(1, Math.ceil(results.length / EXPLORE_PAGE_SIZE));
   const currentPage = Math.min(page, totalPages - 1);
@@ -52,30 +78,26 @@ export function ExploreTab({ onCreated }: { onCreated: (request: MediaRequest) =
     currentPage * EXPLORE_PAGE_SIZE + EXPLORE_PAGE_SIZE,
   );
 
-  function resetResults() {
-    setSubmittedQuery("");
-    setPage(0);
-    setSelected(null);
-  }
-
   function runSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = typedQuery.trim();
     if (text.length < 2) return;
     setSelected(null);
-    setPage(0);
-    setSubmittedQuery(text);
+    onSubmit(text);
   }
 
   function changeQuery(value: string) {
     setTypedQuery(value);
     // The native search-clear X must clear the active result set too.
-    if (!value.trim()) resetResults();
+    if (!value.trim()) {
+      setSelected(null);
+      onClear();
+    }
   }
 
   function changeMediaType(value: RequestMediaTypeFilter) {
-    setMediaType(value);
-    resetResults();
+    setSelected(null);
+    onMediaTypeChange(value);
   }
 
   return (
@@ -137,21 +159,21 @@ export function ExploreTab({ onCreated }: { onCreated: (request: MediaRequest) =
             onCreated={onCreated}
             onCancel={() => {
               setTypedQuery("");
-              resetResults();
+              onClear();
             }}
           />
         </div>
-      ) : search.isError ? (
+      ) : failed ? (
         <p role="alert" className="text-sm text-error">
           {providerErrorCopy(search.error)}
         </p>
-      ) : search.isFetching ? (
+      ) : search.isPending && submittedQuery.length >= 2 ? (
         <div className="grid gap-3 md:grid-cols-2">
           {SEARCH_SKELETON_IDS.map((id) => (
             <Skeleton key={id} className="h-36 w-full rounded-xl" />
           ))}
         </div>
-      ) : search.isSuccess && results.length === 0 && submittedQuery ? (
+      ) : results.length === 0 && submittedQuery ? (
         <div className="rounded-xl border border-outline-variant/30 bg-surface-container p-8 text-center">
           <p className="font-medium text-on-surface">{strings.requests.noResultsTitle}</p>
           <p className="mt-1 text-sm text-on-surface-variant">
@@ -175,8 +197,8 @@ export function ExploreTab({ onCreated }: { onCreated: (request: MediaRequest) =
           <Pagination
             page={currentPage + 1}
             totalPages={totalPages}
-            onPrevious={() => setPage(Math.max(0, currentPage - 1))}
-            onNext={() => setPage(Math.min(totalPages - 1, currentPage + 1))}
+            onPrevious={() => onPageChange(Math.max(0, currentPage - 1))}
+            onNext={() => onPageChange(Math.min(totalPages - 1, currentPage + 1))}
           />
         </div>
       ) : (

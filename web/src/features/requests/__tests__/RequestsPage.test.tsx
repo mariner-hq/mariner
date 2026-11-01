@@ -13,6 +13,7 @@ import { apiOk } from "@/test/api";
 import { renderWithProvider } from "@/test/render-page";
 import { RequestsPage } from "@/features/requests/RequestsPage";
 import { strings } from "@/lib/strings";
+import { parsePageParam } from "@/lib/search-serialization";
 import type { components } from "@/types/api";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -68,9 +69,17 @@ function renderRequests(initialEntry = "/requests") {
   const requestsRoute = createRoute({
     getParentRoute: () => shellRoute,
     path: "/requests",
-    validateSearch: (search: Record<string, unknown>) => ({
-      tab: search.tab === "explore" ? "explore" : "mine",
-    }),
+    validateSearch: (search: Record<string, unknown>) => {
+      return {
+        tab: search.tab === "explore" ? "explore" : "mine",
+        q: typeof search.q === "string" && search.q ? search.q : undefined,
+        type:
+          search.type === "movie" || search.type === "tv" || search.type === "all"
+            ? search.type
+            : undefined,
+        page: parsePageParam(search.page),
+      };
+    },
     component: RequestsPage,
   });
   const router = createRouter({

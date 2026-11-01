@@ -11,8 +11,8 @@ use crate::util;
 use crate::{GatewayError, LibraryType, MediaRequestId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::media_request::{
-    self, AdminMediaRequest, MediaRequest, NewMediaRequest, RequestMediaType, RequestSource,
-    RequestStatus,
+    self, AdminMediaRequest, MediaRequest, NewMediaRequest, ProviderRequestSnapshot,
+    RequestMediaType, RequestStatus,
 };
 use mariner_db::models::provider_id::{self, ProviderIdEntity};
 use mariner_db::write_actor::WriteActorHandle;
@@ -33,6 +33,10 @@ pub const MAX_NOTE_CHARS: usize = 1000;
 pub const MAX_DESCRIPTION_CHARS: usize = 4000;
 /// Maximum provider synopsis length stored on a request snapshot.
 pub const MAX_OVERVIEW_CHARS: usize = 4000;
+/// Maximum provider name length stored on a snapshot.
+pub const MAX_PROVIDER_CHARS: usize = 100;
+/// Maximum provider id length stored on a snapshot.
+pub const MAX_PROVIDER_ID_CHARS: usize = 256;
 /// Longest accepted poster URL. The artwork loads in every inbox viewer's
 /// browser, so anything absurd is dropped rather than stored.
 pub const MAX_POSTER_URL_CHARS: usize = 2048;
@@ -128,9 +132,14 @@ impl MediaRequestService {
         note: Option<&str>,
     ) -> Result<MediaRequest, ServiceError> {
         let media_type = provider_media_type(&metadata.media_type)?;
-        let provider = metadata.provider.trim().to_ascii_lowercase();
-        let provider_id = metadata.provider_id.trim().to_owned();
-        let title = metadata.title.trim();
+        let provider = truncate(
+            &metadata.provider.trim().to_ascii_lowercase(),
+            MAX_PROVIDER_CHARS,
+        );
+        let provider_id = truncate(metadata.provider_id.trim(), MAX_PROVIDER_ID_CHARS);
+        // Sanitize before the emptiness check: a title made only of control or
+        // bidi characters must be rejected, not fail the DB CHECK later.
+        let title = truncate(&sanitize_text(metadata.title.trim()), MAX_TITLE_CHARS);
         if provider.is_empty() {
             return Err(ServiceError::InvalidInput(
                 "provider returned an empty provider name".into(),
@@ -148,31 +157,31 @@ impl MediaRequestService {
         }
 
         let now = util::now_secs()?;
-        let new = NewMediaRequest {
+        let new = NewMediaRequest::Provider {
             requested_by,
-            source: RequestSource::Provider,
-            provider: Some(provider),
-            provider_id: Some(provider_id),
-            media_type: Some(media_type),
-            title: truncate(&sanitize_text(title), MAX_TITLE_CHARS),
-            description: None,
-            overview: metadata
-                .overview
-                .as_deref()
-                .map(|value| truncate(&sanitize_text(value), MAX_OVERVIEW_CHARS)),
-            year: metadata.year,
-            poster_url: sanitize_poster_url(metadata.poster_url.as_deref()),
-            runtime_minutes: metadata.runtime,
-            release_date: metadata
-                .release_date
-                .as_deref()
-                .map(|value| truncate(&sanitize_text(value), MAX_RELEASE_DATE_CHARS)),
-            content_rating: metadata
-                .content_rating
-                .as_deref()
-                .map(|value| truncate(&sanitize_text(value), MAX_CONTENT_RATING_CHARS)),
-            vote_average: metadata.vote_average,
-            vote_count: metadata.vote_count,
+            snapshot: Box::new(ProviderRequestSnapshot {
+                provider,
+                provider_id,
+                media_type,
+                title,
+                overview: metadata
+                    .overview
+                    .as_deref()
+                    .map(|value| truncate(&sanitize_text(value), MAX_OVERVIEW_CHARS)),
+                year: metadata.year,
+                poster_url: sanitize_poster_url(metadata.poster_url.as_deref()),
+                runtime_minutes: metadata.runtime,
+                release_date: metadata
+                    .release_date
+                    .as_deref()
+                    .map(|value| truncate(&sanitize_text(value), MAX_RELEASE_DATE_CHARS)),
+                content_rating: metadata
+                    .content_rating
+                    .as_deref()
+                    .map(|value| truncate(&sanitize_text(value), MAX_CONTENT_RATING_CHARS)),
+                vote_average: metadata.vote_average,
+                vote_count: metadata.vote_count,
+            }),
             note: normalize_note(note)?,
             created_at: now,
             updated_at: now,
@@ -225,23 +234,10 @@ impl MediaRequestService {
         };
 
         let now = util::now_secs()?;
-        let new = NewMediaRequest {
+        let new = NewMediaRequest::Manual {
             requested_by,
-            source: RequestSource::Manual,
-            provider: None,
-            provider_id: None,
-            media_type: None,
             title: title.to_owned(),
             description,
-            overview: None,
-            year: None,
-            poster_url: None,
-            runtime_minutes: None,
-            release_date: None,
-            content_rating: None,
-            vote_average: None,
-            vote_count: None,
-            note: None,
             created_at: now,
             updated_at: now,
         };
@@ -318,11 +314,18 @@ impl MediaRequestService {
     ) -> Result<Vec<(ProviderCandidate, bool)>, ServiceError> {
         let library_types = requested_types(media_type)?;
 
+        // The per-type searches are independent provider calls — run them
+        // concurrently so "all" is not slower than one type.
+        let searches = library_types
+            .iter()
+            .map(|library_type| enrichment.search_candidates(query, *library_type));
+        let results = futures_util::future::join_all(searches).await;
+
         let mut candidates = Vec::new();
         let mut no_provider = 0usize;
         let mut last_error: Option<EnrichmentError> = None;
-        for library_type in &library_types {
-            match enrichment.search_candidates(query, *library_type).await {
+        for outcome in results {
+            match outcome {
                 Ok(mut hits) => candidates.append(&mut hits),
                 Err(EnrichmentError::Gateway(GatewayError::NoMatchProvider(_))) => {
                     no_provider += 1;
@@ -380,24 +383,17 @@ impl MediaRequestService {
         requested_by: UserId,
         provider: &str,
         provider_id: &str,
-        media_type: &str,
+        media_type: RequestMediaType,
         note: Option<&str>,
     ) -> Result<MediaRequest, ServiceError> {
-        let library_type = requested_type(media_type)?;
+        let library_type = match media_type {
+            RequestMediaType::Movie => LibraryType::Movie,
+            RequestMediaType::Tv => LibraryType::Tv,
+        };
         let metadata = enrichment
             .fetch_candidate_summary(provider, provider_id, library_type)
             .await?;
-        let expected = match library_type {
-            LibraryType::Movie => RequestMediaType::Movie,
-            LibraryType::Tv => RequestMediaType::Tv,
-            // `requested_type` only returns Movie/Tv.
-            LibraryType::Music | LibraryType::Other => {
-                return Err(ServiceError::InvalidInput(
-                    "media_type must be 'movie' or 'tv'".into(),
-                ))
-            }
-        };
-        if provider_media_type(&metadata.media_type)? != expected {
+        if provider_media_type(&metadata.media_type)? != media_type {
             return Err(ServiceError::InvalidInput(
                 "provider id does not match media_type".into(),
             ));
@@ -529,7 +525,7 @@ impl MediaRequestService {
             bus.publish(&MediaRequestResolved {
                 request_id: request.id.clone(),
                 user_id: request.requested_by.clone(),
-                status: status.as_str().to_owned(),
+                status,
             })
             .await;
         }
@@ -560,16 +556,11 @@ fn request_type_of(media_type: &ProviderMediaType) -> Option<RequestMediaType> {
 fn requested_types(media_type: Option<&str>) -> Result<Vec<LibraryType>, ServiceError> {
     match media_type.map(str::trim) {
         None | Some("") | Some("all") => Ok(vec![LibraryType::Movie, LibraryType::Tv]),
-        Some(other) => Ok(vec![requested_type(other)?]),
-    }
-}
-
-/// Parse one requestable media type.
-fn requested_type(media_type: &str) -> Result<LibraryType, ServiceError> {
-    match media_type.trim() {
-        "movie" => Ok(LibraryType::Movie),
-        "tv" => Ok(LibraryType::Tv),
-        other => Err(ServiceError::InvalidInput(format!(
+        Some(media_type) if media_type.eq_ignore_ascii_case("movie") => {
+            Ok(vec![LibraryType::Movie])
+        }
+        Some(media_type) if media_type.eq_ignore_ascii_case("tv") => Ok(vec![LibraryType::Tv]),
+        Some(other) => Err(ServiceError::InvalidInput(format!(
             "media_type must be 'movie' or 'tv' (got '{other}')"
         ))),
     }
@@ -619,6 +610,7 @@ mod tests {
     use super::*;
     use crate::services::UserService;
     use crate::test_support;
+    use mariner_db::models::media_request::RequestSource;
     use mariner_providers::ProviderMetadata;
     use std::sync::Arc;
 
@@ -717,6 +709,20 @@ mod tests {
         assert_eq!(request.title, "Inception");
         assert_eq!(request.overview.as_deref(), Some("first\n\nsecond"));
         assert_eq!(request.poster_url, None);
+    }
+
+    #[tokio::test]
+    async fn provider_title_that_sanitizes_to_empty_is_rejected() {
+        let db = test_support::test_db().await;
+        let user = standard_user(&db, "viewer").await;
+        let mut metadata = provider_metadata(ProviderMediaType::Movie);
+        metadata.title = "\u{202E}\u{0007}".into();
+
+        let err = service(&db)
+            .create_from_provider(user, &metadata, None)
+            .await
+            .expect_err("empty after sanitize");
+        assert!(matches!(err, ServiceError::InvalidInput(_)), "{err:?}");
     }
 
     #[tokio::test]
@@ -957,6 +963,48 @@ mod tests {
             .await
             .expect("restricted")
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn existing_library_keys_applies_the_show_ceiling() {
+        use crate::services::Viewer;
+        use crate::LibraryType;
+
+        let db = test_support::test_db().await;
+        let library = test_support::seed_library(&db.handle, "Shows", LibraryType::Tv, "").await;
+        let show =
+            test_support::seed_tv_show(&db.handle, &library.id, "Breaking Bad", Some("TV-MA"))
+                .await;
+        test_support::seed_provider_id(
+            &db.handle,
+            mariner_db::models::ProviderIdEntity::Show,
+            show.id.as_str(),
+            "tvdb",
+            "tvdb-tv-81189",
+        )
+        .await;
+
+        let svc = service(&db);
+        let keys = vec![("tvdb".to_owned(), "tvdb-tv-81189".to_owned())];
+        let restricted = Viewer::standard(
+            UserId::new(),
+            Some(crate::parental::ContentRestriction::from_max_rating(
+                "TV-14",
+            )),
+            vec![library.id.clone()],
+        );
+        assert!(svc
+            .existing_library_keys(RequestMediaType::Tv, &keys, &restricted)
+            .await
+            .expect("restricted")
+            .is_empty());
+
+        let allowed = Viewer::standard(UserId::new(), None, vec![library.id.clone()]);
+        assert!(svc
+            .existing_library_keys(RequestMediaType::Tv, &keys, &allowed)
+            .await
+            .expect("allowed")
+            .contains(&keys[0]));
     }
 
     #[tokio::test]

@@ -1,4 +1,5 @@
 import { createRoute } from "@tanstack/react-router";
+import { parsePageParam } from "@/lib/search-serialization";
 import { shellRoute } from "./layout.routes";
 import { isRequestFilter, type RequestFilter } from "@/lib/constants";
 import { AdminOverviewPage } from "@/pages/admin/AdminOverviewPage";
@@ -142,8 +143,13 @@ export const adminSharesRoute = createRoute({
 export const adminRequestsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/admin/requests",
-  validateSearch: (search: Record<string, unknown>): { filter: RequestFilter } => ({
-    filter: isRequestFilter(search.filter) ? search.filter : "all",
-  }),
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { filter: RequestFilter; page?: number } => {
+    return {
+      filter: isRequestFilter(search.filter) ? search.filter : "all",
+      page: parsePageParam(search.page),
+    };
+  },
   component: AdminRequestsPage,
 });

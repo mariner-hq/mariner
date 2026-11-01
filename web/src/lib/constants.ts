@@ -111,3 +111,14 @@ export function isRequestTab(value: unknown): value is RequestTab {
  *  the app (: token utilities + cn() only). */
 export const FIELD_INPUT_CLASSES =
   "w-full rounded-md border border-outline-variant bg-surface-container px-3 py-2.5 text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-accent-sea-glass focus:outline-none";
+
+/** Explore's type filter; "all" searches movies and TV in one request. */
+export const REQUEST_MEDIA_TYPES = ["all", "movie", "tv"] as const;
+export type RequestMediaTypeFilter = (typeof REQUEST_MEDIA_TYPES)[number];
+
+export function isRequestMediaTypeFilter(value: unknown): value is RequestMediaTypeFilter {
+  return (
+    typeof value === "string" &&
+    REQUEST_MEDIA_TYPES.some((mediaType) => mediaType === value)
+  );
+}

@@ -15,9 +15,17 @@ import {
 } from "@/features/requests/hooks/use-requests";
 import { strings } from "@/lib/strings";
 
-/** The user's own request inbox (the “My requests” tab). */
-export function MyRequestsTab({ onExplore }: { onExplore: () => void }) {
-  const [page, setPage] = useState(0);
+/** The user's own request inbox (the “My requests” tab). The page number is
+ *  owned by the URL; this component only reports intent. */
+export function MyRequestsTab({
+  page,
+  onPageChange,
+  onExplore,
+}: {
+  page: number;
+  onPageChange: (page: number) => void;
+  onExplore: () => void;
+}) {
   const [withdrawTarget, setWithdrawTarget] = useState<MediaRequest | null>(null);
   const [withdrawError, setWithdrawError] = useState(false);
   const [withdrawn, setWithdrawn] = useState(false);
@@ -31,8 +39,13 @@ export function MyRequestsTab({ onExplore }: { onExplore: () => void }) {
   // A withdraw (here or in another tab via SSE) can shrink the list under the
   // current page; land on the last valid page instead of showing "No requests".
   useEffect(() => {
-    if (page > totalPages - 1) setPage(totalPages - 1);
-  }, [page, totalPages]);
+    if (page > totalPages - 1) onPageChange(totalPages - 1);
+  }, [page, totalPages, onPageChange]);
+
+  function goToPage(next: number) {
+    setWithdrawn(false);
+    onPageChange(next);
+  }
 
   async function confirmWithdraw() {
     if (!withdrawTarget) return;
@@ -41,7 +54,6 @@ export function MyRequestsTab({ onExplore }: { onExplore: () => void }) {
       await withdraw.mutateAsync(withdrawTarget.id);
       setWithdrawTarget(null);
       setWithdrawn(true);
-      if (items.length === 1 && page > 0) setPage((current) => current - 1);
     } catch {
       setWithdrawError(true);
     }
@@ -97,8 +109,8 @@ export function MyRequestsTab({ onExplore }: { onExplore: () => void }) {
       <Pagination
         page={page + 1}
         totalPages={totalPages}
-        onPrevious={() => setPage((current) => Math.max(0, current - 1))}
-        onNext={() => setPage((current) => current + 1)}
+        onPrevious={() => goToPage(Math.max(0, page - 1))}
+        onNext={() => goToPage(page + 1)}
         className="mt-6"
       />
 

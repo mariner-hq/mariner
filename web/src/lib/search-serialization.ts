@@ -23,3 +23,15 @@ export function parseSearch(searchStr: string): Record<string, string> {
 /** Write strings verbatim; a non-string value (no route stores one today)
  *  still round-trips through JSON rather than stringifying to "[object]". */
 export const stringifySearch = stringifySearchWith((value: unknown) => JSON.stringify(value));
+
+/** Parse a 1-based page param from either the raw URL string or the router's
+ *  coerced number; values below 2 mean "page 1" and are omitted from the URL. */
+export function parsePageParam(value: unknown): number | undefined {
+  const parsed =
+    typeof value === "string"
+      ? Number.parseInt(value, 10)
+      : typeof value === "number"
+        ? value
+        : Number.NaN;
+  return Number.isInteger(parsed) && parsed > 1 ? parsed : undefined;
+}

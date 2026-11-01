@@ -1906,6 +1906,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn search_candidates_caps_the_shortlist() {
+        let results = (0..30)
+            .map(|index| {
+                result(
+                    &format!("alpha-{index}"),
+                    &format!("Title {index}"),
+                    2020,
+                    ProviderMediaType::Movie,
+                )
+            })
+            .collect();
+        let alpha = Arc::new(CandidateProvider {
+            name: "alpha",
+            results,
+            failure: false,
+        });
+        let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![alpha]);
+        let candidates = gateway
+            .search_candidates("title", &LibraryType::Movie)
+            .await
+            .expect("search");
+        assert_eq!(candidates.len(), MAX_SEARCH_CANDIDATES);
+    }
+
+    #[tokio::test]
     async fn search_candidates_merges_same_title_with_compatible_years() {
         let alpha = Arc::new(CandidateProvider {
             name: "alpha",

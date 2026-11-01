@@ -3687,8 +3687,7 @@ export interface components {
         };
         /** @description Body for `POST /api/v1/requests` — the selected provider candidate. */
         CreateMediaRequestRequest: {
-            /** @description `"movie"` or `"tv"`. */
-            media_type: string;
+            media_type: components["schemas"]["MediaRequestMediaType"];
             /** @description Optional note for the admin. */
             note?: string | null;
             /** @description Provider display name returned by the search. */
@@ -4476,8 +4475,7 @@ export interface components {
              *     viewer may see.
              */
             in_library: boolean;
-            /** @description `"movie"` or `"tv"`. */
-            media_type: string;
+            media_type: components["schemas"]["MediaRequestMediaType"];
             /** @description Short synopsis from the provider search payload, when available. */
             overview?: string | null;
             /** @description Poster/artwork URL from the provider search payload, when available. */

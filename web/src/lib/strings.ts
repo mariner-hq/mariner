@@ -1023,6 +1023,7 @@ export const strings = {
       markAdded: "Mark added",
       markExists: "Mark exists",
       decline: "Decline",
+      declining: "Declining…",
       inLibrary: "In library",
       openInLibrary: "Open in library",
       findInLibrary: "Find in library",

@@ -25,7 +25,7 @@ impl From<RequestSource> for MediaRequestSource {
 }
 
 /// The media type of a provider request, on the wire.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaRequestMediaType {
     Movie,
@@ -37,6 +37,15 @@ impl From<RequestMediaType> for MediaRequestMediaType {
         match media_type {
             RequestMediaType::Movie => Self::Movie,
             RequestMediaType::Tv => Self::Tv,
+        }
+    }
+}
+
+impl From<MediaRequestMediaType> for RequestMediaType {
+    fn from(media_type: MediaRequestMediaType) -> Self {
+        match media_type {
+            MediaRequestMediaType::Movie => Self::Movie,
+            MediaRequestMediaType::Tv => Self::Tv,
         }
     }
 }
@@ -71,8 +80,7 @@ pub struct MediaRequestCandidateResponse {
     pub provider_id: String,
     pub title: String,
     pub year: Option<i64>,
-    /// `"movie"` or `"tv"`.
-    pub media_type: String,
+    pub media_type: MediaRequestMediaType,
     /// Short synopsis from the provider search payload, when available.
     pub overview: Option<String>,
     /// Poster/artwork URL from the provider search payload, when available.
@@ -83,19 +91,26 @@ pub struct MediaRequestCandidateResponse {
 }
 
 impl MediaRequestCandidateResponse {
-    pub fn from_candidate(candidate: &ProviderCandidate, in_library: bool) -> Self {
-        Self {
+    /// `None` when the hit is not requestable (music/other); the search route
+    /// filters those out.
+    pub fn from_candidate(candidate: &ProviderCandidate, in_library: bool) -> Option<Self> {
+        let media_type = match candidate.media_type {
+            ProviderMediaType::Movie => MediaRequestMediaType::Movie,
+            ProviderMediaType::Tv => MediaRequestMediaType::Tv,
+            ProviderMediaType::Music | ProviderMediaType::Other(_) => return None,
+        };
+        Some(Self {
             provider: candidate.provider.clone(),
             provider_id: candidate.provider_id.clone(),
             title: candidate.title.clone(),
             year: candidate.year,
-            media_type: provider_media_type(&candidate.media_type),
+            media_type,
             overview: candidate.overview.clone(),
             poster_url: mariner_core::services::request::bounded_candidate_poster(
                 candidate.poster_url.as_deref(),
             ),
             in_library,
-        }
+        })
     }
 }
 
@@ -106,8 +121,7 @@ pub struct CreateMediaRequestRequest {
     pub provider: String,
     /// Provider candidate id returned by the search.
     pub provider_id: String,
-    /// `"movie"` or `"tv"`.
-    pub media_type: String,
+    pub media_type: MediaRequestMediaType,
     /// Optional note for the admin.
     #[serde(default)]
     pub note: Option<String>,
@@ -273,13 +287,4 @@ pub enum ResolveAction {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ResolveMediaRequestRequest {
     pub action: ResolveAction,
-}
-
-fn provider_media_type(media_type: &ProviderMediaType) -> String {
-    match media_type {
-        ProviderMediaType::Movie => "movie".to_owned(),
-        ProviderMediaType::Tv => "tv".to_owned(),
-        ProviderMediaType::Music => "music".to_owned(),
-        ProviderMediaType::Other(value) => value.clone(),
-    }
 }

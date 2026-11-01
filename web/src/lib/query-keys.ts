@@ -244,7 +244,6 @@ export const shareTokenKeys = {
 
 /** Media requests — the user's inbox, provider search/preview, and admin queue. */
 export const requestKeys = {
-  all: ["requests"] as const,
   /** Provider meta-search, keyed by media type + submitted query. */
   search: (mediaType: string, query: string) =>
     ["requests", "search", mediaType, query] as const,

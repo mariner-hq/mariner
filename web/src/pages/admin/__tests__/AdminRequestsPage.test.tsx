@@ -13,6 +13,7 @@ import { apiOk } from "@/test/api";
 import { renderWithProvider } from "@/test/render-page";
 import { AdminRequestsPage } from "@/pages/admin/AdminRequestsPage";
 import { strings } from "@/lib/strings";
+import { parsePageParam } from "@/lib/search-serialization";
 import type { components } from "@/types/api";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -76,15 +77,18 @@ function renderAdminRequests(initialEntry = "/admin/requests") {
   const requestsRoute = createRoute({
     getParentRoute: () => shellRoute,
     path: "/admin/requests",
-    validateSearch: (search: Record<string, unknown>) => ({
-      filter:
-        search.filter === "pending" ||
-        search.filter === "added" ||
-        search.filter === "declined" ||
-        search.filter === "exists"
-          ? search.filter
-          : "all",
-    }),
+    validateSearch: (search: Record<string, unknown>) => {
+      return {
+        filter:
+          search.filter === "pending" ||
+          search.filter === "added" ||
+          search.filter === "declined" ||
+          search.filter === "exists"
+            ? search.filter
+            : "all",
+        page: parsePageParam(search.page),
+      };
+    },
     component: AdminRequestsPage,
   });
   const router = createRouter({

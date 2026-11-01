@@ -144,7 +144,12 @@ export function RequestComposerDialog({
           )}
 
           <div className="flex justify-end gap-3">
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={onClose}
+              disabled={create.isPending}
+            >
               {strings.common.cancel}
             </Button>
             <Button type="submit" variant="accent" disabled={create.isPending}>

@@ -82,7 +82,12 @@ export function ManualRequestForm({
         </p>
       )}
       <div className="flex justify-end gap-3">
-        <Button type="button" variant="ghost" onClick={onCancel}>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={onCancel}
+          disabled={create.isPending}
+        >
           {strings.common.cancel}
         </Button>
         <Button type="submit" variant="accent" disabled={!title.trim() || create.isPending}>

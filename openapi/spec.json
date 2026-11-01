@@ -11957,8 +11957,7 @@
         ],
         "properties": {
           "media_type": {
-            "type": "string",
-            "description": "`\"movie\"` or `\"tv\"`."
+            "$ref": "#/components/schemas/MediaRequestMediaType"
           },
           "note": {
             "type": [
@@ -13790,8 +13789,7 @@
             "description": "True when the provider key already maps to a library entity the\nviewer may see."
           },
           "media_type": {
-            "type": "string",
-            "description": "`\"movie\"` or `\"tv\"`."
+            "$ref": "#/components/schemas/MediaRequestMediaType"
           },
           "overview": {
             "type": [

@@ -10,22 +10,22 @@ async fn seeded_user(handle: &crate::write_actor::WriteActorHandle, name: &str) 
 
 fn provider_request(requested_by: &UserId, title: &str) -> NewMediaRequest {
     let now = test_support::now_secs();
-    NewMediaRequest {
+    NewMediaRequest::Provider {
         requested_by: requested_by.clone(),
-        source: RequestSource::Provider,
-        provider: Some("tmdb".into()),
-        provider_id: Some("tmdb-movie-27205".into()),
-        media_type: Some(RequestMediaType::Movie),
-        title: title.to_owned(),
-        description: None,
-        overview: Some("A thief who steals corporate secrets…".into()),
-        year: Some(2010),
-        poster_url: Some("https://image.example/inception.jpg".into()),
-        runtime_minutes: Some(148),
-        release_date: Some("2010-07-16".into()),
-        content_rating: Some("PG-13".into()),
-        vote_average: Some(8.8),
-        vote_count: Some(2_500_000),
+        snapshot: Box::new(ProviderRequestSnapshot {
+            provider: "tmdb".into(),
+            provider_id: "tmdb-movie-27205".into(),
+            media_type: RequestMediaType::Movie,
+            title: title.to_owned(),
+            overview: Some("A thief who steals corporate secrets…".into()),
+            year: Some(2010),
+            poster_url: Some("https://image.example/inception.jpg".into()),
+            runtime_minutes: Some(148),
+            release_date: Some("2010-07-16".into()),
+            content_rating: Some("PG-13".into()),
+            vote_average: Some(8.8),
+            vote_count: Some(2_500_000),
+        }),
         note: Some("please".into()),
         created_at: now,
         updated_at: now,
@@ -34,23 +34,10 @@ fn provider_request(requested_by: &UserId, title: &str) -> NewMediaRequest {
 
 fn manual_request(requested_by: &UserId, title: &str) -> NewMediaRequest {
     let now = test_support::now_secs();
-    NewMediaRequest {
+    NewMediaRequest::Manual {
         requested_by: requested_by.clone(),
-        source: RequestSource::Manual,
-        provider: None,
-        provider_id: None,
-        media_type: None,
         title: title.to_owned(),
         description: Some("1999 director's cut".into()),
-        overview: None,
-        year: None,
-        poster_url: None,
-        runtime_minutes: None,
-        release_date: None,
-        content_rating: None,
-        vote_average: None,
-        vote_count: None,
-        note: None,
         created_at: now,
         updated_at: now,
     }

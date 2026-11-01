@@ -116,7 +116,7 @@ async fn search(
     Ok(Json(
         candidates
             .iter()
-            .map(|(candidate, in_library)| {
+            .filter_map(|(candidate, in_library)| {
                 MediaRequestCandidateResponse::from_candidate(candidate, *in_library)
             })
             .collect(),
@@ -155,7 +155,7 @@ async fn create_provider(
             auth.id(),
             &body.provider,
             &body.provider_id,
-            &body.media_type,
+            body.media_type.into(),
             body.note.as_deref(),
         )
         .await?;
@@ -539,6 +539,52 @@ mod tests {
             .collect();
         assert!(types.contains(&"movie"), "expected a movie hit: {types:?}");
         assert!(types.contains(&"tv"), "expected a TV hit: {types:?}");
+    }
+
+    #[tokio::test]
+    async fn create_rejects_a_candidate_from_the_other_media_type() {
+        let (state, _admin_token, _db) = state_with_stub_providers().await;
+        let token = standard_session(&state, "viewer").await;
+        let res = app(state)
+            .oneshot(post(
+                "/api/v1/requests",
+                &token,
+                r#"{"provider":"stub","provider_id":"stub-movie-inception","media_type":"tv"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn resolve_rejects_pending_as_an_action() {
+        let (state, admin_token, _db) = state_with_stub_providers().await;
+        let viewer = standard_session(&state, "viewer").await;
+        let app = app(state);
+        let created = app
+            .clone()
+            .oneshot(post(
+                "/api/v1/requests/manual",
+                &viewer,
+                r#"{"title":"Resolve me"}"#,
+            ))
+            .await
+            .unwrap();
+        let id = body_json(created).await["id"].as_str().unwrap().to_owned();
+
+        let res = app
+            .oneshot(post(
+                &format!("/api/v1/admin/requests/{id}/resolve"),
+                &admin_token,
+                r#"{"action":"pending"}"#,
+            ))
+            .await
+            .unwrap();
+        assert!(
+            res.status().is_client_error(),
+            "pending is not a resolve action: {}",
+            res.status()
+        );
     }
 
     #[tokio::test]

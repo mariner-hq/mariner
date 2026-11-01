@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { apiOk } from "@/test/api";
@@ -61,9 +62,38 @@ function created(): MediaRequest {
   };
 }
 
+/** URL-owned state is controlled by the page; the test harness owns it. */
+function Harness({ onCreated }: { onCreated: (request: MediaRequest) => void }) {
+  const [mediaType, setMediaType] = useState<"all" | "movie" | "tv">("all");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  return (
+    <ExploreTab
+      mediaType={mediaType}
+      submittedQuery={query}
+      page={page}
+      onMediaTypeChange={(next) => {
+        setMediaType(next);
+        setQuery("");
+        setPage(0);
+      }}
+      onSubmit={(next) => {
+        setQuery(next);
+        setPage(0);
+      }}
+      onClear={() => {
+        setQuery("");
+        setPage(0);
+      }}
+      onPageChange={setPage}
+      onCreated={onCreated}
+    />
+  );
+}
+
 function renderExplore() {
   const onCreated = vi.fn();
-  renderWithProvider(<ExploreTab onCreated={onCreated} />);
+  renderWithProvider(<Harness onCreated={onCreated} />);
   return { onCreated };
 }
 

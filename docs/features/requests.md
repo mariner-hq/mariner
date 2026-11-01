@@ -30,7 +30,9 @@ retry/cleanup work must be a declarative scheduler `Job`).
    only the lightweight provider summary.
 4. Explore results page locally at a fixed size (12 cards). **My requests**
    and the admin inbox page server-side with the shared Previous / Next
-   footer.
+   footer. The submitted query, Explore type and page, and both list page
+   numbers live in the URL, so reload/back-forward and tab switches preserve
+   them.
 5. Duplicate titles across providers are merged when the normalized title (or
    a localized alias the provider returns) and the release years match, so one
    work is one card.

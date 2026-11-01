@@ -20,6 +20,71 @@ pub async fn insert(
     new: &NewMediaRequest,
 ) -> Result<MediaRequest, ModelError> {
     let id = MediaRequestId::new();
+    // Build the domain row from the discriminated input first; the insert
+    // values and the returned row then cannot drift apart.
+    let request = match new {
+        NewMediaRequest::Provider {
+            requested_by,
+            snapshot,
+            note,
+            created_at,
+            updated_at,
+        } => MediaRequest {
+            id: id.clone(),
+            requested_by: requested_by.clone(),
+            source: RequestSource::Provider,
+            provider: Some(snapshot.provider.clone()),
+            provider_id: Some(snapshot.provider_id.clone()),
+            media_type: Some(snapshot.media_type),
+            title: snapshot.title.clone(),
+            description: None,
+            overview: snapshot.overview.clone(),
+            year: snapshot.year,
+            poster_url: snapshot.poster_url.clone(),
+            runtime_minutes: snapshot.runtime_minutes,
+            release_date: snapshot.release_date.clone(),
+            content_rating: snapshot.content_rating.clone(),
+            vote_average: snapshot.vote_average,
+            vote_count: snapshot.vote_count,
+            note: note.clone(),
+            status: RequestStatus::Pending,
+            resolved_by: None,
+            resolved_at: None,
+            created_at: *created_at,
+            updated_at: *updated_at,
+        },
+        NewMediaRequest::Manual {
+            requested_by,
+            title,
+            description,
+            created_at,
+            updated_at,
+        } => MediaRequest {
+            id: id.clone(),
+            requested_by: requested_by.clone(),
+            source: RequestSource::Manual,
+            provider: None,
+            provider_id: None,
+            media_type: None,
+            title: title.clone(),
+            description: description.clone(),
+            overview: None,
+            year: None,
+            poster_url: None,
+            runtime_minutes: None,
+            release_date: None,
+            content_rating: None,
+            vote_average: None,
+            vote_count: None,
+            note: None,
+            status: RequestStatus::Pending,
+            resolved_by: None,
+            resolved_at: None,
+            created_at: *created_at,
+            updated_at: *updated_at,
+        },
+    };
+
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_high(WriteCommand::GenericInsert {
@@ -49,30 +114,31 @@ pub async fn insert(
                 "updated_at",
             ],
             values: vec![
-                SqlValue::text(id.to_string()),
-                SqlValue::text(new.requested_by.to_string()),
-                SqlValue::text(new.source.as_str()),
-                SqlValue::opt_text(new.provider.as_deref()),
-                SqlValue::opt_text(new.provider_id.as_deref()),
-                SqlValue::opt_text(new.media_type.map(|media_type| media_type.as_str())),
-                SqlValue::text(new.title.as_str()),
-                SqlValue::opt_text(new.description.as_deref()),
-                SqlValue::opt_text(new.overview.as_deref()),
-                SqlValue::opt_integer(new.year),
-                SqlValue::opt_text(new.poster_url.as_deref()),
-                SqlValue::opt_integer(new.runtime_minutes),
-                SqlValue::opt_text(new.release_date.as_deref()),
-                SqlValue::opt_text(new.content_rating.as_deref()),
-                new.vote_average
+                SqlValue::text(request.id.to_string()),
+                SqlValue::text(request.requested_by.to_string()),
+                SqlValue::text(request.source.as_str()),
+                SqlValue::opt_text(request.provider.as_deref()),
+                SqlValue::opt_text(request.provider_id.as_deref()),
+                SqlValue::opt_text(request.media_type.map(|media_type| media_type.as_str())),
+                SqlValue::text(request.title.as_str()),
+                SqlValue::opt_text(request.description.as_deref()),
+                SqlValue::opt_text(request.overview.as_deref()),
+                SqlValue::opt_integer(request.year),
+                SqlValue::opt_text(request.poster_url.as_deref()),
+                SqlValue::opt_integer(request.runtime_minutes),
+                SqlValue::opt_text(request.release_date.as_deref()),
+                SqlValue::opt_text(request.content_rating.as_deref()),
+                request
+                    .vote_average
                     .map(SqlValue::real)
                     .unwrap_or_else(SqlValue::null),
-                SqlValue::opt_integer(new.vote_count),
-                SqlValue::opt_text(new.note.as_deref()),
-                SqlValue::text(RequestStatus::Pending.as_str()),
+                SqlValue::opt_integer(request.vote_count),
+                SqlValue::opt_text(request.note.as_deref()),
+                SqlValue::text(request.status.as_str()),
                 SqlValue::null(),
                 SqlValue::null(),
-                SqlValue::integer(new.created_at),
-                SqlValue::integer(new.updated_at),
+                SqlValue::integer(request.created_at),
+                SqlValue::integer(request.updated_at),
             ],
             reply: tx,
         })
@@ -81,30 +147,7 @@ pub async fn insert(
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    Ok(MediaRequest {
-        id,
-        requested_by: new.requested_by.clone(),
-        source: new.source,
-        provider: new.provider.clone(),
-        provider_id: new.provider_id.clone(),
-        media_type: new.media_type,
-        title: new.title.clone(),
-        description: new.description.clone(),
-        overview: new.overview.clone(),
-        year: new.year,
-        poster_url: new.poster_url.clone(),
-        runtime_minutes: new.runtime_minutes,
-        release_date: new.release_date.clone(),
-        content_rating: new.content_rating.clone(),
-        vote_average: new.vote_average,
-        vote_count: new.vote_count,
-        note: new.note.clone(),
-        status: RequestStatus::Pending,
-        resolved_by: None,
-        resolved_at: None,
-        created_at: new.created_at,
-        updated_at: new.updated_at,
-    })
+    Ok(request)
 }
 
 /// Find one request by id. Missing rows are `MediaRequestNotFound`.

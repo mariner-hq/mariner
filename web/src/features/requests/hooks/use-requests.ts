@@ -8,6 +8,7 @@ import { assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { requestKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
+import type { RequestMediaTypeFilter } from "@/lib/constants";
 
 export type MediaRequestCandidate = components["schemas"]["MediaRequestCandidateResponse"];
 export type MediaRequest = components["schemas"]["MediaRequestResponse"];
@@ -20,8 +21,7 @@ export const REQUEST_PAGE_SIZE = 20;
  *  shortlist, so the page is sliced locally. */
 export const EXPLORE_PAGE_SIZE = 12;
 
-/** Explore's type filter; "all" searches movies and TV in one request. */
-export type RequestMediaTypeFilter = "all" | "movie" | "tv";
+export type { RequestMediaTypeFilter } from "@/lib/constants";
 
 /** Provider meta-search, run only for an explicitly submitted query. */
 export function useRequestSearch(mediaType: RequestMediaTypeFilter, query: string) {
@@ -36,6 +36,10 @@ export function useRequestSearch(mediaType: RequestMediaTypeFilter, query: strin
         }),
       ),
     enabled: text.length >= 2,
+    // A provider search costs paced upstream calls; keep the submitted query
+    // cached instead of refetching on every focus/remount.
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 }
 

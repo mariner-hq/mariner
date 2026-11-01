@@ -104,7 +104,7 @@ impl EventSubscriber for LoggingSubscriber {
                 event = MediaRequestResolved::EVENT_NAME,
                 request_id = %e.request_id,
                 user_id = %e.user_id,
-                status = %e.status,
+                status = e.status.as_str(),
                 "media request resolved"
             );
             return;

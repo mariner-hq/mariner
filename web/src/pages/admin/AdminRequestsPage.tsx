@@ -19,37 +19,48 @@ import {
   useResolveRequest,
   type AdminMediaRequest,
 } from "@/features/requests/hooks/use-admin-requests";
-import { mediaTypeLabel } from "@/features/requests/lib/request-utils";
+import {
+  mediaTypeLabel,
+  type RequestAction,
+} from "@/features/requests/lib/request-utils";
 import { isApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import { REQUEST_FILTERS, type RequestFilter } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 
-type ResolveAction = "added" | "declined" | "exists";
-
 /** Admin request inbox — provider snapshots + manual fallbacks, with the three
  *  resolution actions. */
 export function AdminRequestsPage() {
-  const { filter } = useSearch({ from: "/auth-guard/shell/admin/requests" });
+  const { filter, page } = useSearch({ from: "/auth-guard/shell/admin/requests" });
   const navigate = useNavigate();
-  const [page, setPage] = useState(0);
   const [declineTarget, setDeclineTarget] = useState<AdminMediaRequest | null>(null);
   const [declineError, setDeclineError] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const resolve = useResolveRequest();
 
-  const { data, isPending, isError, refetch } = useAdminRequests(filter, page);
+  const pageIndex = Math.max(0, (page ?? 1) - 1);
+  const { data, isPending, isError, refetch } = useAdminRequests(filter, pageIndex);
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / ADMIN_REQUEST_PAGE_SIZE));
   const items = data?.items ?? [];
   const pendingCount = data?.pending_count ?? 0;
 
+  function goToPage(next: number) {
+    void navigate({
+      to: "/admin/requests",
+      search: { filter, page: next + 1 === 1 ? undefined : next + 1 },
+    });
+  }
+
   // A resolve or an SSE removal can shrink the list under the current page.
-  // Fall back to the last valid page instead of stranding the admin on an
-  // empty one (the empty state has no pagination).
+  // Land on the last valid page instead of stranding the admin on an empty one.
   useEffect(() => {
-    if (page > totalPages - 1) setPage(totalPages - 1);
-  }, [page, totalPages]);
+    if (pageIndex <= totalPages - 1) return;
+    void navigate({
+      to: "/admin/requests",
+      search: { filter, page: totalPages > 1 ? totalPages : undefined },
+    });
+  }, [filter, navigate, pageIndex, totalPages]);
 
   const tabs = REQUEST_FILTERS.map((id) => ({
     id,
@@ -57,12 +68,11 @@ export function AdminRequestsPage() {
   }));
 
   function changeFilter(next: RequestFilter) {
-    setPage(0);
     setActionError(null);
     void navigate({ to: "/admin/requests", search: { filter: next } });
   }
 
-  function mark(row: AdminMediaRequest, action: ResolveAction) {
+  function mark(row: AdminMediaRequest, action: RequestAction) {
     setActionError(null);
     resolve.mutate(
       { id: row.request.id, action },
@@ -83,7 +93,6 @@ export function AdminRequestsPage() {
     try {
       await resolve.mutateAsync({ id: declineTarget.request.id, action: "declined" });
       setDeclineTarget(null);
-      if (items.length === 1 && page > 0) setPage((current) => current - 1);
     } catch {
       setDeclineError(true);
     }
@@ -300,10 +309,10 @@ export function AdminRequestsPage() {
 
       {!isPending && !isError && (
         <Pagination
-          page={page + 1}
+          page={pageIndex + 1}
           totalPages={totalPages}
-          onPrevious={() => setPage((current) => Math.max(0, current - 1))}
-          onNext={() => setPage((current) => current + 1)}
+          onPrevious={() => goToPage(Math.max(0, pageIndex - 1))}
+          onNext={() => goToPage(pageIndex + 1)}
         />
       )}
 
@@ -315,7 +324,7 @@ export function AdminRequestsPage() {
         title={strings.admin.requests.declineTitle}
         description={strings.admin.requests.declineBody}
         confirmLabel={strings.admin.requests.decline}
-        busyLabel={strings.common.loading}
+        busyLabel={strings.admin.requests.declining}
         busy={resolve.isPending}
         error={declineError}
         errorMessage={strings.admin.requests.error}

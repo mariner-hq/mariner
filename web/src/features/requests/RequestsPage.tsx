@@ -3,28 +3,60 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Tabs } from "@/components/ui/Tabs";
 import { ExploreTab } from "@/features/requests/components/ExploreTab";
 import { MyRequestsTab } from "@/features/requests/components/MyRequestsTab";
-import { REQUEST_TABS, type RequestTab } from "@/lib/constants";
+import {
+  REQUEST_TABS,
+  type RequestMediaTypeFilter,
+  type RequestTab,
+} from "@/lib/constants";
 import { strings } from "@/lib/strings";
+
+/** URL-owned patch for the request page state. */
+interface RequestsSearchPatch {
+  tab?: RequestTab;
+  q?: string;
+  type?: RequestMediaTypeFilter;
+  page?: number;
+}
 
 /** The non-admin request inbox: “My requests” and “Explore” tabs. */
 export function RequestsPage() {
-  const { tab } = useSearch({ from: "/auth-guard/shell/requests" });
+  const { tab, q, type, page } = useSearch({ from: "/auth-guard/shell/requests" });
   const navigate = useNavigate();
   const [banner, setBanner] = useState<string | null>(null);
+
+  const mediaType = type ?? "all";
+  const submittedQuery = q ?? "";
+  const pageIndex = Math.max(0, (page ?? 1) - 1);
 
   const tabs = REQUEST_TABS.map((id) => ({
     id,
     label: id === "mine" ? strings.requests.tabs.mine : strings.requests.tabs.explore,
   }));
 
+  function updateSearch(patch: RequestsSearchPatch) {
+    void navigate({
+      to: "/requests",
+      search: {
+        tab: patch.tab ?? tab,
+        q: "q" in patch ? patch.q : q,
+        type: "type" in patch ? patch.type : type,
+        page: "page" in patch ? patch.page : page,
+      },
+    });
+  }
+
   function changeTab(next: RequestTab) {
     setBanner(null);
-    void navigate({ to: "/requests", search: { tab: next } });
+    updateSearch({ tab: next, page: undefined });
+  }
+
+  function changePage(next: number) {
+    updateSearch({ page: next + 1 === 1 ? undefined : next + 1 });
   }
 
   function onCreated() {
     setBanner(strings.requests.sent);
-    void navigate({ to: "/requests", search: { tab: "mine" } });
+    updateSearch({ tab: "mine", page: undefined });
   }
 
   return (
@@ -53,9 +85,24 @@ export function RequestsPage() {
       )}
 
       {tab === "mine" ? (
-        <MyRequestsTab onExplore={() => changeTab("explore")} />
+        <MyRequestsTab
+          page={pageIndex}
+          onPageChange={changePage}
+          onExplore={() => changeTab("explore")}
+        />
       ) : (
-        <ExploreTab onCreated={onCreated} />
+        <ExploreTab
+          mediaType={mediaType}
+          submittedQuery={submittedQuery}
+          page={pageIndex}
+          onMediaTypeChange={(next) =>
+            updateSearch({ type: next, q: undefined, page: undefined })
+          }
+          onSubmit={(query) => updateSearch({ q: query, page: undefined })}
+          onClear={() => updateSearch({ q: undefined, page: undefined })}
+          onPageChange={changePage}
+          onCreated={onCreated}
+        />
       )}
     </div>
   );

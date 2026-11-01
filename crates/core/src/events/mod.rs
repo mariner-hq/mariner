@@ -573,7 +573,7 @@ impl DomainEvent for MediaRequestCreated {
 pub struct MediaRequestResolved {
     pub request_id: MediaRequestId,
     pub user_id: UserId,
-    pub status: String,
+    pub status: mariner_db::models::media_request::RequestStatus,
 }
 
 impl MediaRequestResolved {

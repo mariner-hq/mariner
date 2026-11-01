@@ -39,7 +39,8 @@ impl FromStr for RequestSource {
 
 /// The terminal states an admin can move a pending request into, plus the
 /// waiting state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RequestStatus {
     Pending,
     Added,
@@ -162,16 +163,14 @@ pub struct MediaRequest {
     pub updated_at: i64,
 }
 
-/// Fields needed to insert a new (always `pending`) request.
+/// The provider-sourced part of a new request. Every field here is a
+/// snapshot fetched server-side; the client never supplies any of it.
 #[derive(Debug, Clone)]
-pub struct NewMediaRequest {
-    pub requested_by: UserId,
-    pub source: RequestSource,
-    pub provider: Option<String>,
-    pub provider_id: Option<String>,
-    pub media_type: Option<RequestMediaType>,
+pub struct ProviderRequestSnapshot {
+    pub provider: String,
+    pub provider_id: String,
+    pub media_type: RequestMediaType,
     pub title: String,
-    pub description: Option<String>,
     pub overview: Option<String>,
     pub year: Option<i64>,
     pub poster_url: Option<String>,
@@ -180,9 +179,30 @@ pub struct NewMediaRequest {
     pub content_rating: Option<String>,
     pub vote_average: Option<f64>,
     pub vote_count: Option<i64>,
-    pub note: Option<String>,
-    pub created_at: i64,
-    pub updated_at: i64,
+}
+
+/// Fields needed to insert a new (always `pending`) request.
+///
+/// A discriminated shape on purpose: a provider request cannot be built
+/// without its provider identity and media type, and a manual request cannot
+/// carry provider fields. The database CHECK is the backstop, not the only
+/// enforcement.
+#[derive(Debug, Clone)]
+pub enum NewMediaRequest {
+    Provider {
+        requested_by: UserId,
+        snapshot: Box<ProviderRequestSnapshot>,
+        note: Option<String>,
+        created_at: i64,
+        updated_at: i64,
+    },
+    Manual {
+        requested_by: UserId,
+        title: String,
+        description: Option<String>,
+        created_at: i64,
+        updated_at: i64,
+    },
 }
 
 /// A request row joined with its requester and, for provider rows, any
