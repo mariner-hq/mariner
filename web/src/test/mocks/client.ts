@@ -272,6 +272,7 @@ export function createClientMockShape() {
     requests: {
       admin: {
         list: { get: vi.fn() },
+        pending_count: { get: vi.fn() },
         resolve: { post: vi.fn() },
       },
       deleteById: { delete: vi.fn() },

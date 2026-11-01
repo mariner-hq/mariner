@@ -91,6 +91,7 @@ update is conditional on `status = 'pending'`, so the second admin gets a
 | `POST` | `/api/v1/requests/manual` | user |
 | `DELETE` | `/api/v1/requests/{id}` | owner |
 | `GET` | `/api/v1/admin/requests?status=&page=&per_page=` | admin |
+| `GET` | `/api/v1/admin/requests/pending-count` | admin |
 | `POST` | `/api/v1/admin/requests/{id}/resolve` | admin |
 
 `GET /api/v1/requests/search` returns the provider's own search payload —
@@ -100,6 +101,14 @@ and TV in one request. `POST /api/v1/requests` accepts only the selected
 provider name/id and media type (plus an optional note). The server re-fetches
 the provider's lightweight display summary and snapshots it; the client cannot
 supply title, overview, poster, or any other provider field.
+
+The summary is a single provider call (TMDb `movie/{id}` / `tv/{id}`, TVDb
+`…/extended`) — never the credits/people enrichment fan-out. TMDb snapshots
+therefore carry vote data only; their content rating needs a second
+`release_dates` call and is left null rather than slowing the submit.
+
+`GET /api/v1/admin/requests/pending-count` is the rail badge: one
+covering-index count, never the full inbox list.
 
 Both inbox reads populate `existing_entity_id` — the `media_items.id` or
 `tv_shows.id` behind a provider request's key. On the caller's own list it is
@@ -116,6 +125,12 @@ resolve responses return `null`, and manual rows never have one.
   overview/poster/runtime/release/rating snapshot;
 - for manual rows: `title` and optional `description`;
 - the requester, optional note, status, and resolution stamps.
+
+Stored text is normalized: control characters, explicit bidi overrides and
+zero-width marks are stripped (newlines survive, runs collapse to two) so a
+requester cannot spoof the admin table. `poster_url` is kept only when it is a
+bounded `https://` URL — the CSP already refuses non-https images, and every
+inbox viewer's browser loads the snapshot image directly.
 
 Requests are private to the requester; admins see all. There is no guest
 request surface. The SSE/activity-feed events carry only request id, requester

@@ -3,7 +3,6 @@ import { strings } from "@/lib/strings";
 
 /** The four request statuses. */
 export type RequestStatus = "pending" | "added" | "declined" | "exists";
-export type RequestSource = "provider" | "manual";
 export type RequestAction = "added" | "declined" | "exists";
 
 /** Client-side input bounds mirroring the service (validation, not a quota). */

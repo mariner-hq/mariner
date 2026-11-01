@@ -162,6 +162,11 @@ impl MatchProvider for ItunesProvider {
         Ok(results)
     }
 
+    async fn fetch_summary(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        // Music is not requestable; the lookup is already the full record.
+        self.fetch_details(provider_id).await
+    }
+
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
         let id = provider_id.strip_prefix("itunes-music-").ok_or_else(|| {
             ProviderError::NotFound(format!("invalid provider id: {provider_id}"))

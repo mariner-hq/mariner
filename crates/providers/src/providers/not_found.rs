@@ -40,6 +40,10 @@ impl MatchProvider for NotFoundProvider {
         Err(ProviderError::NotFound("provider not configured".into()))
     }
 
+    async fn fetch_summary(&self, _provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        Err(ProviderError::NotFound("provider not configured".into()))
+    }
+
     async fn fetch_details(&self, _provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
         Err(ProviderError::NotFound("provider not configured".into()))
     }

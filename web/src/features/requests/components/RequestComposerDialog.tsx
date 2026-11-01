@@ -65,7 +65,7 @@ export function RequestComposerDialog({
           ? strings.requests.providerUnavailableBody
           : strings.requests.composerBody
       }
-      className="max-h-[85vh] max-w-lg overflow-y-auto"
+      className="max-h-screen max-w-lg overflow-y-auto"
     >
       {showManual ? (
         <div className="space-y-4">
@@ -87,7 +87,7 @@ export function RequestComposerDialog({
             <ArtImage
               src={candidate.poster_url}
               alt={candidate.title}
-              className="h-28 w-[4.7rem] shrink-0 rounded-lg object-cover"
+              className="h-28 w-20 shrink-0 rounded-lg object-cover"
             />
             <div className="min-w-0 space-y-1.5">
               <h3 className="font-medium text-on-surface">
@@ -104,7 +104,7 @@ export function RequestComposerDialog({
                   <Badge
                     variant="accent"
                     title={strings.requests.inLibraryTitle}
-                    className="px-1.5 py-0 text-[10px] uppercase"
+                    className="px-1.5 py-0 text-xs uppercase"
                   >
                     {strings.requests.inLibrary}
                   </Badge>

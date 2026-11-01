@@ -1,4 +1,4 @@
--- Media requests (MAR-079) — a non-admin wishlist inbox.
+-- Media requests — a non-admin wishlist inbox.
 --
 -- A request is never a catalog row: it is either a provider snapshot
 -- ("provider") or the provider-unavailable fallback ("manual"). The admin
@@ -6,7 +6,7 @@
 -- media.
 --
 -- Data lifecycle: a personal request has no identity without its requester,
--- so `requested_by` CASCADEs (ADR-074 exception, registered in
+-- so `requested_by` CASCADEs (named exception in ADR-074, registered in
 -- scripts/adr/cascade-allowlist.txt). `resolved_by` is SET NULL so resolution
 -- history survives an admin account deletion.
 --
@@ -52,9 +52,11 @@ CREATE TABLE media_requests (
     )
 );
 
+-- `id DESC` is part of each index so the list queries' newest-first
+-- `(created_at DESC, id DESC)` order is served without a temp B-tree.
 CREATE INDEX idx_media_requests_requester
-    ON media_requests(requested_by, created_at DESC);
+    ON media_requests(requested_by, created_at DESC, id DESC);
 CREATE INDEX idx_media_requests_status
-    ON media_requests(status, created_at DESC);
+    ON media_requests(status, created_at DESC, id DESC);
 CREATE INDEX idx_media_requests_created
-    ON media_requests(created_at DESC);
+    ON media_requests(created_at DESC, id DESC);

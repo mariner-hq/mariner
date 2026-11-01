@@ -33,6 +33,51 @@ pub const MAX_NOTE_CHARS: usize = 1000;
 pub const MAX_DESCRIPTION_CHARS: usize = 4000;
 /// Maximum provider synopsis length stored on a request snapshot.
 pub const MAX_OVERVIEW_CHARS: usize = 4000;
+/// Longest accepted poster URL. The artwork loads in every inbox viewer's
+/// browser, so anything absurd is dropped rather than stored.
+pub const MAX_POSTER_URL_CHARS: usize = 2048;
+
+/// Normalize stored user/provider text for display: drop control characters
+/// (which can spoof tables via bidi overrides) and collapse newline runs,
+/// while keeping ordinary line breaks.
+fn sanitize_text(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut newlines = 0u8;
+    for ch in value.chars() {
+        if ch == '\n' {
+            newlines += 1;
+            if newlines <= 2 {
+                out.push(ch);
+            }
+            continue;
+        }
+        newlines = 0;
+        if ch.is_control() {
+            continue;
+        }
+        // Explicit bidi controls, zero-width marks and word joiners are
+        // formatting, not content.
+        if matches!(ch, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        {
+            continue;
+        }
+        out.push(ch);
+    }
+    out.trim().to_owned()
+}
+
+/// Artwork must be an https URL of bounded length: the snapshot is rendered
+/// directly by every viewer, and the CSP only permits https images anyway.
+fn sanitize_poster_url(value: Option<&str>) -> Option<String> {
+    let value = value?.trim();
+    if value.is_empty() || value.chars().count() > MAX_POSTER_URL_CHARS {
+        return None;
+    }
+    if !value.starts_with("https://") {
+        return None;
+    }
+    Some(value.to_owned())
+}
 
 /// Media-request capability.
 #[derive(Clone)]
@@ -107,14 +152,14 @@ impl MediaRequestService {
             provider: Some(provider),
             provider_id: Some(provider_id),
             media_type: Some(media_type),
-            title: truncate(title, MAX_TITLE_CHARS),
+            title: truncate(&sanitize_text(title), MAX_TITLE_CHARS),
             description: None,
             overview: metadata
                 .overview
                 .as_deref()
-                .map(|value| truncate(value, MAX_OVERVIEW_CHARS)),
+                .map(|value| truncate(&sanitize_text(value), MAX_OVERVIEW_CHARS)),
             year: metadata.year,
-            poster_url: metadata.poster_url.clone(),
+            poster_url: sanitize_poster_url(metadata.poster_url.as_deref()),
             runtime_minutes: metadata.runtime,
             release_date: metadata.release_date.clone(),
             content_rating: metadata.content_rating.clone(),
@@ -138,7 +183,8 @@ impl MediaRequestService {
         title: &str,
         description: Option<&str>,
     ) -> Result<MediaRequest, ServiceError> {
-        let title = title.trim();
+        let title = sanitize_text(title);
+        let title = title.as_str();
         if title.is_empty() {
             return Err(ModelError::InvalidFieldValue {
                 field_name: "title".into(),
@@ -153,7 +199,10 @@ impl MediaRequestService {
             }
             .into());
         }
-        let description = match description.map(str::trim).filter(|s| !s.is_empty()) {
+        let description = match description
+            .map(sanitize_text)
+            .filter(|value| !value.is_empty())
+        {
             Some(value) if value.chars().count() > MAX_DESCRIPTION_CHARS => {
                 return Err(ModelError::InvalidFieldValue {
                     field_name: "description".into(),
@@ -163,7 +212,7 @@ impl MediaRequestService {
                 }
                 .into());
             }
-            Some(value) => Some(value.to_owned()),
+            Some(value) => Some(value),
             None => None,
         };
 
@@ -242,6 +291,7 @@ impl MediaRequestService {
             entity_type,
             candidates,
             viewer.allowed_libraries(),
+            viewer.restriction(),
         )
         .await?)
     }
@@ -399,7 +449,7 @@ fn provider_media_type(media_type: &ProviderMediaType) -> Result<RequestMediaTyp
 
 /// Trim an optional note and enforce its bound.
 fn normalize_note(note: Option<&str>) -> Result<Option<String>, ServiceError> {
-    match note.map(str::trim).filter(|s| !s.is_empty()) {
+    match note.map(sanitize_text).filter(|value| !value.is_empty()) {
         Some(value) if value.chars().count() > MAX_NOTE_CHARS => {
             Err(ModelError::InvalidFieldValue {
                 field_name: "note".into(),
@@ -407,7 +457,7 @@ fn normalize_note(note: Option<&str>) -> Result<Option<String>, ServiceError> {
             }
             .into())
         }
-        Some(value) => Ok(Some(value.to_owned())),
+        Some(value) => Ok(Some(value)),
         None => Ok(None),
     }
 }
@@ -509,6 +559,37 @@ mod tests {
             request.poster_url.as_deref(),
             Some("https://image.example/inception.jpg")
         );
+    }
+
+    #[tokio::test]
+    async fn provider_snapshot_strips_control_characters_and_bounds_the_poster() {
+        let db = test_support::test_db().await;
+        let user = standard_user(&db, "viewer").await;
+        let mut metadata = provider_metadata(ProviderMediaType::Movie);
+        metadata.title = "Inception\u{202E}\u{0007}".into();
+        metadata.overview = Some("first\n\n\n\nsecond".into());
+        metadata.poster_url = Some("javascript:alert(1)".into());
+
+        let request = service(&db)
+            .create_from_provider(user, &metadata, None)
+            .await
+            .expect("create request");
+
+        assert_eq!(request.title, "Inception");
+        assert_eq!(request.overview.as_deref(), Some("first\n\nsecond"));
+        assert_eq!(request.poster_url, None);
+    }
+
+    #[tokio::test]
+    async fn manual_text_strips_bidi_overrides() {
+        let db = test_support::test_db().await;
+        let user = standard_user(&db, "viewer").await;
+        let request = service(&db)
+            .create_manual(user, "Title\u{202E}spoof", Some("desc\u{200B}ription"))
+            .await
+            .expect("create manual request");
+        assert_eq!(request.title, "Titlespoof");
+        assert_eq!(request.description.as_deref(), Some("description"));
     }
 
     #[tokio::test]
@@ -690,6 +771,17 @@ mod tests {
             "stub-movie-inception",
         )
         .await;
+        // Rated R: a PG-13 ceiling must hide the entity + key entirely.
+        test_support::seed_media_metadata_with(
+            &db.handle,
+            &item.id,
+            "Inception",
+            test_support::SeedMediaMetadata {
+                content_rating: Some("R".into()),
+                ..Default::default()
+            },
+        )
+        .await;
 
         let svc = service(&db);
         let keys = vec![("stub".to_owned(), "stub-movie-inception".to_owned())];
@@ -712,6 +804,19 @@ mod tests {
             .existing_library_keys(RequestMediaType::Movie, &keys, &ungranted)
             .await
             .expect("ungranted")
+            .is_empty());
+
+        let restricted = Viewer::standard(
+            UserId::new(),
+            Some(crate::parental::ContentRestriction::from_max_rating(
+                "PG-13",
+            )),
+            vec![library.id.clone()],
+        );
+        assert!(svc
+            .existing_library_keys(RequestMediaType::Movie, &keys, &restricted)
+            .await
+            .expect("restricted")
             .is_empty());
     }
 

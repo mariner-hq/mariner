@@ -393,6 +393,11 @@ impl MatchProvider for MusicBrainzProvider {
         Ok(results)
     }
 
+    async fn fetch_summary(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        // Music is not requestable; the lookup is already the full record.
+        self.fetch_details(provider_id).await
+    }
+
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
         let mbid = provider_id
             .strip_prefix(PROVIDER_ID_MUSIC_PREFIX)

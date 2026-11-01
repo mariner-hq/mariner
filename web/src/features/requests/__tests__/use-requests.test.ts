@@ -33,6 +33,7 @@ const manualMock = mocks("requests.manual.post");
 const deleteMock = mocks("requests.deleteById.delete");
 const adminListMock = mocks("requests.admin.list.get");
 const resolveMock = mocks("requests.admin.resolve.post");
+const pendingCountMock = mocks("requests.admin.pending_count.get");
 
 const emptyPage = { items: [], total: 0, page: 0, per_page: 20 };
 
@@ -45,6 +46,7 @@ beforeEach(() => {
     deleteMock,
     adminListMock,
     resolveMock,
+    pendingCountMock,
   ]) {
     mock.mockReset();
   }
@@ -55,6 +57,7 @@ beforeEach(() => {
   deleteMock.mockResolvedValue({ data: undefined, error: undefined, response: new Response() });
   adminListMock.mockResolvedValue(apiOk({ ...emptyPage, pending_count: 2 }));
   resolveMock.mockResolvedValue(apiOk({}));
+  pendingCountMock.mockResolvedValue(apiOk({ pending_count: 2 }));
 });
 
 describe("request hooks", () => {
@@ -106,13 +109,10 @@ describe("request hooks", () => {
     expect(resolveMock).toHaveBeenCalledWith("req-1", { action: "exists" });
   });
 
-  it("reads the pending count from the inbox response", async () => {
+  it("reads the pending count from the dedicated count endpoint", async () => {
     const { result } = renderHookWithProvider(() => usePendingRequestCount());
     await waitFor(() => expect(result.current.data).toBe(2));
-    expect(adminListMock).toHaveBeenCalledWith({
-      status: "pending",
-      page: 0,
-      per_page: 1,
-    });
+    expect(pendingCountMock).toHaveBeenCalled();
+    expect(adminListMock).not.toHaveBeenCalled();
   });
 });

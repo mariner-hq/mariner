@@ -31,7 +31,7 @@ export function RequestResultCard({
       <ArtImage
         src={candidate.poster_url}
         alt={candidate.title}
-        className="h-28 w-[4.7rem] shrink-0 rounded-lg object-cover shadow-md"
+        className="h-28 w-20 shrink-0 rounded-lg object-cover shadow-md"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="min-w-0">
@@ -49,7 +49,7 @@ export function RequestResultCard({
               <Badge
                 variant="accent"
                 title={strings.requests.inLibraryTitle}
-                className="px-1.5 py-0 text-[10px] uppercase"
+                className="px-1.5 py-0 text-xs uppercase"
               >
                 {strings.requests.inLibrary}
               </Badge>

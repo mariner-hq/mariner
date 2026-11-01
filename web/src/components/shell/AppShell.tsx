@@ -11,7 +11,10 @@ import { useActivityEntries } from "@/hooks/use-activity";
 import { useCurrentUser, useLogout } from "@/hooks/use-auth";
 import { useRailCollapsed } from "@/hooks/use-rail-collapsed";
 import { usePartyPresenceSync } from "@/features/party/hooks/use-party-presence";
-import { useRequestEventsSync } from "@/features/requests/hooks/use-admin-requests";
+import {
+  usePendingRequestCount,
+  useRequestEventsSync,
+} from "@/features/requests/hooks/use-admin-requests";
 import { useCurrentProfile } from "@/features/profile/hooks/use-profile";
 import { useResetPreference } from "@/features/profile/hooks/use-preferences";
 import { useEasyReading, EasyReadingProvider } from "@/features/profile/hooks/use-easy-reading";
@@ -27,6 +30,8 @@ import { cn } from "@/lib/utils";
 /** App shell — glass top bar + full-height collapsible left rail + mobile
  *  bottom nav. Owns the Easy Reading provider so the shell toggle and the
  *  profile page share one value. */
+const BOTTOM_NAV_WITH_REQUESTS = [...BOTTOM_NAV, REQUESTS_NAV] as const;
+
 export function AppShell() {
   return (
     <EasyReadingProvider>
@@ -72,6 +77,8 @@ function AppShellChrome() {
     profile?.display_name ?? user?.display_name ?? user?.username ?? strings.shell.fallbackName;
   const avatarSrc = avatarUrl(profile?.avatar_key ?? null);
   const isAdmin = user?.is_admin ?? false;
+  // One count query for the admin chrome; the nav components receive the value.
+  const { data: pendingRequests = 0 } = usePendingRequestCount(isAdmin);
 
   // The viewer's persona selects the shell layout and capability flags; the
   // attribute drives the CSS token/scale overrides (grandparent type scale).
@@ -83,7 +90,7 @@ function AppShellChrome() {
     variant.layout === "rail"
       ? isAdmin
         ? BOTTOM_NAV
-        : [...BOTTOM_NAV, REQUESTS_NAV]
+        : BOTTOM_NAV_WITH_REQUESTS
       : variant.nav;
 
   useEffect(() => {
@@ -158,7 +165,11 @@ function AppShellChrome() {
           onToggleRail={toggleRail}
         />
         {variant.layout === "rail" ? (
-          <ShellRail isAdmin={isAdmin} collapsed={railCollapsed} />
+          <ShellRail
+            isAdmin={isAdmin}
+            collapsed={railCollapsed}
+            pendingRequests={pendingRequests}
+          />
         ) : (
           <PersonaTileNav persona={persona} nav={variant.nav} />
         )}

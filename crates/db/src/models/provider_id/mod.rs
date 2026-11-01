@@ -10,8 +10,12 @@
 //! `write_actor.rs`).
 
 use crate::models::error::ModelError;
+use crate::models::media_metadata::{
+    push_content_rating_filter, push_content_rating_filter_on, push_content_rating_join,
+};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{CompanyId, GenreId, ItemId, LibraryId, PersonId, ProviderIdRowId, SeasonId, ShowId};
+use mariner_types::ContentRestriction;
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use std::collections::HashMap;
 
@@ -157,12 +161,15 @@ pub async fn find_entity_ids_by_key(
 /// Only movies/shows participate (the entities a request can point at). The
 /// optional `allowed_libraries` slice is the standard-account grant filter;
 /// `None` means an admin (unrestricted). An empty grant list returns no
-/// matches without touching the database.
+/// matches without touching the database. `restriction` is the viewer's
+/// parental ceiling: movies are rated through `media_metadata`, shows on the
+/// `tv_shows` row itself — the same predicates every browse surface uses.
 pub async fn find_existing_keys(
     pool: &SqlitePool,
     entity_type: ProviderIdEntity,
     candidates: &[(String, String)],
     allowed_libraries: Option<&[LibraryId]>,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<HashMap<(String, String), String>, ModelError> {
     if candidates.is_empty() {
         return Ok(HashMap::new());
@@ -180,13 +187,19 @@ pub async fn find_existing_keys(
         | ProviderIdEntity::Genre
         | ProviderIdEntity::Company => return Ok(HashMap::new()),
     };
+    let is_movie = matches!(entity_type, ProviderIdEntity::Movie);
 
     let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
         "SELECT pi.provider, pi.provider_key, pi.entity_id \
          FROM provider_ids pi \
-         JOIN {table} e ON e.id = pi.entity_id \
-         WHERE pi.entity_type = "
+         JOIN {table} e ON e.id = pi.entity_id"
     ));
+    if is_movie {
+        // Movies carry the rating on media_metadata; the join is a no-op for
+        // an unrestricted viewer.
+        push_content_rating_join(&mut builder, restriction, "e.id");
+    }
+    builder.push(" WHERE pi.entity_type = ");
     builder.push_bind(entity_type.as_str());
     builder.push(" AND (pi.provider, pi.provider_key) IN ");
     builder.push_tuples(candidates, |mut bound, (provider, key)| {
@@ -200,6 +213,12 @@ pub async fn find_existing_keys(
         builder.push_tuples(libraries, |mut bound, library_id| {
             bound.push_bind(library_id.to_string());
         });
+    }
+    if is_movie {
+        push_content_rating_filter(&mut builder, restriction);
+    } else {
+        // Series are rated at the show level, so the row itself carries it.
+        push_content_rating_filter_on(&mut builder, restriction, "e.content_rating");
     }
 
     let rows: Vec<(String, String, String)> = builder

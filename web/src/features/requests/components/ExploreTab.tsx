@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -28,6 +28,7 @@ const MEDIA_TYPES: { value: RequestMediaTypeFilter; label: string }[] = [
 ];
 
 const SEARCH_SKELETON_IDS = ["one", "two", "three", "four", "five", "six"] as const;
+const EMPTY_CANDIDATES: MediaRequestCandidate[] = [];
 
 /** The Explore tab: one provider search across movies and TV (or one type),
  *  returning cards that already carry title, year, synopsis, poster, and the
@@ -43,7 +44,7 @@ export function ExploreTab({ onCreated }: { onCreated: (request: MediaRequest) =
   const search = useRequestSearch(mediaType, submittedQuery);
 
   const providerUnavailable = search.isError && isProviderUnavailable(search.error);
-  const results = useMemo(() => search.data ?? [], [search.data]);
+  const results = search.data ?? EMPTY_CANDIDATES;
   const totalPages = Math.max(1, Math.ceil(results.length / EXPLORE_PAGE_SIZE));
   const currentPage = Math.min(page, totalPages - 1);
   const visible = results.slice(

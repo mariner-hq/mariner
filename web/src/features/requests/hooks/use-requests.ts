@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { requestKeys } from "@/lib/query-keys";
@@ -44,6 +49,7 @@ export function useMyRequests(page: number) {
           per_page: REQUEST_PAGE_SIZE,
         }),
       ),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -56,7 +62,7 @@ export function useCreateRequest() {
   >({
     mutationFn: async (body) => assertOk(await client.requests.list.post(body)),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: requestKeys.all });
+      void queryClient.invalidateQueries({ queryKey: requestKeys.mineAll });
     },
   });
 }
@@ -70,7 +76,7 @@ export function useCreateManualRequest() {
   >({
     mutationFn: async (body) => assertOk(await client.requests.manual.post(body)),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: requestKeys.all });
+      void queryClient.invalidateQueries({ queryKey: requestKeys.mineAll });
     },
   });
 }
@@ -83,7 +89,7 @@ export function useWithdrawRequest() {
       if (result.error) throw result.error;
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: requestKeys.all });
+      void queryClient.invalidateQueries({ queryKey: requestKeys.mineAll });
     },
   });
 }

@@ -10,7 +10,7 @@ use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
     AdminMediaRequestListResponse, AdminMediaRequestResponse, CreateManualMediaRequestRequest,
     CreateMediaRequestRequest, MediaRequestCandidateResponse, MediaRequestListResponse,
-    MediaRequestResponse, ResolveMediaRequestRequest,
+    MediaRequestResponse, PendingRequestCountResponse, ResolveMediaRequestRequest,
 };
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -38,6 +38,7 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/requests/manual", post(create_manual))
         .route("/api/v1/requests/:id", delete(withdraw))
         .route("/api/v1/admin/requests", get(list_admin))
+        .route("/api/v1/admin/requests/pending-count", get(pending_count))
         .route("/api/v1/admin/requests/:id/resolve", post(resolve))
 }
 
@@ -115,20 +116,23 @@ async fn search(
     let results = futures::future::join_all(searches).await;
 
     let mut candidates = Vec::new();
+    let mut no_provider = 0usize;
     let mut last_error: Option<EnrichmentError> = None;
     for outcome in results {
         match outcome {
             Ok(mut hits) => candidates.append(&mut hits),
-            // One type having no configured providers must not hide the other
-            // type's results when the caller asked for both.
-            Err(EnrichmentError::Gateway(GatewayError::NoMatchProvider(_)))
-                if library_types.len() > 1 => {}
+            Err(EnrichmentError::Gateway(GatewayError::NoMatchProvider(_))) => no_provider += 1,
             Err(error) => last_error = Some(error),
         }
     }
     if candidates.is_empty() {
         if let Some(error) = last_error {
             return Err(provider_error(error));
+        }
+        // No provider answered for any requested type: the provider path is
+        // disabled, so the client must offer the manual fallback.
+        if no_provider == library_types.len() {
+            return Err(provider_unavailable());
         }
     }
 
@@ -331,7 +335,11 @@ async fn list_admin(
         .request_service
         .list_admin(status, page, per_page)
         .await?;
-    let pending_count = state.request_service.pending_count().await?;
+    let pending_count = match status {
+        // The filtered total *is* the pending count — no second scan.
+        Some(RequestStatus::Pending) => total,
+        _ => state.request_service.pending_count().await?,
+    };
     Ok(Json(AdminMediaRequestListResponse::new(
         items
             .iter()
@@ -342,6 +350,28 @@ async fn list_admin(
         per_page,
         pending_count,
     )))
+}
+
+/// The pending count behind the admin rail badge — one covering-index count,
+/// never the full inbox list.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/requests/pending-count",
+    tag = "requests",
+    responses(
+        (status = 200, description = "Pending request count", body = PendingRequestCountResponse),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 403, description = "Admin only", body = ErrorBody),
+    )
+)]
+async fn pending_count(
+    State(service): State<MediaRequestService>,
+    auth: AuthUser,
+) -> Result<Json<PendingRequestCountResponse>, ApiError> {
+    require_admin(&auth)?;
+    Ok(Json(PendingRequestCountResponse {
+        pending_count: service.pending_count().await?,
+    }))
 }
 
 /// Resolve a pending request as added, declined, or exists. Admin only.
@@ -790,6 +820,67 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn search_with_a_gateway_but_no_providers_is_503() {
+        let db = test_support::test_db().await;
+        let gateway = Gateway::new();
+        let enrichment =
+            EnrichmentService::new(db.pool.clone(), gateway, EventBus::new(), db.handle.clone());
+        let mut state = crate::AppState::new(db.pool.clone(), None)
+            .with_write_actor_all(&db.handle)
+            .with_enrichment(enrichment);
+        let sub = ActivityFeedSubscriber::new(state.activity_feed_service.clone());
+        state.events.subscribe(sub);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(admin.id)
+            .await
+            .expect("admin session");
+
+        // The default "all" search must not degrade to a dead-end empty list:
+        // no provider answered, so the client needs the manual fallback.
+        let res = app(state)
+            .oneshot(get("/api/v1/requests/search?query=Inception", &token))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn pending_count_is_admin_only_and_matches_the_inbox() {
+        let (state, admin_token, _db) = state_with_stub_providers().await;
+        let viewer = standard_session(&state, "viewer").await;
+        let app = app(state);
+
+        app.clone()
+            .oneshot(post(
+                "/api/v1/requests/manual",
+                &viewer,
+                r#"{"title":"Count me"}"#,
+            ))
+            .await
+            .unwrap();
+
+        let res = app
+            .clone()
+            .oneshot(get("/api/v1/admin/requests/pending-count", &viewer))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        let res = app
+            .oneshot(get("/api/v1/admin/requests/pending-count", &admin_token))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await["pending_count"], 1);
     }
 
     #[tokio::test]

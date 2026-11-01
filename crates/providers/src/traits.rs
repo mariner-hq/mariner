@@ -55,11 +55,16 @@ pub trait MatchProvider: Send + Sync {
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError>;
 
     /// Fetch only the display summary used when a request is submitted
-    /// (title/year/overview/poster/runtime/date/rating). Providers that can
-    /// answer this with a lighter endpoint override it; the default is the
-    /// full detail fetch.
+    /// (title/year/overview/poster/runtime/date/rating).
+    ///
+    /// The default is deliberately a **loud failure**, not a call to
+    /// [`Self::fetch_details`]: defaulting to the full fetch would silently
+    /// reintroduce the credits/people fan-out the request snapshot forbids.
+    /// Request-capable providers override it with their one-call summary.
     async fn fetch_summary(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
-        self.fetch_details(provider_id).await
+        Err(ProviderError::ProviderFailure(format!(
+            "provider does not implement the request display summary ({provider_id})"
+        )))
     }
 
     /// Return `id` in canonical scoped form for this provider — e.g. TMDB

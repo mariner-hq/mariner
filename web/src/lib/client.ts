@@ -532,6 +532,10 @@ export const client = {
         get: (query: paths["/api/v1/admin/requests"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/admin/requests", { params: { query }, ...init }),
       },
+      pending_count: {
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/requests/pending-count", { ...init }),
+      },
       resolve: {
         post: (id: string, body: components["schemas"]["ResolveMediaRequestRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.POST("/api/v1/admin/requests/{id}/resolve", { params: { path: { id } }, body, ...init }),

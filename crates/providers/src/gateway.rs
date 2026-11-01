@@ -349,7 +349,7 @@ impl Gateway {
                 Err(e) => {
                     tracing::warn!(
                         provider = provider.name(),
-                        query = %mariner_types::truncate_chars(query, 200),
+                        query_len = query.chars().count(),
                         error = %e,
                         "provider search failed — continuing with other providers"
                     );

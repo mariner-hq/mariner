@@ -42,6 +42,10 @@ home.
   (the link is history, not identity). `scheduled_tasks.subject` carries no FK,
   so the library-delete path removes its scan task explicitly
   (`execute_delete_library`).
+- **Named exceptions (2026-11-01):** `media_requests.requested_by` CASCADEs (a
+  personal wishlist row has no identity without its requester) and
+  `media_requests.resolved_by` is `ON DELETE SET NULL` (resolution history
+  outlives the admin). See ADR-087.
 - **No silent destructive deletes.** Anything that removes user-visible data
   goes through ADR-011's human-confirmation bar.
 

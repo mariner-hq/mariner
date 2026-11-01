@@ -168,6 +168,12 @@ impl MediaRequestListResponse {
     }
 }
 
+/// The admin rail badge count.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PendingRequestCountResponse {
+    pub pending_count: i64,
+}
+
 /// The admin inbox, including the pending badge count.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AdminMediaRequestListResponse {

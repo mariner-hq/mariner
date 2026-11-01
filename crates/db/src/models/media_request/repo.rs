@@ -178,56 +178,83 @@ pub async fn count_pending(pool: &SqlitePool) -> Result<i64, ModelError> {
 
 /// The admin inbox: requester identity plus an optional existing-library
 /// entity for provider requests.
+///
+/// The filtered and unfiltered statements are separate on purpose: a
+/// `(?1 IS NULL OR status = ?1)` predicate makes SQLite plan generically and
+/// scan the whole table instead of seeking `idx_media_requests_status`.
+macro_rules! admin_list_sql {
+    ($tail:literal) => {
+        concat!(
+            "SELECT r.*, u.username, p.display_name AS profile_display_name, ",
+            "u.display_name AS account_display_name, pi.entity_id AS existing_entity_id ",
+            "FROM media_requests r JOIN users u ON u.id = r.requested_by ",
+            "LEFT JOIN profiles p ON p.user_id = u.id ",
+            "LEFT JOIN provider_ids pi ON r.source = 'provider' ",
+            "AND pi.entity_type = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END ",
+            "AND pi.provider = r.provider AND pi.provider_key = r.provider_id",
+            $tail
+        )
+    };
+}
+
+const ADMIN_LIST_FILTERED: &str = admin_list_sql!(
+    " WHERE r.status = ?1 ORDER BY r.created_at DESC, r.id DESC LIMIT ?2 OFFSET ?3"
+);
+const ADMIN_LIST_ALL: &str =
+    admin_list_sql!(" ORDER BY r.created_at DESC, r.id DESC LIMIT ?1 OFFSET ?2");
+
 pub async fn list_admin(
     pool: &SqlitePool,
     status: Option<RequestStatus>,
     offset: i64,
     limit: i64,
 ) -> Result<Vec<AdminMediaRequest>, ModelError> {
-    let status = status.map(|s| s.as_str());
-    sqlx::query_as::<_, AdminMediaRequestRow>(
-        "SELECT r.*, \
-                u.username, \
-                p.display_name AS profile_display_name, \
-                u.display_name AS account_display_name, \
-                pi.entity_id AS existing_entity_id \
-         FROM media_requests r \
-         JOIN users u ON u.id = r.requested_by \
-         LEFT JOIN profiles p ON p.user_id = u.id \
-         LEFT JOIN provider_ids pi \
-           ON r.source = 'provider' \
-          AND pi.entity_type = CASE r.media_type \
-                WHEN 'movie' THEN 'movie' ELSE 'show' END \
-          AND pi.provider = r.provider \
-          AND pi.provider_key = r.provider_id \
-         WHERE (?1 IS NULL OR r.status = ?1) \
-         ORDER BY r.created_at DESC, r.id DESC LIMIT ?2 OFFSET ?3",
-    )
-    .bind(status)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-    .map(|rows| {
-        rows.into_iter()
-            .map(AdminMediaRequestRow::into_admin)
-            .collect()
-    })
+    let rows = match status {
+        Some(status) => {
+            sqlx::query_as::<_, AdminMediaRequestRow>(ADMIN_LIST_FILTERED)
+                .bind(status.as_str())
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(pool)
+                .await
+        }
+        None => {
+            sqlx::query_as::<_, AdminMediaRequestRow>(ADMIN_LIST_ALL)
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(pool)
+                .await
+        }
+    }
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(AdminMediaRequestRow::into_admin)
+        .collect())
 }
 
 /// Count the admin inbox for a status filter (`None` = all).
+///
+/// Same split as [`list_admin`]: the status predicate must be static so the
+/// planner can seek the status index.
 pub async fn count_admin(
     pool: &SqlitePool,
     status: Option<RequestStatus>,
 ) -> Result<i64, ModelError> {
-    let status = status.map(|s| s.as_str());
-    let (count,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM media_requests WHERE (?1 IS NULL OR status = ?1)")
-            .bind(status)
-            .fetch_one(pool)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let (count,): (i64,) = match status {
+        Some(status) => {
+            sqlx::query_as("SELECT COUNT(*) FROM media_requests WHERE status = ?1")
+                .bind(status.as_str())
+                .fetch_one(pool)
+                .await
+        }
+        None => {
+            sqlx::query_as("SELECT COUNT(*) FROM media_requests")
+                .fetch_one(pool)
+                .await
+        }
+    }
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(count)
 }
 

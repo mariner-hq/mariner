@@ -354,6 +354,11 @@ impl MatchProvider for StubProvider {
             .collect())
     }
 
+    async fn fetch_summary(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        // In-memory canned data — the detail lookup is already the summary.
+        self.fetch_details(provider_id).await
+    }
+
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
         self.find_by_id(provider_id)
             .ok_or_else(|| ProviderError::NotFound(provider_id.to_string()))

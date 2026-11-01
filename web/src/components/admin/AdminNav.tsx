@@ -1,15 +1,19 @@
 import { Link, useLocation } from "@tanstack/react-router";
 import { ADMIN_NAV_ITEMS } from "@/components/admin/admin-nav";
-import { usePendingRequestCount } from "@/features/requests/hooks/use-admin-requests";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
 /** Mobile admin pill bar (<lg) — on desktop the rail carries the grouped
  *  admin navigation, so this strip only renders on phones/tablets. Same
  *  items as the rail (`components/admin/admin-nav.ts`). */
-export function AdminNav({ className }: { className?: string }) {
+export function AdminNav({
+  className,
+  pendingRequests = 0,
+}: {
+  className?: string;
+  pendingRequests?: number;
+}) {
   const { pathname } = useLocation();
-  const { data: pendingRequests = 0 } = usePendingRequestCount();
   return (
     <nav
       className={cn("scrollbar-hidden -mx-1 mb-6 flex gap-2 overflow-x-auto px-1 pb-1", className)}
@@ -38,7 +42,7 @@ export function AdminNav({ className }: { className?: string }) {
             {to === "/admin/requests" && pendingRequests > 0 && (
               <span
                 aria-hidden="true"
-                className="rounded-full bg-accent-sea-glass px-1.5 text-[10px] font-semibold text-on-primary"
+                className="rounded-full bg-accent-sea-glass px-1.5 text-xs font-semibold text-on-primary"
               >
                 {pendingRequests > 99 ? "99+" : pendingRequests}
               </span>

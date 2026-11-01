@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import { AdminNav } from "@/components/admin/AdminNav";
+import { usePendingRequestCount } from "@/features/requests/hooks/use-admin-requests";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -26,6 +27,7 @@ export function AdminUserDetailPage() {
 }
 
 function UserDetail({ id }: { id: string }) {
+  const { data: pendingRequests = 0 } = usePendingRequestCount();
   const { data: user, isPending, isError, refetch } = useAdminUser(id);
   const [tab, setTab] = useState<TabId>("parental");
 
@@ -73,7 +75,7 @@ function UserDetail({ id }: { id: string }) {
           </p>
         </div>
       </div>
-      <AdminNav className="lg:hidden" />
+      <AdminNav className="lg:hidden" pendingRequests={pendingRequests} />
       <Tabs tabs={tabs} value={tab} onValueChange={setTab} />
 
       {/* Content spans the same width as the tab bar — no narrow column. */}

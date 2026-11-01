@@ -16,9 +16,11 @@ import { cn } from "@/lib/utils";
 export const ShellRail = memo(function ShellRail({
   isAdmin,
   collapsed,
+  pendingRequests = 0,
 }: {
   isAdmin: boolean;
   collapsed: boolean;
+  pendingRequests?: number;
 }) {
   const { pathname } = useLocation();
   const inAdmin = isAdmin && isActive(pathname, "/admin");
@@ -54,7 +56,7 @@ export const ShellRail = memo(function ShellRail({
       </Link>
 
       {inAdmin ? (
-        <AdminSidebarNav collapsed={collapsed} />
+        <AdminSidebarNav collapsed={collapsed} pendingRequests={pendingRequests} />
       ) : (
         <div className="scrollbar-hidden min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-2">
           {(isAdmin ? PRIMARY_NAV : [...PRIMARY_NAV, REQUESTS_NAV]).map((item) => (

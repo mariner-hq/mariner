@@ -135,11 +135,11 @@ export function AdminRequestsPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[42%]">{strings.admin.requests.request}</TableHead>
-                <TableHead className="w-[20%]">{strings.admin.requests.requestedBy}</TableHead>
-                <TableHead className="w-[14%]">{strings.admin.requests.requested}</TableHead>
-                <TableHead className="w-[12%]">{strings.admin.requests.status}</TableHead>
-                <TableHead className="w-[12%] text-right">
+                <TableHead className="w-5/12">{strings.admin.requests.request}</TableHead>
+                <TableHead className="w-1/5">{strings.admin.requests.requestedBy}</TableHead>
+                <TableHead className="w-1/6">{strings.admin.requests.requested}</TableHead>
+                <TableHead className="w-1/12">{strings.admin.requests.status}</TableHead>
+                <TableHead className="w-1/12 text-right">
                   {strings.admin.requests.actions}
                 </TableHead>
               </TableRow>
@@ -181,7 +181,7 @@ export function AdminRequestsPage() {
                               <Badge
                                 variant="accent"
                                 title={strings.admin.requests.inLibrary}
-                                className="px-1.5 py-0 text-[10px] uppercase"
+                                className="px-1.5 py-0 text-xs uppercase"
                               >
                                 {strings.requests.inLibrary}
                               </Badge>

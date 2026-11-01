@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { requestKeys } from "@/lib/query-keys";
@@ -24,27 +29,22 @@ export function useAdminRequests(filter: RequestStatus | "all", page: number) {
           per_page: ADMIN_REQUEST_PAGE_SIZE,
         }),
       ),
+    placeholderData: keepPreviousData,
   });
 }
 
-/** The pending count for the admin rail badge. The list response already
- *  carries `pending_count`, so this is one tiny page request instead of a
- *  second endpoint. */
+/** The pending count for the admin rail badge — one covering-index count,
+ *  never the full inbox list. The layout/page that owns the nav passes the
+ *  number down; presentational nav components never fetch. */
 export function usePendingRequestCount(enabled = true) {
   return useQuery<number>({
     queryKey: requestKeys.pendingCount,
     queryFn: async () => {
-      const page = assertOk(
-        await client.requests.admin.list.get({
-          status: "pending",
-          page: 0,
-          per_page: 1,
-        }),
-      );
-      return page.pending_count;
+      const body = assertOk(await client.requests.admin.pending_count.get());
+      return body.pending_count;
     },
     enabled,
-    staleTime: 30 * 1000,
+    staleTime: 60 * 1000,
   });
 }
 
@@ -58,7 +58,10 @@ export function useResolveRequest() {
     mutationFn: async ({ id, action }) =>
       assertOk(await client.requests.admin.resolve.post(id, { action })),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: requestKeys.all });
+      // The requester's list and both admin pages changed; the provider search
+      // did not, and must never be refetched by a request mutation.
+      void queryClient.invalidateQueries({ queryKey: requestKeys.mineAll });
+      void queryClient.invalidateQueries({ queryKey: requestKeys.adminAll });
     },
   });
 }

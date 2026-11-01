@@ -705,6 +705,47 @@
         }
       }
     },
+    "/api/v1/admin/requests/pending-count": {
+      "get": {
+        "tags": [
+          "requests"
+        ],
+        "summary": "The pending count behind the admin rail badge — one covering-index count,\nnever the full inbox list.",
+        "operationId": "pending_count",
+        "responses": {
+          "200": {
+            "description": "Pending request count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingRequestCountResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/requests/{id}/resolve": {
       "post": {
         "tags": [
@@ -14669,6 +14710,19 @@
                 "$ref": "#/components/schemas/PartySessionDto"
               }
             ]
+          }
+        }
+      },
+      "PendingRequestCountResponse": {
+        "type": "object",
+        "description": "The admin rail badge count.",
+        "required": [
+          "pending_count"
+        ],
+        "properties": {
+          "pending_count": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

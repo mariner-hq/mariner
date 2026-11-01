@@ -289,6 +289,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/requests/pending-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The pending count behind the admin rail badge — one covering-index count,
+         *     never the full inbox list.
+         */
+        get: operations["pending_count"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/requests/{id}/resolve": {
         parameters: {
             query?: never;
@@ -4836,6 +4856,11 @@ export interface components {
             position_seconds: number;
             session?: null | components["schemas"]["PartySessionDto"];
         };
+        /** @description The admin rail badge count. */
+        PendingRequestCountResponse: {
+            /** Format: int64 */
+            pending_count: number;
+        };
         /** @description A person as exposed over the API — includes credit count for UI badges. */
         PersonResponse: {
             /** Format: int64 */
@@ -6543,6 +6568,44 @@ export interface operations {
             };
             /** @description Invalid status */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    pending_count: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending request count */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingRequestCountResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Admin only */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

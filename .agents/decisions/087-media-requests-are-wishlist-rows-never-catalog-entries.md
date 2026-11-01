@@ -20,7 +20,10 @@ A media request records what a non-admin wants, not what the server owns.
    supplies the snapshot; it only selects a provider candidate. The create
    path fetches the provider's **lightweight display summary** only — never
    the full enrichment fetch (credits/people fan-out), which is unrelated to
-   the stored snapshot and can take seconds.
+   the stored snapshot and can take seconds. Stored text is normalized
+   (control/bidi/zero-width characters stripped) and `poster_url` is kept only
+   when it is a bounded `https://` URL, because the snapshot renders in every
+   inbox viewer's browser.
 2. A **manual request** is the provider-unavailable fallback: the user supplies
    a title and an optional description. It is only exposed by the UI when
    provider search/create is disabled or failing; a healthy search with no
@@ -35,7 +38,11 @@ A media request records what a non-admin wants, not what the server owns.
    request surface (MAR-063 is closed).
 6. There are no per-user quotas, pending caps, duplicate guards, or per-user
    provider-search rate limits in v1. Input-size validation and the provider
-   gateway's existing pacing are the only bounds.
+   gateway's existing pacing are the only bounds. This is an **accepted v1
+   availability trade-off**, recorded here rather than only in the migration:
+   pacing bounds rate, not queued work, so a deployed server should front the
+   provider-search surface with a reverse-proxy connection/rate limit until a
+   per-user concurrency bound is designed.
 7. `provider_ids` may be read at search/inbox time to show an informational
    "owned" tag (scoped to the viewer's granted libraries) and an "in library"
    action for provider requests. It is not a precondition for `exists` and

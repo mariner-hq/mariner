@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import {
   createMemoryHistory,
@@ -9,17 +9,16 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { AdminSidebarNav } from "@/components/admin/AdminSidebarNav";
-import { usePendingRequestCount } from "@/features/requests/hooks/use-admin-requests";
 import { strings } from "@/lib/strings";
 
-vi.mock("@/features/requests/hooks/use-admin-requests", () => ({
-  usePendingRequestCount: vi.fn(() => ({ data: 0 })),
-}));
-
-function renderAdminSidebarNav(initialEntries = ["/admin"]) {
+function renderAdminSidebarNav(initialEntries = ["/admin"], pendingRequests = 0) {
   const rootRoute = createRootRoute({ component: Outlet });
   // /admin is the layout so the nav stays mounted on child routes too.
-  const adminLayoutRoute = createRoute({ getParentRoute: () => rootRoute, path: "/admin", component: AdminSidebarNav });
+  const adminLayoutRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/admin",
+    component: () => <AdminSidebarNav pendingRequests={pendingRequests} />,
+  });
   const usersRoute = createRoute({ getParentRoute: () => adminLayoutRoute, path: "/admin/users", component: Outlet });
   const router = createRouter({
     routeTree: rootRoute.addChildren([adminLayoutRoute.addChildren([usersRoute])]),
@@ -58,13 +57,11 @@ describe("AdminSidebarNav", () => {
   });
 
   it("shows the pending request count on the Requests entry", async () => {
-    vi.mocked(usePendingRequestCount).mockReturnValue({ data: 3 } as never);
-    renderAdminSidebarNav();
+    renderAdminSidebarNav(["/admin"], 3);
 
     const link = await screen.findByRole("link", {
       name: `${strings.admin.nav.requests} (3)`,
     });
     expect(within(link).getByText("3")).toBeInTheDocument();
-    vi.mocked(usePendingRequestCount).mockReturnValue({ data: 0 } as never);
   });
 });
