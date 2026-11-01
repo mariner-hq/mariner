@@ -177,7 +177,7 @@ export function AdminRequestsPage() {
                               )}
                             </span>
                             {badge && <Badge variant="outline">{badge}</Badge>}
-                            {request.source === "provider" && row.existing_entity_id && (
+                            {request.source === "provider" && request.existing_entity_id && (
                               <Badge
                                 variant="accent"
                                 title={strings.admin.requests.inLibrary}
@@ -217,11 +217,11 @@ export function AdminRequestsPage() {
                     <TableCell className="whitespace-nowrap text-right">
                       {request.status === "pending" ? (
                         <div className="flex flex-nowrap justify-end gap-1">
-                          {row.existing_entity_id ? (
+                          {request.existing_entity_id ? (
                             <Button asChild variant="outline" size="icon">
                               <Link
                                 to={libraryTarget}
-                                params={{ id: row.existing_entity_id }}
+                                params={{ id: request.existing_entity_id }}
                                 aria-label={strings.admin.requests.openInLibrary}
                                 title={strings.admin.requests.openInLibrary}
                               >

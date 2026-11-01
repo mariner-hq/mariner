@@ -90,10 +90,15 @@ pub struct MediaRequestResponse {
     pub created_at: i64,
     pub updated_at: i64,
     pub resolved_at: Option<i64>,
+    /// The library entity (`media_items.id` or `tv_shows.id`) whose provider
+    /// key matches this provider request inside the caller's library scope.
+    /// Populated by the inbox reads; null on create/resolve responses, for
+    /// manual requests, and for unenriched library titles.
+    pub existing_entity_id: Option<String>,
 }
 
 impl MediaRequestResponse {
-    pub fn from_request(request: &MediaRequest) -> Self {
+    pub fn from_request(request: &MediaRequest, existing_entity_id: Option<String>) -> Self {
         Self {
             id: request.id.to_string(),
             source: request.source.as_str().to_owned(),
@@ -115,32 +120,30 @@ impl MediaRequestResponse {
             created_at: request.created_at,
             updated_at: request.updated_at,
             resolved_at: request.resolved_at,
+            existing_entity_id,
         }
     }
 }
 
-/// An admin inbox row: the request plus requester identity and an optional
-/// existing-library entity match.
+/// An admin inbox row: the request plus requester identity.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AdminMediaRequestResponse {
     pub request: MediaRequestResponse,
     pub requested_by: String,
     pub requester_username: String,
     pub requester_display_name: Option<String>,
-    /// The library entity (`media_items.id` or `tv_shows.id`) whose provider
-    /// key matches this provider request. Null for manual requests and for
-    /// unenriched library titles.
-    pub existing_entity_id: Option<String>,
 }
 
 impl AdminMediaRequestResponse {
     pub fn from_admin(row: &AdminMediaRequest) -> Self {
         Self {
-            request: MediaRequestResponse::from_request(&row.request),
+            request: MediaRequestResponse::from_request(
+                &row.request,
+                row.existing_entity_id.clone(),
+            ),
             requested_by: row.request.requested_by.to_string(),
             requester_username: row.requester_username.clone(),
             requester_display_name: row.requester_display_name.clone(),
-            existing_entity_id: row.existing_entity_id.clone(),
         }
     }
 }

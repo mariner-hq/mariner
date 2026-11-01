@@ -3392,17 +3392,8 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
-        /**
-         * @description An admin inbox row: the request plus requester identity and an optional
-         *     existing-library entity match.
-         */
+        /** @description An admin inbox row: the request plus requester identity. */
         AdminMediaRequestResponse: {
-            /**
-             * @description The library entity (`media_items.id` or `tv_shows.id`) whose provider
-             *     key matches this provider request. Null for manual requests and for
-             *     unenriched library titles.
-             */
-            existing_entity_id?: string | null;
             request: components["schemas"]["MediaRequestResponse"];
             requested_by: string;
             requester_display_name?: string | null;
@@ -4496,6 +4487,13 @@ export interface components {
             created_at: number;
             /** @description Manual fallback only. */
             description?: string | null;
+            /**
+             * @description The library entity (`media_items.id` or `tv_shows.id`) whose provider
+             *     key matches this provider request inside the caller's library scope.
+             *     Populated by the inbox reads; null on create/resolve responses, for
+             *     manual requests, and for unenriched library titles.
+             */
+            existing_entity_id?: string | null;
             id: string;
             /** @description `"movie"` / `"tv"`; null for manual requests. */
             media_type?: string | null;

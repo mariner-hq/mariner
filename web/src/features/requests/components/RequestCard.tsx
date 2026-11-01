@@ -1,4 +1,5 @@
-import { X } from "lucide-react";
+import { Library, X } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import type { MediaRequest } from "@/features/requests/hooks/use-requests";
@@ -24,6 +25,11 @@ export function RequestCard({
   // not useful to a requester.
   const badge =
     type ?? (request.source === "manual" ? strings.requests.sourceManual : null);
+  // The inbox read resolves the provider key against the viewer's granted
+  // libraries. A resolved "owned" request (or a title that was already there)
+  // can be opened directly instead of only being reported as available.
+  const entityId = request.existing_entity_id;
+  const libraryTarget = request.media_type === "tv" ? "/show/$id" : "/item/$id";
 
   return (
     <article className="flex gap-4 rounded-xl border border-outline-variant/30 bg-surface-container p-4">
@@ -64,17 +70,28 @@ export function RequestCard({
           <p className="text-xs text-on-surface-variant">
             {strings.requests.requested(formatDate(request.created_at))}
           </p>
-          {request.status === "pending" && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1"
-              onClick={() => onWithdraw(request)}
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-              {strings.requests.withdraw}
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            {entityId != null &&
+              (request.media_type === "movie" || request.media_type === "tv") && (
+                <Button asChild variant="outline" size="sm" className="gap-1">
+                  <Link to={libraryTarget} params={{ id: entityId }}>
+                    <Library className="h-3.5 w-3.5" aria-hidden="true" />
+                    {strings.requests.openInLibrary}
+                  </Link>
+                </Button>
+              )}
+            {request.status === "pending" && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1"
+                onClick={() => onWithdraw(request)}
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                {strings.requests.withdraw}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
     </article>

@@ -14,7 +14,9 @@ retry/cleanup work must be a declarative scheduler `Job`).
 1. **Requests** in the rail (or the mobile bottom nav) opens the page.
 2. The page has two tabs:
    - **My requests** — the caller's own wishlist, newest first, with status
-     and a **Withdraw** action while pending;
+     and a **Withdraw** action while pending. A provider row whose key already
+     resolves to a library entity the caller can see (notably a resolved
+     `exists`/`Owned` request) also gets an **Open in library** link;
    - **Explore** — search the configured metadata providers across **All** /
      **Movies** / **TV shows** (default **All**, one request per search) and
      request a result.
@@ -99,6 +101,12 @@ provider name/id and media type (plus an optional note). The server re-fetches
 the provider's lightweight display summary and snapshots it; the client cannot
 supply title, overview, poster, or any other provider field.
 
+Both inbox reads populate `existing_entity_id` — the `media_items.id` or
+`tv_shows.id` behind a provider request's key. On the caller's own list it is
+resolved inside the caller's granted libraries (a standard user never receives
+a link to an item they cannot see); the admin list is unrestricted. Create and
+resolve responses return `null`, and manual rows never have one.
+
 ## Data and privacy
 
 `media_requests` stores:
@@ -112,8 +120,9 @@ supply title, overview, poster, or any other provider field.
 Requests are private to the requester; admins see all. There is no guest
 request surface. The SSE/activity-feed events carry only request id, requester
 id, and terminal status — never the title, description, note, poster, or
-provider. The “Owned” tag / “In library” action is informational only and is
-not computed for manual requests.
+provider. The “Owned” tag / “In library” link is informational only, is
+scoped to the viewer's grants on the user surface, and is never computed for
+manual requests.
 
 ## Deliberate v1 limits
 

@@ -143,6 +143,27 @@ describe("RequestsPage", () => {
     expect(screen.queryByText("TMDb")).not.toBeInTheDocument();
   });
 
+  it("opens an owned request in the library", async () => {
+    listMock.mockResolvedValue(
+      apiOk(
+        page([
+          makeRequest({
+            status: "exists",
+            resolved_at: 1,
+            existing_entity_id: "item-1",
+          }),
+        ]),
+      ),
+    );
+    renderRequests();
+
+    const link = await screen.findByRole("link", {
+      name: strings.requests.openInLibrary,
+    });
+    expect(link).toHaveAttribute("href", "/item/item-1");
+    expect(screen.getByText(strings.requests.statusExists)).toBeInTheDocument();
+  });
+
   it("withdraws a pending request after confirmation", async () => {
     deleteMock.mockResolvedValue({ data: undefined, error: undefined, response: new Response() });
     renderRequests();

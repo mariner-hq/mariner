@@ -18,7 +18,7 @@ use mariner_db::models::provider_id::{self, ProviderIdEntity};
 use mariner_db::write_actor::WriteActorHandle;
 use mariner_providers::{ProviderMediaType, ProviderMetadata};
 use sqlx::SqlitePool;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Default page size for the user/admin request lists.
 pub const DEFAULT_PAGE_SIZE: i64 = 20;
@@ -217,18 +217,75 @@ impl MediaRequestService {
         candidates: &[(String, String)],
         viewer: &Viewer,
     ) -> Result<HashSet<(String, String)>, ServiceError> {
+        Ok(self
+            .existing_library_entities(media_type, candidates, viewer)
+            .await?
+            .into_keys()
+            .collect())
+    }
+
+    /// The library entity id behind each provider candidate that already
+    /// exists in this viewer's library scope, keyed by `(provider, key)`.
+    /// Standard viewers only see matches inside granted libraries.
+    pub async fn existing_library_entities(
+        &self,
+        media_type: RequestMediaType,
+        candidates: &[(String, String)],
+        viewer: &Viewer,
+    ) -> Result<HashMap<(String, String), String>, ServiceError> {
         let entity_type = match media_type {
             RequestMediaType::Movie => ProviderIdEntity::Movie,
             RequestMediaType::Tv => ProviderIdEntity::Show,
         };
-        let existing = provider_id::find_existing_keys(
+        Ok(provider_id::find_existing_keys(
             &self.pool,
             entity_type,
             candidates,
             viewer.allowed_libraries(),
         )
-        .await?;
-        Ok(existing.into_keys().collect())
+        .await?)
+    }
+
+    /// Pair each provider request with the library entity its provider key
+    /// resolves to inside the viewer's scope. Manual requests and unenriched
+    /// titles keep `None`. One query per media type, not one per row.
+    pub async fn with_existing_entities(
+        &self,
+        requests: Vec<MediaRequest>,
+        viewer: &Viewer,
+    ) -> Result<Vec<(MediaRequest, Option<String>)>, ServiceError> {
+        let mut existing: HashMap<(String, String), String> = HashMap::new();
+        for media_type in [RequestMediaType::Movie, RequestMediaType::Tv] {
+            let candidates: Vec<(String, String)> = requests
+                .iter()
+                .filter(|request| request.media_type == Some(media_type))
+                .filter_map(|request| match (&request.provider, &request.provider_id) {
+                    (Some(provider), Some(key)) => Some((provider.clone(), key.clone())),
+                    _ => None,
+                })
+                .collect();
+            if candidates.is_empty() {
+                continue;
+            }
+            existing.extend(
+                self.existing_library_entities(media_type, &candidates, viewer)
+                    .await?,
+            );
+        }
+
+        Ok(requests
+            .into_iter()
+            .map(|request| {
+                let entity = request
+                    .provider
+                    .as_ref()
+                    .zip(request.provider_id.as_ref())
+                    .and_then(|(provider, key)| {
+                        existing.get(&(provider.clone(), key.clone())).cloned()
+                    });
+                (request, entity)
+            })
+            .collect())
     }
 
     /// Withdraw one own pending request. Foreign/missing ids are the same 404
@@ -656,6 +713,57 @@ mod tests {
             .await
             .expect("ungranted")
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn with_existing_entities_is_viewer_scoped_and_skips_manual_rows() {
+        use crate::services::Viewer;
+        use crate::LibraryType;
+
+        let db = test_support::test_db().await;
+        let library =
+            test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item =
+            test_support::seed_media_item(&db.handle, &library.id, "/media/inception.mkv").await;
+        test_support::seed_provider_id(
+            &db.handle,
+            mariner_db::models::ProviderIdEntity::Movie,
+            item.id.as_str(),
+            "tmdb",
+            "tmdb-movie-27205",
+        )
+        .await;
+
+        let user = standard_user(&db, "viewer").await;
+        let svc = service(&db);
+        svc.create_from_provider(
+            user.clone(),
+            &provider_metadata(ProviderMediaType::Movie),
+            None,
+        )
+        .await
+        .expect("provider request");
+        svc.create_manual(user.clone(), "Manual title", None)
+            .await
+            .expect("manual request");
+
+        let (requests, _) = svc.list_own(user.clone(), 0, 20).await.expect("list");
+
+        let granted = Viewer::standard(user.clone(), None, vec![library.id.clone()]);
+        let rows = svc
+            .with_existing_entities(requests.clone(), &granted)
+            .await
+            .expect("granted");
+        // Newest first: the manual row has no provider key, so no entity.
+        assert_eq!(rows[0].1, None);
+        assert_eq!(rows[1].1.as_deref(), Some(item.id.as_str()));
+
+        let ungranted = Viewer::standard(user, None, Vec::new());
+        let rows = svc
+            .with_existing_entities(requests, &ungranted)
+            .await
+            .expect("ungranted");
+        assert!(rows.iter().all(|(_, entity)| entity.is_none()));
     }
 
     #[tokio::test]

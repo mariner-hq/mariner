@@ -200,7 +200,7 @@ async fn create_provider(
         .await?;
     Ok((
         StatusCode::CREATED,
-        Json(MediaRequestResponse::from_request(&request)),
+        Json(MediaRequestResponse::from_request(&request, None)),
     ))
 }
 
@@ -230,7 +230,7 @@ async fn create_manual(
         .await?;
     Ok((
         StatusCode::CREATED,
-        Json(MediaRequestResponse::from_request(&request)),
+        Json(MediaRequestResponse::from_request(&request, None)),
     ))
 }
 
@@ -249,16 +249,24 @@ async fn create_manual(
     )
 )]
 async fn list_own(
-    State(service): State<MediaRequestService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Query(query): Query<RequestPageQuery>,
 ) -> Result<Json<MediaRequestListResponse>, ApiError> {
     let (page, per_page) = query.page_and_size();
-    let (items, total) = service.list_own(auth.id(), page, per_page).await?;
+    let (items, total) = state
+        .request_service
+        .list_own(auth.id(), page, per_page)
+        .await?;
+    let viewer = auth.viewer(&state.library_service).await?;
+    let items = state
+        .request_service
+        .with_existing_entities(items, &viewer)
+        .await?;
     Ok(Json(MediaRequestListResponse::new(
         items
-            .iter()
-            .map(MediaRequestResponse::from_request)
+            .into_iter()
+            .map(|(request, existing)| MediaRequestResponse::from_request(&request, existing))
             .collect(),
         total,
         page,
@@ -369,7 +377,7 @@ async fn resolve(
         .request_service
         .resolve(MediaRequestId::parse_str(&id)?, auth.id(), status)
         .await?;
-    Ok(Json(MediaRequestResponse::from_request(&request)))
+    Ok(Json(MediaRequestResponse::from_request(&request, None)))
 }
 
 fn provider_unavailable() -> ApiError {
@@ -916,8 +924,49 @@ mod tests {
             .unwrap();
         let body = body_json(res).await;
         assert_eq!(
-            body["items"][0]["existing_entity_id"].as_str(),
+            body["items"][0]["request"]["existing_entity_id"].as_str(),
             Some(item_id.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn own_list_links_an_owned_request_to_the_library_item() {
+        let (state, admin_token, db) = state_with_stub_providers().await;
+        let library =
+            test_support::seed_library(&db.handle, "Movies", mariner_core::LibraryType::Movie, "")
+                .await;
+        let item =
+            test_support::seed_media_item(&db.handle, &library.id, "/media/inception.mkv").await;
+        test_support::seed_provider_id(
+            &db.handle,
+            mariner_core::ProviderIdEntity::Movie,
+            item.id.as_str(),
+            "stub",
+            "stub-movie-inception",
+        )
+        .await;
+
+        let app = app(state);
+        let created = app
+            .clone()
+            .oneshot(post(
+                "/api/v1/requests",
+                &admin_token,
+                r#"{"provider":"stub","provider_id":"stub-movie-inception","media_type":"movie"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+
+        let res = app
+            .oneshot(get("/api/v1/requests", &admin_token))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(
+            body["items"][0]["existing_entity_id"].as_str(),
+            Some(item.id.as_str())
         );
     }
 }

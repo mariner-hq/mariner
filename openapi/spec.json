@@ -11162,20 +11162,13 @@
       },
       "AdminMediaRequestResponse": {
         "type": "object",
-        "description": "An admin inbox row: the request plus requester identity and an optional\nexisting-library entity match.",
+        "description": "An admin inbox row: the request plus requester identity.",
         "required": [
           "request",
           "requested_by",
           "requester_username"
         ],
         "properties": {
-          "existing_entity_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The library entity (`media_items.id` or `tv_shows.id`) whose provider\nkey matches this provider request. Null for manual requests and for\nunenriched library titles."
-          },
           "request": {
             "$ref": "#/components/schemas/MediaRequestResponse"
           },
@@ -13851,6 +13844,13 @@
               "null"
             ],
             "description": "Manual fallback only."
+          },
+          "existing_entity_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The library entity (`media_items.id` or `tv_shows.id`) whose provider\nkey matches this provider request inside the caller's library scope.\nPopulated by the inbox reads; null on create/resolve responses, for\nmanual requests, and for unenriched library titles."
           },
           "id": {
             "type": "string"

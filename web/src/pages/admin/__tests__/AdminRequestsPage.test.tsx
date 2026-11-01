@@ -54,6 +54,7 @@ function makeRequest(overrides: Partial<MediaRequest> = {}): MediaRequest {
     created_at: 1_700_000_000,
     updated_at: 1_700_000_000,
     resolved_at: null,
+    existing_entity_id: null,
     ...overrides,
   };
 }
@@ -64,7 +65,6 @@ function makeRow(overrides: Partial<AdminMediaRequest> = {}): AdminMediaRequest 
     requested_by: "u-2",
     requester_username: "alice",
     requester_display_name: "Alice",
-    existing_entity_id: null,
     ...overrides,
   };
 }

@@ -1608,6 +1608,7 @@ export const strings = {
       "Search the configured metadata providers for movies and TV shows at once, or narrow it down.",
     inLibrary: "Owned",
     inLibraryTitle: "Already in the library",
+    openInLibrary: "Open in library",
     alreadyInLibrary: "This title is already in your library — you can still request it.",
     composerTitle: "Request this title",
     composerBody: "Send it to the server owner with an optional note.",
