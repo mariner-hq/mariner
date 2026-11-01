@@ -1,7 +1,7 @@
 //! Media-request routes.
 //!
-//! Users search configured metadata providers, preview a candidate, and
-//! submit a request. When providers are unavailable, the manual fallback
+//! Users search configured metadata providers and submit a request from the
+//! selected candidate. When providers are unavailable, the manual fallback
 //! accepts a title + description. Admins get an inbox and resolve pending
 //! requests as added/declined/exists.
 
@@ -10,19 +10,16 @@ use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
     AdminMediaRequestListResponse, AdminMediaRequestResponse, CreateManualMediaRequestRequest,
     CreateMediaRequestRequest, MediaRequestCandidateResponse, MediaRequestListResponse,
-    MediaRequestResponse, PendingRequestCountResponse, ResolveMediaRequestRequest,
+    MediaRequestResponse, PendingRequestCountResponse, ResolveAction, ResolveMediaRequestRequest,
 };
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use mariner_core::services::{
-    EnrichmentError, EnrichmentService, MediaRequestService, ServiceError, DEFAULT_PAGE_SIZE,
-    MAX_PAGE_SIZE,
+    EnrichmentService, MediaRequestService, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE,
 };
-use mariner_core::{
-    GatewayError, LibraryType, MediaRequestId, ProviderMediaType, RequestMediaType, RequestStatus,
-};
+use mariner_core::{MediaRequestId, RequestStatus};
 use serde::Deserialize;
 use std::str::FromStr;
 
@@ -105,63 +102,22 @@ async fn search(
     Query(query): Query<SearchRequestsQuery>,
 ) -> Result<Json<Vec<MediaRequestCandidateResponse>>, ApiError> {
     let enrichment = enrichment.ok_or_else(provider_unavailable)?;
-    let library_types = parse_search_types(query.media_type.as_deref())?;
     let query_text = validate_query(&query.query)?;
-
-    // The two type searches are independent provider calls — run them
-    // concurrently so "all" is not slower than one type.
-    let searches = library_types
-        .iter()
-        .map(|library_type| enrichment.search_candidates(&query_text, *library_type));
-    let results = futures::future::join_all(searches).await;
-
-    let mut candidates = Vec::new();
-    let mut no_provider = 0usize;
-    let mut last_error: Option<EnrichmentError> = None;
-    for outcome in results {
-        match outcome {
-            Ok(mut hits) => candidates.append(&mut hits),
-            Err(EnrichmentError::Gateway(GatewayError::NoMatchProvider(_))) => no_provider += 1,
-            Err(error) => last_error = Some(error),
-        }
-    }
-    if candidates.is_empty() {
-        if let Some(error) = last_error {
-            return Err(provider_error(error));
-        }
-        // No provider answered for any requested type: the provider path is
-        // disabled, so the client must offer the manual fallback.
-        if no_provider == library_types.len() {
-            return Err(provider_unavailable());
-        }
-    }
-
     let viewer = auth.viewer(&state.library_service).await?;
-    let mut in_library = std::collections::HashSet::new();
-    for media_type in [RequestMediaType::Movie, RequestMediaType::Tv] {
-        let keys: Vec<(String, String)> = candidates
-            .iter()
-            .filter(|candidate| request_media_type(&candidate.media_type) == Some(media_type))
-            .map(|candidate| (candidate.provider.clone(), candidate.provider_id.clone()))
-            .collect();
-        if keys.is_empty() {
-            continue;
-        }
-        in_library.extend(
-            state
-                .request_service
-                .existing_library_keys(media_type, &keys, &viewer)
-                .await?,
-        );
-    }
-
+    let candidates = state
+        .request_service
+        .search_candidates(
+            &enrichment,
+            &query_text,
+            query.media_type.as_deref(),
+            &viewer,
+        )
+        .await?;
     Ok(Json(
         candidates
             .iter()
-            .map(|candidate| {
-                let exists = in_library
-                    .contains(&(candidate.provider.clone(), candidate.provider_id.clone()));
-                MediaRequestCandidateResponse::from_candidate(candidate, exists)
+            .map(|(candidate, in_library)| {
+                MediaRequestCandidateResponse::from_candidate(candidate, *in_library)
             })
             .collect(),
     ))
@@ -190,17 +146,18 @@ async fn create_provider(
     Json(body): Json<CreateMediaRequestRequest>,
 ) -> Result<(StatusCode, Json<MediaRequestResponse>), ApiError> {
     let enrichment = enrichment.ok_or_else(provider_unavailable)?;
-    let library_type = parse_library_type(&body.media_type)?;
     validate_provider_name(&body.provider)?;
     validate_provider_id(&body.provider_id)?;
-    let metadata = enrichment
-        .fetch_candidate_summary(&body.provider, &body.provider_id, library_type)
-        .await
-        .map_err(provider_error)?;
-    ensure_metadata_matches(&metadata.media_type, library_type)?;
     let request = state
         .request_service
-        .create_from_provider(auth.id(), &metadata, body.note.as_deref())
+        .create_from_candidate(
+            &enrichment,
+            auth.id(),
+            &body.provider,
+            &body.provider_id,
+            &body.media_type,
+            body.note.as_deref(),
+        )
         .await?;
     Ok((
         StatusCode::CREATED,
@@ -397,12 +354,11 @@ async fn resolve(
     Json(body): Json<ResolveMediaRequestRequest>,
 ) -> Result<Json<MediaRequestResponse>, ApiError> {
     require_admin(&auth)?;
-    let status = RequestStatus::from_str(&body.action)?;
-    if status.is_pending() {
-        return Err(ApiError::UnprocessableEntity(
-            "action must be added, declined, or exists".into(),
-        ));
-    }
+    let status = match body.action {
+        ResolveAction::Added => RequestStatus::Added,
+        ResolveAction::Declined => RequestStatus::Declined,
+        ResolveAction::Exists => RequestStatus::Exists,
+    };
     let request = state
         .request_service
         .resolve(MediaRequestId::parse_str(&id)?, auth.id(), status)
@@ -412,46 +368,6 @@ async fn resolve(
 
 fn provider_unavailable() -> ApiError {
     ApiError::ServiceUnavailable("no metadata providers configured on this server".into())
-}
-
-/// Map provider failures to HTTP. A stale candidate id is a 404, not the
-/// generic 500 `Exhausted` receives elsewhere.
-fn provider_error(error: EnrichmentError) -> ApiError {
-    match error {
-        EnrichmentError::Gateway(GatewayError::Exhausted) => {
-            ApiError::NotFound("title not found on the metadata provider".into())
-        }
-        other => ApiError::from(ServiceError::from(other)),
-    }
-}
-
-fn parse_library_type(value: &str) -> Result<LibraryType, ApiError> {
-    match value {
-        "movie" => Ok(LibraryType::Movie),
-        "tv" => Ok(LibraryType::Tv),
-        other => Err(ApiError::UnprocessableEntity(format!(
-            "media_type must be 'movie' or 'tv' (got '{other}')"
-        ))),
-    }
-}
-
-/// Search types for the explorer. An explicit `movie`/`tv` narrows the search;
-/// omitting the parameter searches both — the UI defaults to "all".
-fn parse_search_types(value: Option<&str>) -> Result<Vec<LibraryType>, ApiError> {
-    match value.map(str::trim) {
-        None | Some("") | Some("all") => Ok(vec![LibraryType::Movie, LibraryType::Tv]),
-        Some(other) => Ok(vec![parse_library_type(other)?]),
-    }
-}
-
-/// The request media type of a provider result; music/other are not
-/// requestable.
-fn request_media_type(media_type: &ProviderMediaType) -> Option<RequestMediaType> {
-    match media_type {
-        ProviderMediaType::Movie => Some(RequestMediaType::Movie),
-        ProviderMediaType::Tv => Some(RequestMediaType::Tv),
-        ProviderMediaType::Music | ProviderMediaType::Other(_) => None,
-    }
 }
 
 fn validate_query(value: &str) -> Result<String, ApiError> {
@@ -485,27 +401,6 @@ fn validate_provider_id(value: &str) -> Result<(), ApiError> {
     if value.len() > 256 || !crate::routes::admin::validate_provider_id_shape(value) {
         return Err(ApiError::UnprocessableEntity(
             "provider_id must be a single path-safe identifier".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn ensure_metadata_matches(
-    actual: &ProviderMediaType,
-    wanted: LibraryType,
-) -> Result<(), ApiError> {
-    let actual = match actual {
-        ProviderMediaType::Movie => LibraryType::Movie,
-        ProviderMediaType::Tv => LibraryType::Tv,
-        ProviderMediaType::Music | ProviderMediaType::Other(_) => {
-            return Err(ApiError::UnprocessableEntity(
-                "only movies and TV shows can be requested".into(),
-            ))
-        }
-    };
-    if actual != wanted {
-        return Err(ApiError::UnprocessableEntity(
-            "provider id does not match media_type".into(),
         ));
     }
     Ok(())

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { apiOk } from "@/test/api";
 import { renderWithProvider } from "@/test/render-page";
@@ -152,6 +152,40 @@ describe("ExploreTab", () => {
 
     expect(await screen.findByText(strings.requests.noResultsTitle)).toBeInTheDocument();
     expect(screen.queryByLabelText(strings.requests.manualTitle)).not.toBeInTheDocument();
+  });
+
+  it("falls back to a manual request when submit reports providers unavailable", async () => {
+    createMock.mockResolvedValue({
+      data: undefined,
+      error: { code: "service_unavailable", message: "no providers" },
+      response: new Response(),
+    });
+    renderExplore();
+    search("Inception");
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: strings.requests.requestTitle("Inception"),
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: strings.requests.send }));
+    expect(
+      await within(dialog).findByText(strings.requests.providerUnavailableTitle),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(strings.requests.manualTitle)).toHaveValue("Inception");
+
+    fireEvent.change(screen.getByLabelText(strings.requests.manualDescription), {
+      target: { value: "2010, Nolan" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: strings.requests.sendManual }));
+
+    await waitFor(() =>
+      expect(manualMock).toHaveBeenCalledWith({
+        title: "Inception",
+        description: "2010, Nolan",
+      }),
+    );
   });
 
   it("offers the manual fallback when providers are unavailable", async () => {

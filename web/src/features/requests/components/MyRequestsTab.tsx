@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -27,6 +27,12 @@ export function MyRequestsTab({ onExplore }: { onExplore: () => void }) {
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / REQUEST_PAGE_SIZE));
   const items = data?.items ?? [];
+
+  // A withdraw (here or in another tab via SSE) can shrink the list under the
+  // current page; land on the last valid page instead of showing "No requests".
+  useEffect(() => {
+    if (page > totalPages - 1) setPage(totalPages - 1);
+  }, [page, totalPages]);
 
   async function confirmWithdraw() {
     if (!withdrawTarget) return;
@@ -81,6 +87,7 @@ export function MyRequestsTab({ onExplore }: { onExplore: () => void }) {
             request={request}
             onWithdraw={(target) => {
               setWithdrawError(false);
+              setWithdrawn(false);
               setWithdrawTarget(target);
             }}
           />

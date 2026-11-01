@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -31,11 +31,13 @@ export function RequestComposerDialog({
   onCreated: (request: MediaRequest) => void;
 }) {
   const create = useCreateRequest();
+  const noteErrorId = useId();
   const [note, setNote] = useState("");
   const mediaType = mediaTypeLabel(candidate.media_type) ?? candidate.media_type;
   const showManual = create.isError && isProviderUnavailable(create.error);
 
-  function submit() {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     if (create.isPending) return;
     create.mutate(
       {
@@ -82,7 +84,7 @@ export function RequestComposerDialog({
           />
         </div>
       ) : (
-        <div className="space-y-5">
+        <form className="space-y-5" onSubmit={submit}>
           <div className="flex gap-3 rounded-lg border border-outline-variant/30 bg-surface-container p-3">
             <ArtImage
               src={candidate.poster_url}
@@ -130,11 +132,13 @@ export function RequestComposerDialog({
               onChange={(event) => setNote(event.target.value)}
               placeholder={strings.requests.notePlaceholder}
               maxLength={REQUEST_NOTE_MAX}
+              aria-invalid={create.isError || undefined}
+              aria-describedby={create.isError ? noteErrorId : undefined}
             />
           </div>
 
           {create.isError && (
-            <p role="alert" className="text-sm text-error">
+            <p id={noteErrorId} role="alert" className="text-sm text-error">
               {providerErrorCopy(create.error)}
             </p>
           )}
@@ -143,16 +147,11 @@ export function RequestComposerDialog({
             <Button type="button" variant="ghost" onClick={onClose}>
               {strings.common.cancel}
             </Button>
-            <Button
-              type="button"
-              variant="accent"
-              onClick={submit}
-              disabled={create.isPending}
-            >
+            <Button type="submit" variant="accent" disabled={create.isPending}>
               {create.isPending ? strings.requests.sending : strings.requests.send}
             </Button>
           </div>
-        </div>
+        </form>
       )}
     </Dialog>
   );

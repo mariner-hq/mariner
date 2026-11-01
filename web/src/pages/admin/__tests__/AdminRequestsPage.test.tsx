@@ -174,6 +174,37 @@ describe("AdminRequestsPage", () => {
     );
   });
 
+  it("falls back to the last valid page when a resolve shrinks the list", async () => {
+    const rows = Array.from({ length: 21 }, (_, index) =>
+      makeRow({ request: makeRequest({ id: `req-${index}`, title: `Title ${index}` }) }),
+    );
+    let resolved = false;
+    listMock.mockImplementation(({ page }: { page: number }) => {
+      const total = resolved ? 20 : 21;
+      const items = resolved
+        ? page === 0
+          ? rows.slice(0, 20)
+          : []
+        : page === 0
+          ? rows.slice(0, 20)
+          : rows.slice(20);
+      return apiOk({ items, total, page, per_page: 20, pending_count: total });
+    });
+    resolveMock.mockImplementation(async () => {
+      resolved = true;
+      return apiOk(makeRequest({ status: "added", resolved_at: 1 }));
+    });
+
+    renderAdminRequests();
+    await screen.findByText("Title 0");
+    fireEvent.click(screen.getByRole("button", { name: strings.common.pagination.next }));
+    await screen.findByText("Title 20");
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.requests.markAdded }));
+
+    await waitFor(() => expect(screen.getByText("Title 0")).toBeInTheDocument());
+    expect(screen.queryByText(strings.admin.requests.emptyFilter)).not.toBeInTheDocument();
+  });
+
   it("shows the per-filter empty state", async () => {
     listMock.mockResolvedValue(apiOk(listPage([], 0)));
     renderAdminRequests("/admin/requests?filter=pending");

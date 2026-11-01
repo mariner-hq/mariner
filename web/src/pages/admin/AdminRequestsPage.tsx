@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Check, ExternalLink, Library, Search, X } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
@@ -36,13 +36,20 @@ export function AdminRequestsPage() {
   const [declineTarget, setDeclineTarget] = useState<AdminMediaRequest | null>(null);
   const [declineError, setDeclineError] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const { data, isPending, isError, refetch } = useAdminRequests(filter, page);
   const resolve = useResolveRequest();
 
-  const items = data?.items ?? [];
+  const { data, isPending, isError, refetch } = useAdminRequests(filter, page);
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / ADMIN_REQUEST_PAGE_SIZE));
+  const items = data?.items ?? [];
   const pendingCount = data?.pending_count ?? 0;
+
+  // A resolve or an SSE removal can shrink the list under the current page.
+  // Fall back to the last valid page instead of stranding the admin on an
+  // empty one (the empty state has no pagination).
+  useEffect(() => {
+    if (page > totalPages - 1) setPage(totalPages - 1);
+  }, [page, totalPages]);
 
   const tabs = REQUEST_FILTERS.map((id) => ({
     id,
@@ -51,6 +58,7 @@ export function AdminRequestsPage() {
 
   function changeFilter(next: RequestFilter) {
     setPage(0);
+    setActionError(null);
     void navigate({ to: "/admin/requests", search: { filter: next } });
   }
 
@@ -287,14 +295,16 @@ export function AdminRequestsPage() {
               })}
             </TableBody>
           </Table>
-
-          <Pagination
-            page={page + 1}
-            totalPages={totalPages}
-            onPrevious={() => setPage((current) => Math.max(0, current - 1))}
-            onNext={() => setPage((current) => current + 1)}
-          />
         </>
+      )}
+
+      {!isPending && !isError && (
+        <Pagination
+          page={page + 1}
+          totalPages={totalPages}
+          onPrevious={() => setPage((current) => Math.max(0, current - 1))}
+          onNext={() => setPage((current) => current + 1)}
+        />
       )}
 
       <ConfirmDialog

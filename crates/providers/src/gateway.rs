@@ -254,15 +254,6 @@ impl Gateway {
             .map(|p| p.name().to_owned())
     }
 
-    /// The configured match-provider names for one library type, in config
-    /// order. Empty when that type has no providers.
-    pub fn match_provider_names_for(&self, library_type: &LibraryType) -> Vec<String> {
-        self.match_providers
-            .get(library_type)
-            .map(|providers| providers.iter().map(|p| p.name().to_owned()).collect())
-            .unwrap_or_default()
-    }
-
     /// Best-effort meta-search across every configured match provider for one
     /// library type — the request dialog's provider search.
     ///
@@ -1904,10 +1895,6 @@ mod tests {
         });
         let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![alpha, beta]);
 
-        assert_eq!(
-            gateway.match_provider_names_for(&LibraryType::Movie),
-            vec!["alpha".to_owned(), "beta".to_owned()]
-        );
         let candidates = gateway
             .search_candidates("inception", &LibraryType::Movie)
             .await

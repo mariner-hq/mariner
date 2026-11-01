@@ -4500,6 +4500,11 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        /**
+         * @description The media type of a provider request, on the wire.
+         * @enum {string}
+         */
+        MediaRequestMediaType: "movie" | "tv";
         /** @description One request row, shared by the requester list and the admin inbox. */
         MediaRequestResponse: {
             content_rating?: string | null;
@@ -4515,8 +4520,7 @@ export interface components {
              */
             existing_entity_id?: string | null;
             id: string;
-            /** @description `"movie"` / `"tv"`; null for manual requests. */
-            media_type?: string | null;
+            media_type?: null | components["schemas"]["MediaRequestMediaType"];
             note?: string | null;
             /** @description Provider synopsis only. */
             overview?: string | null;
@@ -4528,10 +4532,8 @@ export interface components {
             resolved_at?: number | null;
             /** Format: int64 */
             runtime_minutes?: number | null;
-            /** @description `"provider"` or `"manual"`. */
-            source: string;
-            /** @description `"pending"`, `"added"`, `"declined"`, or `"exists"`. */
-            status: string;
+            source: components["schemas"]["MediaRequestSource"];
+            status: components["schemas"]["MediaRequestStatus"];
             title: string;
             /** Format: int64 */
             updated_at: number;
@@ -4542,6 +4544,16 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        /**
+         * @description Where a request came from, on the wire.
+         * @enum {string}
+         */
+        MediaRequestSource: "provider" | "manual";
+        /**
+         * @description A request lifecycle state, on the wire.
+         * @enum {string}
+         */
+        MediaRequestStatus: "pending" | "added" | "declined" | "exists";
         MergeDeviceRequest: {
             /** @description The device to merge this one into (both must belong to the caller). */
             target_id: string;
@@ -5029,6 +5041,11 @@ export interface components {
             /** @description New user-facing name; `null` clears it. */
             name?: string | null;
         };
+        /**
+         * @description The admin resolution action.
+         * @enum {string}
+         */
+        ResolveAction: "added" | "declined" | "exists";
         /** @description Body for `POST /admin/duplicates/resolve`. */
         ResolveDuplicatesRequest: {
             action: components["schemas"]["DuplicateResolutionAction"];
@@ -5038,8 +5055,7 @@ export interface components {
         };
         /** @description Body for the admin resolve action. */
         ResolveMediaRequestRequest: {
-            /** @description `"added"`, `"declined"`, or `"exists"`. */
-            action: string;
+            action: components["schemas"]["ResolveAction"];
         };
         /** @description Restore-accepted response — the UI shows the restart banner. */
         RestoreAcceptedResponse: {

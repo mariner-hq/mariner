@@ -13857,6 +13857,14 @@
           }
         }
       },
+      "MediaRequestMediaType": {
+        "type": "string",
+        "description": "The media type of a provider request, on the wire.",
+        "enum": [
+          "movie",
+          "tv"
+        ]
+      },
       "MediaRequestResponse": {
         "type": "object",
         "description": "One request row, shared by the requester list and the admin inbox.",
@@ -13897,11 +13905,15 @@
             "type": "string"
           },
           "media_type": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`\"movie\"` / `\"tv\"`; null for manual requests."
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MediaRequestMediaType",
+                "description": "Null for manual requests."
+              }
+            ]
           },
           "note": {
             "type": [
@@ -13955,12 +13967,10 @@
             "format": "int64"
           },
           "source": {
-            "type": "string",
-            "description": "`\"provider\"` or `\"manual\"`."
+            "$ref": "#/components/schemas/MediaRequestSource"
           },
           "status": {
-            "type": "string",
-            "description": "`\"pending\"`, `\"added\"`, `\"declined\"`, or `\"exists\"`."
+            "$ref": "#/components/schemas/MediaRequestStatus"
           },
           "title": {
             "type": "string"
@@ -13991,6 +14001,24 @@
             "format": "int64"
           }
         }
+      },
+      "MediaRequestSource": {
+        "type": "string",
+        "description": "Where a request came from, on the wire.",
+        "enum": [
+          "provider",
+          "manual"
+        ]
+      },
+      "MediaRequestStatus": {
+        "type": "string",
+        "description": "A request lifecycle state, on the wire.",
+        "enum": [
+          "pending",
+          "added",
+          "declined",
+          "exists"
+        ]
       },
       "MergeDeviceRequest": {
         "type": "object",
@@ -15167,6 +15195,15 @@
           }
         }
       },
+      "ResolveAction": {
+        "type": "string",
+        "description": "The admin resolution action.",
+        "enum": [
+          "added",
+          "declined",
+          "exists"
+        ]
+      },
       "ResolveDuplicatesRequest": {
         "type": "object",
         "description": "Body for `POST /admin/duplicates/resolve`.",
@@ -15198,8 +15235,7 @@
         ],
         "properties": {
           "action": {
-            "type": "string",
-            "description": "`\"added\"`, `\"declined\"`, or `\"exists\"`."
+            "$ref": "#/components/schemas/ResolveAction"
           }
         }
       },
@@ -17455,12 +17491,12 @@
       "description": "Guest access — token-scoped browse and stream via a share link"
     },
     {
-      "name": "requests",
-      "description": "Media requests — provider search, manual fallback, and the admin inbox"
-    },
-    {
       "name": "downloads",
       "description": "Offline downloads — request, serve, and manage cached download files"
+    },
+    {
+      "name": "requests",
+      "description": "Media requests — provider search, manual fallback, and the admin inbox"
     },
     {
       "name": "events",

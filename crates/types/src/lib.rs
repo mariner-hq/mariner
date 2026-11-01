@@ -26,7 +26,7 @@ pub use enums::{
 pub use helpers::{iso_date_to_epoch, truncate_chars};
 pub use markers::{refine_run_start, BlackRun, START_REFINE_BACK, START_REFINE_GAP};
 pub use naming::ParsedFilename;
-pub use normalize::normalize_name;
+pub use normalize::{bounded_https_url, normalize_name};
 pub use probe::{
     classify_chapter, ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo,
 };

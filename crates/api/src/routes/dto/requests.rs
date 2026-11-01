@@ -1,8 +1,66 @@
 //! Media-request DTOs — provider search, manual fallback, and the two inboxes.
 
-use mariner_core::{AdminMediaRequest, MediaRequest, ProviderCandidate, ProviderMediaType};
+use mariner_core::{
+    AdminMediaRequest, MediaRequest, ProviderCandidate, ProviderMediaType, RequestMediaType,
+    RequestSource, RequestStatus,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+/// Where a request came from, on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaRequestSource {
+    Provider,
+    Manual,
+}
+
+impl From<RequestSource> for MediaRequestSource {
+    fn from(source: RequestSource) -> Self {
+        match source {
+            RequestSource::Provider => Self::Provider,
+            RequestSource::Manual => Self::Manual,
+        }
+    }
+}
+
+/// The media type of a provider request, on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaRequestMediaType {
+    Movie,
+    Tv,
+}
+
+impl From<RequestMediaType> for MediaRequestMediaType {
+    fn from(media_type: RequestMediaType) -> Self {
+        match media_type {
+            RequestMediaType::Movie => Self::Movie,
+            RequestMediaType::Tv => Self::Tv,
+        }
+    }
+}
+
+/// A request lifecycle state, on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaRequestStatus {
+    Pending,
+    Added,
+    Declined,
+    Exists,
+}
+
+impl From<RequestStatus> for MediaRequestStatus {
+    fn from(status: RequestStatus) -> Self {
+        match status {
+            RequestStatus::Pending => Self::Pending,
+            RequestStatus::Added => Self::Added,
+            RequestStatus::Declined => Self::Declined,
+            RequestStatus::Exists => Self::Exists,
+        }
+    }
+}
 
 /// One provider search hit shown in the request explorer.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -33,7 +91,9 @@ impl MediaRequestCandidateResponse {
             year: candidate.year,
             media_type: provider_media_type(&candidate.media_type),
             overview: candidate.overview.clone(),
-            poster_url: candidate.poster_url.clone(),
+            poster_url: mariner_core::services::request::bounded_candidate_poster(
+                candidate.poster_url.as_deref(),
+            ),
             in_library,
         }
     }
@@ -66,15 +126,14 @@ pub struct CreateManualMediaRequestRequest {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct MediaRequestResponse {
     pub id: String,
-    /// `"provider"` or `"manual"`.
-    pub source: String,
+    pub source: MediaRequestSource,
     pub title: String,
     /// Manual fallback only.
     pub description: Option<String>,
     pub provider: Option<String>,
     pub provider_id: Option<String>,
-    /// `"movie"` / `"tv"`; null for manual requests.
-    pub media_type: Option<String>,
+    /// Null for manual requests.
+    pub media_type: Option<MediaRequestMediaType>,
     /// Provider synopsis only.
     pub overview: Option<String>,
     pub year: Option<i64>,
@@ -85,8 +144,7 @@ pub struct MediaRequestResponse {
     pub vote_average: Option<f64>,
     pub vote_count: Option<i64>,
     pub note: Option<String>,
-    /// `"pending"`, `"added"`, `"declined"`, or `"exists"`.
-    pub status: String,
+    pub status: MediaRequestStatus,
     pub created_at: i64,
     pub updated_at: i64,
     pub resolved_at: Option<i64>,
@@ -101,12 +159,12 @@ impl MediaRequestResponse {
     pub fn from_request(request: &MediaRequest, existing_entity_id: Option<String>) -> Self {
         Self {
             id: request.id.to_string(),
-            source: request.source.as_str().to_owned(),
+            source: request.source.into(),
             title: request.title.clone(),
             description: request.description.clone(),
             provider: request.provider.clone(),
             provider_id: request.provider_id.clone(),
-            media_type: request.media_type.map(|kind| kind.as_str().to_owned()),
+            media_type: request.media_type.map(Into::into),
             overview: request.overview.clone(),
             year: request.year,
             poster_url: request.poster_url.clone(),
@@ -116,7 +174,7 @@ impl MediaRequestResponse {
             vote_average: request.vote_average,
             vote_count: request.vote_count,
             note: request.note.clone(),
-            status: request.status.as_str().to_owned(),
+            status: request.status.into(),
             created_at: request.created_at,
             updated_at: request.updated_at,
             resolved_at: request.resolved_at,
@@ -202,11 +260,19 @@ impl AdminMediaRequestListResponse {
     }
 }
 
+/// The admin resolution action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolveAction {
+    Added,
+    Declined,
+    Exists,
+}
+
 /// Body for the admin resolve action.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ResolveMediaRequestRequest {
-    /// `"added"`, `"declined"`, or `"exists"`.
-    pub action: String,
+    pub action: ResolveAction,
 }
 
 fn provider_media_type(media_type: &ProviderMediaType) -> String {

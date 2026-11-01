@@ -8,6 +8,7 @@ import { assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { requestKeys } from "@/lib/query-keys";
 import { useSseEvents } from "@/hooks/use-event-source";
+import { useCurrentUser } from "@/hooks/use-auth";
 import type { components } from "@/types/api";
 import type { RequestAction, RequestStatus } from "@/features/requests/lib/request-utils";
 
@@ -72,11 +73,22 @@ export function useResolveRequest() {
  *  upstream provider call. */
 export function useRequestEventsSync(): void {
   const queryClient = useQueryClient();
+  const { data: user } = useCurrentUser();
+  const userId = user?.id;
+  const isAdmin = user?.is_admin ?? false;
   useSseEvents(
     ["media_request.created", "media_request.resolved", "media_request.withdrawn"],
-    () => {
-      void queryClient.invalidateQueries({ queryKey: requestKeys.mineAll });
-      void queryClient.invalidateQueries({ queryKey: requestKeys.adminAll });
+    (payload) => {
+      // The stream is global; only the requester's own inbox changed. Unknown
+      // payload owners stay conservative (refresh), matching the old behavior.
+      const owner = typeof payload.user_id === "string" ? payload.user_id : null;
+      if (owner == null || userId == null || owner === userId) {
+        void queryClient.invalidateQueries({ queryKey: requestKeys.mineAll });
+      }
+      // The admin inbox and badge see every request.
+      if (isAdmin) {
+        void queryClient.invalidateQueries({ queryKey: requestKeys.adminAll });
+      }
     },
   );
 }

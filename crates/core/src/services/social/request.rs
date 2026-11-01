@@ -6,9 +6,9 @@
 //! title and description. Neither creates or mutates a catalog row.
 
 use crate::events::{EventBus, MediaRequestCreated, MediaRequestResolved, MediaRequestWithdrawn};
-use crate::services::{ServiceError, Viewer};
+use crate::services::{EnrichmentError, EnrichmentService, ServiceError, Viewer};
 use crate::util;
-use crate::{MediaRequestId, UserId};
+use crate::{GatewayError, LibraryType, MediaRequestId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::media_request::{
     self, AdminMediaRequest, MediaRequest, NewMediaRequest, RequestMediaType, RequestSource,
@@ -16,7 +16,7 @@ use mariner_db::models::media_request::{
 };
 use mariner_db::models::provider_id::{self, ProviderIdEntity};
 use mariner_db::write_actor::WriteActorHandle;
-use mariner_providers::{ProviderMediaType, ProviderMetadata};
+use mariner_providers::{ProviderCandidate, ProviderMediaType, ProviderMetadata};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 
@@ -36,6 +36,10 @@ pub const MAX_OVERVIEW_CHARS: usize = 4000;
 /// Longest accepted poster URL. The artwork loads in every inbox viewer's
 /// browser, so anything absurd is dropped rather than stored.
 pub const MAX_POSTER_URL_CHARS: usize = 2048;
+/// Provider release date is an ISO date; bound it anyway.
+pub const MAX_RELEASE_DATE_CHARS: usize = 64;
+/// Provider content rating is a short label; bound it anyway.
+pub const MAX_CONTENT_RATING_CHARS: usize = 32;
 
 /// Normalize stored user/provider text for display: drop control characters
 /// (which can spoof tables via bidi overrides) and collapse newline runs,
@@ -66,17 +70,15 @@ fn sanitize_text(value: &str) -> String {
     out.trim().to_owned()
 }
 
-/// Artwork must be an https URL of bounded length: the snapshot is rendered
-/// directly by every viewer, and the CSP only permits https images anyway.
+/// Bound a provider-supplied artwork URL for a request response or snapshot.
+/// The CSP only permits https images, and every viewer's browser loads the
+/// URL directly.
+pub fn bounded_candidate_poster(value: Option<&str>) -> Option<String> {
+    mariner_types::bounded_https_url(value, MAX_POSTER_URL_CHARS)
+}
+
 fn sanitize_poster_url(value: Option<&str>) -> Option<String> {
-    let value = value?.trim();
-    if value.is_empty() || value.chars().count() > MAX_POSTER_URL_CHARS {
-        return None;
-    }
-    if !value.starts_with("https://") {
-        return None;
-    }
-    Some(value.to_owned())
+    bounded_candidate_poster(value)
 }
 
 /// Media-request capability.
@@ -161,8 +163,14 @@ impl MediaRequestService {
             year: metadata.year,
             poster_url: sanitize_poster_url(metadata.poster_url.as_deref()),
             runtime_minutes: metadata.runtime,
-            release_date: metadata.release_date.clone(),
-            content_rating: metadata.content_rating.clone(),
+            release_date: metadata
+                .release_date
+                .as_deref()
+                .map(|value| truncate(&sanitize_text(value), MAX_RELEASE_DATE_CHARS)),
+            content_rating: metadata
+                .content_rating
+                .as_deref()
+                .map(|value| truncate(&sanitize_text(value), MAX_CONTENT_RATING_CHARS)),
             vote_average: metadata.vote_average,
             vote_count: metadata.vote_count,
             note: normalize_note(note)?,
@@ -294,6 +302,108 @@ impl MediaRequestService {
             viewer.restriction(),
         )
         .await?)
+    }
+
+    /// Explorer search: one provider meta-search per requested media type
+    /// (movies + TV when `media_type` is omitted), merged with the
+    /// viewer-scoped "owned" flag. Returns `503`-mapped errors when no
+    /// provider answered for any requested type, so the client offers the
+    /// manual fallback.
+    pub async fn search_candidates(
+        &self,
+        enrichment: &EnrichmentService,
+        query: &str,
+        media_type: Option<&str>,
+        viewer: &Viewer,
+    ) -> Result<Vec<(ProviderCandidate, bool)>, ServiceError> {
+        let library_types = requested_types(media_type)?;
+
+        let mut candidates = Vec::new();
+        let mut no_provider = 0usize;
+        let mut last_error: Option<EnrichmentError> = None;
+        for library_type in &library_types {
+            match enrichment.search_candidates(query, *library_type).await {
+                Ok(mut hits) => candidates.append(&mut hits),
+                Err(EnrichmentError::Gateway(GatewayError::NoMatchProvider(_))) => {
+                    no_provider += 1;
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        if candidates.is_empty() {
+            if let Some(error) = last_error {
+                return Err(ServiceError::Enrichment(error));
+            }
+            if no_provider == library_types.len() {
+                // The provider path is disabled; the client must offer the
+                // manual fallback.
+                return Err(ServiceError::Enrichment(EnrichmentError::Gateway(
+                    GatewayError::NoMatchProvider(
+                        library_types.first().copied().unwrap_or(LibraryType::Movie),
+                    ),
+                )));
+            }
+        }
+
+        let mut in_library = HashSet::new();
+        for media_type in [RequestMediaType::Movie, RequestMediaType::Tv] {
+            let keys: Vec<(String, String)> = candidates
+                .iter()
+                .filter(|candidate| request_type_of(&candidate.media_type) == Some(media_type))
+                .map(|candidate| (candidate.provider.clone(), candidate.provider_id.clone()))
+                .collect();
+            if keys.is_empty() {
+                continue;
+            }
+            in_library.extend(
+                self.existing_library_keys(media_type, &keys, viewer)
+                    .await?,
+            );
+        }
+
+        Ok(candidates
+            .into_iter()
+            .map(|candidate| {
+                let owned = in_library
+                    .contains(&(candidate.provider.clone(), candidate.provider_id.clone()));
+                (candidate, owned)
+            })
+            .collect())
+    }
+
+    /// Create a request from a selected provider candidate. The service owns
+    /// the fetch → media-type match → snapshot sequence; the handler only
+    /// validates transport shape.
+    pub async fn create_from_candidate(
+        &self,
+        enrichment: &EnrichmentService,
+        requested_by: UserId,
+        provider: &str,
+        provider_id: &str,
+        media_type: &str,
+        note: Option<&str>,
+    ) -> Result<MediaRequest, ServiceError> {
+        let library_type = requested_type(media_type)?;
+        let metadata = enrichment
+            .fetch_candidate_summary(provider, provider_id, library_type)
+            .await?;
+        let expected = match library_type {
+            LibraryType::Movie => RequestMediaType::Movie,
+            LibraryType::Tv => RequestMediaType::Tv,
+            // `requested_type` only returns Movie/Tv.
+            LibraryType::Music | LibraryType::Other => {
+                return Err(ServiceError::InvalidInput(
+                    "media_type must be 'movie' or 'tv'".into(),
+                ))
+            }
+        };
+        if provider_media_type(&metadata.media_type)? != expected {
+            return Err(ServiceError::InvalidInput(
+                "provider id does not match media_type".into(),
+            ));
+        }
+        self.create_from_provider(requested_by, &metadata, note)
+            .await
     }
 
     /// Pair each provider request with the library entity its provider key
@@ -433,6 +543,35 @@ impl MediaRequestService {
             })
             .await;
         }
+    }
+}
+
+/// The request media type of a provider result; music/other are not
+/// requestable.
+fn request_type_of(media_type: &ProviderMediaType) -> Option<RequestMediaType> {
+    match media_type {
+        ProviderMediaType::Movie => Some(RequestMediaType::Movie),
+        ProviderMediaType::Tv => Some(RequestMediaType::Tv),
+        ProviderMediaType::Music | ProviderMediaType::Other(_) => None,
+    }
+}
+
+/// Parse the explorer's "all / movie / tv" filter.
+fn requested_types(media_type: Option<&str>) -> Result<Vec<LibraryType>, ServiceError> {
+    match media_type.map(str::trim) {
+        None | Some("") | Some("all") => Ok(vec![LibraryType::Movie, LibraryType::Tv]),
+        Some(other) => Ok(vec![requested_type(other)?]),
+    }
+}
+
+/// Parse one requestable media type.
+fn requested_type(media_type: &str) -> Result<LibraryType, ServiceError> {
+    match media_type.trim() {
+        "movie" => Ok(LibraryType::Movie),
+        "tv" => Ok(LibraryType::Tv),
+        other => Err(ServiceError::InvalidInput(format!(
+            "media_type must be 'movie' or 'tv' (got '{other}')"
+        ))),
     }
 }
 

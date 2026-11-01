@@ -29,13 +29,13 @@ third-party clients. They must never drift from the real router.
    (system → auth → me → sessions → settings → users → libraries → browse →
    items → search → genres → people → shows → music → streaming → subtitles →
    playback → favorites → collections → smart-playlists → metadata →
-   enrichment → share-tokens → share → downloads -- this order is the
-   reading order in the Scalar UI sidebar; `me` sits directly after `auth`
+   enrichment → share-tokens → share → downloads → requests -- this order is
+   the reading order in the Scalar UI sidebar; `me` sits directly after `auth`
    (the signed-in caller's own self-service surface, amended MAR-155),
    `sessions`/`settings` sit with auth where the journey reaches them,
-   `downloads` follows share as the last user-facing media feature, and the
+   `downloads` and `requests` are the last user-facing media features, and the
    ops tags -- events, webhooks, admin, backups -- form a deliberate tail
-   after it, never interleaved into the media journey).
+   after them, never interleaved into the media journey).
 3. **Sub-router convention** -- Every route module exposes `pub fn
    router() -> Router<AppState>` registering its full paths. `routes/mod.rs`
    composes via `Router::merge`. The `#[utoipa::path]` path string and
