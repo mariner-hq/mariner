@@ -174,8 +174,12 @@ async fn per_kind_concurrency_is_respected() {
         .id
         .clone();
 
-    // Give the dispatcher a moment to start exactly one worker.
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    // Wait for the dispatcher to start the first worker (instrumented builds
+    // are slow; a fixed sleep would be flaky).
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while active.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(
         peak.load(Ordering::SeqCst),
         1,
@@ -485,8 +489,7 @@ async fn politeness_parks_without_holding_a_slot() {
         .job()
         .id
         .clone();
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    let parked = service.get(&id).await.expect("read");
+    let parked = wait_until(&service, &id, |job| job.waiting_reason.is_some()).await;
     assert_eq!(
         parked.status,
         JobStatus::Queued,
