@@ -45,12 +45,16 @@ import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 25;
 
-const STATUS_VARIANTS: Record<string, "muted" | "accent" | "warning" | "destructive" | "outline"> = {
+const STATUS_VARIANTS: Record<
+  string,
+  "muted" | "accent" | "warning" | "destructive" | "outline" | "default"
+> = {
   queued: "outline",
-  running: "accent",
-  succeeded: "muted",
+  // In-progress is informational, not success: reserve the accent for done.
+  running: "default",
+  succeeded: "accent",
   failed: "destructive",
-  cancelled: "warning",
+  cancelled: "muted",
 };
 
 /** The job's human status: the parked label beats "running" for a waiting job. */
@@ -61,7 +65,9 @@ function statusLabel(job: JobRow): string {
   return strings.admin.queue.statusLabels[job.status] ?? strings.admin.queue.unknownStatus;
 }
 
-function statusVariant(job: JobRow): "muted" | "accent" | "warning" | "destructive" | "outline" {
+function statusVariant(
+  job: JobRow,
+): "muted" | "accent" | "warning" | "destructive" | "outline" | "default" {
   if (job.waiting_reason != null) {
     return "outline";
   }
@@ -307,7 +313,15 @@ function RunRow({ run }: { run: JobRun }) {
       </TableCell>
       <TableCell>
         <Badge
-          variant={run.status === "failed" ? "destructive" : run.status === "succeeded" ? "muted" : "warning"}
+          variant={
+            run.status === "succeeded"
+              ? "accent"
+              : run.status === "failed"
+                ? "destructive"
+                : run.status === "cancelled"
+                  ? "muted"
+                  : "warning"
+          }
           dot
         >
           {strings.admin.queue.runStatusLabels[run.status] ?? run.status}

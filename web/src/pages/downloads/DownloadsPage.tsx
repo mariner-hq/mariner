@@ -15,13 +15,17 @@ import {
 import { formatBytes, formatDate } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
-const STATUS_VARIANT: Record<string, "muted" | "accent" | "warning" | "destructive" | "outline"> = {
+const STATUS_VARIANT: Record<
+  string,
+  "muted" | "accent" | "warning" | "destructive" | "outline" | "default"
+> = {
   queued: "outline",
   waiting: "outline",
-  preparing: "accent",
-  ready: "muted",
+  // In-progress is informational, not success: reserve the accent for ready.
+  preparing: "default",
+  ready: "accent",
   failed: "destructive",
-  cancelled: "warning",
+  cancelled: "muted",
 };
 
 function isActive(row: DownloadRow): boolean {

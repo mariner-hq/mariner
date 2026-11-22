@@ -371,7 +371,15 @@ export function AdminScheduledTasksPage() {
                     </TableCell>
                     <TableCell>
                       {task.last_status ? (
-                        <Badge variant={task.last_status === "failed" ? "muted" : "accent"}>
+                        <Badge
+                          variant={
+                            task.last_status === "failed"
+                              ? "destructive"
+                              : task.last_status === "succeeded"
+                                ? "accent"
+                                : "muted"
+                          }
+                        >
                           {task.last_status}
                         </Badge>
                       ) : (
@@ -579,7 +587,17 @@ function RunHistory({ taskId }: { taskId: string | null }) {
       {runs.map((entry) => (
         <li key={entry.id} className="rounded-lg border border-outline-variant/40 px-3 py-2">
           <div className="flex items-center justify-between gap-2">
-            <Badge variant={entry.status === "failed" ? "muted" : "accent"}>{entry.status}</Badge>
+            <Badge
+                      variant={
+                        entry.status === "failed"
+                          ? "destructive"
+                          : entry.status === "succeeded"
+                            ? "accent"
+                            : "muted"
+                      }
+                    >
+                      {entry.status}
+                    </Badge>
             <span className="text-xs text-on-surface-variant">
               {formatRelativeTime(entry.started_at)}
             </span>
