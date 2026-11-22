@@ -18,7 +18,9 @@ use axum::response::Response;
 use axum::{Json, Router};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::QueueService;
-use mariner_core::services::{DownloadActor, DownloadRequest as ServiceRequest, DownloadService};
+use mariner_core::services::{
+    DownloadActor, DownloadRequest as ServiceRequest, DownloadService, DownloadServiceError,
+};
 use mariner_core::{DownloadId, ItemId, SubtitleId};
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -421,14 +423,25 @@ async fn delete_download(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let download_id = DownloadId::parse_str(&id)?;
-    let view = service
+    let view = match service
         .get_owned(
             auth.user.id.clone(),
             download_id.clone(),
             restriction(&auth).as_ref(),
             auth.is_admin(),
         )
-        .await?;
+        .await
+    {
+        Ok(view) => view,
+        // Already removed by another client or the retention pass: DELETE is
+        // idempotent so a stale UI row converges instead of surfacing a 404.
+        Err(
+            DownloadServiceError::DownloadNotFound(_) | DownloadServiceError::DownloadExpired(_),
+        ) => {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+        Err(error) => return Err(error.into()),
+    };
     if let Some(job_id) = view.download.job_id.as_ref() {
         let _ = queue
             .cancel(job_id, Some(&auth.user.id), auth.is_admin())
@@ -507,9 +520,18 @@ async fn delete_admin_download(
 ) -> Result<StatusCode, ApiError> {
     require_admin(&auth)?;
     let download_id = DownloadId::parse_str(&id)?;
-    let view = service
+    let view = match service
         .get_owned(auth.user.id.clone(), download_id.clone(), None, true)
-        .await?;
+        .await
+    {
+        Ok(view) => view,
+        Err(
+            DownloadServiceError::DownloadNotFound(_) | DownloadServiceError::DownloadExpired(_),
+        ) => {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+        Err(error) => return Err(error.into()),
+    };
     if let Some(job_id) = view.download.job_id.as_ref() {
         let _ = queue.cancel(job_id, Some(&auth.user.id), true).await;
     }

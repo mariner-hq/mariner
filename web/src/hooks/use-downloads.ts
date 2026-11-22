@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { downloadKeys } from "@/lib/query-keys";
+import { adminDownloadKeys, downloadKeys, jobKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
 
 export type DownloadResponse = components["schemas"]["DownloadResponse"];
@@ -92,14 +92,17 @@ export function useDownloads() {
       const downloads = assertOk(await client.downloads.list.get({}));
       return downloads.map(toDownloadRow);
     },
-    // Preparation progress is numeric and persisted at most 1/s.
+    // Preparation progress is numeric and persisted at most 1/s. Keep polling
+    // while the page is open even when idle: another device (or an admin
+    // cancelling in the queue) can change this list without a local mutation.
     refetchInterval: (query) => {
       const rows = query.state.data;
       const active = rows?.some(
         (row) => row.status === "queued" || row.status === "waiting" || row.status === "preparing",
       );
-      return active ? 2_000 : false;
+      return active ? 2_000 : 5_000;
     },
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -134,6 +137,7 @@ export function useRequestDownload(itemId: string) {
       ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+      void queryClient.invalidateQueries({ queryKey: jobKeys.all });
     },
   });
 }
@@ -145,6 +149,7 @@ export function useCancelDownload() {
     mutationFn: async (id: string) => assertOk(await client.downloads.cancel.post(id)),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+      void queryClient.invalidateQueries({ queryKey: jobKeys.all });
     },
   });
 }
@@ -156,6 +161,7 @@ export function useRetryDownload() {
     mutationFn: async (id: string) => assertOk(await client.downloads.retry.post(id)),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+      void queryClient.invalidateQueries({ queryKey: jobKeys.all });
     },
   });
 }
@@ -167,6 +173,8 @@ export function useDeleteDownload() {
     mutationFn: async (id: string) => assertOk(await client.downloads.deleteById.delete(id)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+      void queryClient.invalidateQueries({ queryKey: jobKeys.all });
+      void queryClient.invalidateQueries({ queryKey: adminDownloadKeys.all });
     },
   });
 }

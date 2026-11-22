@@ -8,5 +8,9 @@ export function useSystemInfo() {
   return useQuery({
     queryKey: systemKeys.info,
     queryFn: async () => assertOk(await client.system.info.get()),
+    // The overview's counters include active sessions and downloads, which
+    // change from other clients — keep the dashboard live.
+    refetchInterval: 10_000,
+    refetchOnWindowFocus: true,
   });
 }

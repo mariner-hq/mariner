@@ -465,6 +465,24 @@ async fn run() {
     } else {
         None
     };
+    // Prepared copies reuse the resolved encoding mechanism (HLS and downloads
+    // never drift). Verify each codec's encoder with the same probe as HLS so a
+    // device that cannot actually encode HEVC/AV1 falls back to software
+    // before a user queues a copy, not when it runs.
+    let mut download_encoders = mariner_core::services::DownloadEncoders::resolve(
+        if encode_reason.is_none() && config.hardware.encoding.enabled {
+            Some(encode_mechanism)
+        } else {
+            None
+        },
+        encode_device,
+    );
+    download_encoders.verify(config.hardware.probe).await;
+    tracing::info!(
+        codecs = ?download_encoders.hardware_codecs(),
+        "download hardware encoders"
+    );
+
     tracing::info!(
         encoding_enabled = config.hardware.encoding.enabled,
         encoding_device = %config.hardware.encoding.device,
@@ -747,6 +765,7 @@ async fn run() {
             &config,
             config_store.clone(),
             write_actor_handle.clone(),
+            download_encoders,
         )
         .with_subtitle_service(subtitle_service),
     );
@@ -1595,6 +1614,7 @@ fn wire_download_service(
     config: &Config,
     config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
     write_actor: mariner_core::WriteActorHandle,
+    encoders: mariner_core::services::DownloadEncoders,
 ) -> DownloadService {
     if let Err(e) = std::fs::create_dir_all(&config.downloads.cache_dir) {
         tracing::warn!(
@@ -1624,6 +1644,7 @@ fn wire_download_service(
             min_free_bytes: config.downloads.min_free_bytes,
             max_cache_bytes: config.downloads.max_cache_bytes,
         })
+        .with_encoders(encoders)
         .with_write_actor(write_actor)
 }
 

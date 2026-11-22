@@ -12142,11 +12142,16 @@
         "required": [
           "video_codec",
           "container",
-          "label"
+          "label",
+          "hardware"
         ],
         "properties": {
           "container": {
             "type": "string"
+          },
+          "hardware": {
+            "type": "boolean",
+            "description": "True when this copy will be encoded on the GPU."
           },
           "label": {
             "type": "string"

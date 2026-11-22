@@ -46,9 +46,9 @@ pub use collection::{CollectionService, CollectionWithCount};
 pub use db_maintenance::DbMaintenance;
 pub use device::{parse_user_agent, DeviceLabel, DeviceService};
 pub use download::{
-    status_of, DownloadActor, DownloadCodec, DownloadLimits, DownloadOptions, DownloadRendition,
-    DownloadRequest, DownloadService, DownloadServiceError, DownloadStatus, DownloadWithJob,
-    OriginalInfo, ServedDownload, ServedOriginal,
+    status_of, DownloadActor, DownloadCodec, DownloadEncoders, DownloadLimits, DownloadOptions,
+    DownloadRendition, DownloadRequest, DownloadService, DownloadServiceError, DownloadStatus,
+    DownloadWithJob, OriginalInfo, ServedDownload, ServedOriginal,
 };
 pub use duplicates::{DuplicateService, ResolveDuplicates};
 pub use enrichment::{

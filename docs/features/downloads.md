@@ -32,10 +32,14 @@ re-checked at completion.
 ### Renditions
 
 Quality comes from the source-aware HLS ladder. Video codec options are probed
-against this build (`h264` always; `hevc`/`av1` only when ffmpeg can encode
-them) and the container follows the codec (mp4/webm). Burn-in uses an existing
-subtitle track. The same rendition for the same user+item is deduped: an active
-job is returned, a live ready artifact is reused.
+against this build (`h264` always; `hevc`/`av1` when the GPU or a software
+encoder can produce them) and the container follows the codec (mp4/webm).
+**Encoding uses the resolved `[hardware] encoding` mechanism** — the same
+NVENC/VAAPI/QSV/VideoToolbox decision as HLS, verified per codec at boot — and
+falls back to the software encoder for a codec the device cannot encode; the
+dialog marks a GPU-encoded choice. Burn-in uses an existing subtitle track. The
+same rendition for the same user+item is deduped: an active job is returned, a
+live ready artifact is reused.
 
 ### Lifecycle
 

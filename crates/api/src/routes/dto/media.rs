@@ -655,6 +655,8 @@ pub struct DownloadCodecResponse {
     pub video_codec: String,
     pub container: String,
     pub label: String,
+    /// True when this copy will be encoded on the GPU.
+    pub hardware: bool,
 }
 
 /// The source file as offered by the download dialog.
@@ -706,6 +708,7 @@ impl DownloadOptionsResponse {
                     video_codec: codec.video_codec.to_owned(),
                     container: codec.container.to_owned(),
                     label: codec.label.to_owned(),
+                    hardware: codec.hardware,
                 })
                 .collect(),
         }

@@ -8,6 +8,7 @@
 //! This module owns the artifact, rendition and admission policy; execution
 //! state lives on the job. `job.rs` is the `download_transcode` handler.
 
+mod encoder;
 mod job;
 mod rendition;
 mod retention;
@@ -15,6 +16,7 @@ mod retention;
 #[cfg(test)]
 mod tests;
 
+pub use encoder::DownloadEncoders;
 pub use rendition::{DownloadCodec, DownloadRendition};
 
 use crate::parental::ContentRestriction;
@@ -267,6 +269,8 @@ pub struct DownloadService {
     pub(super) subtitle_service: Option<SubtitleService>,
     pub(super) queue: Option<QueueService>,
     pub(super) codecs: Arc<OnceCell<Vec<DownloadCodec>>>,
+    /// Hardware encoders resolved at boot (empty = software only).
+    pub(super) encoders: Arc<DownloadEncoders>,
     /// Serializes request admission. Downloads are user-initiated, so one lock
     /// is cheaper than a keyed map and makes check → insert → enqueue → link
     /// atomic: two clients can never create two rows for one deduped job.
@@ -285,6 +289,7 @@ impl DownloadService {
             subtitle_service: None,
             queue: None,
             codecs: Arc::new(OnceCell::new()),
+            encoders: Arc::new(DownloadEncoders::default()),
             request_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
@@ -304,6 +309,12 @@ impl DownloadService {
     /// Attach the runtime config store — enables the hot TTL override.
     pub fn with_config_store(mut self, store: Arc<crate::config_store::ConfigStore>) -> Self {
         self.config_store = Some(store);
+        self
+    }
+
+    /// Attach the hardware encoders resolved at boot (`[hardware] encoding`).
+    pub fn with_encoders(mut self, encoders: DownloadEncoders) -> Self {
+        self.encoders = Arc::new(encoders);
         self
     }
 

@@ -1036,6 +1036,7 @@ export const strings = {
       statMovies: "Movies",
       statUsers: "Users",
       statSessions: "Active sessions",
+      statDownloads: "Active downloads",
       statNeedsReviewMovies: "Needs review · movies",
       statNeedsReviewShows: "Needs review · TV shows",
       /** Media bytes stored on disk (the storage card's "Media library" row). */
@@ -1195,7 +1196,7 @@ export const strings = {
       allKinds: "All kinds",
       live: "Live",
       idle: "Idle",
-      liveHint: "Refreshes every 2 seconds while work is active.",
+      liveHint: "Refreshes every 5 seconds, faster while work is active.",
       summaryRunning: "Running",
       summaryQueued: "Queued",
       summaryFailed: "Failed",
@@ -1664,6 +1665,7 @@ export const strings = {
     codecH264: "H.264 — plays everywhere",
     codecOther: (label: string) => `${label} — smaller, needs a compatible player`,
     codecWarning: "This device may not play this format.",
+    hardwareNote: "GPU encoding — faster and lighter on the CPU.",
     tierOption: (name: string, width: number, height: number, kbps: number) =>
       `${name} · ${width}×${height} · ${kbps} kbps`,
     subtitleTrack: "Burn in subtitles",

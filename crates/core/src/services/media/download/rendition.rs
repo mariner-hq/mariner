@@ -16,6 +16,8 @@ pub struct DownloadCodec {
     /// Human label for the picker (language-neutral enough to live here; the
     /// web owns any longer explanatory copy).
     pub label: &'static str,
+    /// True when this copy will be encoded on the GPU.
+    pub hardware: bool,
 }
 
 /// Candidates in preference order. The first (H.264/MP4) is the "works
@@ -25,16 +27,19 @@ const CODEC_CANDIDATES: &[DownloadCodec] = &[
         video_codec: "h264",
         container: "mp4",
         label: "H.264",
+        hardware: false,
     },
     DownloadCodec {
         video_codec: "hevc",
         container: "mp4",
         label: "H.265 / HEVC",
+        hardware: false,
     },
     DownloadCodec {
         video_codec: "av1",
         container: "webm",
         label: "AV1",
+        hardware: false,
     },
 ];
 
@@ -105,10 +110,18 @@ impl DownloadService {
             .get_or_init(|| async {
                 let mut available = Vec::new();
                 for candidate in CODEC_CANDIDATES {
-                    if candidate.video_codec == "h264"
-                        || mariner_media::transcode::encoder_available(candidate.video_codec).await
-                    {
-                        available.push(*candidate);
+                    let hardware = self.encoders.get(candidate.video_codec).is_some();
+                    // H.264 software is assumed present (the server can always
+                    // transcode). HEVC/AV1 are offered when the GPU encodes
+                    // them or the software encoder is installed.
+                    let usable = hardware
+                        || candidate.video_codec == "h264"
+                        || mariner_media::transcode::encoder_available(candidate.video_codec).await;
+                    if usable {
+                        available.push(DownloadCodec {
+                            hardware,
+                            ..*candidate
+                        });
                     }
                 }
                 available

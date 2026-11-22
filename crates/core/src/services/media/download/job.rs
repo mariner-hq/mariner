@@ -11,7 +11,9 @@ use mariner_db::models::download as download_repo;
 use mariner_db::models::job as job_repo;
 use mariner_db::models::media_item;
 use mariner_db::models::technical_info;
-use mariner_media::transcode::{DownloadTranscodeSpec, TranscodeError, TranscodeProgress};
+use mariner_media::transcode::{
+    DownloadTranscodeSpec, DownloadVideoEncoder, TranscodeError, TranscodeProgress,
+};
 use std::path::PathBuf;
 use tokio::sync::mpsc;
 
@@ -84,6 +86,26 @@ impl DownloadService {
                 row.width, row.height, row.video_bitrate_kbps
             )));
         };
+        // The GPU encoder resolved at boot; software is the per-codec fallback
+        // when the mechanism has no encoder for it (or the probe rejected it).
+        const NO_FLAGS: &[String] = &[];
+        let encoder = match self.encoders.get(&row.video_codec) {
+            Some(resolved) => DownloadVideoEncoder {
+                name: resolved.name,
+                input_flags: &resolved.input_flags,
+                flags: &resolved.flags,
+                filter_suffix: resolved.filter_suffix(),
+                hardware: true,
+            },
+            None => DownloadVideoEncoder {
+                name: mariner_media::transcode::video_encoder_for(&row.video_codec)
+                    .ok_or_else(|| JobError::new(format!("no encoder for {}", row.video_codec)))?,
+                input_flags: NO_FLAGS,
+                flags: NO_FLAGS,
+                filter_suffix: "",
+                hardware: false,
+            },
+        };
         let spec = DownloadTranscodeSpec {
             width,
             height,
@@ -91,6 +113,7 @@ impl DownloadService {
             container: &row.container,
             video_codec: &row.video_codec,
             audio_codec: &row.audio_codec,
+            encoder,
         };
 
         let burn_in = match &row.subtitle_track_id {
@@ -199,7 +222,11 @@ impl DownloadService {
         }
 
         Ok(JobOutcome {
-            summary: Some(format!("{} MiB", size / 1_048_576)),
+            summary: Some(format!(
+                "{} MiB{}",
+                size / 1_048_576,
+                if encoder.hardware { " · GPU" } else { "" }
+            )),
         })
     }
 }

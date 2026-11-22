@@ -80,6 +80,10 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
       ? codec
       : (codecOptions.at(0)?.value ?? "h264");
 
+  const hardwareCodec = availableCodecs.find(
+    (supported) => supported.video_codec === effectiveCodec,
+  )?.hardware;
+
   const subtitleOptions = [
     { value: "", label: strings.downloads.subtitlesNone },
     ...(tracks.data ?? [])
@@ -235,6 +239,10 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
             >
               {strings.downloads.moreOptions}
             </button>
+
+            {hardwareCodec === true && (
+              <p className="text-label-sm text-accent-sea-glass">{strings.downloads.hardwareNote}</p>
+            )}
 
             {moreOpen && codecOptions.length > 1 && (
               <div className="space-y-2">

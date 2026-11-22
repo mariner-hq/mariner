@@ -411,6 +411,22 @@ pub fn build_extra_flags<'a>(
 /// Download rendition audio bitrate (AAC).
 const DOWNLOAD_AUDIO_BITRATE: &str = "128k";
 
+/// The video encoder for one prepared copy — hardware when the caller resolved
+/// one, software otherwise. Slices keep the spec copyable and allocation-free.
+#[derive(Debug, Clone, Copy)]
+pub struct DownloadVideoEncoder<'a> {
+    /// The ffmpeg encoder name (`libx264`, `h264_vaapi`, `hevc_nvenc`, …).
+    pub name: &'a str,
+    /// Flags that must appear before `-i` (VAAPI's `-vaapi_device`).
+    pub input_flags: &'a [String],
+    /// Encoder options emitted after `-c:v <name>` (NVENC's `-gpu`).
+    pub flags: &'a [String],
+    /// Filter-graph suffix (VAAPI's `,format=nv12,hwupload`).
+    pub filter_suffix: &'a str,
+    /// Hardware encoders ignore the software thread cap.
+    pub hardware: bool,
+}
+
 /// One prepared-copy rendition: the ladder rung plus the codecs/container the
 /// user chose. Validation (what this build can actually encode, what the source
 /// supports) is the caller's job.
@@ -420,10 +436,12 @@ pub struct DownloadTranscodeSpec<'a> {
     pub height: u32,
     pub video_bitrate_kbps: u32,
     pub container: &'a str,
-    /// `h264` | `hevc` | `av1` (mapped to an ffmpeg encoder).
+    /// `h264` | `hevc` | `av1` (the output codec; see [`Self::encoder`]).
     pub video_codec: &'a str,
     /// `aac` (any other value falls back to AAC).
     pub audio_codec: &'a str,
+    /// The resolved encoder (hardware or software).
+    pub encoder: DownloadVideoEncoder<'a>,
 }
 
 /// One progress tick parsed from `-progress pipe:1`.
@@ -479,20 +497,22 @@ pub async fn encoder_available(codec: &str) -> bool {
 /// (media microseconds, encoder speed). `threads` caps video/filter
 /// parallelism so a download never starves playback on a small box. The
 /// caller writes to a temporary path and renames on success.
-pub async fn transcode_download_rendition<F>(
+/// Build the full ffmpeg argument vector for one prepared copy.
+///
+/// Kept separate from the process spawn so the hardware/software command shape
+/// (VAAPI device init before `-i`, upload graph, NVENC device flag, no thread
+/// cap on hardware) is unit-testable without a GPU.
+fn download_ffmpeg_args(
+    spec: &DownloadTranscodeSpec<'_>,
     input: &Path,
     output: &Path,
-    spec: &DownloadTranscodeSpec<'_>,
     burn_in: Option<&Path>,
     threads: u32,
-    mut on_progress: F,
-) -> Result<i64, TranscodeError>
-where
-    F: FnMut(TranscodeProgress) + Send,
-{
-    let video_enc = video_encoder_for(spec.video_codec).ok_or_else(|| {
-        TranscodeError::SpawnError(format!("no encoder for {}", spec.video_codec))
-    })?;
+) -> Result<Vec<String>, TranscodeError> {
+    fn push(args: &mut Vec<String>, value: &str) {
+        args.push(value.to_owned());
+    }
+
     let audio_enc = audio_encoder_for(spec.audio_codec).unwrap_or("aac");
     let (container_fmt, base_flags) = container_args(spec.container).ok_or_else(|| {
         TranscodeError::SpawnError(format!("no container for {}", spec.container))
@@ -505,35 +525,68 @@ where
     if let Some(subtitle) = burn_in {
         filter.push_str(&format!(",subtitles={}", escape_filter_path(subtitle)));
     }
+    // Surface-fed encoders (VAAPI) need the frames uploaded into the device
+    // after the CPU-side scale/pad/burn-in chain.
+    filter.push_str(spec.encoder.filter_suffix);
 
-    let mut cmd = tokio::process::Command::new(TRANSCODER);
-    cmd.arg("-hide_banner")
-        .arg("-loglevel")
-        .arg("error")
-        .arg("-nostats")
-        .arg("-progress")
-        .arg("pipe:1")
-        .arg("-i")
-        .arg(anchored_input(input))
-        .arg("-c:v")
-        .arg(video_enc)
-        .arg("-b:v")
-        .arg(format!("{}k", spec.video_bitrate_kbps));
-    if threads > 0 {
-        cmd.arg("-threads").arg(threads.to_string());
-        cmd.arg("-filter_threads").arg(threads.to_string());
+    let mut args: Vec<String> = Vec::new();
+    push(&mut args, "-hide_banner");
+    push(&mut args, "-loglevel");
+    push(&mut args, "error");
+    push(&mut args, "-nostats");
+    push(&mut args, "-progress");
+    push(&mut args, "pipe:1");
+    // Device-init flags (VAAPI) must precede the input.
+    args.extend(spec.encoder.input_flags.iter().cloned());
+    push(&mut args, "-i");
+    push(&mut args, &anchored_input(input));
+    push(&mut args, "-c:v");
+    push(&mut args, spec.encoder.name);
+    push(&mut args, "-b:v");
+    args.push(format!("{}k", spec.video_bitrate_kbps));
+    // Per-encoder options (NVENC's `-gpu`).
+    args.extend(spec.encoder.flags.iter().cloned());
+    if !spec.encoder.hardware && threads > 0 {
+        push(&mut args, "-threads");
+        args.push(threads.to_string());
+        push(&mut args, "-filter_threads");
+        args.push(threads.to_string());
     }
-    cmd.arg("-c:a")
-        .arg(audio_enc)
-        .arg("-b:a")
-        .arg(DOWNLOAD_AUDIO_BITRATE)
-        .arg("-vf")
-        .arg(filter)
-        .arg("-f")
-        .arg(container_fmt)
-        .args(base_flags)
-        .arg("-y")
-        .arg(output)
+    push(&mut args, "-c:a");
+    push(&mut args, audio_enc);
+    push(&mut args, "-b:a");
+    push(&mut args, DOWNLOAD_AUDIO_BITRATE);
+    push(&mut args, "-vf");
+    push(&mut args, &filter);
+    // Apple players only recognize HEVC in MP4 with the hvc1 tag.
+    if spec.container.eq_ignore_ascii_case("mp4") && spec.video_codec.eq_ignore_ascii_case("hevc") {
+        push(&mut args, "-tag:v");
+        push(&mut args, "hvc1");
+    }
+    push(&mut args, "-f");
+    push(&mut args, container_fmt);
+    for flag in base_flags {
+        push(&mut args, flag);
+    }
+    push(&mut args, "-y");
+    push(&mut args, &output.to_string_lossy());
+    Ok(args)
+}
+
+pub async fn transcode_download_rendition<F>(
+    input: &Path,
+    output: &Path,
+    spec: &DownloadTranscodeSpec<'_>,
+    burn_in: Option<&Path>,
+    threads: u32,
+    mut on_progress: F,
+) -> Result<i64, TranscodeError>
+where
+    F: FnMut(TranscodeProgress) + Send,
+{
+    let args = download_ffmpeg_args(spec, input, output, burn_in, threads)?;
+    let mut cmd = tokio::process::Command::new(TRANSCODER);
+    cmd.args(&args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -732,6 +785,93 @@ mod tests {
         assert_eq!(fmt, "matroska");
     }
 
+    fn spec<'a>(encoder: DownloadVideoEncoder<'a>) -> DownloadTranscodeSpec<'a> {
+        DownloadTranscodeSpec {
+            width: 1280,
+            height: 720,
+            video_bitrate_kbps: 2800,
+            container: "mp4",
+            video_codec: "h264",
+            audio_codec: "aac",
+            encoder,
+        }
+    }
+
+    #[test]
+    fn software_download_args_cap_threads_and_use_libx264() {
+        let args = download_ffmpeg_args(
+            &spec(DownloadVideoEncoder {
+                name: "libx264",
+                input_flags: &[],
+                flags: &[],
+                filter_suffix: "",
+                hardware: false,
+            }),
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/out.mp4"),
+            None,
+            2,
+        )
+        .expect("args");
+        assert!(args.windows(2).any(|pair| pair == ["-c:v", "libx264"]));
+        assert!(args.windows(2).any(|pair| pair == ["-threads", "2"]));
+        assert!(!args.iter().any(|arg| arg == "-vaapi_device"));
+    }
+
+    #[test]
+    fn vaapi_download_args_init_the_device_and_upload_frames() {
+        let encoder = crate::hardware::ladder_encoder_for_mechanism(
+            crate::hardware::Mechanism::Vaapi,
+            0,
+            crate::hardware::OutputCodec::H264,
+        )
+        .expect("h264_vaapi");
+        let args = download_ffmpeg_args(
+            &spec(DownloadVideoEncoder {
+                name: encoder.name,
+                input_flags: &encoder.input_flags,
+                flags: &encoder.flags,
+                filter_suffix: encoder.filter_suffix(),
+                hardware: true,
+            }),
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/out.mp4"),
+            None,
+            4,
+        )
+        .expect("args");
+        let device = args
+            .iter()
+            .position(|arg| arg == "-vaapi_device")
+            .expect("-vaapi_device");
+        let input = args.iter().position(|arg| arg == "-i").expect("-i");
+        assert!(device < input, "device init must precede the input");
+        assert!(args.windows(2).any(|pair| pair == ["-c:v", "h264_vaapi"]));
+        assert!(!args.iter().any(|arg| arg == "-threads"));
+        assert!(args.iter().any(|arg| arg.contains("format=nv12,hwupload")));
+    }
+
+    #[test]
+    fn hevc_in_mp4_gets_the_hvc1_tag() {
+        let mut hevc = spec(DownloadVideoEncoder {
+            name: "libx265",
+            input_flags: &[],
+            flags: &[],
+            filter_suffix: "",
+            hardware: false,
+        });
+        hevc.video_codec = "hevc";
+        let args = download_ffmpeg_args(
+            &hevc,
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/out.mp4"),
+            None,
+            0,
+        )
+        .expect("args");
+        assert!(args.windows(2).any(|pair| pair == ["-tag:v", "hvc1"]));
+    }
+
     /// End-to-end process test: generate a tiny clip, transcode it and assert
     /// the file lands plus progress is reported. Skipped where ffmpeg is absent
     /// (the coverage CI image), so it never turns an environment gap into a
@@ -785,6 +925,13 @@ mod tests {
             container: "mp4",
             video_codec: "h264",
             audio_codec: "aac",
+            encoder: DownloadVideoEncoder {
+                name: "libx264",
+                input_flags: &[],
+                flags: &[],
+                filter_suffix: "",
+                hardware: false,
+            },
         };
         let mut ticks = 0_u32;
         let size = transcode_download_rendition(&input, &output, &spec, None, 2, |progress| {

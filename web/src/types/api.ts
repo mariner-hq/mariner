@@ -3777,6 +3777,8 @@ export interface components {
         /** @description One encodable video codec. */
         DownloadCodecResponse: {
             container: string;
+            /** @description True when this copy will be encoded on the GPU. */
+            hardware: boolean;
             label: string;
             video_codec: string;
         };

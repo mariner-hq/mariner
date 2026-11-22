@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { jobKeys } from "@/lib/query-keys";
+import { adminDownloadKeys, downloadKeys, jobKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
 
 export type JobRow = components["schemas"]["JobResponse"];
@@ -35,12 +35,15 @@ export function useJobs(filter: JobListFilter = {}) {
           offset: filter.offset,
         }),
       ),
+    // Always poll while the panel is mounted: a job can be enqueued from
+    // another tab (a download started by any user), so "idle" must still
+    // notice new work without a manual refresh. Background tabs pause.
     refetchInterval: (query) => {
       const jobs = query.state.data?.jobs;
       const active = jobs?.some(
         (job) => job.status === "queued" || job.status === "running",
       );
-      return active ? 2_000 : false;
+      return active ? 2_000 : 5_000;
     },
     refetchOnWindowFocus: true,
   });
@@ -52,7 +55,7 @@ export function useJobSummary(active: boolean) {
   return useQuery({
     queryKey: jobKeys.summary(),
     queryFn: async () => assertOk(await client.jobs.admin.summary.get({})),
-    refetchInterval: active ? 2_000 : 30_000,
+    refetchInterval: active ? 2_000 : 5_000,
     refetchOnWindowFocus: true,
   });
 }
@@ -74,6 +77,9 @@ export function useCancelJob() {
     mutationFn: async (id: string) => assertOk(await client.jobs.admin.cancel.post(id)),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: jobKeys.all });
+      // A cancelled/retried job changes the download that owns it.
+      void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+      void queryClient.invalidateQueries({ queryKey: adminDownloadKeys.all });
     },
   });
 }
@@ -85,6 +91,9 @@ export function useRetryJob() {
     mutationFn: async (id: string) => assertOk(await client.jobs.admin.retry.post(id)),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: jobKeys.all });
+      // A cancelled/retried job changes the download that owns it.
+      void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+      void queryClient.invalidateQueries({ queryKey: adminDownloadKeys.all });
     },
   });
 }
