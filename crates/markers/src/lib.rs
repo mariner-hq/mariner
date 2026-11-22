@@ -1486,13 +1486,13 @@ mod detection_tests {
         let res = find_repeating_run(&hashes, 0.5, 8, 199, 3, 0.5, MIN_RUN_LEN);
         assert_eq!(res.runs.len(), 6, "majority recurring segment is detected");
         assert!((res.coverage - 0.6).abs() < 1e-9);
-        for ep in 0..6 {
-            assert!(res.outcomes[ep].is_none(), "episode {ep} has a run");
+        for (ep, outcome) in res.outcomes.iter().take(6).enumerate() {
+            assert!(outcome.is_none(), "episode {ep} has a run");
         }
-        for ep in 6..10 {
+        for (ep, outcome) in res.outcomes.iter().enumerate().take(10).skip(6) {
             assert_eq!(
-                res.outcomes[ep],
-                Some(RejectionReason::NoSharedSegment),
+                outcome,
+                &Some(RejectionReason::NoSharedSegment),
                 "episode {ep} shares nothing"
             );
         }

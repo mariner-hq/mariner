@@ -16,14 +16,18 @@ MIN_FUNCTIONS=77
 MIN_LINES=85
 
 REPORT="$LOGS/rust-coverage.txt"
-if ! cargo llvm-cov --workspace --ignore-filename-regex "$IGNORE" | tee "$REPORT"; then
-  echo "ERROR: the coverage run itself failed (see the output above)" >&2
-  exit 1
-fi
+set +e
+cargo llvm-cov --workspace --ignore-filename-regex "$IGNORE" \
+  --fail-under-regions 84 \
+  --fail-under-functions 77 \
+  --fail-under-lines 85 | tee "$REPORT"
+run_status=${PIPESTATUS[0]}
+set -e
 
 total="$(grep -E '^TOTAL' "$REPORT" | tail -1)"
 if [ -z "$total" ]; then
-  echo "ERROR: could not find the coverage TOTAL line; report: $REPORT" >&2
+  echo "ERROR: the coverage run produced no TOTAL line (tests or instrumentation failed);" >&2
+  echo "       see $REPORT" >&2
   exit 1
 fi
 
@@ -56,8 +60,8 @@ report_metric lines "$lines_pct" "$MIN_LINES"
 report_metric functions "$funcs_pct" "$MIN_FUNCTIONS"
 report_metric regions "$regions_pct" "$MIN_REGIONS"
 
-if [ "$status" -ne 0 ]; then
-  echo "ERROR: coverage is below threshold - the failing metric is marked FAIL above;" >&2
+if [ "$run_status" -ne 0 ] || [ "$status" -ne 0 ]; then
+  echo "ERROR: coverage gate failed - the failing metric is marked FAIL above;" >&2
   echo "       per-file detail is in $REPORT" >&2
   exit 1
 fi
