@@ -54,3 +54,11 @@ home.
 ## Enforcement
 
 - `scripts/adr/guards/adr-074.sh` — enforces this decision.
+
+## Amendments
+
+- 2026-10-30 — named exceptions for the on-demand queue:
+  `jobs.owner_user_id` and `job_runs.job_id` cascade with their owner (a one-off
+  job and its attempts have no identity without it). `job_runs` is capped at 50
+  per job, and terminal jobs are pruned after 7 days by the queue's hourly
+  retention pass.

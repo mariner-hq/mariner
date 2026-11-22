@@ -204,6 +204,14 @@ export const healthKeys = {
   needsReview: (type: "movie" | "tv", page: number) => ["health", "needs-review", type, page] as const,
 };
 
+/** On-demand job queue (admin Queue page). */
+export const jobKeys = {
+  all: ["admin", "jobs"] as const,
+  list: (filter: { status?: string; kind?: string; limit?: number; offset?: number }) =>
+    [...jobKeys.all, "list", filter] as const,
+  runs: (id: string) => [...jobKeys.all, id, "runs"] as const,
+};
+
 /** Admin download list (admin Storage page). */
 export const adminDownloadKeys = {
   all: ["admin", "downloads"] as const,

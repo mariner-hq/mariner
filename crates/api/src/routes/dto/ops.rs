@@ -1144,6 +1144,12 @@ pub struct JobKindResponse {
     pub label: String,
     pub requires_subject: bool,
     pub default_spec: Option<ScheduleSpecDto>,
+    /// Whether the kind can be enqueued as a one-off queue job.
+    pub queueable: bool,
+    /// Per-kind in-flight limit when queueable.
+    pub concurrency: Option<usize>,
+    /// Per-kind dispatch priority when queueable.
+    pub priority: Option<i64>,
 }
 
 impl JobKindResponse {
@@ -1153,6 +1159,9 @@ impl JobKindResponse {
             label: info.label.to_owned(),
             requires_subject: info.requires_subject,
             default_spec: info.default_spec.as_ref().map(ScheduleSpecDto::from),
+            queueable: info.queueable,
+            concurrency: info.concurrency,
+            priority: info.priority,
         }
     }
 }

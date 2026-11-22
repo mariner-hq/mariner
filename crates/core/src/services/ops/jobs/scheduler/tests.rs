@@ -2,9 +2,10 @@
 
 use super::builtins::{db_maintenance_job, session_cleanup_job};
 use super::engine::{next_daily, validate_schedule};
-use super::{
-    next_run_after, ExecutorRegistry, Job, JobContext, JobError, JobExecutor, JobOutcome,
-    SchedulerService,
+use super::{next_run_after, SchedulerService};
+use crate::services::ops::jobs::{
+    CancelToken, ExecutorRegistry, Job, JobContext, JobError, JobExecutor, JobOrigin, JobOutcome,
+    ProgressReporter,
 };
 use crate::services::{AuthService, DbMaintenance};
 use crate::test_support::{now_secs, seed_user, test_db};
@@ -19,10 +20,12 @@ use tokio::sync::Semaphore;
 
 fn ctx(now: i64) -> JobContext {
     JobContext {
-        task_id: ScheduledTaskId::new(),
+        origin: JobOrigin::Scheduled(ScheduledTaskId::new()),
         subject: None,
         config: serde_json::Value::Null,
         now,
+        progress: ProgressReporter::noop(),
+        cancel: CancelToken::new(),
     }
 }
 

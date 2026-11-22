@@ -8,6 +8,7 @@ import {
   Inbox,
   LayoutDashboard,
   Library,
+  ListChecks,
   Monitor,
   RefreshCw,
   ScanSearch,
@@ -71,6 +72,7 @@ export const ADMIN_NAV_GROUPS: { label: string; items: AdminNavItem[] }[] = [
     items: [
       { to: "/admin/devices", label: strings.settings.devices, icon: Monitor },
       { to: "/admin/tasks", label: strings.admin.nav.tasks, icon: Clock },
+      { to: "/admin/queue", label: strings.admin.nav.queue, icon: ListChecks },
       { to: "/admin/sync", label: strings.settings.sync, icon: RefreshCw },
       { to: "/admin/settings", label: strings.settings.title, icon: Settings },
     ],

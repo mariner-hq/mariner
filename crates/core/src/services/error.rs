@@ -25,6 +25,11 @@ pub enum ServiceError {
     #[error(transparent)]
     Preference(#[from] crate::preferences::PreferenceError),
 
+    /// The server cannot fulfil the request right now (e.g. a full queue or
+    /// a disabled capability); distinct from a malformed request.
+    #[error("{0}")]
+    Unavailable(String),
+
     /// A provider-level error surfaced by a metadata provider call.
     #[error(transparent)]
     Provider(#[from] ProviderError),

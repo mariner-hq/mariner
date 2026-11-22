@@ -302,6 +302,30 @@ export const client = {
       },
     },
   },
+  jobs: {
+    admin: {
+      cancel: {
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/jobs/{id}/cancel", { params: { path: { id } }, ...init }),
+      },
+      getById: {
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/jobs/{id}", { params: { path: { id } }, ...init }),
+      },
+      list: {
+        get: (query: paths["/api/v1/admin/jobs"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/jobs", { params: { query }, ...init }),
+      },
+      retry: {
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/jobs/{id}/retry", { params: { path: { id } }, ...init }),
+      },
+      runs: {
+        get: (id: string, query: paths["/api/v1/admin/jobs/{id}/runs"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/jobs/{id}/runs", { params: { path: { id }, query }, ...init }),
+      },
+    },
+  },
   libraries: {
     deleteById: {
       delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

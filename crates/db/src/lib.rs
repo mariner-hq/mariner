@@ -23,11 +23,11 @@ pub use util::{normalize_genre_name, now_secs};
 
 pub use mariner_types::{
     ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, CompanyId,
-    DetectionMethod, DeviceId, DownloadId, DuplicateResolutionId, GenreId, ImageId, ItemId,
-    LibraryId, LibraryType, MarkerKind, MarkerSource, MediaAudioTrackId, MediaItemCastId,
-    MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId, MediaMetadataId,
-    MediaTechnicalInfoId, MetadataOverrideId, PartyId, PersonId, PlaybackStateId, ProfileId,
-    ProviderIdRowId, ProviderScoreRowId, ScheduledTaskId, SeasonId, SessionId, ShowId,
-    SmartPlaylistId, SubtitleId, TaskRunId, TrailerId, TrickplayId, UserFavoriteId, UserId,
-    WebhookConfigId,
+    DetectionMethod, DeviceId, DownloadId, DuplicateResolutionId, GenreId, ImageId, ItemId, JobId,
+    JobRunId, JobStatus, LibraryId, LibraryType, MarkerKind, MarkerSource, MediaAudioTrackId,
+    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
+    MediaMetadataId, MediaTechnicalInfoId, MetadataOverrideId, PartyId, PersonId, PlaybackStateId,
+    ProfileId, ProgressUnit, ProviderIdRowId, ProviderScoreRowId, ScheduledTaskId, SeasonId,
+    SessionId, ShowId, SmartPlaylistId, SubtitleId, TaskRunId, TrailerId, TrickplayId,
+    UserFavoriteId, UserId, WaitingReason, WebhookConfigId,
 };

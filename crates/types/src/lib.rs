@@ -11,6 +11,7 @@ pub mod content_restriction;
 mod domain;
 mod enums;
 pub mod helpers;
+pub mod jobs;
 pub mod markers;
 pub mod naming;
 mod normalize;
@@ -24,6 +25,7 @@ pub use enums::{
     DetectionMethod, LibraryType, MarkerKind, MarkerSource, ProfileError, ProfileKind,
 };
 pub use helpers::{iso_date_to_epoch, truncate_chars};
+pub use jobs::{JobStatus, ProgressUnit, WaitingReason};
 pub use markers::{refine_run_start, BlackRun, START_REFINE_BACK, START_REFINE_GAP};
 pub use naming::ParsedFilename;
 pub use normalize::normalize_name;

@@ -13,8 +13,8 @@ use mariner_core::scanner::{ScanError, ScanOrchestratorError};
 use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
     ActivityFeedError, BackupError, DownloadServiceError, EnrichmentError, HlsServiceError,
-    MarkerServiceError, PartyError, RemuxError, ScheduleError, ServiceError, SettingsError,
-    StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
+    MarkerServiceError, PartyError, QueueError, RemuxError, ScheduleError, ServiceError,
+    SettingsError, StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
 };
 use mariner_core::ModelError;
 use mariner_core::TranscodeError;
@@ -142,6 +142,7 @@ impl From<ServiceError> for ApiError {
             // The worker pool is attached by the binary; a miss is a wiring
             // error, so 500 (the route 503s first when trickplay is off).
             ServiceError::TrickplayPoolNotConfigured => ApiError::Internal(e.to_string()),
+            ServiceError::Unavailable(msg) => ApiError::ServiceUnavailable(msg),
             ServiceError::InvalidInput(msg) => ApiError::UnprocessableEntity(msg),
         }
     }
@@ -460,6 +461,28 @@ impl From<ScheduleError> for ApiError {
     }
 }
 
+impl From<QueueError> for ApiError {
+    fn from(error: QueueError) -> Self {
+        match error {
+            QueueError::NotFound(id) => ApiError::Model(ModelError::JobNotFound(id)),
+            QueueError::UnknownKind(kind) | QueueError::NotQueueable(kind) => {
+                ApiError::UnprocessableEntity(format!("job kind is not queueable: {kind}"))
+            }
+            QueueError::InvalidPayload => {
+                ApiError::UnprocessableEntity("job payload must be a JSON object".to_owned())
+            }
+            QueueError::Full => ApiError::ServiceUnavailable("the job queue is full".to_owned()),
+            QueueError::NotRetryable(status) => {
+                ApiError::Conflict(format!("job in state '{status}' cannot be retried"))
+            }
+            QueueError::Database(message) => ApiError::Internal(message),
+            QueueError::WriteActorNotConfigured => {
+                ApiError::Internal("write actor not configured".to_owned())
+            }
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
@@ -488,6 +511,7 @@ impl IntoResponse for ApiError {
                 | ModelError::SessionNotFound(_)
                 | ModelError::DeviceNotFound(_)
                 | ModelError::ScheduledTaskNotFound(_)
+                | ModelError::JobNotFound(_)
                 | ModelError::BackupNotFound(_)
                 | ModelError::ScanScheduleNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)

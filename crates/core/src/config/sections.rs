@@ -818,3 +818,28 @@ impl Default for SchedulerConfig {
 const fn default_scheduler_max_concurrent_jobs() -> usize {
     2
 }
+
+/// On-demand job queue configuration.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct JobsConfig {
+    /// Maximum one-off jobs running at once across every kind. Per-kind limits
+    /// come from each job's queue policy; this is the global guardrail that
+    /// bounds combined CPU and read-pool pressure.
+    ///
+    /// Default: 4
+    /// Environment variable: `MARINER_JOBS__MAX_CONCURRENT`
+    #[serde(default = "default_jobs_max_concurrent")]
+    pub max_concurrent: usize,
+}
+
+impl Default for JobsConfig {
+    fn default() -> Self {
+        Self {
+            max_concurrent: default_jobs_max_concurrent(),
+        }
+    }
+}
+
+const fn default_jobs_max_concurrent() -> usize {
+    4
+}
