@@ -1218,6 +1218,8 @@ export const strings = {
       noFilteredBody: "Try another status or kind, or clear the filters.",
       serverWide: "Server-wide",
       interruptions: (n: number) => (n === 1 ? "1 interruption" : `${n} interruptions`),
+      ranFor: (duration: string) => `Ran ${duration}`,
+      runningFor: (duration: string) => `Running ${duration}`,
       historyAttempt: "Attempt",
       runNumber: (n: number) => `#${n}`,
       historyStarted: "Started",

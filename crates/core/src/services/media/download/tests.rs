@@ -336,3 +336,134 @@ async fn zero_ttl_means_never_expire() {
     let timed = DownloadService::new(db.pool.clone(), std::path::PathBuf::from("/tmp/dl"), 3_600);
     assert_eq!(timed.expires_at(1_000), 4_600);
 }
+
+#[tokio::test]
+async fn a_deleted_download_does_not_block_requesting_it_again() {
+    use mariner_db::models::job::{self as job_store, NewJob};
+    use mariner_db::write_actor::{SqlValue, TableName, WritePriority};
+
+    let db = test_db().await;
+    let (item_id, _dir) = seed_probed_item(&db, "redownload").await;
+    let user = seed_user(&db.handle, "redownloader", true).await;
+    let cache = tempfile::tempdir().expect("cache");
+    let service = DownloadService::new(db.pool.clone(), cache.path().to_path_buf(), 86_400)
+        .with_limits(offline_limits())
+        .with_queue(queue_with(&db))
+        .with_write_actor(db.handle.clone());
+
+    let item = media_item::find_by_id(&db.pool, item_id.clone())
+        .await
+        .expect("item");
+    let rendition = service
+        .build_rendition(&item, &DownloadRequest::default())
+        .await
+        .expect("rendition");
+    let hash = rendition.hash();
+    let dedupe = format!("download:{}:{}:{}", user.id, item_id, hash);
+    let now = now_secs();
+
+    // A completed, now-historical job that still carries the dedupe key.
+    let old_job = job_store::insert(
+        &db.handle,
+        &NewJob {
+            id: JobId::new(),
+            kind: JOB_KIND.to_owned(),
+            subject: Some(item_id.to_string()),
+            config: "{\"download_id\":\"stale\"}".to_owned(),
+            priority: 0,
+            available_at: now,
+            max_attempts: 0,
+            max_interruptions: 2,
+            dedupe_key: Some(dedupe),
+            owner_user_id: Some(user.id.clone()),
+            created_at: now,
+        },
+    )
+    .await
+    .expect("job");
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::Jobs,
+            vec!["status"],
+            vec![SqlValue::text("succeeded")],
+            vec!["id"],
+            vec![SqlValue::text(old_job.id.to_string())],
+        )
+        .await
+        .expect("mark succeeded");
+
+    let download_id = DownloadId::new();
+    let file = cache.path().join(format!("{download_id}.mp4"));
+    std::fs::write(&file, b"old bytes").expect("write");
+    download::insert(
+        &db.handle,
+        &NewDownload {
+            id: download_id.clone(),
+            user_id: user.id.clone(),
+            media_item_id: item_id.clone(),
+            job_id: Some(old_job.id.clone()),
+            device_id: None,
+            device_label: None,
+            requested_session_id: None,
+            tier_name: rendition.tier.name.to_owned(),
+            width: i64::from(rendition.tier.width),
+            height: i64::from(rendition.tier.height),
+            video_bitrate_kbps: i64::from(rendition.tier.video_bitrate_kbps),
+            container: rendition.container.to_owned(),
+            video_codec: rendition.video_codec.to_owned(),
+            audio_codec: rendition.audio_codec.to_owned(),
+            subtitle_track_id: None,
+            rendition_hash: hash,
+            estimated_bytes: 1_024,
+            created_at: now,
+            expires_at: now + 86_400,
+        },
+    )
+    .await
+    .expect("download row");
+    download::mark_ready(
+        &db.handle,
+        &download_id,
+        &file.to_string_lossy(),
+        9,
+        now,
+        now + 86_400,
+    )
+    .await
+    .expect("mark ready");
+
+    service
+        .delete_download(user.id.clone(), download_id)
+        .await
+        .expect("delete");
+    assert!(
+        download::find_active_by_user(&db.pool, user.id.clone(), now)
+            .await
+            .expect("rows")
+            .is_empty()
+    );
+
+    let view = service
+        .request_download(
+            &actor(user.id.clone(), true),
+            item_id,
+            None,
+            DownloadRequest::default(),
+        )
+        .await
+        .expect("re-download after delete");
+
+    assert_ne!(
+        view.job.as_ref().expect("new job").id,
+        old_job.id,
+        "a terminal job must not coalesce a new request"
+    );
+    assert_eq!(
+        download::find_active_by_user(&db.pool, user.id, now)
+            .await
+            .expect("rows")
+            .len(),
+        1
+    );
+}

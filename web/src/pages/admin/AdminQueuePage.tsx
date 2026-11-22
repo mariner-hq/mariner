@@ -142,6 +142,27 @@ function elapsed(job: JobRow): string | null {
   return formatDuration(Math.max(0, end - job.started_at));
 }
 
+/** When it started, plus how long it ran (or has been running). The second
+ *  line is explicitly labelled so it never reads as a duplicate timestamp. */
+function TimingCell({ job }: { job: JobRow }) {
+  if (job.started_at == null) {
+    return <span className="text-on-surface-variant">{strings.common.none}</span>;
+  }
+  const duration = elapsed(job);
+  return (
+    <div className="text-on-surface-variant">
+      <p>{formatRelativeTime(job.started_at)}</p>
+      {duration != null && (
+        <p className="text-label-sm text-on-surface-variant">
+          {job.finished_at == null
+            ? strings.admin.queue.runningFor(duration)
+            : strings.admin.queue.ranFor(duration)}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** One header statistic. */
 function StatCard({
   label,
@@ -551,15 +572,8 @@ export function AdminQueuePage() {
                       <TableCell>
                         <AttemptsCell job={job} />
                       </TableCell>
-                      <TableCell className="text-on-surface-variant">
-                        <p>
-                          {job.started_at == null
-                            ? strings.common.none
-                            : formatRelativeTime(job.started_at)}
-                        </p>
-                        {elapsed(job) != null && (
-                          <p className="text-label-sm text-on-surface-variant">{elapsed(job)}</p>
-                        )}
+                      <TableCell>
+                        <TimingCell job={job} />
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center justify-end gap-1">
