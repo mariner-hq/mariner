@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -123,6 +123,11 @@ describe("AdminStoragePage", () => {
     renderAdminStorage();
 
     fireEvent.click(await screen.findByRole("button", { name: strings.admin.storageReal.deleteDownload }));
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: strings.admin.storageReal.deleteDownload,
+      }),
+    );
 
     await waitFor(() => expect(downloadsDeleteMock).toHaveBeenCalledWith("dl-1"));
   });
@@ -190,6 +195,11 @@ describe("AdminStoragePage", () => {
     renderAdminStorage();
 
     fireEvent.click(await screen.findByRole("button", { name: strings.admin.storageReal.deleteDownload }));
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: strings.admin.storageReal.deleteDownload,
+      }),
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent("download not found");
   });

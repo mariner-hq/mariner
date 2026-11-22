@@ -183,6 +183,25 @@ pub async fn find_active_by_user(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Number of a user's copies currently being prepared (queued or running).
+///
+/// Failed/cancelled rows do not count: only work that is actually competing for
+/// the encode slot. Backs the per-user admission cap.
+pub async fn count_in_flight_for_user(
+    pool: &SqlitePool,
+    user_id: &UserId,
+) -> Result<i64, ModelError> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM downloads d JOIN jobs j ON j.id = d.job_id \
+         WHERE d.user_id = ?1 AND d.ready_at IS NULL \
+         AND j.status IN ('queued', 'running')",
+    )
+    .bind(user_id.as_str())
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Record the finished artifact and re-base retention on `ready_at`.
 pub async fn mark_ready(
     write_actor: &WriteActorHandle,

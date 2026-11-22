@@ -1,5 +1,7 @@
 import { Download, RotateCcw, Square, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/Badge";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { DOWNLOAD_STATUS_TONE } from "@/components/downloads/status";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -135,6 +137,7 @@ export function DownloadsPage() {
   const deleteDownload = useDeleteDownload();
   const cancelDownload = useCancelDownload();
   const retryDownload = useRetryDownload();
+  const [deleteTarget, setDeleteTarget] = useState<DownloadRow | null>(null);
   const busy =
     deleteDownload.isPending || cancelDownload.isPending || retryDownload.isPending;
 
@@ -172,7 +175,7 @@ export function DownloadsPage() {
               busy={busy}
               onCancel={() => cancelDownload.mutate(download.id)}
               onRetry={() => retryDownload.mutate(download.id)}
-              onDelete={() => deleteDownload.mutate(download.id)}
+              onDelete={() => setDeleteTarget(download)}
             />
           ))}
         </ul>
@@ -183,6 +186,25 @@ export function DownloadsPage() {
           {strings.downloads.actionFailed}
         </p>
       )}
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={strings.downloads.deleteTitle(deleteTarget?.title ?? "")}
+        description={strings.downloads.deleteBody}
+        confirmLabel={strings.downloads.delete}
+        busyLabel={strings.downloads.deleting}
+        busy={deleteDownload.isPending}
+        onConfirm={() => {
+          if (deleteTarget) {
+            deleteDownload.mutate(deleteTarget.id, {
+              onSettled: () => setDeleteTarget(null),
+            });
+          }
+        }}
+      />
     </div>
   );
 }

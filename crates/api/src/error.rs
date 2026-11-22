@@ -376,6 +376,9 @@ impl From<DownloadServiceError> for ApiError {
             DownloadServiceError::QueueFull => {
                 ApiError::TooManyRequests("the download queue is full".to_owned())
             }
+            DownloadServiceError::TooManyActiveDownloads => ApiError::TooManyRequests(
+                "too many downloads are already in flight for this account".to_owned(),
+            ),
             DownloadServiceError::SubtitleTrackNotFound(id) => {
                 ApiError::Model(ModelError::SubtitleNotFound(id))
             }

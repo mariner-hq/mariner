@@ -727,7 +727,10 @@ impl QueueService {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(id);
-        self.notify.notify_waiters();
+        // `notify_one` leaves a permit behind, so a release that lands while
+        // the loop is inside `dispatch_available` is not lost; `notify_waiters`
+        // stores nothing and would stall already-queued work.
+        self.notify.notify_one();
     }
 
     pub(super) fn running_count(&self) -> usize {

@@ -263,6 +263,9 @@ export function AdminScheduledTasksPage() {
   // once, and a scan kind only once per library. Prevents offering a task the
   // backend would reject as a duplicate.
   const availableKinds = kinds.filter((kind) => {
+    // Queue-only kinds have no default schedule and need a caller payload;
+    // offering them here would create a task that fails on every tick.
+    if (kind.queueable && kind.default_spec == null) return false;
     if (kind.kind === SCAN_KIND) return selectableLibraries.length > 0;
     if (kind.requires_subject) return true;
     return !tasks.some((task) => task.kind === kind.kind && task.subject === null);

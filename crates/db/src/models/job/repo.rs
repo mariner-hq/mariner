@@ -786,7 +786,9 @@ pub async fn prune_terminal(
 ) -> Result<usize, ModelError> {
     let ids: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM jobs WHERE status IN ('succeeded', 'failed', 'cancelled') \
-         AND finished_at IS NOT NULL AND finished_at < ?1 ORDER BY finished_at ASC LIMIT ?2",
+         AND finished_at IS NOT NULL AND finished_at < ?1 \
+         AND NOT EXISTS (SELECT 1 FROM downloads d WHERE d.job_id = jobs.id) \
+         ORDER BY finished_at ASC LIMIT ?2",
     )
     .bind(before)
     .bind(limit.clamp(1, 1_000))

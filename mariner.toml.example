@@ -351,6 +351,13 @@ ttl_seconds = 86400
 # Environment variable: MARINER_DOWNLOADS__MAX_CONCURRENT
 max_concurrent = 1
 
+# Maximum copies one account may have queued or preparing at once (0 = unlimited).
+# Stops one account from occupying the whole queue with tier/codec permutations.
+# Requesting an existing copy is still deduped and allowed.
+# Default: 4
+# Environment variable: MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER
+max_in_flight_per_user = 4
+
 # ffmpeg thread cap for one prepared copy. 0 = auto (min(4, cores / 2)).
 # Environment variable: MARINER_DOWNLOADS__THREADS
 threads = 0

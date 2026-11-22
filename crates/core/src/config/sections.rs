@@ -371,6 +371,15 @@ pub struct DownloadsConfig {
     #[serde(default = "default_downloads_max_concurrent")]
     pub max_concurrent: usize,
 
+    /// Maximum copies one account may have queued/preparing at once
+    /// (0 = unlimited). Bounds queue starvation; an existing copy is still
+    /// reused through the dedupe path.
+    ///
+    /// Default: 4
+    /// Environment variable: `MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER`
+    #[serde(default = "default_downloads_max_in_flight_per_user")]
+    pub max_in_flight_per_user: usize,
+
     /// ffmpeg thread cap for one copy; `0` = auto (`min(4, cores / 2)`).
     /// Environment variable: `MARINER_DOWNLOADS__THREADS`
     #[serde(default)]
@@ -401,6 +410,7 @@ impl Default for DownloadsConfig {
             cache_dir: default_downloads_cache_dir(),
             ttl_seconds: default_downloads_ttl(),
             max_concurrent: default_downloads_max_concurrent(),
+            max_in_flight_per_user: default_downloads_max_in_flight_per_user(),
             threads: 0,
             max_bytes_per_user: default_downloads_max_bytes_per_user(),
             min_free_bytes: default_downloads_min_free_bytes(),
@@ -411,6 +421,10 @@ impl Default for DownloadsConfig {
 
 const fn default_downloads_max_concurrent() -> usize {
     1
+}
+
+const fn default_downloads_max_in_flight_per_user() -> usize {
+    4
 }
 
 const fn default_downloads_max_bytes_per_user() -> u64 {

@@ -443,6 +443,9 @@ impl Config {
             "activity_feed.max_rows" => serde_json::json!(self.activity_feed.max_rows),
             "downloads.ttl_seconds" => serde_json::json!(self.downloads.ttl_seconds),
             "downloads.max_concurrent" => serde_json::json!(self.downloads.max_concurrent),
+            "downloads.max_in_flight_per_user" => {
+                serde_json::json!(self.downloads.max_in_flight_per_user)
+            }
             "downloads.threads" => serde_json::json!(self.downloads.threads),
             "downloads.max_bytes_per_user" => {
                 serde_json::json!(self.downloads.max_bytes_per_user)
@@ -571,6 +574,10 @@ impl Config {
             }
             "downloads.max_concurrent" => {
                 self.downloads.max_concurrent = value.as_u64().unwrap_or(1) as usize;
+            }
+            "downloads.max_in_flight_per_user" => {
+                self.downloads.max_in_flight_per_user =
+                    (value.as_u64().unwrap_or(4) as usize).min(32);
             }
             "downloads.threads" => {
                 self.downloads.threads = value.as_u64().unwrap_or(0) as u32;
@@ -1742,6 +1749,10 @@ impl Config {
         if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MAX_CONCURRENT") {
             let n = parse_env_u32("MARINER_DOWNLOADS__MAX_CONCURRENT", &val)?;
             self.downloads.max_concurrent = (n as usize).clamp(1, 16);
+        }
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER") {
+            let n = parse_env_u32("MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER", &val)?;
+            self.downloads.max_in_flight_per_user = (n as usize).min(32);
         }
         if let Ok(val) = std::env::var("MARINER_DOWNLOADS__THREADS") {
             self.downloads.threads = parse_env_u32("MARINER_DOWNLOADS__THREADS", &val)?;

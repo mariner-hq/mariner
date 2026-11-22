@@ -450,7 +450,14 @@ async fn delete_download(
     // The row can vanish between `get_owned` and this re-read (another
     // client, or retention). DELETE is idempotent: no row already means the
     // intended end state.
-    match service.delete_download(auth.user.id, download_id).await {
+    let deleted = if auth.is_admin() {
+        service.delete_download_admin(download_id).await
+    } else {
+        service
+            .delete_download(auth.user.id.clone(), download_id)
+            .await
+    };
+    match deleted {
         Ok(_) => {}
         Err(
             DownloadServiceError::DownloadNotFound(_) | DownloadServiceError::DownloadExpired(_),

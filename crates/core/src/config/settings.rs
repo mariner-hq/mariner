@@ -134,6 +134,13 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Downloads,
     },
     SettingDef {
+        key: "downloads.max_in_flight_per_user",
+        kind: SettingKind::Usize,
+        env_var: Some("MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER"),
+        hot: false, // admission limits are built at startup
+        section: SettingSection::Downloads,
+    },
+    SettingDef {
         key: "downloads.threads",
         kind: SettingKind::U32,
         env_var: Some("MARINER_DOWNLOADS__THREADS"),
@@ -610,6 +617,7 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "activity_feed.max_rows" => (100, 1_000_000),
                 "downloads.ttl_seconds" => (0, u64::MAX),
                 "downloads.max_concurrent" => (1, 16),
+                "downloads.max_in_flight_per_user" => (0, 32),
                 "downloads.threads" => (0, 64),
                 "downloads.max_bytes_per_user" => (0, u64::MAX),
                 "downloads.min_free_bytes" => (0, u64::MAX),

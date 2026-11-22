@@ -52,6 +52,18 @@ const ESTIMATE_OVERHEAD: f64 = 1.15;
 /// Fixed audio bitrate of a prepared copy.
 const AUDIO_KBPS: f64 = 128.0;
 
+/// Audio codec that the target container can actually mux.
+///
+/// WebM only accepts Vorbis/Opus audio; asking the muxer for AAC makes every
+/// AV1 job fail after the user has queued it. MP4 keeps AAC (universal).
+fn audio_codec_for(container: &str) -> &'static str {
+    if container.eq_ignore_ascii_case("webm") {
+        "opus"
+    } else {
+        "aac"
+    }
+}
+
 /// One fully resolved prepared copy.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DownloadRendition {
@@ -192,7 +204,7 @@ impl DownloadService {
             tier,
             container: codec.container,
             video_codec: codec.video_codec,
-            audio_codec: "aac",
+            audio_codec: audio_codec_for(codec.container),
             subtitle_track_id: request.subtitle_track_id.clone(),
         })
     }
@@ -333,5 +345,13 @@ mod tests {
     fn extension_matches_the_container() {
         assert_eq!(rendition("h264", "mp4").extension(), "mp4");
         assert_eq!(rendition("av1", "webm").extension(), "webm");
+    }
+
+    #[test]
+    fn webm_uses_a_muxable_audio_codec() {
+        // The WebM muxer rejects AAC; AV1/WebM must pair with Opus.
+        assert_eq!(audio_codec_for("webm"), "opus");
+        assert_eq!(audio_codec_for("mp4"), "aac");
+        assert_eq!(audio_codec_for("mkv"), "aac");
     }
 }

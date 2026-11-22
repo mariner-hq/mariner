@@ -5,6 +5,33 @@
 
 use super::*;
 
+/// Containers a prepared copy may use (mirrors `CODEC_CANDIDATES`).
+const ARTIFACT_EXTENSIONS: &[&str] = &["mp4", "webm", "mkv"];
+
+/// `{download-id}.{ext}` — the only final-artifact shape this service writes.
+///
+/// The sweep deletes by name, so it must never touch anything else: a cache
+/// dir pointed at a data volume by mistake would otherwise unlink the database
+/// and media files. Foreign names are simply ignored.
+fn is_artifact_name(name: &str) -> bool {
+    let mut parts = name.split('.');
+    let (Some(stem), Some(ext), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    DownloadId::parse_str(stem).is_ok() && ARTIFACT_EXTENSIONS.contains(&ext)
+}
+
+/// `{download-id}.part.{ext}` — the only temp-file shape this service writes.
+fn is_partial_name(name: &str) -> bool {
+    let mut parts = name.split('.');
+    let (Some(stem), Some(marker), Some(ext), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    marker == "part" && DownloadId::parse_str(stem).is_ok() && ARTIFACT_EXTENSIONS.contains(&ext)
+}
+
 impl DownloadService {
     /// Retention sweep: expired artifacts, crash orphans, stale temp files,
     /// unreferenced final artifacts and the global cache budget.
@@ -40,7 +67,7 @@ impl DownloadService {
 
     /// Cancel the queue job behind a row (best effort — the row is going away).
     pub(super) async fn cancel_job(&self, job_id: Option<&JobId>) {
-        if let (Some(queue), Some(job_id)) = (self.queue.as_ref(), job_id) {
+        if let (Some(queue), Some(job_id)) = (self.queue.get(), job_id) {
             let _ = queue.cancel(job_id, None, true).await;
         }
     }
@@ -72,8 +99,7 @@ impl DownloadService {
                 }
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
-                // `.part.` files have their own (shorter-lived) sweep.
-                if name.contains(".part.") {
+                if !is_artifact_name(&name) {
                     continue;
                 }
                 if std::fs::canonicalize(&path)
@@ -135,7 +161,7 @@ impl DownloadService {
             for entry in entries.flatten() {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
-                if !name.contains(".part.") {
+                if !is_partial_name(&name) {
                     continue;
                 }
                 let Ok(metadata) = entry.metadata() else {
@@ -155,5 +181,27 @@ impl DownloadService {
         })
         .await
         .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweeps_only_touch_files_this_service_writes() {
+        let id = DownloadId::new().to_string();
+        assert!(is_artifact_name(&format!("{id}.mp4")));
+        assert!(is_artifact_name(&format!("{id}.webm")));
+        assert!(is_partial_name(&format!("{id}.part.mp4")));
+
+        // A cache dir pointed somewhere else must never lose foreign files.
+        assert!(!is_artifact_name("mariner.db"));
+        assert!(!is_artifact_name("mariner.db-wal"));
+        assert!(!is_artifact_name("poster.jpg"));
+        assert!(!is_artifact_name("notes.mp4"));
+        assert!(!is_artifact_name(&format!("{id}.mp4.bak")));
+        assert!(!is_partial_name("archive.7z"));
+        assert!(!is_partial_name(&format!("{id}.part.mp4.tmp")));
     }
 }

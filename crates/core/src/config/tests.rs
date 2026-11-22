@@ -31,6 +31,7 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_DOWNLOADS__CACHE_DIR",
     "MARINER_DOWNLOADS__TTL_SECONDS",
     "MARINER_DOWNLOADS__MAX_CONCURRENT",
+    "MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER",
     "MARINER_DOWNLOADS__THREADS",
     "MARINER_DOWNLOADS__MAX_BYTES_PER_USER",
     "MARINER_DOWNLOADS__MIN_FREE_BYTES",
@@ -518,6 +519,11 @@ fn test_downloads_env_vars() {
         assert_eq!(config.downloads.max_concurrent, 2);
     });
 
+    with_env_var("MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER", "6", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(config.downloads.max_in_flight_per_user, 6);
+    });
+
     with_env_var("MARINER_DOWNLOADS__THREADS", "3", || {
         let config = Config::load(None).expect("load should succeed");
         assert_eq!(config.downloads.threads, 3);
@@ -990,6 +996,7 @@ file = "./data/mariner.log"
 cache_dir = "./data/downloads"
 ttl_seconds = 86400
 max_concurrent = 2
+max_in_flight_per_user = 6
 threads = 3
 max_bytes_per_user = 26843545600
 min_free_bytes = 1073741824
@@ -1227,6 +1234,10 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(
             config.downloads.max_concurrent, 2,
             "downloads.max_concurrent should come from the [downloads] section"
+        );
+        assert_eq!(
+            config.downloads.max_in_flight_per_user, 6,
+            "downloads.max_in_flight_per_user should come from the [downloads] section"
         );
         assert_eq!(
             config.downloads.threads, 3,
@@ -1583,6 +1594,7 @@ fn every_editable_setting_round_trips_get_and_set() {
             ("activity_feed.max_rows", serde_json::json!(500)),
             ("downloads.ttl_seconds", serde_json::json!(0)),
             ("downloads.max_concurrent", serde_json::json!(2)),
+            ("downloads.max_in_flight_per_user", serde_json::json!(6)),
             ("downloads.threads", serde_json::json!(4)),
             (
                 "downloads.max_bytes_per_user",

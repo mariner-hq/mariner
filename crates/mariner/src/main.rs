@@ -1643,6 +1643,7 @@ fn wire_download_service(
             max_bytes_per_user: config.downloads.max_bytes_per_user,
             min_free_bytes: config.downloads.min_free_bytes,
             max_cache_bytes: config.downloads.max_cache_bytes,
+            max_in_flight_per_user: config.downloads.max_in_flight_per_user.min(32),
         })
         .with_encoders(encoders)
         .with_write_actor(write_actor)

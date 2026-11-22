@@ -54,6 +54,9 @@ pub struct DownloadLimits {
     pub min_free_bytes: u64,
     /// Global cache budget; `0` = unlimited.
     pub max_cache_bytes: u64,
+    /// Maximum copies one account may have queued/preparing at once;
+    /// `0` = unlimited.
+    pub max_in_flight_per_user: usize,
 }
 
 impl Default for DownloadLimits {
@@ -64,6 +67,7 @@ impl Default for DownloadLimits {
             max_bytes_per_user: 50 * 1024 * 1024 * 1024,
             min_free_bytes: 2 * 1024 * 1024 * 1024,
             max_cache_bytes: 100 * 1024 * 1024 * 1024,
+            max_in_flight_per_user: 4,
         }
     }
 }
@@ -113,6 +117,9 @@ pub enum DownloadServiceError {
 
     #[error("the download queue is full")]
     QueueFull,
+
+    #[error("too many downloads are already in flight for this account")]
+    TooManyActiveDownloads,
 
     #[error("subtitle track not found: {0}")]
     SubtitleTrackNotFound(String),
@@ -284,7 +291,9 @@ pub struct DownloadService {
     pub(super) limits: DownloadLimits,
     pub(super) config_store: Option<Arc<crate::config_store::ConfigStore>>,
     pub(super) subtitle_service: Option<SubtitleService>,
-    pub(super) queue: Option<QueueService>,
+    /// Shared so a clone captured by the job registry sees the queue attached
+    /// later in boot (the queue needs the registry to exist first).
+    pub(super) queue: Arc<std::sync::OnceLock<QueueService>>,
     pub(super) codecs: Arc<OnceCell<Vec<DownloadCodec>>>,
     /// Hardware encoders resolved at boot (empty = software only).
     pub(super) encoders: Arc<DownloadEncoders>,
@@ -304,7 +313,7 @@ impl DownloadService {
             limits: DownloadLimits::default(),
             config_store: None,
             subtitle_service: None,
-            queue: None,
+            queue: Arc::new(std::sync::OnceLock::new()),
             codecs: Arc::new(OnceCell::new()),
             encoders: Arc::new(DownloadEncoders::default()),
             request_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -336,8 +345,12 @@ impl DownloadService {
     }
 
     /// Attach the on-demand queue — required to enqueue prepared copies.
-    pub fn with_queue(mut self, queue: QueueService) -> Self {
-        self.queue = Some(queue);
+    ///
+    /// The slot is shared by every clone, so a service captured before the
+    /// queue exists (the job registry) becomes queue-aware when boot attaches
+    /// it. Setting twice is a no-op: there is exactly one queue per process.
+    pub fn with_queue(self, queue: QueueService) -> Self {
+        let _ = self.queue.set(queue);
         self
     }
 
@@ -451,6 +464,18 @@ impl DownloadService {
             return self.download_for_job(existing_job).await;
         }
 
+        // Per-user in-flight cap: dedupe already reuses an active copy above,
+        // so this only rejects genuinely new concurrent work. Without it one
+        // account can occupy every queue slot with tier/codec permutations.
+        // 0 = unlimited.
+        let max_in_flight = i64::try_from(self.limits.max_in_flight_per_user).unwrap_or(i64::MAX);
+        if max_in_flight > 0
+            && download::count_in_flight_for_user(&self.pool, &actor.user_id).await?
+                >= max_in_flight
+        {
+            return Err(DownloadServiceError::TooManyActiveDownloads);
+        }
+
         let estimated_bytes = self.admit(&actor.user_id, &item, &rendition, now).await?;
         let expires_at = self.expires_at(now);
         let download_id = DownloadId::new();
@@ -477,7 +502,7 @@ impl DownloadService {
             expires_at,
         };
 
-        let queue = self.queue.as_ref().ok_or_else(|| {
+        let queue = self.queue.get().ok_or_else(|| {
             DownloadServiceError::Internal("the download queue is not configured".to_owned())
         })?;
         let mut created = download::insert(self.wa()?, &new).await?;
