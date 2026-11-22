@@ -3396,8 +3396,11 @@ export interface components {
             device_label?: string | null;
             /** Format: int64 */
             estimated_bytes: number;
-            /** Format: int64 */
-            expires_at: number;
+            /**
+             * Format: int64
+             * @description `None` means the copy never expires (`downloads.ttl_seconds = 0`).
+             */
+            expires_at?: number | null;
             file_exists: boolean;
             id: string;
             item_id: string;
@@ -3838,8 +3841,12 @@ export interface components {
              * @description Admission estimate (also the reservation while unfinished).
              */
             estimated_bytes: number;
-            /** Format: int64 */
-            expires_at: number;
+            /**
+             * Format: int64
+             * @description `None` means the copy never expires (`downloads.ttl_seconds = 0`).
+             *     Sending `i64::MAX` would overflow JS `Date` in the web client.
+             */
+            expires_at?: number | null;
             /** Format: int64 */
             file_size?: number | null;
             id: string;

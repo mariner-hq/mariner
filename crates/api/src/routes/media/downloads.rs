@@ -846,6 +846,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_serializes_never_expiry_as_null() {
+        let (state, _token, db) = authenticated_test_state().await;
+        let (item_id, _dir) = seed_item(&db, "never").await;
+        let user = seed_user(&db.handle, "dl-never", true).await;
+        let token = state
+            .auth_service
+            .create_session(user.id.clone())
+            .await
+            .expect("session");
+        let (download_id, _copy_dir) = seed_download(&db, user.id, item_id, true).await;
+        db.handle
+            .update(
+                mariner_core::WritePriority::Low,
+                mariner_core::TableName::Downloads,
+                vec!["expires_at"],
+                vec![mariner_core::SqlValue::integer(i64::MAX)],
+                vec!["id"],
+                vec![mariner_core::SqlValue::text(download_id.to_string())],
+            )
+            .await
+            .expect("set never");
+
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/downloads")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let rows = body.as_array().expect("array");
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0]["expires_at"].is_null(),
+            "never-expiry must serialize as null, not i64::MAX"
+        );
+    }
+
+    #[tokio::test]
     async fn list_returns_the_live_status() {
         let (state, _token, db) = authenticated_test_state().await;
         let (item_id, _dir) = seed_item(&db, "list").await;

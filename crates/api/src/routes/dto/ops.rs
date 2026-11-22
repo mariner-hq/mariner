@@ -288,7 +288,8 @@ pub struct AdminDownloadResponse {
     /// `queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`.
     pub status: String,
     pub created_at: i64,
-    pub expires_at: i64,
+    /// `None` means the copy never expires (`downloads.ttl_seconds = 0`).
+    pub expires_at: Option<i64>,
     pub user_id: String,
     pub username: String,
     pub device_id: Option<String>,
@@ -301,22 +302,12 @@ pub struct AdminDownloadResponse {
 
 /// Derive the user-facing download state from its artifact + linked job.
 fn admin_download_status(d: &mariner_core::DownloadWithUser) -> &'static str {
-    if d.ready_at.is_some() {
-        return "ready";
-    }
-    match d.job_status {
-        Some(mariner_core::JobStatus::Queued) => {
-            if d.job_waiting_reason == Some(mariner_core::WaitingReason::PlaybackActive) {
-                "waiting"
-            } else {
-                "queued"
-            }
-        }
-        Some(mariner_core::JobStatus::Running) => "preparing",
-        Some(mariner_core::JobStatus::Failed) => "failed",
-        Some(mariner_core::JobStatus::Cancelled) => "cancelled",
-        _ => "queued",
-    }
+    mariner_core::services::status_from_parts(
+        d.ready_at.is_some(),
+        d.job_status,
+        d.job_waiting_reason,
+    )
+    .as_str()
 }
 
 impl AdminDownloadResponse {
@@ -337,7 +328,7 @@ impl AdminDownloadResponse {
             ready: d.ready_at.is_some(),
             status: admin_download_status(d).to_owned(),
             created_at: d.created_at,
-            expires_at: d.expires_at,
+            expires_at: (d.expires_at != i64::MAX).then_some(d.expires_at),
             user_id: d.user_id.to_string(),
             username: d.username.clone(),
             device_id: d.device_id.as_ref().map(ToString::to_string),

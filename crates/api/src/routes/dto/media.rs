@@ -563,6 +563,11 @@ fn progress_percent(done: i64, total: Option<i64>) -> Option<f64> {
     }
 }
 
+/// The storage sentinel for "never expires" → absent on the wire.
+fn never_to_none(expires_at: i64) -> Option<i64> {
+    (expires_at != i64::MAX).then_some(expires_at)
+}
+
 /// A download as exposed over the API: artifact + live preparation state.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct DownloadResponse {
@@ -589,7 +594,9 @@ pub struct DownloadResponse {
     pub estimated_bytes: i64,
     pub created_at: i64,
     pub ready_at: Option<i64>,
-    pub expires_at: i64,
+    /// `None` means the copy never expires (`downloads.ttl_seconds = 0`).
+    /// Sending `i64::MAX` would overflow JS `Date` in the web client.
+    pub expires_at: Option<i64>,
     /// The preparation's failure reason, when it failed.
     pub error: Option<String>,
 }
@@ -633,7 +640,7 @@ impl DownloadResponse {
             estimated_bytes: download.estimated_bytes,
             created_at: download.created_at,
             ready_at: download.ready_at,
-            expires_at: download.expires_at,
+            expires_at: never_to_none(download.expires_at),
             error: job.and_then(|job| job.error.clone()),
         }
     }

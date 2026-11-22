@@ -199,14 +199,22 @@ impl DownloadStatus {
     }
 }
 
-/// Derive the API/UI state from the artifact and its job.
-pub fn status_of(download: &Download, job: Option<&JobRow>) -> DownloadStatus {
-    if download.ready_at.is_some() {
+/// Derive the API/UI state from the artifact and the job's execution fields.
+///
+/// Takes the three fields rather than a full `JobRow` so the admin list
+/// (which joins only status/reason) and the service cannot drift on the
+/// mapping. A ready artifact always wins over a job verdict.
+pub fn status_from_parts(
+    ready: bool,
+    job_status: Option<crate::JobStatus>,
+    waiting_reason: Option<WaitingReason>,
+) -> DownloadStatus {
+    if ready {
         return DownloadStatus::Ready;
     }
-    match job.map(|job| job.status) {
+    match job_status {
         Some(crate::JobStatus::Queued) => {
-            if job.and_then(|job| job.waiting_reason) == Some(WaitingReason::PlaybackActive) {
+            if waiting_reason == Some(WaitingReason::PlaybackActive) {
                 DownloadStatus::Waiting
             } else {
                 DownloadStatus::Queued
@@ -217,6 +225,15 @@ pub fn status_of(download: &Download, job: Option<&JobRow>) -> DownloadStatus {
         Some(crate::JobStatus::Cancelled) => DownloadStatus::Cancelled,
         _ => DownloadStatus::Queued,
     }
+}
+
+/// Derive the API/UI state from the artifact and its job.
+pub fn status_of(download: &Download, job: Option<&JobRow>) -> DownloadStatus {
+    status_from_parts(
+        download.ready_at.is_some(),
+        job.map(|job| job.status),
+        job.and_then(|job| job.waiting_reason),
+    )
 }
 
 /// The original file, ready to attach to a response.
@@ -803,16 +820,30 @@ impl DownloadService {
                     .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?,
             )
         };
+        // One query for every rating instead of one per row: this list is
+        // polled every 2–5 s while a download is active.
+        let ratings = if restriction.is_some() {
+            Some(
+                media_item::find_restriction_ratings_bulk(&self.pool, &item_ids)
+                    .await
+                    .map_err(DownloadServiceError::from)?,
+            )
+        } else {
+            None
+        };
         let mut visible = Vec::with_capacity(rows.len());
         for row in rows {
             let Some(library_id) = library_by_item.get(&row.media_item_id) else {
                 continue;
             };
-            if assert_item_viewable(&self.pool, restriction, row.media_item_id.clone())
-                .await
-                .is_err()
-            {
-                continue;
+            if let (Some(restriction), Some(ratings)) = (restriction, ratings.as_ref()) {
+                let allowed = ratings.get(&row.media_item_id).is_none_or(|ratings| {
+                    restriction.allows(ratings.item_rating.as_deref())
+                        && restriction.allows(ratings.show_rating.as_deref())
+                });
+                if !allowed {
+                    continue;
+                }
             }
             if let Some(granted) = &granted {
                 if !granted.contains(library_id) {

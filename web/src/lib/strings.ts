@@ -1106,6 +1106,7 @@ export const strings = {
       size: "Size",
       status: "Status",
       user: "User",
+      never: "Never",
       expires: "Expires",
       fileMissing: "File missing",
       migrationNote: "Moving a library's files to another folder isn't available in this build yet.",
@@ -1699,6 +1700,7 @@ export const strings = {
     } as Record<string, string>,
     // Leading separator: the row is a meta segment chain.
     expiresOn: (date: string) => ` · Expires ${date}`,
+    noExpiry: " · No expiry",
     metaLine: (quality: string, format: string) => `${quality} · ${format}`,
     deviceSuffix: (label: string) => ` · ${label}`,
     deleteItem: (title: string) => `Delete ${title}`,

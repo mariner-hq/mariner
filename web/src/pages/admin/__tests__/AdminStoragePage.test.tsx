@@ -156,6 +156,14 @@ describe("AdminStoragePage", () => {
     expect(screen.queryByText(strings.admin.storageReal.fileMissing)).not.toBeInTheDocument();
   });
 
+  it("renders a never-expiring download as Never", async () => {
+    storageGetMock.mockResolvedValue(apiOk(STORAGE));
+    downloadsGetMock.mockResolvedValue(apiOk([{ ...DOWNLOADS[0], expires_at: null }]));
+    renderAdminStorage();
+
+    expect(await screen.findByText(strings.admin.storageReal.never)).toBeInTheDocument();
+  });
+
   it("shows the inline retry surface when the downloads query fails", async () => {
     storageGetMock.mockResolvedValue(apiOk(STORAGE));
     downloadsGetMock.mockResolvedValue({

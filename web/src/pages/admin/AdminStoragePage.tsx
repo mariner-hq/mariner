@@ -197,7 +197,9 @@ function DownloadRow({ download, onDelete, deleting }: { download: AdminDownload
       <TableCell>{download.username}</TableCell>
       <TableCell>
         <span className="flex items-center gap-2">
-          {formatRelativeTime(download.expires_at)}
+          {download.expires_at != null
+            ? formatRelativeTime(download.expires_at)
+            : strings.admin.storageReal.never}
           {download.status === "ready" && !download.file_exists && (
             <Badge variant="destructive">{strings.admin.storageReal.fileMissing}</Badge>
           )}

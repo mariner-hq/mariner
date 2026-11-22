@@ -467,3 +467,91 @@ async fn a_deleted_download_does_not_block_requesting_it_again() {
         1
     );
 }
+
+#[test]
+fn status_from_parts_covers_every_lifecycle_edge() {
+    use crate::JobStatus;
+    use crate::WaitingReason;
+
+    assert_eq!(
+        status_from_parts(true, Some(JobStatus::Failed), None),
+        DownloadStatus::Ready,
+        "a ready artifact wins over a job verdict"
+    );
+    assert_eq!(
+        status_from_parts(
+            false,
+            Some(JobStatus::Queued),
+            Some(WaitingReason::PlaybackActive)
+        ),
+        DownloadStatus::Waiting
+    );
+    assert_eq!(
+        status_from_parts(false, Some(JobStatus::Queued), None),
+        DownloadStatus::Queued
+    );
+    assert_eq!(
+        status_from_parts(false, Some(JobStatus::Running), None),
+        DownloadStatus::Preparing
+    );
+    assert_eq!(
+        status_from_parts(false, Some(JobStatus::Failed), None),
+        DownloadStatus::Failed
+    );
+    assert_eq!(
+        status_from_parts(false, Some(JobStatus::Cancelled), None),
+        DownloadStatus::Cancelled
+    );
+    assert_eq!(
+        status_from_parts(false, None, None),
+        DownloadStatus::Queued,
+        "an unlinked row reads as queued"
+    );
+}
+
+#[tokio::test]
+async fn listing_filters_ratings_in_one_bulk_check() {
+    let db = test_db().await;
+    let (allowed, _allowed_dir) = seed_item(&db, "allowed", Some("G")).await;
+    let (blocked, _blocked_dir) = seed_item(&db, "blocked", Some("R")).await;
+    let user = seed_user(&db.handle, "rating-list", true).await;
+    let now = now_secs();
+
+    for (item_id, hash) in [(allowed.clone(), "allowed"), (blocked, "blocked")] {
+        download::insert(
+            &db.handle,
+            &NewDownload {
+                id: DownloadId::new(),
+                user_id: user.id.clone(),
+                media_item_id: item_id,
+                job_id: None,
+                device_id: None,
+                device_label: None,
+                requested_session_id: None,
+                tier_name: "720p".to_owned(),
+                width: 1280,
+                height: 720,
+                video_bitrate_kbps: 2800,
+                container: "mp4".to_owned(),
+                video_codec: "h264".to_owned(),
+                audio_codec: "aac".to_owned(),
+                subtitle_track_id: None,
+                rendition_hash: hash.to_owned(),
+                estimated_bytes: 1_024,
+                created_at: now,
+                expires_at: now + 86_400,
+            },
+        )
+        .await
+        .expect("insert");
+    }
+
+    let restriction = ContentRestriction::from_max_rating("PG-13");
+    let service = service(&db);
+    let rows = service
+        .list_for_user(user.id.clone(), Some(&restriction), true)
+        .await
+        .expect("list");
+    assert_eq!(rows.len(), 1, "only the PG-13-safe item remains");
+    assert_eq!(rows[0].download.media_item_id, allowed);
+}

@@ -48,7 +48,8 @@ export interface DownloadRow {
   progress: DownloadProgress | null;
   waitingReason: string | null;
   deviceLabel: string | null;
-  expiresAt: number;
+  /** `null` = never expires (`ttl_seconds = 0`). */
+  expiresAt: number | null;
   subtitleTrackId: string | null;
   error: string | null;
 }
@@ -73,7 +74,7 @@ function toDownloadRow(download: DownloadResponse): DownloadRow {
       : null,
     waitingReason: download.waiting_reason ?? null,
     deviceLabel: download.device_label ?? null,
-    expiresAt: download.expires_at,
+    expiresAt: download.expires_at ?? null,
     subtitleTrackId: download.subtitle_track_id ?? null,
     error: download.error ?? null,
   };

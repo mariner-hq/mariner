@@ -94,6 +94,50 @@ pub async fn find_restriction_ratings(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Restriction ratings for many items in one query — the listing-surface
+/// variant of [`find_restriction_ratings`], so a page of downloads does not
+/// issue one query per row on every poll.
+pub async fn find_restriction_ratings_bulk(
+    pool: &SqlitePool,
+    ids: &[ItemId],
+) -> Result<std::collections::HashMap<ItemId, RestrictionRatings>, ModelError> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let mut query = QueryBuilder::<Sqlite>::new(
+        "SELECT mi.id, mm.content_rating AS item_rating, \
+                ts_show.content_rating AS show_rating \
+         FROM media_items mi \
+         LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         LEFT JOIN tv_seasons ts ON ts.id = mi.season_id \
+         LEFT JOIN tv_shows ts_show ON ts_show.id = ts.show_id \
+         WHERE mi.id IN (",
+    );
+    let mut separated = query.separated(", ");
+    for id in ids {
+        separated.push_bind(id.to_string());
+    }
+    separated.push_unseparated(")");
+
+    let rows = query
+        .build_query_as::<(ItemId, Option<String>, Option<String>)>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, item_rating, show_rating)| {
+            (
+                id,
+                RestrictionRatings {
+                    item_rating,
+                    show_rating,
+                },
+            )
+        })
+        .collect())
+}
+
 /// Return the library a media item belongs to — a single-column lookup for
 /// scope checks that do not need the full row.
 /// Returns `MediaItemNotFound` when the item does not exist.

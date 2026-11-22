@@ -48,7 +48,11 @@ function DownloadRowItem({
                 ? ` · ${formatBytes(row.sizeBytes)}`
                 : ` · ${strings.downloads.estimated(formatBytes(row.estimatedBytes))}`}
               {row.deviceLabel != null ? strings.downloads.deviceSuffix(row.deviceLabel) : ""}
-              {row.status === "ready" ? strings.downloads.expiresOn(formatDate(row.expiresAt)) : ""}
+              {row.status === "ready"
+                ? row.expiresAt != null
+                  ? strings.downloads.expiresOn(formatDate(row.expiresAt))
+                  : strings.downloads.noExpiry
+                : ""}
             </p>
             {row.status === "waiting" && (
               <p className="mt-1 text-label-md text-warning">

@@ -11062,7 +11062,6 @@
           "ready",
           "status",
           "created_at",
-          "expires_at",
           "user_id",
           "username",
           "tier_name",
@@ -11094,8 +11093,12 @@
             "format": "int64"
           },
           "expires_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`None` means the copy never expires (`downloads.ttl_seconds = 0`)."
           },
           "file_exists": {
             "type": "boolean"
@@ -12323,8 +12326,7 @@
           "video_codec",
           "audio_codec",
           "estimated_bytes",
-          "created_at",
-          "expires_at"
+          "created_at"
         ],
         "properties": {
           "audio_codec": {
@@ -12357,8 +12359,12 @@
             "description": "Admission estimate (also the reservation while unfinished)."
           },
           "expires_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`None` means the copy never expires (`downloads.ttl_seconds = 0`).\nSending `i64::MAX` would overflow JS `Date` in the web client."
           },
           "file_size": {
             "type": [

@@ -55,6 +55,12 @@ describe("DownloadsPage", () => {
     expect(screen.getByText(/1080p/)).toBeInTheDocument();
   });
 
+  it("renders a ready row with no expiry as 'No expiry'", async () => {
+    listMock.mockResolvedValue(apiOk([{ ...DOWNLOAD, expires_at: null }]));
+    renderWithProvider(<DownloadsPage />);
+    expect(await screen.findByText(/No expiry/)).toBeInTheDocument();
+  });
+
   it("shows the empty state when there are no downloads", async () => {
     listMock.mockResolvedValue(apiOk([]));
     renderWithProvider(<DownloadsPage />);
