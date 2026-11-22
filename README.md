@@ -209,7 +209,7 @@ cards + scan schedules, storage usage, database backups (with
 restore-on-next-boot), duplicate review (identity-first detection with one
 persisted resolve action — acknowledge or remove selected members, files
 untouched — and a subtle undo list), media health, signed-in
-devices (revoke per device), a scheduled-tasks page (scans, cache
+devices (revoke per device), a scheduled-tasks page, a live job-queue page (scans, cache
 cleanup, and maintenance with a run-history view), active
 sessions (per-session revoke), webhooks (with test delivery), and a
 settings page that edits the live configuration (a card grid running

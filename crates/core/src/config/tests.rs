@@ -92,6 +92,7 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_ACTIVITY_FEED__RETENTION_DAYS",
     "MARINER_ACTIVITY_FEED__MAX_ROWS",
     "MARINER_SCHEDULER__MAX_CONCURRENT_JOBS",
+    "MARINER_JOBS__MAX_CONCURRENT",
     "MARINER_MARKERS__ENABLED",
     "MARINER_MARKERS__AUTO_DETECT",
     "MARINER_MARKERS__MAX_CONCURRENT",
@@ -1051,6 +1052,9 @@ session_expiry_hours = 168
 [scheduler]
 max_concurrent_jobs = 3
 
+[jobs]
+max_concurrent = 6
+
 [activity_feed]
 retention_days = 30
 max_rows = 10000
@@ -1418,6 +1422,12 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(
             config.scheduler.max_concurrent_jobs, 3,
             "scheduler.max_concurrent_jobs should come from the [scheduler] section"
+        );
+
+        // [jobs] fields.
+        assert_eq!(
+            config.jobs.max_concurrent, 6,
+            "jobs.max_concurrent should come from the [jobs] section"
         );
 
         // [activity_feed] fields.
@@ -1846,6 +1856,14 @@ fn scheduler_defaults_to_two() {
     with_clean_env(|| {
         let config = Config::default();
         assert_eq!(config.scheduler.max_concurrent_jobs, 2);
+    });
+}
+
+#[test]
+fn jobs_config_defaults_to_four() {
+    with_clean_env(|| {
+        let config = Config::default();
+        assert_eq!(config.jobs.max_concurrent, 4);
     });
 }
 

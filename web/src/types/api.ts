@@ -167,6 +167,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List jobs newest-first, optionally filtered. */
+        get: operations["list_jobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One job. */
+        get: operations["get_job"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/jobs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request cancellation. Queued jobs stop immediately; running jobs are asked
+         *     to stop and the handler records the verdict.
+         */
+        post: operations["cancel_job"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/jobs/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry a failed or cancelled job in place (fresh budgets, history kept). */
+        post: operations["retry_job"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/jobs/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attempt history for one job, newest first. */
+        get: operations["list_job_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/markers/analyze": {
         parameters: {
             query?: never;
@@ -4088,10 +4176,93 @@ export interface components {
         };
         /** @description A registered task kind (the admin UI's dropdown). */
         JobKindResponse: {
+            /** @description Per-kind in-flight limit when queueable. */
+            concurrency?: number | null;
             default_spec?: null | components["schemas"]["ScheduleSpecDto"];
             kind: string;
             label: string;
+            /**
+             * Format: int64
+             * @description Per-kind dispatch priority when queueable.
+             */
+            priority?: number | null;
+            /** @description Whether the kind can be enqueued as a one-off queue job. */
+            queueable: boolean;
             requires_subject: boolean;
+        };
+        /** @description A page of jobs plus the total matching count. */
+        JobListResponse: {
+            jobs: components["schemas"]["JobResponse"][];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description The progress cursor of a running job. */
+        JobProgressResponse: {
+            /** Format: int64 */
+            done: number;
+            /**
+             * Format: double
+             * @description Throughput in `unit` units per second, when the handler reports it.
+             */
+            rate?: number | null;
+            /** Format: int64 */
+            total?: number | null;
+            /** @description `us` | `bytes` | `items` | `percent`. */
+            unit: string;
+        };
+        /** @description One on-demand job. */
+        JobResponse: {
+            /**
+             * Format: int64
+             * @description Runs that produced a verdict.
+             */
+            attempts: number;
+            /** Format: int64 */
+            created_at: number;
+            error?: string | null;
+            /** Format: int64 */
+            finished_at?: number | null;
+            id: string;
+            /**
+             * Format: int64
+             * @description Claims lost to process death (never consumes `max_attempts`).
+             */
+            interruptions: number;
+            /** @description Stable catalog token (`download_transcode`, …). */
+            kind: string;
+            /** @description Human label from the job catalog (falls back to `kind`). */
+            label: string;
+            /** Format: int64 */
+            max_attempts: number;
+            /** Format: int64 */
+            max_interruptions: number;
+            owner_user_id?: string | null;
+            /** @description Owning account name (`None` for system jobs or a deleted account). */
+            owner_username?: string | null;
+            /** Format: int64 */
+            priority: number;
+            progress?: null | components["schemas"]["JobProgressResponse"];
+            /** Format: int64 */
+            started_at?: number | null;
+            /** @description `queued` | `running` | `succeeded` | `failed` | `cancelled`. */
+            status: string;
+            subject?: string | null;
+            /** @description `playback_active` when parked by the politeness gate. */
+            waiting_reason?: string | null;
+        };
+        /** @description One attempt of a job — the runs drawer. */
+        JobRunResponse: {
+            /** Format: int64 */
+            attempt: number;
+            error?: string | null;
+            /** Format: int64 */
+            finished_at?: number | null;
+            id: string;
+            /** Format: int64 */
+            started_at: number;
+            /** @description `succeeded` | `failed` | `cancelled` | `interrupted`. */
+            status: string;
+            summary?: string | null;
         };
         /**
          * @description A structured, type-tagged library entry — the only shape browse/listing
@@ -5996,6 +6167,231 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_jobs: {
+        parameters: {
+            query?: {
+                /** @description queued | running | succeeded | failed | cancelled */
+                status?: string;
+                /** @description Catalog kind, e.g. download_transcode */
+                kind?: string;
+                /** @description Owning user id */
+                owner_user_id?: string;
+                /** @description Page size (default 50, max 200) */
+                limit?: number;
+                /** @description Page offset */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Jobs page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobListResponse"];
+                };
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid status or owner id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Job */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResponse"];
+                };
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Job not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    cancel_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current job state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResponse"];
+                };
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Job not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    retry_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current job state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResponse"];
+                };
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Job not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Job is not retryable in its current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_job_runs: {
+        parameters: {
+            query?: {
+                /** @description Max rows (default 20) */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Attempt history */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobRunResponse"][];
+                };
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Job not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };

@@ -18,6 +18,7 @@ pub mod duplicate_resolution;
 pub mod error;
 pub mod favorite;
 pub mod genre;
+pub mod job;
 pub mod library;
 pub mod marker_analysis;
 pub mod media_image;
@@ -64,6 +65,7 @@ pub use favorite::UserFavorite;
 pub use genre::{
     FindItemsByGenreParams, Genre, GenreArtwork, MediaItemGenre, NewGenre, NewMediaItemGenre,
 };
+pub use job::{Job, JobFilter, JobListRow, JobProgress, JobRun, NewJob, NewJobRun, QueuedStats};
 pub use library::{Library, LibraryType, NewLibrary, PipelineStatus, ScanStatus};
 pub use marker_analysis::{AnalysisStatus, AttemptCountOp, FailedAnalysisRow, MarkerAnalysis};
 pub use media_image::MediaImage;

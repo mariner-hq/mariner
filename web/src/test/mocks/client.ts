@@ -22,6 +22,15 @@ export function createClientMockShape() {
       logout: { post: vi.fn() },
       register: { post: vi.fn() },
     },
+    jobs: {
+      admin: {
+        list: { get: vi.fn() },
+        getById: { get: vi.fn() },
+        runs: { get: vi.fn() },
+        cancel: { post: vi.fn() },
+        retry: { post: vi.fn() },
+      },
+    },
     libraries: {
       list: { get: vi.fn(), post: vi.fn() },
       getById: { get: vi.fn() },

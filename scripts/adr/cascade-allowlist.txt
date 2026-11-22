@@ -9,6 +9,8 @@ collection_items_new.show_id
 devices.user_id
 downloads.media_item_id
 downloads.user_id
+job_runs.job_id
+jobs.owner_user_id
 marker_analysis.season_id
 marker_analysis.show_id
 media_audio_tracks.media_item_id

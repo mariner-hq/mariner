@@ -25,7 +25,7 @@ pub use media::{
     download, hls, markers, playback, probe, remux, stream, subtitle, transcode, trickplay,
 };
 pub use ops::{
-    activity_feed, backup, cache_cleaner, db_maintenance, duplicates, maintenance, schedule,
+    activity_feed, backup, cache_cleaner, db_maintenance, duplicates, jobs, maintenance, schedule,
     scheduler, settings, system, webhook,
 };
 pub use social::{party, share};
@@ -61,6 +61,11 @@ pub use hls::{
 pub use home::{HomeFeed, HomeRow, HomeService};
 pub use image::{CachedImage, ImageResolution, ImageService, ImageServiceError};
 pub use item::ItemService;
+pub use jobs::{
+    CancelToken, EnqueueOutcome, EnqueueRequest, ExecutorRegistry, Job, JobContext, JobError,
+    JobExecutor, JobKindInfo, JobOrigin, JobOutcome, JobProgressUpdate, ProgressReporter,
+    ProgressSink, QueueConfig, QueueError, QueuePolicy, QueueService, RecoverPolicy,
+};
 pub use library::guess_library_type;
 pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};
 pub use maintenance::{run_all, ImageMaintenance, MaintenanceReport, MaintenanceTask};
@@ -85,10 +90,7 @@ pub use probe::{
 pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
 pub use remux::{GrowingRemux, RemuxError, RemuxRunError, RemuxRunner, RemuxService, RemuxTarget};
 pub use schedule::{ScanSchedule, ScheduleError, ScheduleService, SCAN_KIND};
-pub use scheduler::{
-    builtin_jobs, ExecutorRegistry, Job, JobContext, JobDeps, JobError, JobExecutor, JobKindInfo,
-    JobOutcome, ScanLibraryExecutor, SchedulerService,
-};
+pub use scheduler::{builtin_jobs, JobDeps, ScanLibraryExecutor, SchedulerService};
 pub use search::{SearchResult, SearchService};
 pub use settings::{
     EditableSettingInfo, ReadOnlySettingInfo, SettingApplied, SettingsError, SettingsService,

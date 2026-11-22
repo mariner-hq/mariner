@@ -12,6 +12,24 @@ pub struct ExecutorRegistry {
 }
 
 impl ExecutorRegistry {
+    /// Discovery metadata for every registered kind (admin dropdown/panel).
+    pub fn kind_infos(&self) -> Vec<super::JobKindInfo> {
+        let mut kinds: Vec<super::JobKindInfo> = self
+            .iter()
+            .map(|executor| super::JobKindInfo {
+                kind: executor.kind(),
+                label: executor.label(),
+                requires_subject: executor.requires_subject(),
+                default_spec: executor.default_spec(),
+                queueable: executor.queue_policy().is_some(),
+                concurrency: executor.queue_policy().map(|policy| policy.concurrency),
+                priority: executor.queue_policy().map(|policy| policy.priority),
+            })
+            .collect();
+        kinds.sort_by_key(|info| info.kind);
+        kinds
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

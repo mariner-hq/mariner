@@ -26,7 +26,9 @@ pub use catalog::{
 };
 pub use identity::{auth, devices, me, sessions, users};
 pub use media::{downloads, hls, playback, serve, stream, subtitles, trickplay};
-pub use ops::{activity_feed, admin, backups, events, scheduled_tasks, settings, system, webhooks};
+pub use ops::{
+    activity_feed, admin, backups, events, jobs, scheduled_tasks, settings, system, webhooks,
+};
 pub use social::{party, share};
 
 pub mod dto;
@@ -83,6 +85,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(admin::router())
         .merge(backups::router())
         .merge(scheduled_tasks::router())
+        .merge(jobs::router())
 }
 
 /// A `Content-Disposition` value that is always safe for
