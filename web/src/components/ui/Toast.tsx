@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { ToastContext, type ToastAction } from "@/components/ui/use-toast";
+import { strings } from "@/lib/strings";
 
 interface ToastItem {
   id: number;
@@ -31,7 +32,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         role="region"
-        aria-label="Notifications"
+        aria-label={strings.common.notifications}
         className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2"
       >
         {toasts.map((toast) => (

@@ -1638,8 +1638,8 @@ fn wire_download_service(
     DownloadService::new(pool, cache_dir, config.downloads.ttl_seconds)
         .with_config_store(config_store)
         .with_limits(mariner_core::services::DownloadLimits {
-            max_concurrent: config.downloads.max_concurrent.max(1),
-            threads: config.downloads.threads,
+            max_concurrent: config.downloads.max_concurrent.clamp(1, 16),
+            threads: config.downloads.threads.min(64),
             max_bytes_per_user: config.downloads.max_bytes_per_user,
             min_free_bytes: config.downloads.min_free_bytes,
             max_cache_bytes: config.downloads.max_cache_bytes,

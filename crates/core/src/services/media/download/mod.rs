@@ -357,6 +357,19 @@ impl DownloadService {
         self.ttl_seconds
     }
 
+    /// The retention deadline for a row created now.
+    ///
+    /// `downloads.ttl_seconds = 0` is documented as "never clean up", so it
+    /// maps to `i64::MAX` rather than "expire this instant" — every expiry
+    /// check (`get_owned`, the retention sweep, admission sums) just compares
+    /// against `now`.
+    pub(super) fn expires_at(&self, now: i64) -> i64 {
+        match self.current_ttl() {
+            0 => i64::MAX,
+            ttl => now.saturating_add(i64::try_from(ttl).unwrap_or(i64::MAX)),
+        }
+    }
+
     /// Effective titles for the given media item ids (one batched lookup).
     pub async fn titles_for_item_ids(
         &self,
@@ -422,7 +435,7 @@ impl DownloadService {
         }
 
         let estimated_bytes = self.admit(&actor.user_id, &item, &rendition, now).await?;
-        let ttl = i64::try_from(self.current_ttl()).unwrap_or(86_400);
+        let expires_at = self.expires_at(now);
         let download_id = DownloadId::new();
         let device_label = self.device_label(actor.device_id.as_ref()).await;
         let new = NewDownload {
@@ -444,7 +457,7 @@ impl DownloadService {
             rendition_hash: hash,
             estimated_bytes,
             created_at: now,
-            expires_at: now.saturating_add(ttl),
+            expires_at,
         };
 
         let queue = self.queue.as_ref().ok_or_else(|| {

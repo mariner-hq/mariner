@@ -322,3 +322,17 @@ async fn the_cache_budget_evicts_the_oldest_ready_copy() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, ids[1].0);
 }
+
+#[tokio::test]
+async fn zero_ttl_means_never_expire() {
+    let db = test_db().await;
+    let forever = DownloadService::new(db.pool.clone(), std::path::PathBuf::from("/tmp/dl"), 0);
+    assert_eq!(
+        forever.expires_at(1_000),
+        i64::MAX,
+        "0 = never clean up, not 'expire immediately'"
+    );
+
+    let timed = DownloadService::new(db.pool.clone(), std::path::PathBuf::from("/tmp/dl"), 3_600);
+    assert_eq!(timed.expires_at(1_000), 4_600);
+}

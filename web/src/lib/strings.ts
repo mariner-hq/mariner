@@ -31,6 +31,8 @@ export const strings = {
     scrollLeft: "Scroll left",
     scrollRight: "Scroll right",
     activeNow: "Active now",
+    none: "—",
+    notifications: "Notifications",
   },
   /** Library-type chip labels — shared by the setup wizard and admin. */
   libraryTypes: {
@@ -1206,6 +1208,7 @@ export const strings = {
       summaryQueuedHint: "waiting for a worker",
       summaryFailedHint: "in retained history",
       summaryCompletedHint: "finished successfully",
+      summaryError: "Couldn't load the queue totals.",
       range: (from: number, to: number, total: number) => `${from}–${to} of ${total}`,
       pageOf: (page: number, pages: number) => `Page ${page} of ${pages}`,
       previous: "Previous",

@@ -17,6 +17,7 @@ const retryMock = vi.fn();
 const refs = vi.hoisted(() => ({
   data: { jobs: [] as unknown[], total: 0 },
   runs: [] as unknown[],
+  summaryError: false,
 }));
 
 const RUNNING_JOB = {
@@ -59,17 +60,21 @@ vi.mock("@/hooks/use-jobs", () => ({
     refetch: vi.fn(),
   }),
   useJobSummary: () => ({
-    data: {
-      queued: 0,
-      waiting: 0,
-      running: 1,
-      succeeded: 4,
-      failed: 1,
-      cancelled: 0,
-      total: 6,
-      kinds: [{ kind: "download_transcode", label: "Download transcode" }],
-    },
+    data: refs.summaryError
+      ? undefined
+      : {
+          queued: 0,
+          waiting: 0,
+          running: 1,
+          succeeded: 4,
+          failed: 1,
+          cancelled: 0,
+          total: 6,
+          kinds: [{ kind: "download_transcode", label: "Download transcode" }],
+        },
     isLoading: false,
+    isError: refs.summaryError,
+    refetch: vi.fn(),
   }),
   useJobRuns: () => ({ data: refs.runs, isLoading: false }),
   useCancelJob: () => ({ mutate: cancelMock, isPending: false, isError: false }),
@@ -105,6 +110,7 @@ beforeEach(() => {
   retryMock.mockReset();
   refs.data = { jobs: [RUNNING_JOB], total: 1 };
   refs.runs = [];
+  refs.summaryError = false;
 });
 
 describe("AdminQueuePage", () => {
@@ -162,6 +168,16 @@ describe("AdminQueuePage", () => {
 
     expect(await screen.findByText(strings.admin.queue.historyTitle)).toBeInTheDocument();
     expect(await screen.findByText(/done/)).toBeInTheDocument();
+  });
+
+  it("shows a retryable error when the queue totals fail", async () => {
+    refs.summaryError = true;
+    renderPage();
+
+    expect(await screen.findByText(strings.admin.queue.summaryError)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: strings.admin.queue.tryAgain }),
+    ).toBeInTheDocument();
   });
 
   it("renders the empty state when nothing is queued", async () => {

@@ -1741,7 +1741,7 @@ impl Config {
 
         if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MAX_CONCURRENT") {
             let n = parse_env_u32("MARINER_DOWNLOADS__MAX_CONCURRENT", &val)?;
-            self.downloads.max_concurrent = (n as usize).max(1);
+            self.downloads.max_concurrent = (n as usize).clamp(1, 16);
         }
         if let Ok(val) = std::env::var("MARINER_DOWNLOADS__THREADS") {
             self.downloads.threads = parse_env_u32("MARINER_DOWNLOADS__THREADS", &val)?;

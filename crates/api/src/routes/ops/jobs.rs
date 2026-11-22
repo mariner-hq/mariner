@@ -314,6 +314,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn summary_requires_admin() {
+        let (state, _admin_token, db) = authenticated_test_state().await;
+        let standard =
+            mariner_core::test_support::seed_user(&db.handle, "standard-summary", false).await;
+        let token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .expect("session");
+        let res = get(app_with(state), "/api/v1/admin/jobs/summary", &token).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
     async fn unknown_status_is_unprocessable() {
         let (state, token, _db) = authenticated_test_state().await;
         let res = get(app_with(state), "/api/v1/admin/jobs?status=pending", &token).await;

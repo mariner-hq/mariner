@@ -144,40 +144,60 @@ impl DownloadService {
                 .and_then(|info| info.duration_seconds)
                 .map(|seconds| (seconds * 1_000_000.0) as i64);
 
-        // Bridge the synchronous ffmpeg callback into async progress reporting.
-        let (progress_tx, mut progress_rx) = mpsc::channel::<TranscodeProgress>(8);
-        let reporter = ctx.progress.clone();
-        let progress_task = tokio::spawn(async move {
-            while let Some(progress) = progress_rx.recv().await {
-                reporter
-                    .report(JobProgressUpdate {
-                        done: progress.out_time_us,
-                        total: total_us,
-                        unit: ProgressUnit::Microseconds,
-                        // Media microseconds per wall-clock second: a
-                        // realtime multiplier (`2.5x`) in progress units.
-                        rate: progress.speed.map(|speed| speed * 1_000_000.0),
-                    })
-                    .await;
+        let mut used_hardware = encoder.hardware;
+        let result = self
+            .transcode_attempt(
+                &ctx.progress,
+                &source,
+                &temp,
+                &spec,
+                burn_in.as_deref(),
+                total_us,
+            )
+            .await;
+        // A hardware encode that fails on a real file falls back to software
+        // once, mirroring the HLS session fallback. The boot probe already
+        // filtered codec/device mismatches; this covers per-file failures
+        // (surfaces, profiles, driver hiccups). A missing software encoder
+        // leaves the original error intact.
+        let result = match result {
+            Err(
+                error @ (TranscodeError::TranscodeFailed { .. } | TranscodeError::SpawnError(_)),
+            ) if encoder.hardware => {
+                tracing::warn!(
+                    download_id = %download_id,
+                    error = %map_transcode_error(error.clone()),
+                    "hardware encode failed; retrying this copy in software"
+                );
+                let _ = tokio::fs::remove_file(&temp).await;
+                match mariner_media::transcode::video_encoder_for(&row.video_codec) {
+                    Some(name) => {
+                        used_hardware = false;
+                        let software_spec = DownloadTranscodeSpec {
+                            encoder: DownloadVideoEncoder {
+                                name,
+                                input_flags: NO_FLAGS,
+                                flags: NO_FLAGS,
+                                filter_suffix: "",
+                                hardware: false,
+                            },
+                            ..spec
+                        };
+                        self.transcode_attempt(
+                            &ctx.progress,
+                            &source,
+                            &temp,
+                            &software_spec,
+                            burn_in.as_deref(),
+                            total_us,
+                        )
+                        .await
+                    }
+                    None => Err(error),
+                }
             }
-        });
-
-        let threads = effective_threads(self.limits.threads);
-        let result = mariner_media::transcode::transcode_download_rendition(
-            &source,
-            &temp,
-            &spec,
-            burn_in.as_deref(),
-            threads,
-            |progress| {
-                // Dropping a tick under backpressure is fine; the next one
-                // arrives in a few hundred milliseconds.
-                let _ = progress_tx.try_send(progress);
-            },
-        )
-        .await;
-        drop(progress_tx);
-        let _ = progress_task.await;
+            other => other,
+        };
 
         let size = match result {
             Ok(size) => size,
@@ -198,7 +218,7 @@ impl DownloadService {
             return Err(JobError::new(format!("cannot finalize the copy: {error}")));
         }
 
-        let ttl = i64::try_from(self.current_ttl()).unwrap_or(86_400);
+        let expires_at = self.expires_at(now);
         let Some(wa) = self.write_actor.as_ref() else {
             return Err(JobError::new("write actor not configured"));
         };
@@ -208,7 +228,7 @@ impl DownloadService {
             &output.to_string_lossy(),
             size,
             now,
-            now.saturating_add(ttl),
+            expires_at,
         )
         .await
         .map_err(|e| JobError::new(e.to_string()))?;
@@ -225,9 +245,57 @@ impl DownloadService {
             summary: Some(format!(
                 "{} MiB{}",
                 size / 1_048_576,
-                if encoder.hardware { " · GPU" } else { "" }
+                if used_hardware { " · GPU" } else { "" }
             )),
         })
+    }
+}
+
+impl DownloadService {
+    /// One transcode attempt, bridging `-progress` into the job reporter.
+    async fn transcode_attempt(
+        &self,
+        progress: &crate::services::ProgressReporter,
+        source: &std::path::Path,
+        temp: &std::path::Path,
+        spec: &DownloadTranscodeSpec<'_>,
+        burn_in: Option<&std::path::Path>,
+        total_us: Option<i64>,
+    ) -> Result<i64, TranscodeError> {
+        let (progress_tx, mut progress_rx) = mpsc::channel::<TranscodeProgress>(8);
+        let reporter = progress.clone();
+        let progress_task = tokio::spawn(async move {
+            while let Some(tick) = progress_rx.recv().await {
+                reporter
+                    .report(JobProgressUpdate {
+                        done: tick.out_time_us,
+                        total: total_us,
+                        unit: ProgressUnit::Microseconds,
+                        // Media microseconds per wall-clock second: a
+                        // realtime multiplier (`2.5x`) in progress units.
+                        rate: tick.speed.map(|speed| speed * 1_000_000.0),
+                    })
+                    .await;
+            }
+        });
+
+        let threads = effective_threads(self.limits.threads);
+        let result = mariner_media::transcode::transcode_download_rendition(
+            source,
+            temp,
+            spec,
+            burn_in,
+            threads,
+            |tick| {
+                // Dropping a tick under backpressure is fine; the next one
+                // arrives in a few hundred milliseconds.
+                let _ = progress_tx.try_send(tick);
+            },
+        )
+        .await;
+        drop(progress_tx);
+        let _ = progress_task.await;
+        result
     }
 }
 

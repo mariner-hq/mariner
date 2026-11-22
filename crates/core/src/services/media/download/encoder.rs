@@ -38,24 +38,39 @@ impl DownloadEncoders {
     /// failing a user's download after it has already been queued. The probe
     /// is a no-op unless `[hardware] probe` is enabled, matching HLS.
     pub async fn verify(&mut self, probe: bool) {
-        for (codec, slot) in [
-            ("h264", &mut self.h264),
-            ("hevc", &mut self.hevc),
-            ("av1", &mut self.av1),
-        ] {
-            let Some(encoder) = slot.as_ref() else {
-                continue;
+        async fn keep(codec: &'static str, encoder: Option<&LadderEncoder>, probe: bool) -> bool {
+            let Some(encoder) = encoder else {
+                return false;
             };
-            if let Err(reason) = mariner_media::hardware::probe_ladder_encoder(encoder, probe).await
-            {
-                tracing::warn!(
-                    codec,
-                    encoder = encoder.name,
-                    error = %reason,
-                    "download hardware encoder unavailable; using software"
-                );
-                *slot = None;
+            match mariner_media::hardware::probe_ladder_encoder(encoder, probe).await {
+                Ok(()) => true,
+                Err(reason) => {
+                    tracing::warn!(
+                        codec,
+                        encoder = encoder.name,
+                        error = %reason,
+                        "download hardware encoder unavailable; using software"
+                    );
+                    false
+                }
             }
+        }
+
+        // Probe the three codecs concurrently: each probe is a bounded ffmpeg
+        // encode and a broken device must not add 3× its timeout to boot.
+        let (h264, hevc, av1) = tokio::join!(
+            keep("h264", self.h264.as_ref(), probe),
+            keep("hevc", self.hevc.as_ref(), probe),
+            keep("av1", self.av1.as_ref(), probe),
+        );
+        if !h264 {
+            self.h264 = None;
+        }
+        if !hevc {
+            self.hevc = None;
+        }
+        if !av1 {
+            self.av1 = None;
         }
     }
 

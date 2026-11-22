@@ -447,7 +447,16 @@ async fn delete_download(
             .cancel(job_id, Some(&auth.user.id), auth.is_admin())
             .await;
     }
-    service.delete_download(auth.user.id, download_id).await?;
+    // The row can vanish between `get_owned` and this re-read (another
+    // client, or retention). DELETE is idempotent: no row already means the
+    // intended end state.
+    match service.delete_download(auth.user.id, download_id).await {
+        Ok(_) => {}
+        Err(
+            DownloadServiceError::DownloadNotFound(_) | DownloadServiceError::DownloadExpired(_),
+        ) => {}
+        Err(error) => return Err(error.into()),
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -535,7 +544,13 @@ async fn delete_admin_download(
     if let Some(job_id) = view.download.job_id.as_ref() {
         let _ = queue.cancel(job_id, Some(&auth.user.id), true).await;
     }
-    service.delete_download_admin(download_id).await?;
+    match service.delete_download_admin(download_id).await {
+        Ok(_) => {}
+        Err(
+            DownloadServiceError::DownloadNotFound(_) | DownloadServiceError::DownloadExpired(_),
+        ) => {}
+        Err(error) => return Err(error.into()),
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -796,6 +811,38 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn deleting_an_already_removed_download_is_idempotent() {
+        let (state, _token, db) = authenticated_test_state().await;
+        let (item_id, _dir) = seed_item(&db, "delete-stale").await;
+        let user = seed_user(&db.handle, "dl-delete", true).await;
+        let token = state
+            .auth_service
+            .create_session(user.id.clone())
+            .await
+            .expect("session");
+        let (download_id, _copy_dir) = seed_download(&db, user.id, item_id, true).await;
+        let app = router().with_state(state);
+
+        // First delete removes the row; the second is a stale UI row and must
+        // still report success (204), not a 404.
+        for attempt in 0..2 {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("DELETE")
+                        .uri(format!("/api/v1/downloads/{download_id}"))
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT, "delete #{attempt}");
+        }
     }
 
     #[tokio::test]

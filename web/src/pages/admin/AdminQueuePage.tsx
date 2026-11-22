@@ -176,10 +176,29 @@ function StatCard({
 function SummaryRow({
   data,
   isLoading,
+  isError,
+  onRetry,
 }: {
   data: ReturnType<typeof useJobSummary>["data"];
   isLoading: boolean;
+  isError: boolean;
+  onRetry: () => void;
 }) {
+  if (isError && data == null) {
+    return (
+      <div
+        role="alert"
+        className="flex items-center justify-between gap-3 rounded-xl border border-outline-variant/30 bg-surface-container px-4 py-3"
+      >
+        <span className="text-label-md text-on-surface-variant">
+          {strings.admin.queue.summaryError}
+        </span>
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          {strings.admin.queue.tryAgain}
+        </Button>
+      </div>
+    );
+  }
   if (isLoading || data == null) {
     return (
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -297,7 +316,9 @@ function RunRow({ run }: { run: JobRun }) {
       <TableCell className="text-on-surface-variant">
         {formatRelativeTime(run.started_at)}
       </TableCell>
-      <TableCell className="text-on-surface-variant">{duration ?? "—"}</TableCell>
+      <TableCell className="text-on-surface-variant">
+        {duration ?? strings.common.none}
+      </TableCell>
       <TableCell className="max-w-64">
         {run.error != null ? (
           <span className="block truncate text-error" title={run.error}>
@@ -305,7 +326,7 @@ function RunRow({ run }: { run: JobRun }) {
           </span>
         ) : (
           <span className="block truncate text-on-surface-variant" title={run.summary ?? ""}>
-            {run.summary ?? "—"}
+            {run.summary ?? strings.common.none}
           </span>
         )}
       </TableCell>
@@ -336,13 +357,15 @@ export function AdminQueuePage() {
   const total = data?.total ?? 0;
   const active = jobs.some(isActive);
   const summary = useJobSummary(active);
+  const queueActive =
+    (summary.data?.running ?? 0) + (summary.data?.queued ?? 0) > 0;
   const cancelJob = useCancelJob();
   const retryJob = useRetryJob();
   const runs = useJobRuns(historyJob?.id ?? null);
 
   const page = Math.floor(offset / PAGE_SIZE) + 1;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const from = total === 0 ? 0 : offset + 1;
+  const from = total === 0 ? 0 : Math.min(offset + 1, total);
   const to = Math.min(offset + jobs.length, total);
   const actionError = cancelJob.isError || retryJob.isError;
   const filtered = status !== "all" || kind !== "all";
@@ -355,7 +378,12 @@ export function AdminQueuePage() {
   return (
     <AdminPageLayout title={strings.admin.queue.title} body={strings.admin.queue.body}>
       <div className="space-y-4">
-        <SummaryRow data={summary.data} isLoading={summary.isLoading} />
+        <SummaryRow
+          data={summary.data}
+          isLoading={summary.isLoading}
+          isError={summary.isError}
+          onRetry={() => void summary.refetch()}
+        />
 
         <div className="flex flex-wrap items-end gap-3 rounded-xl border border-outline-variant/30 bg-surface-container p-3">
           <div className="w-44">
@@ -406,11 +434,11 @@ export function AdminQueuePage() {
                 <span
                   className={cn(
                     "h-2 w-2 rounded-full",
-                    active ? "animate-pulse bg-accent-sea-glass" : "bg-on-surface-variant/40",
+                    queueActive ? "animate-pulse bg-accent-sea-glass" : "bg-on-surface-variant/40",
                   )}
                   aria-hidden="true"
                 />
-                {active ? strings.admin.queue.live : strings.admin.queue.idle}
+                {queueActive ? strings.admin.queue.live : strings.admin.queue.idle}
               </span>
             </Tooltip>
             <span className="text-label-sm text-on-surface-variant">
@@ -511,7 +539,9 @@ export function AdminQueuePage() {
                       </TableCell>
                       <TableCell className="text-on-surface-variant">
                         <p>
-                          {job.started_at == null ? "—" : formatRelativeTime(job.started_at)}
+                          {job.started_at == null
+                            ? strings.common.none
+                            : formatRelativeTime(job.started_at)}
                         </p>
                         {elapsed(job) != null && (
                           <p className="text-label-sm text-on-surface-variant">{elapsed(job)}</p>
