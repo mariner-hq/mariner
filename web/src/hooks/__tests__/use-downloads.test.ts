@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
-import { useDownloadOptions, useDownloads } from "@/hooks/use-downloads";
+import {
+  useDeleteDownload,
+  useDownloadOptions,
+  useDownloads,
+} from "@/hooks/use-downloads";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -16,6 +20,7 @@ const mocks = createClientMocksFromRef(clientRef);
 
 const downloadsListMock = mocks("downloads.list.get");
 const tiersMock = mocks("downloads.items.download.options.get");
+const deleteMock = mocks("downloads.deleteById.delete");
 
 /** Real `DownloadResponse` rows: id / title / tier_name / file_size / expires_at. */
 const DOWNLOADS = [
@@ -73,6 +78,18 @@ describe("use-download hooks", () => {
         error: null,
       },
     ]);
+  });
+
+  it("useDeleteDownload treats a 204 with no body as success", async () => {
+    deleteMock.mockResolvedValue({
+      data: undefined,
+      error: undefined,
+      response: new Response(null, { status: 204 }),
+    });
+
+    const { result } = renderHookWithProvider(() => useDeleteDownload());
+    await result.current.mutateAsync("dl-1");
+    expect(deleteMock).toHaveBeenCalledWith("dl-1");
   });
 
   it("useDownloadOptions fetches the item's available tiers", async () => {
