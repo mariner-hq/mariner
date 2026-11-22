@@ -5,8 +5,60 @@ command -v cargo-llvm-cov >/dev/null 2>&1 || {
   echo "ERROR: cargo-llvm-cov is required (cargo install cargo-llvm-cov --locked)" >&2
   exit 1
 }
-# Baselines from 2026-10-24: regions 86.04, functions 79.87, lines 87.08.
-cargo llvm-cov --workspace \
-  --fail-under-regions 84 \
-  --fail-under-functions 77 \
-  --fail-under-lines 85
+
+# The gate measures testable library code. Binary wiring (crates/mariner) and the
+# bench harness have no unit-test target, are ~0% covered by design, and would
+# otherwise make the global percentage environment-dependent. Excluded paths are
+# still reported in the per-file table; only the gate ignores them.
+IGNORE='(^|/)mariner(-bench)?/'
+MIN_REGIONS=84
+MIN_FUNCTIONS=77
+MIN_LINES=85
+
+REPORT="$LOGS/rust-coverage.txt"
+if ! cargo llvm-cov --workspace --ignore-filename-regex "$IGNORE" | tee "$REPORT"; then
+  echo "ERROR: the coverage run itself failed (see the output above)" >&2
+  exit 1
+fi
+
+total="$(grep -E '^TOTAL' "$REPORT" | tail -1)"
+if [ -z "$total" ]; then
+  echo "ERROR: could not find the coverage TOTAL line; report: $REPORT" >&2
+  exit 1
+fi
+
+# TOTAL <lines total> <lines missed> <lines %> <funcs total> <funcs missed>
+#       <funcs %> <regions total> <regions missed> <regions %> ...
+# shellcheck disable=SC2034
+read -r _ lines_total lines_missed lines_pct funcs_total funcs_missed funcs_pct \
+  regions_total regions_missed regions_pct _rest <<<"$total"
+
+# Percentages can carry thousands separators in the totals; strip both.
+pct() {
+  local value="${1%\%}"
+  echo "${value//,/}"
+}
+
+status=0
+report_metric() {
+  local name="$1" value="$2" minimum="$3"
+  local number verdict="PASS"
+  number="$(pct "$value")"
+  if awk "BEGIN { exit !($number < $minimum) }"; then
+    verdict="FAIL"
+    status=1
+  fi
+  printf '  %-10s %7s%%  (min %s%%)  %s\n' "$name" "$number" "$minimum" "$verdict"
+}
+
+printf '\nCoverage gate (testable code; %s excluded)\n' "$IGNORE"
+report_metric lines "$lines_pct" "$MIN_LINES"
+report_metric functions "$funcs_pct" "$MIN_FUNCTIONS"
+report_metric regions "$regions_pct" "$MIN_REGIONS"
+
+if [ "$status" -ne 0 ]; then
+  echo "ERROR: coverage is below threshold - the failing metric is marked FAIL above;" >&2
+  echo "       per-file detail is in $REPORT" >&2
+  exit 1
+fi
+echo "OK - coverage gate passed"
