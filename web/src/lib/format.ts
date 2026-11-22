@@ -42,16 +42,21 @@ export function formatDate(unixSeconds: number, locale = "en"): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(unixSeconds * 1000));
 }
 
-/** Relative time like "3h ago" — locale-aware.
- *  `now` is injectable so tests can pin the reference moment. */
+/** Relative time like "3h ago" or "in 2 days" — locale-aware.
+ *
+ *  `now` is injectable so tests can pin the reference moment. The sign matters:
+ *  a future timestamp (an expiry, a next run) must read "in …", never "now".
+ *  The previous `max(0, …)` clamped every future instant to "now", which made
+ *  every unexpired download look like it expired immediately. */
 export function formatRelativeTime(unixSeconds: number, locale = "en", now = Date.now()): string {
-  const elapsed = Math.max(0, now / 1000 - unixSeconds);
+  const delta = unixSeconds - now / 1000; // positive = future
+  const magnitude = Math.abs(delta);
   const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-  if (elapsed < 60) return rtf.format(-Math.round(elapsed), "second");
-  if (elapsed < 3600) return rtf.format(-Math.round(elapsed / 60), "minute");
-  if (elapsed < 86400) return rtf.format(-Math.round(elapsed / 3600), "hour");
-  if (elapsed < 604800) return rtf.format(-Math.round(elapsed / 86400), "day");
-  return rtf.format(-Math.round(elapsed / 604800), "week");
+  if (magnitude < 60) return rtf.format(Math.round(delta), "second");
+  if (magnitude < 3600) return rtf.format(Math.round(delta / 60), "minute");
+  if (magnitude < 86400) return rtf.format(Math.round(delta / 3600), "hour");
+  if (magnitude < 604800) return rtf.format(Math.round(delta / 86400), "day");
+  return rtf.format(Math.round(delta / 604800), "week");
 }
 
 /** True when an activity stamp is fresh enough to call "active now" — the

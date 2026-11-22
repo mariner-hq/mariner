@@ -3,7 +3,7 @@
 //! The row owns the artifact and the rendition that produced it; execution
 //! state (status, progress, error, cancellation) lives on its `jobs` row.
 
-use crate::{DeviceId, DownloadId, ItemId, JobId, SubtitleId, UserId};
+use crate::{DeviceId, DownloadId, ItemId, JobId, JobStatus, SubtitleId, UserId, WaitingReason};
 
 /// One prepared download.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -79,6 +79,10 @@ pub struct DownloadWithUser {
     pub ready_at: Option<i64>,
     pub expires_at: i64,
     pub username: String,
+    /// The linked job's status (absent for an unlinked or pruned job).
+    pub job_status: Option<JobStatus>,
+    /// Why a queued job is parked (`playback_active`).
+    pub job_waiting_reason: Option<WaitingReason>,
 }
 
 /// Fields for creating a download row. `file_*`/`ready_at` start empty.

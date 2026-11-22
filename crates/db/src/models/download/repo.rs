@@ -421,8 +421,9 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DownloadWithUser>, ModelE
                 d.video_bitrate_kbps, d.container, d.video_codec, d.audio_codec, \
                 d.subtitle_track_id, d.rendition_hash, d.file_path, \
                 d.file_size, d.estimated_bytes, d.created_at, d.ready_at, d.expires_at, \
-                u.username \
+                u.username, j.status AS job_status, j.waiting_reason AS job_waiting_reason \
          FROM downloads d JOIN users u ON u.id = d.user_id \
+         LEFT JOIN jobs j ON j.id = d.job_id \
          ORDER BY d.created_at DESC",
     )
     .fetch_all(pool)

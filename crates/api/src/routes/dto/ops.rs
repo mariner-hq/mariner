@@ -285,6 +285,8 @@ pub struct AdminDownloadResponse {
     pub estimated_bytes: i64,
     pub file_exists: bool,
     pub ready: bool,
+    /// `queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`.
+    pub status: String,
     pub created_at: i64,
     pub expires_at: i64,
     pub user_id: String,
@@ -295,6 +297,26 @@ pub struct AdminDownloadResponse {
     pub container: String,
     pub video_codec: String,
     pub subtitle_track_id: Option<String>,
+}
+
+/// Derive the user-facing download state from its artifact + linked job.
+fn admin_download_status(d: &mariner_core::DownloadWithUser) -> &'static str {
+    if d.ready_at.is_some() {
+        return "ready";
+    }
+    match d.job_status {
+        Some(mariner_core::JobStatus::Queued) => {
+            if d.job_waiting_reason == Some(mariner_core::WaitingReason::PlaybackActive) {
+                "waiting"
+            } else {
+                "queued"
+            }
+        }
+        Some(mariner_core::JobStatus::Running) => "preparing",
+        Some(mariner_core::JobStatus::Failed) => "failed",
+        Some(mariner_core::JobStatus::Cancelled) => "cancelled",
+        _ => "queued",
+    }
 }
 
 impl AdminDownloadResponse {
@@ -313,6 +335,7 @@ impl AdminDownloadResponse {
             estimated_bytes: d.estimated_bytes,
             file_exists,
             ready: d.ready_at.is_some(),
+            status: admin_download_status(d).to_owned(),
             created_at: d.created_at,
             expires_at: d.expires_at,
             user_id: d.user_id.to_string(),

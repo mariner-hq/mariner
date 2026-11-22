@@ -48,6 +48,7 @@ const DOWNLOADS: AdminDownloadResponse[] = [
     title: "The Matrix",
     size: 2_000,
     file_exists: true,
+    status: "ready",
     created_at: 1_700_000_000,
     expires_at: 1_800_000_000,
     user_id: "u-1",
@@ -132,6 +133,27 @@ describe("AdminStoragePage", () => {
     renderAdminStorage();
 
     expect(await screen.findByText(strings.admin.storageReal.fileMissing)).toBeInTheDocument();
+  });
+
+  it("shows Preparing, not File missing, while a copy is still being prepared", async () => {
+    storageGetMock.mockResolvedValue(apiOk(STORAGE));
+    downloadsGetMock.mockResolvedValue(
+      apiOk([
+        {
+          ...DOWNLOADS[0],
+          ready: false,
+          status: "preparing",
+          size: null,
+          file_exists: false,
+        },
+      ]),
+    );
+    renderAdminStorage();
+
+    expect(
+      await screen.findByText(strings.downloads.statusLabels.preparing),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(strings.admin.storageReal.fileMissing)).not.toBeInTheDocument();
   });
 
   it("shows the inline retry surface when the downloads query fails", async () => {

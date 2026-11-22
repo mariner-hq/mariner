@@ -1,6 +1,7 @@
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Banner } from "@/components/ui/Banner";
 import { Badge } from "@/components/ui/Badge";
+import { DOWNLOAD_STATUS_TONE } from "@/components/downloads/status";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -142,6 +143,7 @@ export function AdminStoragePage() {
             <TableHeader>
               <TableRow>
                 <TableHead>{strings.admin.storageReal.size}</TableHead>
+                <TableHead>{strings.admin.storageReal.status}</TableHead>
                 <TableHead>{strings.admin.storageReal.user}</TableHead>
                 <TableHead>{strings.admin.storageReal.expires}</TableHead>
                 <TableHead>
@@ -187,11 +189,18 @@ function DownloadRow({ download, onDelete, deleting }: { download: AdminDownload
             : strings.downloads.estimated(formatBytes(download.estimated_bytes))}
         </span>
       </TableCell>
+      <TableCell>
+        <Badge variant={DOWNLOAD_STATUS_TONE[download.status] ?? "muted"} dot>
+          {strings.downloads.statusLabels[download.status] ?? download.status}
+        </Badge>
+      </TableCell>
       <TableCell>{download.username}</TableCell>
       <TableCell>
         <span className="flex items-center gap-2">
           {formatRelativeTime(download.expires_at)}
-          {!download.file_exists && <Badge variant="destructive">{strings.admin.storageReal.fileMissing}</Badge>}
+          {download.status === "ready" && !download.file_exists && (
+            <Badge variant="destructive">{strings.admin.storageReal.fileMissing}</Badge>
+          )}
         </span>
       </TableCell>
       <TableCell className="text-right">

@@ -3407,6 +3407,8 @@ export interface components {
              * @description Artifact size once prepared (`None` while queued/preparing).
              */
             size?: number | null;
+            /** @description `queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`. */
+            status: string;
             subtitle_track_id?: string | null;
             tier_name: string;
             title: string;

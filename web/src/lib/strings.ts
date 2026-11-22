@@ -1104,6 +1104,7 @@ export const strings = {
       noDownloads: "No downloads",
       deleteDownload: "Delete",
       size: "Size",
+      status: "Status",
       user: "User",
       expires: "Expires",
       fileMissing: "File missing",

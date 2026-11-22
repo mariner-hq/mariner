@@ -1,5 +1,6 @@
 import { Download, RotateCcw, Square, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
+import { DOWNLOAD_STATUS_TONE } from "@/components/downloads/status";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -14,19 +15,6 @@ import {
 } from "@/hooks/use-downloads";
 import { formatBytes, formatDate } from "@/lib/format";
 import { strings } from "@/lib/strings";
-
-const STATUS_VARIANT: Record<
-  string,
-  "muted" | "accent" | "warning" | "destructive" | "outline" | "default"
-> = {
-  queued: "outline",
-  waiting: "outline",
-  // In-progress is informational, not success: reserve the accent for ready.
-  preparing: "default",
-  ready: "accent",
-  failed: "destructive",
-  cancelled: "muted",
-};
 
 function isActive(row: DownloadRow): boolean {
   return row.status === "queued" || row.status === "waiting" || row.status === "preparing";
@@ -85,7 +73,7 @@ function DownloadRowItem({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Badge variant={STATUS_VARIANT[row.status] ?? "muted"}>
+          <Badge variant={DOWNLOAD_STATUS_TONE[row.status] ?? "muted"}>
             {strings.downloads.statusLabels[row.status] ?? row.status}
           </Badge>
           {row.status === "ready" && (

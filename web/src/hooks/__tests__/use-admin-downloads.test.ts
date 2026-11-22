@@ -31,6 +31,7 @@ const DOWNLOADS: AdminDownloadResponse[] = [
     title: "The Matrix",
     size: 2_000,
     file_exists: true,
+    status: "ready",
     created_at: 1_700_000_000,
     expires_at: 1_800_000_000,
     user_id: "u-1",
