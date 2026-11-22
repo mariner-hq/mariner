@@ -181,6 +181,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/jobs/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Aggregate counts for the queue header. */
+        get: operations["queue_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/jobs/{id}": {
         parameters: {
             query?: never;
@@ -4253,6 +4270,11 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        /** @description One selectable kind in the queue's kind filter. */
+        JobKindOptionResponse: {
+            kind: string;
+            label: string;
+        };
         /** @description A registered task kind (the admin UI's dropdown). */
         JobKindResponse: {
             /** @description Per-kind in-flight limit when queueable. */
@@ -4326,6 +4348,11 @@ export interface components {
             /** @description `queued` | `running` | `succeeded` | `failed` | `cancelled`. */
             status: string;
             subject?: string | null;
+            /**
+             * @description Display title for an item subject (when it resolves), so the queue can
+             *     show "The Matrix" instead of an opaque UUID.
+             */
+            subject_title?: string | null;
             /** @description `playback_active` when parked by the politeness gate. */
             waiting_reason?: string | null;
         };
@@ -4342,6 +4369,28 @@ export interface components {
             /** @description `succeeded` | `failed` | `cancelled` | `interrupted`. */
             status: string;
             summary?: string | null;
+        };
+        /** @description Aggregate queue state for the admin header. */
+        JobSummaryResponse: {
+            /** Format: int64 */
+            cancelled: number;
+            /** Format: int64 */
+            failed: number;
+            /** @description Kinds present in the retained history (the kind filter's options). */
+            kinds: components["schemas"]["JobKindOptionResponse"][];
+            /** Format: int64 */
+            queued: number;
+            /** Format: int64 */
+            running: number;
+            /** Format: int64 */
+            succeeded: number;
+            /** Format: int64 */
+            total: number;
+            /**
+             * Format: int64
+             * @description Queued jobs parked by the politeness gate.
+             */
+            waiting: number;
         };
         /**
          * @description A structured, type-tagged library entry — the only shape browse/listing
@@ -6280,6 +6329,35 @@ export interface operations {
             };
             /** @description Invalid status or owner id */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    queue_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queue counts by status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobSummaryResponse"];
+                };
+            };
+            /** @description Admin only */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -5,7 +5,7 @@
 
 use crate::error::{ApiError, ErrorBody};
 use crate::middleware::{require_admin, AuthUser};
-use crate::routes::dto::{JobListResponse, JobResponse, JobRunResponse};
+use crate::routes::dto::{JobListResponse, JobResponse, JobRunResponse, JobSummaryResponse};
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -17,6 +17,7 @@ use utoipa::ToSchema;
 pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/admin/jobs", get(list_jobs))
+        .route("/api/v1/admin/jobs/summary", get(queue_summary))
         .route("/api/v1/admin/jobs/:id", get(get_job))
         .route("/api/v1/admin/jobs/:id/runs", get(list_job_runs))
         .route("/api/v1/admin/jobs/:id/cancel", post(cancel_job))
@@ -95,6 +96,27 @@ async fn list_jobs(
             .collect(),
         total,
     )))
+}
+
+/// Aggregate counts for the queue header.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/jobs/summary",
+    tag = "jobs",
+    responses(
+        (status = 200, description = "Queue counts by status", body = JobSummaryResponse),
+        (status = 403, description = "Admin only", body = ErrorBody),
+    )
+)]
+async fn queue_summary(
+    State(service): State<QueueService>,
+    auth: AuthUser,
+) -> Result<Json<JobSummaryResponse>, ApiError> {
+    require_admin(&auth)?;
+    let summary = service.summary().await?;
+    Ok(Json(JobSummaryResponse::from_summary(&summary, |kind| {
+        service.label_for(kind)
+    })))
 }
 
 /// One job.
@@ -240,6 +262,42 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["total"], 0);
         assert!(body["jobs"].as_array().expect("jobs array").is_empty());
+    }
+
+    #[tokio::test]
+    async fn summary_counts_every_status_and_lists_the_kinds() {
+        let (state, token, db) = authenticated_test_state().await;
+        let state = state.with_queue_service(
+            QueueService::new(db.pool.clone(), ExecutorRegistry::new())
+                .with_write_actor(db.handle.clone()),
+        );
+        let now = mariner_core::test_support::now_secs();
+        for _ in 0..2 {
+            mariner_core::models::job::insert(
+                &db.handle,
+                &mariner_core::models::NewJob {
+                    id: mariner_core::JobId::new(),
+                    kind: "download_transcode".to_owned(),
+                    subject: None,
+                    config: "{}".to_owned(),
+                    priority: 0,
+                    available_at: now,
+                    max_attempts: 0,
+                    max_interruptions: 2,
+                    dedupe_key: None,
+                    owner_user_id: None,
+                    created_at: now,
+                },
+            )
+            .await
+            .expect("insert job");
+        }
+        let body =
+            body_json(get(app_with(state), "/api/v1/admin/jobs/summary", &token).await).await;
+        assert_eq!(body["queued"], 2);
+        assert_eq!(body["running"], 0);
+        assert_eq!(body["total"], 2);
+        assert_eq!(body["kinds"][0]["kind"], "download_transcode");
     }
 
     #[tokio::test]

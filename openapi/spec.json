@@ -414,6 +414,37 @@
         }
       }
     },
+    "/api/v1/admin/jobs/summary": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Aggregate counts for the queue header.",
+        "operationId": "queue_summary",
+        "responses": {
+          "200": {
+            "description": "Queue counts by status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSummaryResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/jobs/{id}": {
       "get": {
         "tags": [
@@ -13309,6 +13340,22 @@
           }
         }
       },
+      "JobKindOptionResponse": {
+        "type": "object",
+        "description": "One selectable kind in the queue's kind filter.",
+        "required": [
+          "kind",
+          "label"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
       "JobKindResponse": {
         "type": "object",
         "description": "A registered task kind (the admin UI's dropdown).",
@@ -13519,6 +13566,13 @@
               "null"
             ]
           },
+          "subject_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display title for an item subject (when it resolves), so the queue can\nshow \"The Matrix\" instead of an opaque UUID."
+          },
           "waiting_reason": {
             "type": [
               "string",
@@ -13571,6 +13625,58 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "JobSummaryResponse": {
+        "type": "object",
+        "description": "Aggregate queue state for the admin header.",
+        "required": [
+          "queued",
+          "waiting",
+          "running",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "total",
+          "kinds"
+        ],
+        "properties": {
+          "cancelled": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobKindOptionResponse"
+            },
+            "description": "Kinds present in the retained history (the kind filter's options)."
+          },
+          "queued": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "succeeded": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Queued jobs parked by the politeness gate."
           }
         }
       },

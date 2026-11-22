@@ -7,6 +7,19 @@ use super::engine::{EnqueueOutcome, EnqueueRequest, QueueError, QueueService, MA
 use crate::{JobId, JobStatus, UserId, WaitingReason};
 use mariner_db::models::job::{self, Job as JobRow, JobFilter, JobRun, NewJob};
 
+/// Aggregate queue state for the admin header.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QueueSummary {
+    pub queued: i64,
+    pub waiting: i64,
+    pub running: i64,
+    pub succeeded: i64,
+    pub failed: i64,
+    pub cancelled: i64,
+    pub total: i64,
+    pub kinds: Vec<String>,
+}
+
 impl QueueService {
     // ------------------------------------------------------------------
     // Producer surface
@@ -100,6 +113,27 @@ impl QueueService {
         let rows = job::list(&self.pool, &filter).await?;
         let total = job::count(&self.pool, &filter).await?;
         Ok((rows, total))
+    }
+
+    /// Aggregate counts for the queue header (one grouped query + one waiting
+    /// count + the kinds present). Kept separate from `list` so the UI can show
+    /// live totals while the table is filtered or paginated.
+    pub async fn summary(&self) -> Result<QueueSummary, QueueError> {
+        let mut summary = QueueSummary::default();
+        for (status, count) in job::count_by_status(&self.pool).await? {
+            match crate::JobStatus::parse(&status) {
+                Some(crate::JobStatus::Queued) => summary.queued = count,
+                Some(crate::JobStatus::Running) => summary.running = count,
+                Some(crate::JobStatus::Succeeded) => summary.succeeded = count,
+                Some(crate::JobStatus::Failed) => summary.failed = count,
+                Some(crate::JobStatus::Cancelled) => summary.cancelled = count,
+                None => {}
+            }
+            summary.total += count;
+        }
+        summary.waiting = job::count_waiting(&self.pool).await?;
+        summary.kinds = job::distinct_kinds(&self.pool).await?;
+        Ok(summary)
     }
 
     pub async fn get(&self, id: &JobId) -> Result<JobRow, QueueError> {

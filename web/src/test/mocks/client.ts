@@ -25,6 +25,7 @@ export function createClientMockShape() {
     jobs: {
       admin: {
         list: { get: vi.fn() },
+        summary: { get: vi.fn() },
         getById: { get: vi.fn() },
         runs: { get: vi.fn() },
         cancel: { post: vi.fn() },

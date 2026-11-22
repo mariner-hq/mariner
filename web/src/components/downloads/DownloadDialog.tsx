@@ -8,6 +8,7 @@ import { useTechnicalInfo } from "@/hooks/use-items";
 import { useToast } from "@/components/ui/use-toast";
 import { useSubtitleTracks } from "@/features/subtitles/hooks/use-subtitles";
 import { explainPlaybackMode } from "@/features/player/lib/direct-play";
+import { isApiError } from "@/lib/api";
 import { displayLanguage, formatBytes } from "@/lib/format";
 import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
@@ -292,7 +293,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
         )}
         {request.isError && (
           <p role="alert" className="text-label-md text-error">
-            {strings.downloads.failed}
+            {isApiError(request.error) ? request.error.message : strings.downloads.failed}
           </p>
         )}
       </div>

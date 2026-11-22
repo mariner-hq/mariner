@@ -68,7 +68,7 @@ pub use item::ItemService;
 pub use jobs::{
     CancelToken, EnqueueOutcome, EnqueueRequest, ExecutorRegistry, Job, JobContext, JobError,
     JobExecutor, JobKindInfo, JobOrigin, JobOutcome, JobProgressUpdate, ProgressReporter,
-    ProgressSink, QueueConfig, QueueError, QueuePolicy, QueueService, RecoverPolicy,
+    ProgressSink, QueueConfig, QueueError, QueuePolicy, QueueService, QueueSummary, RecoverPolicy,
 };
 pub use library::guess_library_type;
 pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};

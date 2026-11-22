@@ -24,6 +24,7 @@ const RUNNING_JOB = {
   kind: "download_transcode",
   label: "Download transcode",
   subject: "item-1",
+  subject_title: "The Silent Void",
   status: "running",
   priority: 0,
   attempts: 1,
@@ -56,6 +57,19 @@ vi.mock("@/hooks/use-jobs", () => ({
     isLoading: false,
     isError: false,
     refetch: vi.fn(),
+  }),
+  useJobSummary: () => ({
+    data: {
+      queued: 0,
+      waiting: 0,
+      running: 1,
+      succeeded: 4,
+      failed: 1,
+      cancelled: 0,
+      total: 6,
+      kinds: [{ kind: "download_transcode", label: "Download transcode" }],
+    },
+    isLoading: false,
   }),
   useJobRuns: () => ({ data: refs.runs, isLoading: false }),
   useCancelJob: () => ({ mutate: cancelMock, isPending: false, isError: false }),
@@ -100,8 +114,11 @@ describe("AdminQueuePage", () => {
     expect(
       await screen.findByRole("heading", { name: strings.admin.queue.title }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Download transcode")).toBeInTheDocument();
+    expect(screen.getAllByText("Download transcode").length).toBeGreaterThan(0);
+    expect(screen.getByText("The Silent Void")).toBeInTheDocument();
     expect(screen.getByText("nour")).toBeInTheDocument();
+    expect(screen.getAllByText(strings.admin.queue.summaryCompleted).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(strings.admin.queue.summaryCompletedHint).length).toBeGreaterThan(0);
     // The status filter also lists the label; the table row is the one that matters.
     expect(screen.getAllByText("Running").length).toBeGreaterThan(0);
     expect(screen.getByText("42%")).toBeInTheDocument();

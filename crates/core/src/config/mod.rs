@@ -442,6 +442,14 @@ impl Config {
             }
             "activity_feed.max_rows" => serde_json::json!(self.activity_feed.max_rows),
             "downloads.ttl_seconds" => serde_json::json!(self.downloads.ttl_seconds),
+            "downloads.max_concurrent" => serde_json::json!(self.downloads.max_concurrent),
+            "downloads.threads" => serde_json::json!(self.downloads.threads),
+            "downloads.max_bytes_per_user" => {
+                serde_json::json!(self.downloads.max_bytes_per_user)
+            }
+            "downloads.min_free_bytes" => serde_json::json!(self.downloads.min_free_bytes),
+            "downloads.max_cache_bytes" => serde_json::json!(self.downloads.max_cache_bytes),
+            "jobs.max_concurrent" => serde_json::json!(self.jobs.max_concurrent),
             "images.enabled" => serde_json::json!(self.images.enabled),
             "images.prefetch" => serde_json::json!(self.images.prefetch),
             "images.max_concurrent_downloads" => {
@@ -560,6 +568,25 @@ impl Config {
             }
             "downloads.ttl_seconds" => {
                 self.downloads.ttl_seconds = value.as_u64().unwrap_or(86_400);
+            }
+            "downloads.max_concurrent" => {
+                self.downloads.max_concurrent = value.as_u64().unwrap_or(1) as usize;
+            }
+            "downloads.threads" => {
+                self.downloads.threads = value.as_u64().unwrap_or(0) as u32;
+            }
+            "downloads.max_bytes_per_user" => {
+                self.downloads.max_bytes_per_user =
+                    value.as_u64().unwrap_or(50 * 1024 * 1024 * 1024);
+            }
+            "downloads.min_free_bytes" => {
+                self.downloads.min_free_bytes = value.as_u64().unwrap_or(2 * 1024 * 1024 * 1024);
+            }
+            "downloads.max_cache_bytes" => {
+                self.downloads.max_cache_bytes = value.as_u64().unwrap_or(100 * 1024 * 1024 * 1024);
+            }
+            "jobs.max_concurrent" => {
+                self.jobs.max_concurrent = (value.as_u64().unwrap_or(4) as usize).max(1);
             }
             "images.enabled" => {
                 self.images.enabled = value.as_bool().unwrap_or(true);

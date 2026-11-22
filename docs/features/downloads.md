@@ -51,5 +51,8 @@ the global `max_cache_bytes` budget is exceeded.
 ### Limits (`[downloads]`)
 
 `max_concurrent`, `threads`, `max_bytes_per_user`, `min_free_bytes`,
-`max_cache_bytes`. Politeness (one encode at a time, defer during playback) is
-part of the job's queue policy.
+`max_cache_bytes` — all editable from **Admin → Settings → Downloads** (byte
+caps are entered in GiB) and applied on restart. Politeness (defer during
+playback), the 12 h run cap and the retry/interruption budgets are part of the
+job's queue policy. The global one-off cap is `[jobs] max_concurrent`, in the
+**Job queue** settings card.

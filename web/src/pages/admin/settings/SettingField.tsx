@@ -7,7 +7,12 @@ import { Select, type SelectOption } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
 import { strings } from "@/lib/strings";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { NUMERIC_KINDS, valueString } from "@/pages/admin/settings/setting-values";
+import {
+  NUMERIC_KINDS,
+  bytesToGib,
+  gibToBytes,
+  valueString,
+} from "@/pages/admin/settings/setting-values";
 import type { components } from "@/types/api";
 
 type SettingValueResponse = components["schemas"]["SettingValueResponse"];
@@ -122,6 +127,24 @@ export function SettingField({
             onChange={(event) => onDraftChange(event.target.value)}
             options={options}
           />
+        ) : setting.kind === "bytes" ? (
+          <div className="flex w-40 shrink-0 items-center gap-2">
+            <Input
+              id={`setting-${key}`}
+              aria-label={label}
+              type="number"
+              min={0}
+              step="0.5"
+              className="w-full"
+              value={value === "" ? "" : bytesToGib(value)}
+              onChange={(event) =>
+                onDraftChange(event.target.value === "" ? "" : gibToBytes(event.target.value))
+              }
+            />
+            <span className="text-label-md text-on-surface-variant">
+              {strings.settings.settings.gibUnit}
+            </span>
+          </div>
         ) : NUMERIC_KINDS.some((numeric) => numeric === setting.kind) ? (
           <Input
             id={`setting-${key}`}

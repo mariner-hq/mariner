@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, Cpu, Download, FileOutput, Gauge, Image as ImageIcon, KeyRound, Languages, Play, Radio, Server, SkipForward, Sparkles, Terminal, Timer, Zap } from "lucide-react";
+import { Activity, Cpu, Download, FileOutput, Gauge, Image as ImageIcon, KeyRound, Languages, ListChecks, Play, Radio, Server, SkipForward, Sparkles, Terminal, Timer, Zap } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Button } from "@/components/ui/Button";
 import { ComingSoonPanel } from "@/components/admin/ComingSoonPanel";
@@ -32,7 +32,15 @@ const SERVER_CARD_KEYS = ["server.name"];
 const SIGNIN_CARD_KEYS = ["oidc.auto_provision"];
 const SESSION_CARD_KEYS = ["auth.session_expiry_hours"];
 const LOGGING_CARD_KEYS = ["log_level", "logging.format"];
-const DOWNLOADS_CARD_KEYS = ["downloads.ttl_seconds"];
+const DOWNLOADS_CARD_KEYS = [
+  "downloads.ttl_seconds",
+  "downloads.max_concurrent",
+  "downloads.threads",
+  "downloads.max_bytes_per_user",
+  "downloads.min_free_bytes",
+  "downloads.max_cache_bytes",
+];
+const QUEUE_CARD_KEYS = ["jobs.max_concurrent"];
 const IMAGES_CARD_KEYS = [
   "images.enabled",
   "images.prefetch",
@@ -121,6 +129,7 @@ const CARD_DEFINITIONS = [
   { titleKey: "remuxCard", icon: FileOutput, keys: REMUX_CARD_KEYS },
   { titleKey: "enrichmentCard", icon: Sparkles, keys: ENRICHMENT_CARD_KEYS },
   { titleKey: "downloads", icon: Download, keys: DOWNLOADS_CARD_KEYS },
+  { titleKey: "queue", icon: ListChecks, keys: QUEUE_CARD_KEYS },
   { titleKey: "images", icon: ImageIcon, keys: IMAGES_CARD_KEYS },
   { titleKey: "subtitlesCard", icon: Languages, keys: SUBTITLES_CARD_KEYS },
   { titleKey: "logging", icon: Terminal, keys: LOGGING_CARD_KEYS },
@@ -135,6 +144,7 @@ const CARD_TITLES: Record<CardTitleKey, string> = {
   session: strings.settings.settings.session,
   logging: strings.settings.settings.logging,
   downloads: strings.settings.downloads,
+  queue: strings.settings.queue,
   images: strings.settings.images,
   playback: strings.settings.playback,
   markers: strings.settings.settings.markersCard,

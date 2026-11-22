@@ -18,6 +18,9 @@ pub enum SettingKind {
     U32,
     U8,
     Usize,
+    /// An unsigned byte count. The admin UI edits these in GiB; the wire
+    /// value stays bytes so services read one unit everywhere.
+    Bytes,
     Bool,
     LogLevel,
     LogFormat,
@@ -49,6 +52,7 @@ pub enum SettingSection {
     Events,
     Providers,
     Subtitles,
+    Queue,
 }
 
 /// One runtime-editable setting.
@@ -121,6 +125,48 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         env_var: Some("MARINER_DOWNLOADS__TTL_SECONDS"),
         hot: true, // next cleanup tick; 0 disables the cleanup loop entirely
         section: SettingSection::Downloads,
+    },
+    SettingDef {
+        key: "downloads.max_concurrent",
+        kind: SettingKind::Usize,
+        env_var: Some("MARINER_DOWNLOADS__MAX_CONCURRENT"),
+        hot: false, // the kind's queue policy is declared once at boot
+        section: SettingSection::Downloads,
+    },
+    SettingDef {
+        key: "downloads.threads",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_DOWNLOADS__THREADS"),
+        hot: false, // read from the service's construction-time limits
+        section: SettingSection::Downloads,
+    },
+    SettingDef {
+        key: "downloads.max_bytes_per_user",
+        kind: SettingKind::Bytes,
+        env_var: Some("MARINER_DOWNLOADS__MAX_BYTES_PER_USER"),
+        hot: false, // admission limits are built at startup
+        section: SettingSection::Downloads,
+    },
+    SettingDef {
+        key: "downloads.min_free_bytes",
+        kind: SettingKind::Bytes,
+        env_var: Some("MARINER_DOWNLOADS__MIN_FREE_BYTES"),
+        hot: false,
+        section: SettingSection::Downloads,
+    },
+    SettingDef {
+        key: "downloads.max_cache_bytes",
+        kind: SettingKind::Bytes,
+        env_var: Some("MARINER_DOWNLOADS__MAX_CACHE_BYTES"),
+        hot: false,
+        section: SettingSection::Downloads,
+    },
+    SettingDef {
+        key: "jobs.max_concurrent",
+        kind: SettingKind::Usize,
+        env_var: Some("MARINER_JOBS__MAX_CONCURRENT"),
+        hot: false, // queue capacity is built at startup
+        section: SettingSection::Queue,
     },
     SettingDef {
         key: "images.enabled",
@@ -552,13 +598,23 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
             }
             Ok(())
         }
-        SettingKind::U64 | SettingKind::U32 | SettingKind::U8 | SettingKind::Usize => {
+        SettingKind::Bytes
+        | SettingKind::U64
+        | SettingKind::U32
+        | SettingKind::U8
+        | SettingKind::Usize => {
             let n = value.as_u64().ok_or_else(|| err("expected an integer"))?;
             let (min, max): (u64, u64) = match def.key {
                 "auth.session_expiry_hours" => (1, u64::MAX),
                 "activity_feed.retention_days" => (1, 365),
                 "activity_feed.max_rows" => (100, 1_000_000),
                 "downloads.ttl_seconds" => (0, u64::MAX),
+                "downloads.max_concurrent" => (1, 16),
+                "downloads.threads" => (0, 64),
+                "downloads.max_bytes_per_user" => (0, u64::MAX),
+                "downloads.min_free_bytes" => (0, u64::MAX),
+                "downloads.max_cache_bytes" => (0, u64::MAX),
+                "jobs.max_concurrent" => (1, 8),
                 "trickplay.jpeg_quality" => (2, 31),
                 "trickplay.max_concurrent" => (1, 16),
                 "trickplay.interval_seconds" => (1, 3600),

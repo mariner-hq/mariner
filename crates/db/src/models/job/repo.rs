@@ -551,6 +551,32 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[JobId]) -> Result<Vec<Job>, M
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// One count per status across all retained jobs (admin queue summary).
+pub async fn count_by_status(pool: &SqlitePool) -> Result<Vec<(String, i64)>, ModelError> {
+    sqlx::query_as::<_, (String, i64)>("SELECT status, COUNT(*) FROM jobs GROUP BY status")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Queued jobs parked by a deliberate gate (politeness today).
+pub async fn count_waiting(pool: &SqlitePool) -> Result<i64, ModelError> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM jobs WHERE status = 'queued' AND waiting_reason IS NOT NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Distinct kinds present in the retained history (the queue's kind filter).
+pub async fn distinct_kinds(pool: &SqlitePool) -> Result<Vec<String>, ModelError> {
+    sqlx::query_scalar::<_, String>("SELECT DISTINCT kind FROM jobs ORDER BY kind")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Every `running` row — the boot-reconciliation input.
 pub async fn find_running(pool: &SqlitePool) -> Result<Vec<Job>, ModelError> {
     let mut query = sqlx::QueryBuilder::<Sqlite>::new("SELECT ");
@@ -723,13 +749,15 @@ pub async fn find_by_id_with_owner(
     id: &JobId,
 ) -> Result<Option<JobListRow>, ModelError> {
     sqlx::query_as::<_, JobListRow>(
-        "SELECT jobs.id, jobs.kind, jobs.subject, jobs.status, jobs.priority, \
-                jobs.attempts, jobs.max_attempts, jobs.interruptions, jobs.max_interruptions, \
-                jobs.owner_user_id, u.username AS owner_username, jobs.progress_done, \
-                jobs.progress_total, jobs.progress_unit, jobs.progress_rate, \
+        "SELECT jobs.id, jobs.kind, jobs.subject, m.title AS subject_title, jobs.status, \
+                jobs.priority, jobs.attempts, jobs.max_attempts, jobs.interruptions, \
+                jobs.max_interruptions, jobs.owner_user_id, u.username AS owner_username, \
+                jobs.progress_done, jobs.progress_total, jobs.progress_unit, jobs.progress_rate, \
                 jobs.waiting_reason, jobs.error, jobs.created_at, jobs.started_at, \
                 jobs.finished_at \
-         FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id WHERE jobs.id = ?1",
+         FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id \
+         LEFT JOIN media_metadata m ON m.media_item_id = jobs.subject \
+         WHERE jobs.id = ?1",
     )
     .bind(id.as_str())
     .fetch_optional(pool)
@@ -837,13 +865,14 @@ pub async fn list(pool: &SqlitePool, filter: &JobFilter) -> Result<Vec<JobListRo
         filter.limit.min(MAX_LIMIT)
     };
     let mut query = sqlx::QueryBuilder::<Sqlite>::new(
-        "SELECT jobs.id, jobs.kind, jobs.subject, jobs.status, jobs.priority, \
-                jobs.attempts, jobs.max_attempts, jobs.interruptions, jobs.max_interruptions, \
-                jobs.owner_user_id, u.username AS owner_username, jobs.progress_done, \
-                jobs.progress_total, jobs.progress_unit, jobs.progress_rate, \
+        "SELECT jobs.id, jobs.kind, jobs.subject, m.title AS subject_title, jobs.status, \
+                jobs.priority, jobs.attempts, jobs.max_attempts, jobs.interruptions, \
+                jobs.max_interruptions, jobs.owner_user_id, u.username AS owner_username, \
+                jobs.progress_done, jobs.progress_total, jobs.progress_unit, jobs.progress_rate, \
                 jobs.waiting_reason, jobs.error, jobs.created_at, jobs.started_at, \
                 jobs.finished_at \
-         FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id",
+         FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id \
+         LEFT JOIN media_metadata m ON m.media_item_id = jobs.subject",
     );
     push_filters(&mut query, filter);
     query.push(" ORDER BY jobs.created_at DESC, jobs.id DESC LIMIT ");

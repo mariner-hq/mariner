@@ -55,6 +55,7 @@ function DownloadRowItem({
               {row.sizeBytes != null
                 ? ` · ${formatBytes(row.sizeBytes)}`
                 : ` · ${strings.downloads.estimated(formatBytes(row.estimatedBytes))}`}
+              {row.deviceLabel != null ? strings.downloads.deviceSuffix(row.deviceLabel) : ""}
               {row.status === "ready" ? strings.downloads.expiresOn(formatDate(row.expiresAt)) : ""}
             </p>
             {row.status === "waiting" && (

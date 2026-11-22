@@ -1,6 +1,21 @@
 /** Numeric setting kinds — the payload conversion and the empty-draft guard
  *  both key off this set. */
-export const NUMERIC_KINDS = ["u64", "u32", "u8", "usize"] as const;
+export const NUMERIC_KINDS = ["u64", "u32", "u8", "usize", "bytes"] as const;
+
+/** Bytes → a compact GiB string for the settings input (binary GiB). */
+export function bytesToGib(value: string): string {
+  const bytes = Number(value);
+  if (!Number.isFinite(bytes)) return "0";
+  const gib = bytes / 1024 ** 3;
+  return String(Number(gib.toFixed(2)));
+}
+
+/** GiB input → the raw byte value the registry stores. */
+export function gibToBytes(value: string): string {
+  const gib = Number(value);
+  if (!Number.isFinite(gib) || gib < 0) return "0";
+  return String(Math.round(gib * 1024 ** 3));
+}
 
 /** String-list kinds — the payload conversion joins/splits on commas. */
 const STRING_LIST_KINDS = ["stringlist", "languagelist"] as const;

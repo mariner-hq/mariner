@@ -395,6 +395,7 @@ impl SettingValueResponse {
                 mariner_core::config::SettingSection::Events => "events",
                 mariner_core::config::SettingSection::Providers => "providers",
                 mariner_core::config::SettingSection::Subtitles => "subtitles",
+                mariner_core::config::SettingSection::Queue => "queue",
             }
             .to_owned(),
             is_set,

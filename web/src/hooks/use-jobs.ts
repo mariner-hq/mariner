@@ -8,6 +8,7 @@ import type { components } from "@/types/api";
 export type JobRow = components["schemas"]["JobResponse"];
 export type JobList = components["schemas"]["JobListResponse"];
 export type JobRun = components["schemas"]["JobRunResponse"];
+export type JobSummary = components["schemas"]["JobSummaryResponse"];
 
 export interface JobListFilter {
   status?: string;
@@ -41,6 +42,17 @@ export function useJobs(filter: JobListFilter = {}) {
       );
       return active ? 2_000 : false;
     },
+    refetchOnWindowFocus: true,
+  });
+}
+
+/** Queue totals for the admin header — polled alongside the list so the
+ *  counts stay live while the table is filtered or paginated. */
+export function useJobSummary(active: boolean) {
+  return useQuery({
+    queryKey: jobKeys.summary(),
+    queryFn: async () => assertOk(await client.jobs.admin.summary.get({})),
+    refetchInterval: active ? 2_000 : 30_000,
     refetchOnWindowFocus: true,
   });
 }

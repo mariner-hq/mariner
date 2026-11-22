@@ -336,6 +336,10 @@ export const client = {
         get: (id: string, query: paths["/api/v1/admin/jobs/{id}/runs"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/admin/jobs/{id}/runs", { params: { path: { id }, query }, ...init }),
       },
+      summary: {
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/jobs/summary", { ...init }),
+      },
     },
   },
   libraries: {

@@ -1582,6 +1582,18 @@ fn every_editable_setting_round_trips_get_and_set() {
             ("activity_feed.retention_days", serde_json::json!(7)),
             ("activity_feed.max_rows", serde_json::json!(500)),
             ("downloads.ttl_seconds", serde_json::json!(0)),
+            ("downloads.max_concurrent", serde_json::json!(2)),
+            ("downloads.threads", serde_json::json!(4)),
+            (
+                "downloads.max_bytes_per_user",
+                serde_json::json!(1_073_741_824),
+            ),
+            ("downloads.min_free_bytes", serde_json::json!(0)),
+            (
+                "downloads.max_cache_bytes",
+                serde_json::json!(2_147_483_648u64),
+            ),
+            ("jobs.max_concurrent", serde_json::json!(3)),
             ("trickplay.enabled", serde_json::json!(false)),
             ("trickplay.jpeg_quality", serde_json::json!(10)),
             ("trickplay.max_concurrent", serde_json::json!(4)),
