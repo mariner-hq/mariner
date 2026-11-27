@@ -10,7 +10,7 @@ use super::model::{
 };
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
-use crate::{JobId, JobStatus, WaitingReason};
+use crate::{JobId, JobStatus};
 use sqlx::{Sqlite, SqlitePool};
 
 /// The full column list, spelled once. `sqlx::FromRow` maps by name, so the
@@ -20,9 +20,11 @@ const JOB_COLUMNS: &str = "id, kind, subject, config, status, priority, availabl
      progress_total, progress_unit, progress_rate, waiting_reason, error, cancel_requested, \
      created_at, started_at, finished_at, updated_at";
 
-/// The dispatcher claims sequentially, so one candidate is enough; the guarded
-/// update makes a lost race a no-op rather than a double-claim.
-const CLAIM_CANDIDATES: i64 = 1;
+/// The dispatcher claims sequentially, but a small window matters: a concurrent
+/// cancel can win the guarded update, and with a single candidate that loss
+/// ends the whole drain pass (stalling other eligible jobs until an unrelated
+/// notify). Four candidates make that loss a retry instead.
+const CLAIM_CANDIDATES: i64 = 4;
 
 /// Default admin page size and its hard cap.
 const DEFAULT_LIMIT: i64 = 50;
@@ -651,50 +653,19 @@ pub async fn queued_ids_for_kind(
     .collect()
 }
 
-/// Queued job ids of `kind` that carry a waiting reason (bounded).
-pub async fn waiting_ids_for_kind(
-    pool: &SqlitePool,
-    kind: &str,
-    limit: i64,
-) -> Result<Vec<JobId>, ModelError> {
-    sqlx::query_scalar::<_, String>(
-        "SELECT id FROM jobs \
-         WHERE kind = ?1 AND status = 'queued' AND waiting_reason IS NOT NULL \
-         ORDER BY priority DESC, created_at ASC LIMIT ?2",
-    )
-    .bind(kind)
-    .bind(limit.clamp(1, 500))
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
-    .into_iter()
-    .map(|id| JobId::parse_str(&id).map_err(|e| ModelError::DatabaseError(e.to_string())))
-    .collect()
-}
-
 /// Clear the parked reason only on rows that have one (the gate opened again).
+///
+/// One UPDATE through the write actor: a parked kind can hold hundreds of
+/// queued rows, and a per-row loop serialises the single writer.
 pub async fn clear_waiting_reason(
-    pool: &SqlitePool,
     write_actor: &WriteActorHandle,
     kind: &str,
     now: i64,
 ) -> Result<u64, ModelError> {
-    let ids = waiting_ids_for_kind(pool, kind, 500).await?;
-    let mut cleared = 0;
-    for id in ids {
-        cleared += write_actor
-            .update(
-                WritePriority::Low,
-                TableName::Jobs,
-                vec!["waiting_reason", "updated_at"],
-                vec![SqlValue::null(), SqlValue::integer(now)],
-                vec!["id", "waiting_reason"],
-                vec![text(&id), text(WaitingReason::PlaybackActive.as_str())],
-            )
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    }
-    Ok(cleared)
+    write_actor
+        .clear_waiting_reason(kind.to_owned(), now)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Requeue a failed running attempt after a backoff delay (automatic retry).
@@ -779,64 +750,28 @@ pub async fn count_runs(pool: &SqlitePool, job_id: &JobId) -> Result<i64, ModelE
 /// `job_runs` disappears via `ON DELETE CASCADE`. Callers must not prune rows
 /// still referenced by a live artifact.
 pub async fn prune_terminal(
-    pool: &SqlitePool,
     write_actor: &WriteActorHandle,
     before: i64,
     limit: i64,
 ) -> Result<usize, ModelError> {
-    let ids: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM jobs WHERE status IN ('succeeded', 'failed', 'cancelled') \
-         AND finished_at IS NOT NULL AND finished_at < ?1 \
-         AND NOT EXISTS (SELECT 1 FROM downloads d WHERE d.job_id = jobs.id) \
-         ORDER BY finished_at ASC LIMIT ?2",
-    )
-    .bind(before)
-    .bind(limit.clamp(1, 1_000))
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    let mut removed = 0;
-    for id in ids {
-        let id = JobId::parse_str(&id).map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-        if delete_by_id(write_actor, id).await.unwrap_or(false) {
-            removed += 1;
-        }
-    }
-    Ok(removed)
+    write_actor
+        .prune_jobs_before(before, limit)
+        .await
+        .map(|rows| rows as usize)
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Keep only the newest `keep` run rows of a job.
 pub async fn prune_runs(
-    pool: &SqlitePool,
     write_actor: &WriteActorHandle,
     job_id: &JobId,
     keep: i64,
 ) -> Result<usize, ModelError> {
-    let ids: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM job_runs WHERE job_id = ?1 \
-         ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?2",
-    )
-    .bind(job_id.as_str())
-    .bind(keep.max(1))
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    let mut removed = 0;
-    for id in ids {
-        let rows = write_actor
-            .delete(
-                WritePriority::Low,
-                TableName::JobRuns,
-                vec!["id"],
-                vec![text(id)],
-            )
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-        if rows > 0 {
-            removed += 1;
-        }
-    }
-    Ok(removed)
+    write_actor
+        .prune_job_runs(job_id.as_str().to_owned(), keep)
+        .await
+        .map(|rows| rows as usize)
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Cap a `job_runs` page request; the API passes user input through.

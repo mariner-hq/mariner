@@ -47,7 +47,7 @@ impl QueueService {
                 // Coalescing is owner-scoped: never hand one account another
                 // account's job row.
                 if existing.owner_user_id != request.owner_user_id {
-                    return Err(QueueError::InvalidPayload);
+                    return Err(QueueError::OwnerMismatch);
                 }
                 return Ok(EnqueueOutcome::Existing(existing));
             }
@@ -81,7 +81,7 @@ impl QueueService {
                         if existing.owner_user_id == new.owner_user_id {
                             return Ok(EnqueueOutcome::Existing(existing));
                         }
-                        return Err(QueueError::InvalidPayload);
+                        return Err(QueueError::OwnerMismatch);
                     }
                 }
                 return Err(error.into());

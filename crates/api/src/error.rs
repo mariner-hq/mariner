@@ -494,6 +494,9 @@ impl From<QueueError> for ApiError {
             QueueError::InvalidPayload => {
                 ApiError::UnprocessableEntity("job payload must be a JSON object".to_owned())
             }
+            QueueError::OwnerMismatch => {
+                ApiError::Conflict("a job with this key belongs to another account".to_owned())
+            }
             QueueError::Full => ApiError::ServiceUnavailable("the job queue is full".to_owned()),
             QueueError::NotRetryable(status) => {
                 ApiError::Conflict(format!("job in state '{status}' cannot be retried"))

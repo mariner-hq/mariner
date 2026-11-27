@@ -9,8 +9,9 @@ export function useSystemInfo() {
     queryKey: systemKeys.info,
     queryFn: async () => assertOk(await client.system.info.get()),
     // The overview's counters include active sessions and downloads, which
-    // change from other clients — keep the dashboard live.
-    refetchInterval: 10_000,
+    // change from other clients. The expensive part (twelve aggregates) only
+    // moves on human timescales, so 30 s matches the page's other polls.
+    refetchInterval: 30_000,
     refetchOnWindowFocus: true,
   });
 }

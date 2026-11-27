@@ -310,13 +310,25 @@ pub(super) fn effective_threads(configured: u32) -> u32 {
     (cores / 2).clamp(1, 4)
 }
 
+/// Map an ffmpeg failure to a **user-facing** reason.
+///
+/// `jobs.error` is returned to the download's owner (and rendered in the UI),
+/// so it must not carry absolute server paths or encoder diagnostics. The
+/// detailed stderr goes to the log (and remains visible to operators there).
 fn map_transcode_error(error: TranscodeError) -> String {
     match error {
-        TranscodeError::TranscoderNotFound(binary) => format!("ffmpeg not found: {binary}"),
-        TranscodeError::TranscodeFailed { status, stderr } => {
-            format!("ffmpeg exited with {status}: {stderr}")
+        TranscodeError::TranscoderNotFound(binary) => {
+            tracing::warn!(binary = %binary, "download: ffmpeg is not available");
+            "the encoder is not available on this server".to_owned()
         }
-        TranscodeError::SpawnError(message) => format!("cannot start ffmpeg: {message}"),
+        TranscodeError::TranscodeFailed { status, stderr } => {
+            tracing::warn!(status = %status, stderr = %stderr, "download: ffmpeg failed");
+            "the copy could not be prepared".to_owned()
+        }
+        TranscodeError::SpawnError(message) => {
+            tracing::warn!(error = %message, "download: cannot start ffmpeg");
+            "the copy could not be prepared".to_owned()
+        }
     }
 }
 

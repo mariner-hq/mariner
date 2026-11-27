@@ -322,3 +322,53 @@ async fn a_terminal_job_releases_its_reservation() {
         0
     );
 }
+
+#[tokio::test]
+async fn a_live_download_keeps_its_terminal_job_from_being_pruned() {
+    let db = test_db().await;
+    let (item, user) = seeded_item(&db).await;
+    let now = now_secs();
+
+    let job = job_repo::insert(
+        &db.handle,
+        &NewJob {
+            id: JobId::new(),
+            kind: "download_transcode".to_owned(),
+            subject: None,
+            config: "{}".to_owned(),
+            priority: 0,
+            available_at: now,
+            max_attempts: 0,
+            max_interruptions: 2,
+            dedupe_key: None,
+            owner_user_id: Some(user.clone()),
+            created_at: now,
+        },
+    )
+    .await
+    .expect("insert job");
+    job_repo::cancel_queued(&db.handle, &job.id, now)
+        .await
+        .expect("cancel job");
+
+    let mut row = new_download(&item, &user, "h1", 1_000, now);
+    row.job_id = Some(job.id.clone());
+    let download = insert(&db.handle, &row).await.expect("insert download");
+
+    // A job still referenced by an artifact is not pruned.
+    let pruned = job_repo::prune_terminal(&db.handle, now + 10_000, 100)
+        .await
+        .expect("prune");
+    assert_eq!(pruned, 0, "referenced job must survive retention");
+    assert!(job_repo::find_by_id(&db.pool, &job.id)
+        .await
+        .expect("find")
+        .is_some());
+
+    // Once the artifact is gone the job is collectable.
+    delete_by_id(&db.handle, download.id).await.expect("delete");
+    let pruned = job_repo::prune_terminal(&db.handle, now + 10_000, 100)
+        .await
+        .expect("prune");
+    assert_eq!(pruned, 1);
+}

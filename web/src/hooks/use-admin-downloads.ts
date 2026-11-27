@@ -9,8 +9,9 @@ export function useAdminDownloads() {
     queryKey: adminDownloadKeys.all,
     queryFn: async () => assertOk(await client.downloads.admin.list.get()),
     // Admins watch this table from the Storage page while users start and
-    // finish downloads elsewhere; keep it live without manual refreshes.
-    refetchInterval: 5_000,
+    // finish downloads elsewhere. 30 s is enough for that cadence; the list is
+    // unbounded and stats each ready artifact, so a faster poll is not free.
+    refetchInterval: 30_000,
     refetchOnWindowFocus: true,
   });
 }

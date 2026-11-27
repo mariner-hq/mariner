@@ -56,6 +56,9 @@ pub enum QueueError {
     #[error("job payload must be a JSON object")]
     InvalidPayload,
 
+    #[error("a job with this key belongs to another account")]
+    OwnerMismatch,
+
     #[error("database error: {0}")]
     Database(String),
 
@@ -295,7 +298,7 @@ impl QueueService {
     pub async fn prune_history(&self) -> Result<usize, QueueError> {
         let wa = self.wa()?;
         let before = Self::now() - 7 * 86_400;
-        Ok(job::prune_terminal(&self.pool, wa, before, 500).await?)
+        Ok(job::prune_terminal(wa, before, 500).await?)
     }
 
     /// Stop claiming, ask running handlers to stop, and give them a bounded
@@ -501,7 +504,7 @@ impl QueueService {
                 }
             }
             for kind in unparked {
-                let _ = job::clear_waiting_reason(&self.pool, wa, &kind, now).await;
+                let _ = job::clear_waiting_reason(wa, &kind, now).await;
             }
             if recheck > 0 {
                 parked_wake = Some(now + recheck as i64);
@@ -801,7 +804,7 @@ impl QueueService {
             tracing::warn!(job_id = %row.id, error = %error, "queue: run history write failed");
         }
         // Keep the per-job history bounded.
-        let _ = job::prune_runs(&self.pool, wa, &row.id, 50).await;
+        let _ = job::prune_runs(wa, &row.id, 50).await;
     }
 }
 

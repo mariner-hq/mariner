@@ -75,16 +75,19 @@ impl DownloadService {
     /// Delete finished artifacts no row references (e.g. the row was removed
     /// mid-encode, so the rename landed after the row vanished).
     async fn sweep_orphan_artifacts(&self, older_than: i64) -> usize {
-        let referenced: std::collections::HashSet<PathBuf> =
-            match download::all_file_paths(&self.pool).await {
-                Ok(paths) => paths
-                    .iter()
-                    .filter_map(|path| std::fs::canonicalize(path).ok())
-                    .collect(),
-                Err(_) => return 0,
-            };
+        // Resolve names inside the blocking task: `canonicalize` walks every
+        // path component synchronously and must not run on a runtime thread.
+        // Doing it here also canonicalises each path exactly once.
+        let referenced_paths: Vec<String> = match download::all_file_paths(&self.pool).await {
+            Ok(paths) => paths,
+            Err(_) => return 0,
+        };
         let dir = self.cache_dir.clone();
         tokio::task::spawn_blocking(move || {
+            let referenced: std::collections::HashSet<PathBuf> = referenced_paths
+                .iter()
+                .filter_map(|path| std::fs::canonicalize(path).ok())
+                .collect();
             let mut removed = 0;
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 return 0;
