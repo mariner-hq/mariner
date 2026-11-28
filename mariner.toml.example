@@ -617,6 +617,9 @@ blackdetect_pix_th = 0.1
 # Environment variables: MARINER_HARDWARE__ENCODING__ENABLED,
 #   ...ENCODING__DEVICE, ...DECODING__ENABLED, ...DECODING__DEVICE, ...PROBE
 [hardware]
+# NVENC floor: the shipped ffmpeg artifact is built against NVENC API 12.1,
+# so the host Linux driver must be >= 530.41.03. An older driver fails the
+# boot probe and every NVENC codec falls back to software (not just AV1).
 # When true, Mariner probes the selected mechanisms ONCE at startup (an init
 # probe, not just "is it compiled in") and only enables them if the probe
 # passes. A broken GPU/driver shows up as a clear boot-time warning instead

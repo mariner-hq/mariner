@@ -401,6 +401,11 @@ pub fn build_extra_flags<'a>(
     if audio_enc == "aac" && audio_channels.is_some_and(|ch| ch > 6) {
         flags.extend(["-ac", "6"]);
     }
+    if video_enc == "libaom-av1" {
+        // libaom's default preset is extremely slow; the direct-transcode
+        // software AV1 path is a fallback, so favour speed over compression.
+        flags.extend(["-cpu-used", "8", "-row-mt", "1"]);
+    }
     flags
 }
 
@@ -542,6 +547,14 @@ fn download_ffmpeg_args(
     push(&mut args, &anchored_input(input));
     push(&mut args, "-c:v");
     push(&mut args, spec.encoder.name);
+    if spec.encoder.name == "libaom-av1" {
+        // Software AV1 fallback: libaom's default preset is far too slow for
+        // an interactive download. Match the direct-transcode path.
+        push(&mut args, "-cpu-used");
+        push(&mut args, "8");
+        push(&mut args, "-row-mt");
+        push(&mut args, "1");
+    }
     push(&mut args, "-b:v");
     args.push(format!("{}k", spec.video_bitrate_kbps));
     // Per-encoder options (NVENC's `-gpu`).
@@ -948,5 +961,36 @@ mod tests {
             u64::try_from(size).expect("size fits u64")
         );
         assert!(ticks > 0, "at least one progress tick was reported");
+    }
+
+    #[test]
+    fn libaom_extra_flags_favour_speed() {
+        let flags = build_extra_flags(&[], "libaom-av1", "aac", None);
+        assert!(flags.windows(2).any(|pair| pair == ["-cpu-used", "8"]));
+        assert!(flags.windows(2).any(|pair| pair == ["-row-mt", "1"]));
+
+        let h264 = build_extra_flags(&[], "libx264", "aac", None);
+        assert!(!h264.contains(&"-cpu-used"));
+    }
+
+    #[test]
+    fn libaom_download_args_use_a_fast_preset() {
+        let args = download_ffmpeg_args(
+            &spec(DownloadVideoEncoder {
+                name: "libaom-av1",
+                input_flags: &[],
+                flags: &[],
+                filter_suffix: "",
+                hardware: false,
+            }),
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/out.mp4"),
+            None,
+            2,
+        )
+        .expect("args");
+        assert!(args.windows(2).any(|pair| pair == ["-c:v", "libaom-av1"]));
+        assert!(args.windows(2).any(|pair| pair == ["-cpu-used", "8"]));
+        assert!(args.windows(2).any(|pair| pair == ["-row-mt", "1"]));
     }
 }

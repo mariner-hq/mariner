@@ -1453,12 +1453,12 @@ mod tests {
             .expect("create session");
         let app = crate::create_router(state, Vec::new());
 
-        // Profile wants webm+vp9+opus — incompatible with mkv+h264+aac source.
+        // Profile wants webm+av1+opus — incompatible with mkv+h264+aac source.
         let response = app
             .oneshot(
                 Request::builder()
                     .uri(format!(
-                        "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
+                        "/api/v1/items/{}/stream?container=webm&video_codec=av1&audio_codec=opus",
                         item.id
                     ))
                     .header("cookie", format!("mariner_session={token}"))
@@ -1480,6 +1480,86 @@ mod tests {
         );
         // Content-Length must be absent for chunked transcode.
         assert!(response.headers().get(header::CONTENT_LENGTH).is_none());
+    }
+
+    #[tokio::test]
+    async fn vp8_and_vp9_transcodes_return_422() {
+        // The artifact has no software libvpx and the direct path has no
+        // hardware VP8/VP9 mapping. The rejection must be a 422, not a spawn 500.
+        let db = test_support::test_db().await;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lib =
+            test_support::seed_library(&db.handle, "vp9-reject-lib", LibraryType::Movie, "").await;
+
+        let file_path = dir.path().join("test.mkv");
+        std::fs::write(&file_path, b"fake media content").expect("write file");
+
+        let item = NewMediaItem::builder()
+            .library_id(lib.id)
+            .path(file_path.to_string_lossy().to_string())
+            .size(37)
+            .mtime(1)
+            .created_at(1)
+            .updated_at(1)
+            .build()
+            .expect("build item");
+        let item = mariner_core::models::media_item::insert(&db.handle, &item)
+            .await
+            .expect("insert item");
+
+        let probe = mariner_core::ProbedTechnicalInfo {
+            container: Some("matroska,webm".into()),
+            video_codec: Some("h264".into()),
+            audio_codec: Some("aac".into()),
+            resolution_width: Some(1920),
+            resolution_height: Some(1080),
+            duration_seconds: Some(120.0),
+            ..mariner_core::ProbedTechnicalInfo::default()
+        };
+        mariner_core::models::technical_info::store_probe_result(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            &probe,
+        )
+        .await
+        .expect("store probe");
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = crate::create_router(state, Vec::new());
+
+        for codec in ["vp9", "vp8"] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!(
+                            "/api/v1/items/{}/stream?container=webm&video_codec={codec}&audio_codec=opus",
+                            item.id
+                        ))
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(
+                response.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{codec} is unsupported by this artifact and must be a 422, not a 500"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1545,7 +1625,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!(
-                        "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
+                        "/api/v1/items/{}/stream?container=webm&video_codec=av1&audio_codec=opus",
                         item.id
                     ))
                     .header("cookie", format!("mariner_session={token}"))
@@ -1630,7 +1710,7 @@ mod tests {
                 Request::builder()
                     .method("HEAD")
                     .uri(format!(
-                        "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
+                        "/api/v1/items/{}/stream?container=webm&video_codec=av1&audio_codec=opus",
                         item.id
                     ))
                     .header("cookie", format!("mariner_session={token}"))

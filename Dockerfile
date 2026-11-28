@@ -6,15 +6,17 @@
 #   • One image, no variant matrix — software transcoding always available,
 #     hardware transcoding (NVENC, MAR-029) opt-in via GPU passthrough at
 #     runtime (NVIDIA Container Toolkit). Documented in docs/deployment.md.
-#   • The runtime stage bundles static ffmpeg/ffprobe built from upstream
-#     source in the separate `mariner-ffmpeg` repo (published to GHCR) —
-#     Mariner shells out to them from PATH (MAR-021/028/029/030). They are
-#     external binaries the image must carry, never assumed on the host.
+#   • The runtime stage bundles dynamically linked ffmpeg/ffprobe built from
+#     upstream source in the separate `mariner-ffmpeg` repo (published to
+#     GHCR) — Mariner shells out to them from PATH (MAR-021/028/029/030).
+#     They are external binaries the image must carry, never assumed on the
+#     host.
 #   • Slim Debian base, not distroless: keeps curl + ca-certificates
-#     installable and the HEALTHCHECK simple. The static ffmpeg binaries
-#     come from the mariner-ffmpeg artifact image as two small COPY layers —
-#     Debian's apt ffmpeg was ~430MB of codec libraries, a single layer that
-#     blows up the image for no benefit.
+#     installable and the HEALTHCHECK simple. The ffmpeg binaries come from
+#     the mariner-ffmpeg artifact image as two small COPY layers — Debian's
+#     apt ffmpeg was ~430MB of codec libraries, a single layer that blows up
+#     the image for no benefit. The artifact's shared-library deps (libass,
+#     libaom, libvpl, Intel media driver, fonts) are installed below.
 #   • Configuration is the standard MARINER_* env-var surface (env var →
 #     file → default, MAR-002) — no Docker-specific config mechanism.
 
@@ -121,13 +123,22 @@ FROM debian:trixie-slim AS runtime
 # curl — HEALTHCHECK below + operator debugging.
 # libva2/mesa-va-drivers + codec libs — the distro runtime deps of the
 # (dynamically-linked) ffmpeg artifact: VAAPI stack, oneVPL (QSV) runtime,
-# and x264/x265/lame/opus/….
+# x264/x265/lame/opus/…, plus libass/libaom for subtitle burn-in and software
+# AV1. fontconfig + DejaVu give libass a font to render.
+# The Intel VAAPI/QSV packages are amd64-only; gate them so an arm64 app image
+# (V4L2-M2M targets) still builds.
+ARG TARGETARCH
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
-        libva2 libva-drm2 mesa-va-drivers libdrm2 libvpl2 \
+        libva2 libva-drm2 mesa-va-drivers libdrm2 \
         libmp3lame0 libopus0 libvorbis0a libvorbisenc2 libx264-164 libx265-215 \
+        libass9 libaom3 fontconfig fonts-dejavu-core \
+    && if [ "$TARGETARCH" = "amd64" ]; then \
+        apt-get install -y --no-install-recommends \
+            libvpl2 intel-media-va-driver libmfx-gen1.2; \
+    fi \
     && rm -rf /var/lib/apt/lists/*
 
 # The three COPY steps are separate layers on purpose: keeping every layer
@@ -140,9 +151,13 @@ COPY --from=mariner-ffmpeg /usr/local/bin/ffprobe /usr/local/bin/ffprobe
 COPY --from=mariner-ffmpeg /usr/local/share/licenses/ffmpeg/COPYING.GPLv3 /usr/local/share/licenses/ffmpeg/COPYING.GPLv3
 
 # Sanity-check the bundled binaries — fails the build early if the artifact
-# image is ever wrong.
+# image is ever wrong or a shared library is missing. `ffmpeg -version` loads
+# every NEEDED library, so it catches an unstaged libass/libaom; the filter and
+# encoder greps catch an accidentally-old artifact.
 RUN ffmpeg -version >/dev/null \
-    && ffprobe -version >/dev/null
+    && ffprobe -version >/dev/null \
+    && ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' subtitles ' \
+    && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q ' libaom-av1 '
 
 # Data root. The config defaults already point every writable path here:
 #   ./data/mariner.db   → SQLite database (MAR-003)

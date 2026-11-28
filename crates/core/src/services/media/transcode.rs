@@ -78,6 +78,22 @@ pub struct TranscodeService {
     semaphore: Arc<Semaphore>,
 }
 
+/// Resolve a requested video codec to the software encoder this artifact
+/// actually ships. VP8/VP9 map to libvpx, which the bundled ffmpeg does not
+/// build, and the direct path has no VP8/VP9 hardware mapping — reject them up
+/// front with a 422 instead of spawning a missing encoder and returning a 500.
+fn direct_video_encoder(codec: &str) -> Result<&'static str, TranscodeServiceError> {
+    let encoder = video_encoder_for(codec).ok_or_else(|| {
+        TranscodeServiceError::UnsupportedTarget(format!("video codec '{codec}'"))
+    })?;
+    if encoder == "libvpx" || encoder == "libvpx-vp9" {
+        return Err(TranscodeServiceError::UnsupportedTarget(format!(
+            "video codec '{codec}' (software VP8/VP9 encoding is not built; use h264, hevc or av1)"
+        )));
+    }
+    Ok(encoder)
+}
+
 impl TranscodeService {
     /// Create a software-only transcode service (used when hardware
     /// acceleration is unavailable or for testing).
@@ -282,9 +298,7 @@ impl TranscodeService {
         })?;
 
         let sw_video_enc = match &profile.video_codec {
-            Some(vc) => video_encoder_for(vc).ok_or_else(|| {
-                TranscodeServiceError::UnsupportedTarget(format!("video codec '{}'", vc))
-            })?,
+            Some(vc) => direct_video_encoder(vc)?,
             None => "",
         };
 
@@ -1135,7 +1149,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nvenc_unsupported_codec_falls_back_to_software() {
+    async fn vp9_is_rejected_before_any_runner() {
         let sw = Arc::new(RecordingRunner::new_success());
         let hw = Arc::new(RecordingRunner::new_success());
         let service = TranscodeService::with_hardware(sw.clone(), hw.clone(), Mechanism::Nvenc, 0);
@@ -1153,12 +1167,28 @@ mod tests {
             )
             .await;
 
-        assert!(result.is_ok(), "transcode should succeed");
-        assert_eq!(
-            hw.call_count(),
-            0,
-            "hardware runner should not be called (vp9 unsupported)"
+        assert!(
+            matches!(result, Err(TranscodeServiceError::UnsupportedTarget(_))),
+            "vp9 must be rejected: the artifact has no libvpx"
         );
-        assert_eq!(sw.call_count(), 1, "software runner should be called");
+        assert_eq!(hw.call_count(), 0, "no hardware spawn");
+        assert_eq!(sw.call_count(), 0, "no software spawn");
+    }
+
+    #[test]
+    fn direct_video_encoder_rejects_codecs_the_artifact_cannot_encode() {
+        assert_eq!(direct_video_encoder("h264").expect("h264"), "libx264");
+        assert_eq!(direct_video_encoder("hevc").expect("hevc"), "libx265");
+        assert_eq!(direct_video_encoder("av1").expect("av1"), "libaom-av1");
+
+        for codec in ["vp8", "vp9", "prores"] {
+            assert!(
+                matches!(
+                    direct_video_encoder(codec),
+                    Err(TranscodeServiceError::UnsupportedTarget(_))
+                ),
+                "{codec} must be rejected before spawning ffmpeg"
+            );
+        }
     }
 }

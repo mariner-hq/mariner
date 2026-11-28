@@ -53,7 +53,7 @@
 - MAR-134 — Alternate-title / script search
 - MAR-111 — Subtitle ecosystem: provider download shipped and hardened — OpenSubtitles (live-validated; episode searches anchor on the show's parent ids), SubDL (official API, keyed), Podnapisi (keyless, shape from a reference client), per-provider config + admin settings, the episode-anchor fix in the provider query and on the item-detail / continue-watching / mini-player surfaces, and provider round-trip tests. Remaining — Podnapisi live-service verification (⚠️ unverified). Bitmap OCR / HW ASS burn-in split to MAR-158 / MAR-159.
 - MAR-112 — Real-time library watching (inotify)
-- MAR-159 — ASS subtitle burn-in (libass / GPU overlay): render styled ASS subtitles into the streamed/downloaded video instead of the lossy WebVTT conversion. Filter-graph integration after scale and the existing hardware upload tail; session/cache keys must include the selected track. The download subtitle burn-in in MAR-046 is the first slice. Split out of MAR-111.
+- MAR-159 — ASS subtitle burn-in (libass / GPU overlay): render styled ASS subtitles into the streamed/downloaded video instead of the lossy WebVTT conversion. Filter-graph integration after scale and the existing hardware upload tail; session/cache keys must include the selected track. The download subtitle burn-in in MAR-046 is the first slice. Split out of MAR-111. The 2026-11-28 ffmpeg artifact now ships libass/subtitles + fonts, unblocking the download burn-in path; remaining work is the streaming ASS/GPU overlay and an app-side burn-in capability probe.
 - MAR-113 — Embedded metadata + local media assets
 - MAR-133 — Scan-time artwork discovery + client upload
 - MAR-115 — Music depth (lyrics, bios, gapless)
