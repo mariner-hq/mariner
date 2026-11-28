@@ -210,7 +210,9 @@ restore-on-next-boot), duplicate review (identity-first detection with one
 persisted resolve action — acknowledge or remove selected members, files
 untouched — and a subtle undo list), media health, signed-in
 devices (revoke per device), a scheduled-tasks page, a live job-queue page (scans, cache
-cleanup, and maintenance with a run-history view), active
+cleanup, and maintenance with a run-history view), offline downloads
+(instant original-file save plus a queued prepared copy with live progress,
+GPU encoding when available, and cancel/retry), active
 sessions (per-session revoke), webhooks (with test delivery), and a
 settings page that edits the live configuration (a card grid running
 Server → Session → Sign-in → Hardware → Playback → Streaming → Enrichment →

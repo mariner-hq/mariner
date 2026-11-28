@@ -345,6 +345,14 @@ impl SchedulerService {
                 })?;
             }
         }
+        // A queue-only kind (no default schedule) has no meaningful config
+        // outside its caller's payload — scheduling it would enqueue a
+        // guaranteed failure every tick.
+        if executor.queue_policy().is_some() && executor.default_spec().is_none() {
+            return Err(ServiceError::InvalidInput(format!(
+                "task kind '{kind}' can only be run on demand, not scheduled"
+            )));
+        }
         validate_schedule(kind, spec)?;
         if scheduled_task::find_by_kind_subject(&self.pool, kind, subject.as_deref())
             .await?

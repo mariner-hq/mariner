@@ -264,6 +264,39 @@ impl WriteActorHandle {
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
+    /// Clear the parked reason for queued jobs of one kind (bulk, one write).
+    pub async fn clear_waiting_reason(&self, kind: String, now: i64) -> Result<u64, WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_low(WriteCommand::ClearWaitingReason {
+            kind,
+            now,
+            reply: tx,
+        })?;
+        rx.await.map_err(|_| WriteError::NotRunning)?
+    }
+
+    /// Delete terminal jobs finished before `before`, bounded per pass.
+    pub async fn prune_jobs_before(&self, before: i64, limit: i64) -> Result<u64, WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_low(WriteCommand::PruneJobsBefore {
+            before,
+            limit,
+            reply: tx,
+        })?;
+        rx.await.map_err(|_| WriteError::NotRunning)?
+    }
+
+    /// Keep only the newest `keep` runs of one job.
+    pub async fn prune_job_runs(&self, job_id: String, keep: i64) -> Result<u64, WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_low(WriteCommand::PruneJobRuns {
+            job_id,
+            keep,
+            reply: tx,
+        })?;
+        rx.await.map_err(|_| WriteError::NotRunning)?
+    }
+
     /// Send a `ScaffoldTvHierarchy` command and await the `(title, season) →
     /// SeasonId` map. Background write (scan pipeline), so it uses `send_low`.
     pub async fn scaffold_tv_hierarchy(
@@ -405,6 +438,26 @@ pub enum WriteCommand {
     /// Keep only the newest `keep` runs of one scheduled task.
     PruneTaskRuns {
         task_id: String,
+        keep: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Clear the parked reason on every queued job of one kind, in one
+    /// statement (the politeness gate opened again).
+    ClearWaitingReason {
+        kind: String,
+        now: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Delete terminal jobs finished before `before` that no download still
+    /// references, bounded per pass.
+    PruneJobsBefore {
+        before: i64,
+        limit: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Keep only the newest `keep` runs of one job.
+    PruneJobRuns {
+        job_id: String,
         keep: i64,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
@@ -1082,6 +1135,18 @@ impl WriteActor {
                 .execute_prune_task_runs(task_id, *keep)
                 .await
                 .map(CommandOutcome::Rows),
+            WriteCommand::ClearWaitingReason { kind, now, .. } => self
+                .execute_clear_waiting_reason(kind, *now)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::PruneJobsBefore { before, limit, .. } => self
+                .execute_prune_jobs_before(*before, *limit)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::PruneJobRuns { job_id, keep, .. } => self
+                .execute_prune_job_runs(job_id, *keep)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::DeleteAllSessionsExcept { keep_token, .. } => self
                 .execute_delete_all_sessions_except(keep_token)
                 .await
@@ -1311,6 +1376,9 @@ impl WriteActor {
             | WriteCommand::ActivatePinOverride { reply, .. }
             | WriteCommand::DeleteExpiredSessions { reply, .. }
             | WriteCommand::PruneTaskRuns { reply, .. }
+            | WriteCommand::ClearWaitingReason { reply, .. }
+            | WriteCommand::PruneJobsBefore { reply, .. }
+            | WriteCommand::PruneJobRuns { reply, .. }
             | WriteCommand::DeleteAllSessionsExcept { reply, .. }
             | WriteCommand::DeleteUserSessionsExcept { reply, .. }
             | WriteCommand::DeleteLibrary { reply, .. }

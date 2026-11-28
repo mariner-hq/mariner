@@ -23,5 +23,7 @@ pub use cancel::CancelToken;
 pub use descriptor::{Job, JobContext, JobError, JobExecutor, JobKindInfo, JobOrigin, JobOutcome};
 pub use policy::{QueuePolicy, RecoverPolicy};
 pub use progress::{JobProgressUpdate, ProgressReporter, ProgressSink};
-pub use queue::{EnqueueOutcome, EnqueueRequest, QueueConfig, QueueError, QueueService};
+pub use queue::{
+    EnqueueOutcome, EnqueueRequest, QueueConfig, QueueError, QueueService, QueueSummary,
+};
 pub use registry::ExecutorRegistry;

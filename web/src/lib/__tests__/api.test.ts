@@ -23,6 +23,26 @@ describe("api client", () => {
     const err = { code: "test", message: "fail" };
     expect(() => assertOk({ data: undefined, error: err })).toThrow();
   });
+
+  it("assertOk treats a 204 as success (deletes have no body)", () => {
+    expect(
+      assertOk({
+        data: undefined,
+        error: undefined,
+        response: new Response(null, { status: 204 }),
+      }),
+    ).toBeUndefined();
+  });
+
+  it("assertOk still rejects an empty 200", () => {
+    expect(() =>
+      assertOk({
+        data: undefined,
+        error: undefined,
+        response: new Response(null, { status: 200 }),
+      }),
+    ).toThrow();
+  });
 });
 
 describe("session-expiry middleware", () => {

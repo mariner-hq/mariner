@@ -121,4 +121,10 @@ describe("formatRelativeTime", () => {
   it("renders a moment a minute ago", () => {
     expect(formatRelativeTime(1_700_000_000, "en", 1_700_000_060_000)).toBe("1 minute ago");
   });
+
+  it("renders future timestamps as 'in …', never 'now'", () => {
+    // 24 hours ahead — the download-expiry case that used to show "now".
+    expect(formatRelativeTime(1_700_086_400, "en", 1_700_000_000_000)).toBe("tomorrow");
+    expect(formatRelativeTime(1_700_007_200, "en", 1_700_000_000_000)).toBe("in 2 hours");
+  });
 });

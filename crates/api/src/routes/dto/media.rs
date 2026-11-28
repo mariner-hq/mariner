@@ -545,39 +545,103 @@ impl TrickplayGenerateResponse {
     }
 }
 
-/// A download record as exposed over the API.
-#[derive(Debug, Serialize, ToSchema)]
+/// Numeric progress of a download preparation.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct DownloadProgressResponse {
+    pub done: i64,
+    pub total: Option<i64>,
+    /// `us` | `bytes` | `items` | `percent`.
+    pub unit: String,
+    pub percent: Option<f64>,
+    pub rate: Option<f64>,
+}
+
+fn progress_percent(done: i64, total: Option<i64>) -> Option<f64> {
+    match total {
+        Some(total) if total > 0 => Some((done as f64 / total as f64 * 100.0).clamp(0.0, 100.0)),
+        _ => None,
+    }
+}
+
+/// The storage sentinel for "never expires" → absent on the wire.
+fn never_to_none(expires_at: i64) -> Option<i64> {
+    (expires_at != i64::MAX).then_some(expires_at)
+}
+
+/// A download as exposed over the API: artifact + live preparation state.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct DownloadResponse {
     pub id: String,
     pub user_id: String,
     pub media_item_id: String,
     /// The media item's effective display title.
     pub title: String,
-    pub device_id: String,
-    pub file_size: i64,
-    /// Quality tier name from the shared HLS ladder (e.g. `"720p"`), if chosen.
-    pub tier_name: Option<String>,
-    /// Subtitle track burned into the video, if one was selected.
+    /// The device that requested it (cosmetic snapshot).
+    pub device_label: Option<String>,
+    /// `queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`.
+    pub status: String,
+    pub job_id: Option<String>,
+    pub progress: Option<DownloadProgressResponse>,
+    /// `playback_active` when the preparation is parked behind playback.
+    pub waiting_reason: Option<String>,
+    pub tier_name: String,
+    pub container: String,
+    pub video_codec: String,
+    pub audio_codec: String,
     pub subtitle_track_id: Option<String>,
+    pub file_size: Option<i64>,
+    /// Admission estimate (also the reservation while unfinished).
+    pub estimated_bytes: i64,
     pub created_at: i64,
-    pub expires_at: i64,
+    pub ready_at: Option<i64>,
+    /// `None` means the copy never expires (`downloads.ttl_seconds = 0`).
+    /// Sending `i64::MAX` would overflow JS `Date` in the web client.
+    pub expires_at: Option<i64>,
+    /// The preparation's failure reason, when it failed.
+    pub error: Option<String>,
 }
 
 impl DownloadResponse {
-    /// Build a `DownloadResponse` from a domain download row and its item's
-    /// effective title (resolved by the handler in one batched lookup).
-    pub fn from_download(d: &mariner_core::Download, title: &str) -> Self {
-        DownloadResponse {
-            id: d.id.to_string(),
-            user_id: d.user_id.to_string(),
-            media_item_id: d.media_item_id.to_string(),
+    /// Build from a domain view plus the item's resolved title.
+    pub fn from_view(view: &mariner_core::services::DownloadWithJob, title: &str) -> Self {
+        let job = view.job.as_ref();
+        let download = &view.download;
+        let status = mariner_core::services::status_of(download, job);
+        let progress = job.and_then(|job| {
+            job.progress_done.map(|done| DownloadProgressResponse {
+                done,
+                total: job.progress_total,
+                unit: job
+                    .progress_unit
+                    .map(|unit| unit.as_str().to_owned())
+                    .unwrap_or_else(|| "percent".to_owned()),
+                percent: progress_percent(done, job.progress_total),
+                rate: job.progress_rate,
+            })
+        });
+        Self {
+            id: download.id.to_string(),
+            user_id: download.user_id.to_string(),
+            media_item_id: download.media_item_id.to_string(),
             title: title.to_owned(),
-            device_id: d.device_id.clone(),
-            file_size: d.file_size,
-            tier_name: d.tier_name.clone(),
-            subtitle_track_id: d.subtitle_track_id.as_ref().map(ToString::to_string),
-            created_at: d.created_at,
-            expires_at: d.expires_at,
+            device_label: download.device_label.clone(),
+            status: status.as_str().to_owned(),
+            job_id: download.job_id.as_ref().map(ToString::to_string),
+            progress,
+            waiting_reason: job
+                .and_then(|job| job.waiting_reason)
+                .map(|reason| reason.as_str().to_owned()),
+            tier_name: download.tier_name.clone(),
+            container: download.container.clone(),
+            video_codec: download.video_codec.clone(),
+            audio_codec: download.audio_codec.clone(),
+            subtitle_track_id: download.subtitle_track_id.as_ref().map(ToString::to_string),
+            file_size: download.file_size,
+            estimated_bytes: download.estimated_bytes,
+            created_at: download.created_at,
+            ready_at: download.ready_at,
+            expires_at: never_to_none(download.expires_at),
+            error: job.and_then(|job| job.error.clone()),
         }
     }
 }
@@ -592,25 +656,73 @@ pub struct DownloadTierResponse {
     pub video_bitrate_kbps: i64,
 }
 
-/// The download options for an item — the quality tiers available given the
-/// source resolution.
+/// One encodable video codec.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DownloadCodecResponse {
+    pub video_codec: String,
+    pub container: String,
+    pub label: String,
+    /// True when this copy will be encoded on the GPU.
+    pub hardware: bool,
+}
+
+/// The source file as offered by the download dialog.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DownloadOriginalResponse {
+    pub filename: String,
+    pub size_bytes: i64,
+    pub content_type: String,
+    pub container: Option<String>,
+    pub video_codec: Option<String>,
+    pub audio_codec: Option<String>,
+    pub duration_seconds: Option<f64>,
+}
+
+/// The download options for an item: original file, quality ladder and codecs.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DownloadOptionsResponse {
     #[schema(required)]
     pub tiers: Vec<DownloadTierResponse>,
+    pub original: Option<DownloadOriginalResponse>,
+    #[schema(required)]
+    pub codecs: Vec<DownloadCodecResponse>,
 }
 
 impl DownloadOptionsResponse {
-    /// Build from the resolved rendition ladder.
-    pub fn from_tiers(tiers: &[mariner_core::RenditionTier]) -> Self {
+    pub fn from_options(options: &mariner_core::services::DownloadOptions) -> Self {
         Self {
-            tiers: tiers.iter().map(DownloadTierResponse::from_tier).collect(),
+            tiers: options
+                .tiers
+                .iter()
+                .map(DownloadTierResponse::from_tier)
+                .collect(),
+            original: options
+                .original
+                .as_ref()
+                .map(|original| DownloadOriginalResponse {
+                    filename: original.filename.clone(),
+                    size_bytes: original.size_bytes,
+                    content_type: original.content_type.to_owned(),
+                    container: original.container.clone(),
+                    video_codec: original.video_codec.clone(),
+                    audio_codec: original.audio_codec.clone(),
+                    duration_seconds: original.duration_seconds,
+                }),
+            codecs: options
+                .codecs
+                .iter()
+                .map(|codec| DownloadCodecResponse {
+                    video_codec: codec.video_codec.to_owned(),
+                    container: codec.container.to_owned(),
+                    label: codec.label.to_owned(),
+                    hardware: codec.hardware,
+                })
+                .collect(),
         }
     }
 }
 
 impl DownloadTierResponse {
-    /// Build one tier DTO from the domain rendition tier.
     pub fn from_tier(tier: &mariner_core::RenditionTier) -> Self {
         Self {
             name: tier.name.to_owned(),

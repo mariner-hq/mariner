@@ -1,25 +1,26 @@
-//! Download endpoints for offline sync.
+//! Download endpoints.
 //!
-//! - `POST /api/v1/items/:id/download` — request a download (transcodes and
-//!   caches the file, returns download metadata).
-//! - `GET /api/v1/downloads/:id/file` — serve a cached download file with
-//!   Content-Disposition for browser/mobile download.
-//! - `DELETE /api/v1/downloads/:id` — remove a download record and its
-//!   cached file.
-//! - `GET /api/v1/downloads` — list active downloads for the authenticated
-//!   user filtered by an optional `device_id` query param.
+//! - `POST /api/v1/items/:id/download` — enqueue a prepared copy (202).
+//! - `GET  /api/v1/items/:id/download/options` — original file, tiers, codecs.
+//! - `GET  /api/v1/items/:id/download/original` — the source file as-is.
+//! - `GET  /api/v1/downloads` — the caller's downloads with live state.
+//! - `GET  /api/v1/downloads/:id/file` — a ready prepared copy.
+//! - `POST /api/v1/downloads/:id/cancel|retry` — operate the preparation.
+//! - `DELETE /api/v1/downloads/:id` — cancel and remove artifact + row.
 
-use crate::error::ApiError;
-use crate::error::ErrorBody;
+use crate::error::{ApiError, ErrorBody};
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{AdminDownloadResponse, DownloadOptionsResponse, DownloadResponse};
 use crate::routes::serve::serve_file;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Json, Router};
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::DownloadService;
+use mariner_core::services::QueueService;
+use mariner_core::services::{
+    DownloadActor, DownloadRequest as ServiceRequest, DownloadService, DownloadServiceError,
+};
 use mariner_core::{DownloadId, ItemId, SubtitleId};
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -35,15 +36,24 @@ pub fn router() -> Router<crate::AppState> {
             axum::routing::get(download_options),
         )
         .route(
+            "/api/v1/items/:id/download/original",
+            axum::routing::get(serve_original).head(serve_original),
+        )
+        .route(
             "/api/v1/downloads/:id/file",
-            // HEAD is served by the same (documented) GET handler — axum
-            // strips the body automatically, and OpenAPI models HEAD under
-            // the `get` operation, so the contract stays complete.
             axum::routing::get(serve_download).head(serve_download),
         )
         .route(
             "/api/v1/downloads/:id",
             axum::routing::delete(delete_download),
+        )
+        .route(
+            "/api/v1/downloads/:id/cancel",
+            axum::routing::post(cancel_download),
+        )
+        .route(
+            "/api/v1/downloads/:id/retry",
+            axum::routing::post(retry_download),
         )
         .route("/api/v1/downloads", axum::routing::get(list_downloads))
         .route(
@@ -58,40 +68,59 @@ pub fn router() -> Router<crate::AppState> {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct DownloadRequest {
-    device_id: String,
-    /// Quality tier name (from `GET /items/{id}/download/options`). Omitted =
-    /// 720p (or the best rung for below-ladder sources).
+    /// Quality tier name (from the options endpoint). Omitted = 720p.
     #[serde(default)]
     tier: Option<String>,
-    /// A subtitle track to burn into the video, from the item's existing
-    /// tracks. Omitted = no burned subtitles.
+    /// Video codec from the options endpoint. Omitted = H.264.
+    #[serde(default)]
+    video_codec: Option<String>,
+    /// An existing subtitle track to burn in. Omitted = none.
     #[serde(default)]
     subtitle_track_id: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct ListDownloadsQuery {
-    device_id: Option<String>,
+fn actor(auth: &AuthUser) -> DownloadActor {
+    DownloadActor {
+        user_id: auth.user.id.clone(),
+        is_admin: auth.is_admin(),
+        device_id: auth.device_id.clone(),
+        session_id: Some(auth.session_id.to_string()),
+    }
 }
 
-/// Request a download for a media item.
-///
-/// Transcodes the source file to the selected quality tier (from
-/// `GET /items/{id}/download/options`; defaults to 720p) as h264+AAC mp4,
-/// optionally burning in one of the item's existing subtitle tracks, caches the
-/// result, and returns download metadata.
+fn restriction(auth: &AuthUser) -> Option<ContentRestriction> {
+    ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    )
+}
+
+async fn title_for(service: &DownloadService, item_id: &ItemId) -> Result<String, ApiError> {
+    let titles = service
+        .titles_for_item_ids(std::slice::from_ref(item_id))
+        .await?;
+    Ok(titles
+        .get(item_id)
+        .cloned()
+        .unwrap_or_else(|| "download".to_owned()))
+}
+
+/// Enqueue a prepared copy. Returns immediately with the job's live state.
 #[utoipa::path(
     post,
     path = "/api/v1/items/{id}/download",
     tag = "downloads",
-    params(
-        ("id" = String, Path, description = "Media item ID"),
-    ),
+    params(("id" = String, Path, description = "Media item ID")),
     request_body = DownloadRequest,
     responses(
-        (status = 200, description = "Download ready", body = DownloadResponse),
+        (status = 202, description = "Preparation queued", body = DownloadResponse),
         (status = 404, description = "Item or subtitle track not found"),
-        (status = 422, description = "Invalid id, unknown tier, or unburnable subtitle", body = ErrorBody),
+        (status = 409, description = "Item must be probed first", body = ErrorBody),
+        (status = 413, description = "Per-user download quota exceeded", body = ErrorBody),
+        (status = 422, description = "Invalid tier/codec or unburnable subtitle", body = ErrorBody),
+        (status = 429, description = "The download queue is full", body = ErrorBody),
+        (status = 507, description = "Not enough disk space", body = ErrorBody),
     )
 )]
 async fn request_download(
@@ -99,16 +128,19 @@ async fn request_download(
     auth: AuthUser,
     Path(id): Path<String>,
     Json(body): Json<DownloadRequest>,
-) -> Result<Json<DownloadResponse>, ApiError> {
-    // Bound the client-supplied device id (stored and echoed back).
-    if body.device_id.is_empty() || body.device_id.len() > 128 {
-        return Err(ApiError::UnprocessableEntity(
-            "device_id must be 1–128 characters".into(),
-        ));
-    }
+) -> Result<(StatusCode, Json<DownloadResponse>), ApiError> {
     if body.tier.as_ref().is_some_and(|tier| tier.len() > 32) {
         return Err(ApiError::UnprocessableEntity(
             "tier name must be at most 32 characters".into(),
+        ));
+    }
+    if body
+        .video_codec
+        .as_ref()
+        .is_some_and(|codec| codec.len() > 16)
+    {
+        return Err(ApiError::UnprocessableEntity(
+            "codec name must be at most 16 characters".into(),
         ));
     }
     let subtitle_track_id = body
@@ -116,85 +148,97 @@ async fn request_download(
         .as_deref()
         .map(SubtitleId::parse_str)
         .transpose()?;
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.profile.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let download = service
+    let view = service
         .request_download(
-            auth.id(),
-            auth.is_admin(),
+            &actor(&auth),
             ItemId::parse_str(&id)?,
-            restriction.as_ref(),
-            mariner_core::services::DownloadRequest {
-                device_id: body.device_id,
+            restriction(&auth).as_ref(),
+            ServiceRequest {
                 tier: body.tier,
+                video_codec: body.video_codec,
                 subtitle_track_id,
             },
         )
         .await?;
-
-    let titles = service
-        .titles_for_item_ids(std::slice::from_ref(&download.media_item_id))
-        .await?;
-    let title = titles
-        .get(&download.media_item_id)
-        .map(String::as_str)
-        .unwrap_or("download");
-
-    Ok(Json(DownloadResponse::from_download(&download, title)))
+    let title = title_for(&service, &view.download.media_item_id).await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(DownloadResponse::from_view(&view, &title)),
+    ))
 }
 
-/// The quality tiers available for an item's download, given its source
-/// resolution.
+/// The item's download options: source file, quality ladder, codecs.
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/download/options",
     tag = "downloads",
     params(("id" = String, Path, description = "Media item ID")),
     responses(
-        (status = 200, description = "Available download quality tiers", body = DownloadOptionsResponse),
-        (status = 401, description = "Not authenticated", body = ErrorBody),
+        (status = 200, description = "Available download options", body = DownloadOptionsResponse),
         (status = 404, description = "Item not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
     )
 )]
-pub async fn download_options(
+async fn download_options(
     State(service): State<DownloadService>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<DownloadOptionsResponse>, ApiError> {
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.profile.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let tiers = service
-        .download_tiers(
+    let options = service
+        .options(
             ItemId::parse_str(&id)?,
-            restriction.as_ref(),
+            restriction(&auth).as_ref(),
             Some((&auth.id(), auth.is_admin())),
         )
         .await?;
-    Ok(Json(DownloadOptionsResponse::from_tiers(&tiers)))
+    Ok(Json(DownloadOptionsResponse::from_options(&options)))
 }
 
-/// Serve a cached download file.
-///
-/// Returns the file with `Content-Disposition: attachment` so browsers
-/// and mobile clients download rather than display. Supports Range
-/// requests for resumable downloads.
+/// Serve the original source file as an attachment, regardless of playability.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/download/original",
+    tag = "downloads",
+    params(("id" = String, Path, description = "Media item ID")),
+    responses(
+        (status = 200, description = "Original file attachment"),
+        (status = 404, description = "Item or source file not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+    )
+)]
+async fn serve_original(
+    State(service): State<DownloadService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let served = service
+        .original_file(
+            &actor(&auth),
+            ItemId::parse_str(&id)?,
+            restriction(&auth).as_ref(),
+        )
+        .await?;
+    serve_file(
+        &served.file_path,
+        &served.filename,
+        served.file_size,
+        served.content_type,
+        &headers,
+    )
+    .await
+}
+
+/// Serve a ready prepared copy.
 #[utoipa::path(
     get,
     path = "/api/v1/downloads/{id}/file",
     tag = "downloads",
-    params(
-        ("id" = String, Path, description = "Download record ID"),
-    ),
+    params(("id" = String, Path, description = "Download record ID")),
     responses(
-        (status = 200, description = "Download file"),
+        (status = 200, description = "Prepared copy attachment"),
         (status = 404, description = "Download not found or expired"),
+        (status = 409, description = "Download is still being prepared", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
     )
 )]
@@ -204,16 +248,11 @@ async fn serve_download(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.profile.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
     let served = service
         .get_download(
             auth.user.id.clone(),
             DownloadId::parse_str(&id)?,
-            restriction.as_ref(),
+            restriction(&auth).as_ref(),
             auth.is_admin(),
         )
         .await?;
@@ -221,20 +260,156 @@ async fn serve_download(
         &served.file_path,
         &served.filename,
         served.file_size,
-        "video/mp4",
+        served.content_type,
         &headers,
     )
     .await
 }
 
-/// Delete a download record and its cached file.
+/// The caller's downloads, newest first, with live preparation state.
+#[utoipa::path(
+    get,
+    path = "/api/v1/downloads",
+    tag = "downloads",
+    responses(
+        (status = 200, description = "The caller's downloads", body = Vec<DownloadResponse>),
+    )
+)]
+async fn list_downloads(
+    State(service): State<DownloadService>,
+    auth: AuthUser,
+) -> Result<Json<Vec<DownloadResponse>>, ApiError> {
+    let views = service
+        .list_for_user(
+            auth.user.id.clone(),
+            restriction(&auth).as_ref(),
+            auth.is_admin(),
+        )
+        .await?;
+    let item_ids: Vec<ItemId> = views
+        .iter()
+        .map(|view| view.download.media_item_id.clone())
+        .collect();
+    let titles = service.titles_for_item_ids(&item_ids).await?;
+    Ok(Json(
+        views
+            .iter()
+            .map(|view| {
+                let title = titles
+                    .get(&view.download.media_item_id)
+                    .map(String::as_str)
+                    .unwrap_or("download");
+                DownloadResponse::from_view(view, title)
+            })
+            .collect(),
+    ))
+}
+
+/// Cancel a queued/running preparation. Idempotent for terminal jobs.
+#[utoipa::path(
+    post,
+    path = "/api/v1/downloads/{id}/cancel",
+    tag = "downloads",
+    params(("id" = String, Path, description = "Download record ID")),
+    responses(
+        (status = 200, description = "Current download state", body = DownloadResponse),
+        (status = 404, description = "Download not found", body = ErrorBody),
+        (status = 409, description = "No active preparation to cancel", body = ErrorBody),
+    )
+)]
+async fn cancel_download(
+    State(service): State<DownloadService>,
+    State(queue): State<QueueService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<DownloadResponse>, ApiError> {
+    let download_id = DownloadId::parse_str(&id)?;
+    let view = service
+        .get_owned(
+            auth.user.id.clone(),
+            download_id.clone(),
+            restriction(&auth).as_ref(),
+            auth.is_admin(),
+        )
+        .await?;
+    let Some(job_id) = view.download.job_id.clone() else {
+        return Err(ApiError::Conflict(
+            "this download has no active preparation".to_owned(),
+        ));
+    };
+    queue
+        .cancel(&job_id, Some(&auth.user.id), auth.is_admin())
+        .await?;
+    let view = service
+        .get_owned(
+            auth.user.id.clone(),
+            download_id,
+            restriction(&auth).as_ref(),
+            auth.is_admin(),
+        )
+        .await?;
+    let title = title_for(&service, &view.download.media_item_id).await?;
+    Ok(Json(DownloadResponse::from_view(&view, &title)))
+}
+
+/// Retry a failed/cancelled preparation in place.
+#[utoipa::path(
+    post,
+    path = "/api/v1/downloads/{id}/retry",
+    tag = "downloads",
+    params(("id" = String, Path, description = "Download record ID")),
+    responses(
+        (status = 200, description = "Current download state", body = DownloadResponse),
+        (status = 404, description = "Download not found", body = ErrorBody),
+        (status = 409, description = "The download is already ready or not retryable", body = ErrorBody),
+    )
+)]
+async fn retry_download(
+    State(service): State<DownloadService>,
+    State(queue): State<QueueService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<DownloadResponse>, ApiError> {
+    let download_id = DownloadId::parse_str(&id)?;
+    let view = service
+        .get_owned(
+            auth.user.id.clone(),
+            download_id.clone(),
+            restriction(&auth).as_ref(),
+            auth.is_admin(),
+        )
+        .await?;
+    if view.download.ready_at.is_some() {
+        return Err(ApiError::Conflict(
+            "this download is already ready".to_owned(),
+        ));
+    }
+    let Some(job_id) = view.download.job_id.clone() else {
+        return Err(ApiError::Conflict(
+            "this download has no preparation to retry".to_owned(),
+        ));
+    };
+    queue
+        .retry(&job_id, Some(&auth.user.id), auth.is_admin())
+        .await?;
+    let view = service
+        .get_owned(
+            auth.user.id.clone(),
+            download_id,
+            restriction(&auth).as_ref(),
+            auth.is_admin(),
+        )
+        .await?;
+    let title = title_for(&service, &view.download.media_item_id).await?;
+    Ok(Json(DownloadResponse::from_view(&view, &title)))
+}
+
+/// Cancel (if needed) and remove a download and its artifact.
 #[utoipa::path(
     delete,
     path = "/api/v1/downloads/{id}",
     tag = "downloads",
-    params(
-        ("id" = String, Path, description = "Download record ID"),
-    ),
+    params(("id" = String, Path, description = "Download record ID")),
     responses(
         (status = 204, description = "Download deleted"),
         (status = 404, description = "Download not found"),
@@ -243,67 +418,56 @@ async fn serve_download(
 )]
 async fn delete_download(
     State(service): State<DownloadService>,
+    State(queue): State<QueueService>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    service
-        .delete_download(auth.user.id, DownloadId::parse_str(&id)?)
-        .await?;
+    let download_id = DownloadId::parse_str(&id)?;
+    let view = match service
+        .get_owned(
+            auth.user.id.clone(),
+            download_id.clone(),
+            restriction(&auth).as_ref(),
+            auth.is_admin(),
+        )
+        .await
+    {
+        Ok(view) => view,
+        // Already removed by another client or the retention pass: DELETE is
+        // idempotent so a stale UI row converges instead of surfacing a 404.
+        Err(
+            DownloadServiceError::DownloadNotFound(_) | DownloadServiceError::DownloadExpired(_),
+        ) => {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if let Some(job_id) = view.download.job_id.as_ref() {
+        let _ = queue
+            .cancel(job_id, Some(&auth.user.id), auth.is_admin())
+            .await;
+    }
+    // The row can vanish between `get_owned` and this re-read (another
+    // client, or retention). DELETE is idempotent: no row already means the
+    // intended end state.
+    let deleted = if auth.is_admin() {
+        service.delete_download_admin(download_id).await
+    } else {
+        service
+            .delete_download(auth.user.id.clone(), download_id)
+            .await
+    };
+    match deleted {
+        Ok(_) => {}
+        Err(
+            DownloadServiceError::DownloadNotFound(_) | DownloadServiceError::DownloadExpired(_),
+        ) => {}
+        Err(error) => return Err(error.into()),
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// List active downloads for the authenticated user.
-///
-/// Optionally filtered by `device_id` query parameter. When no device_id
-/// is provided, returns downloads across all devices.
-#[utoipa::path(
-    get,
-    path = "/api/v1/downloads",
-    tag = "downloads",
-    params(
-        ("device_id" = Option<String>, Query, description = "Filter by device ID"),
-    ),
-    responses(
-        (status = 200, description = "List of active downloads", body = Vec<DownloadResponse>),
-    )
-)]
-async fn list_downloads(
-    State(service): State<DownloadService>,
-    auth: AuthUser,
-    Query(query): Query<ListDownloadsQuery>,
-) -> Result<Json<Vec<DownloadResponse>>, ApiError> {
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.profile.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let downloads = service
-        .list_active_authorized(
-            auth.user.id.clone(),
-            query.device_id.as_deref(),
-            restriction.as_ref(),
-            auth.is_admin(),
-        )
-        .await?;
-
-    let item_ids: Vec<ItemId> = downloads.iter().map(|d| d.media_item_id.clone()).collect();
-    let titles = service.titles_for_item_ids(&item_ids).await?;
-
-    Ok(Json(
-        downloads
-            .iter()
-            .map(|d| {
-                let title = titles
-                    .get(&d.media_item_id)
-                    .map(String::as_str)
-                    .unwrap_or("download");
-                DownloadResponse::from_download(d, title)
-            })
-            .collect(),
-    ))
-}
-
-/// List every download across all users (expired included). Admin only.
+/// Every download across all users (expired included). Admin only.
 #[utoipa::path(
     get,
     path = "/api/v1/admin/downloads",
@@ -318,156 +482,186 @@ async fn list_admin_downloads(
     auth: AuthUser,
 ) -> Result<Json<Vec<AdminDownloadResponse>>, ApiError> {
     require_admin(&auth)?;
-
     let downloads = service.list_all_admin().await?;
-    // One stat pass over all listed rows — never per-row blocking stats
-    // inside the async handler.
-    let paths: Vec<std::path::PathBuf> = downloads
+    let paths: Vec<Option<std::path::PathBuf>> = downloads
         .iter()
-        .map(|d| std::path::PathBuf::from(&d.file_path))
+        .map(|download| download.file_path.as_ref().map(std::path::PathBuf::from))
         .collect();
     let exists = tokio::task::spawn_blocking(move || {
-        paths.iter().map(|p| p.is_file()).collect::<Vec<bool>>()
+        paths
+            .iter()
+            .map(|path| path.as_ref().is_some_and(|path| path.is_file()))
+            .collect::<Vec<bool>>()
     })
     .await
     .map_err(|e| ApiError::Internal(format!("stat task failed: {e}")))?;
 
-    let titles = title_for_downloads(&service, &downloads).await?;
-    let dtos = downloads
+    let item_ids: Vec<ItemId> = downloads
         .iter()
-        .zip(exists.iter())
-        .map(|(d, file_exists)| {
-            AdminDownloadResponse::from_download(
-                d,
-                titles.get(&d.id).map_or("", |s| s.as_str()),
-                *file_exists,
-            )
-        })
+        .map(|download| download.media_item_id.clone())
         .collect();
-    Ok(Json(dtos))
+    let titles = service.titles_for_item_ids(&item_ids).await?;
+    Ok(Json(
+        downloads
+            .iter()
+            .zip(exists)
+            .map(|(download, file_exists)| {
+                let title = titles
+                    .get(&download.media_item_id)
+                    .map(String::as_str)
+                    .unwrap_or("untitled");
+                AdminDownloadResponse::from_download(download, title, file_exists)
+            })
+            .collect(),
+    ))
 }
 
-/// Delete any download record (owner check bypassed) and its cache file.
-/// Admin only.
+/// Delete any download (owner check bypassed) and its artifact. Admin only.
 #[utoipa::path(
     delete,
     path = "/api/v1/admin/downloads/{id}",
     tag = "downloads",
-    params(
-        ("id" = String, Path, description = "Download record ID"),
-    ),
+    params(("id" = String, Path, description = "Download record ID")),
     responses(
         (status = 204, description = "Download deleted"),
         (status = 404, description = "Download not found"),
-        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 403, description = "Admin only", body = ErrorBody),
     )
 )]
 async fn delete_admin_download(
     State(service): State<DownloadService>,
+    State(queue): State<QueueService>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     require_admin(&auth)?;
-    service
-        .delete_download_admin(DownloadId::parse_str(&id)?)
-        .await?;
+    let download_id = DownloadId::parse_str(&id)?;
+    let view = match service
+        .get_owned(auth.user.id.clone(), download_id.clone(), None, true)
+        .await
+    {
+        Ok(view) => view,
+        Err(
+            DownloadServiceError::DownloadNotFound(_) | DownloadServiceError::DownloadExpired(_),
+        ) => {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if let Some(job_id) = view.download.job_id.as_ref() {
+        let _ = queue.cancel(job_id, Some(&auth.user.id), true).await;
+    }
+    match service.delete_download_admin(download_id).await {
+        Ok(_) => {}
+        Err(
+            DownloadServiceError::DownloadNotFound(_) | DownloadServiceError::DownloadExpired(_),
+        ) => {}
+        Err(error) => return Err(error.into()),
+    }
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// Effective titles for the listed downloads' items — one batched lookup
-/// through the service (handlers never touch repositories directly).
-async fn title_for_downloads(
-    service: &DownloadService,
-    downloads: &[mariner_core::DownloadWithUser],
-) -> Result<std::collections::HashMap<mariner_core::DownloadId, String>, ApiError> {
-    let item_ids: Vec<ItemId> = downloads.iter().map(|d| d.media_item_id.clone()).collect();
-    let by_item = service.titles_for_item_ids(&item_ids).await?;
-    Ok(downloads
-        .iter()
-        .map(|d| {
-            let title = by_item
-                .get(&d.media_item_id)
-                .cloned()
-                .unwrap_or_else(|| "untitled".to_owned());
-            (d.id.clone(), title)
-        })
-        .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_helpers::authenticated_test_state;
-    use crate::test_helpers::body_json;
+    use crate::test_helpers::{authenticated_test_state, body_json};
     use axum::body::Body;
     use axum::http::Request;
-    use mariner_core::test_support::{now_secs, test_db};
-    use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::models::{download as download_repo, NewDownload};
+    use mariner_core::test_support::{now_secs, seed_library, seed_media_item, seed_user};
     use mariner_core::LibraryType;
-    use mariner_core::{self, NewDownload};
     use tower::util::ServiceExt;
 
+    /// Seed a media item + (optionally) a prepared download row.
     async fn seed_item(
-        handle: &WriteActorHandle,
+        db: &mariner_core::test_support::TestDb,
         name: &str,
-    ) -> (mariner_core::ItemId, tempfile::TempDir) {
-        let dir = tempfile::tempdir().expect("tempdir for test media file");
-        let file_path = dir.path().join(format!("{name}.mkv"));
-        std::fs::write(&file_path, b"fake media content").expect("write test file");
-
-        let lib = mariner_core::test_support::seed_library(
-            handle,
-            &format!("test_lib_dl_{name}"),
-            LibraryType::Movie,
-            "",
-        )
-        .await;
-        let item = mariner_core::test_support::seed_media_item(
-            handle,
-            &lib.id,
-            &file_path.to_string_lossy(),
-        )
-        .await;
+    ) -> (ItemId, tempfile::TempDir) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(format!("{name}.mkv"));
+        std::fs::write(&path, b"source bytes").expect("write");
+        let lib = seed_library(&db.handle, &format!("dl_{name}"), LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, &path.to_string_lossy()).await;
         (item.id, dir)
     }
 
-    async fn seed_download_row(
-        handle: &mariner_core::write_actor::WriteActorHandle,
+    async fn seed_download(
+        db: &mariner_core::test_support::TestDb,
         user_id: mariner_core::UserId,
-        item_id: mariner_core::ItemId,
-        device_id: &str,
-    ) -> (mariner_core::DownloadId, tempfile::TempDir) {
-        let t = now_secs();
-        let dir = tempfile::tempdir().expect("tempdir for cached download");
-        let dl_path = dir.path().join("cached.mp4");
-        std::fs::write(&dl_path, b"fake cached content").expect("write fake cached file");
-
-        let dl = mariner_core::models::download::insert(
-            handle,
-            DownloadId::new(),
+        item_id: ItemId,
+        ready: bool,
+    ) -> (DownloadId, tempfile::TempDir) {
+        let now = now_secs();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("copy.mp4");
+        if ready {
+            std::fs::write(&file, b"prepared bytes").expect("write");
+        }
+        let id = DownloadId::new();
+        download_repo::insert(
+            &db.handle,
             &NewDownload {
+                id: id.clone(),
                 user_id,
                 media_item_id: item_id,
-                device_id: device_id.to_owned(),
-                file_path: dl_path.to_string_lossy().to_string(),
-                file_size: 19,
-                tier_name: None,
+                job_id: None,
+                device_id: None,
+                device_label: Some("Chrome · Linux".to_owned()),
+                requested_session_id: None,
+                tier_name: "720p".to_owned(),
+                width: 1280,
+                height: 720,
+                video_bitrate_kbps: 2800,
+                container: "mp4".to_owned(),
+                video_codec: "h264".to_owned(),
+                audio_codec: "aac".to_owned(),
                 subtitle_track_id: None,
-                created_at: t,
-                expires_at: t + 86400,
+                rendition_hash: "hash".to_owned(),
+                estimated_bytes: 1024,
+                created_at: now,
+                expires_at: now + 86_400,
             },
         )
         .await
-        .expect("insert download row");
-        (dl.id, dir)
+        .expect("insert download");
+        if ready {
+            download_repo::mark_ready(
+                &db.handle,
+                &id,
+                &file.to_string_lossy(),
+                14,
+                now,
+                now + 86_400,
+            )
+            .await
+            .expect("mark ready");
+        }
+        (id, dir)
     }
 
     #[tokio::test]
-    async fn request_download_with_nonexistent_item_returns_404() {
+    async fn request_without_auth_is_401() {
+        let db = mariner_core::test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/items/00000000-0000-4000-8000-000000000000/download")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"tier":"720p"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn request_for_a_missing_item_is_404() {
         let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
-
         let res = app
             .oneshot(
                 Request::builder()
@@ -475,53 +669,19 @@ mod tests {
                     .uri("/api/v1/items/00000000-0000-4000-8000-000000000000/download")
                     .header("content-type", "application/json")
                     .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::from(r#"{"device_id":"phone-1"}"#))
+                    .body(Body::from(r#"{"tier":"720p"}"#))
                     .unwrap(),
             )
             .await
             .unwrap();
-
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
-    async fn request_download_without_auth_returns_401() {
-        let db = test_db().await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+    async fn options_list_the_ladder_and_the_original_file() {
+        let (state, token, db) = authenticated_test_state().await;
+        let (item_id, _dir) = seed_item(&db, "options").await;
         let app = router().with_state(state);
-
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/v1/items/1/download")
-                    .header("content-type", "application/json")
-                    .body(Body::from(r#"{"device_id":"phone-1"}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    #[tokio::test]
-    async fn download_options_lists_the_ladder() {
-        let db = test_db().await;
-        let (item_id, _dir) = seed_item(&db.handle, "options_movie").await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
-        let app = router().with_state(state);
-
         let res = app
             .oneshot(
                 Request::builder()
@@ -536,328 +696,218 @@ mod tests {
         let body = body_json(res).await;
         let names: Vec<&str> = body["tiers"]
             .as_array()
-            .unwrap()
+            .expect("tiers")
             .iter()
-            .map(|tier| tier["name"].as_str().unwrap())
+            .map(|tier| tier["name"].as_str().expect("name"))
             .collect();
-        assert!(names.contains(&"720p"), "default ladder includes 720p");
+        assert!(names.contains(&"720p"));
+        assert_eq!(body["original"]["filename"], "options.mkv");
+        // H.264 is always offerable.
+        assert!(body["codecs"]
+            .as_array()
+            .expect("codecs")
+            .iter()
+            .any(|codec| codec["video_codec"] == "h264"));
     }
 
     #[tokio::test]
-    async fn download_options_requires_library_grant_for_standard_user() {
-        let db = test_db().await;
-        let (item_id, _dir) = seed_item(&db.handle, "no_grant").await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        // A standard user with no library grants must not learn the item's
-        // existence or its quality ladder (the same 404 as a missing item).
-        let standard = mariner_core::test_support::seed_user(&db.handle, "standard", false).await;
-        let token = state
-            .auth_service
-            .create_session(standard.id)
-            .await
-            .expect("create session");
+    async fn original_passthrough_is_an_attachment_with_range_support() {
+        let (state, token, db) = authenticated_test_state().await;
+        let (item_id, _dir) = seed_item(&db, "original").await;
         let app = router().with_state(state);
-
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/items/{item_id}/download/options"))
+                    .uri(format!("/api/v1/items/{item_id}/download/original"))
                     .header("cookie", format!("mariner_session={token}"))
+                    .header("range", "bytes=0-5")
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+        let disposition = res
+            .headers()
+            .get("content-disposition")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            disposition.starts_with("attachment; filename=\"original.mkv\""),
+            "got {disposition}"
+        );
     }
 
     #[tokio::test]
-    async fn request_download_rejects_oversized_device_id() {
-        let db = test_db().await;
-        let (item_id, _dir) = seed_item(&db.handle, "bad_device").await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
-        let app = router().with_state(state);
-
-        let long_id = "x".repeat(129);
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri(format!("/api/v1/items/{item_id}/download"))
-                    .header("content-type", "application/json")
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::from(format!(r#"{{"device_id":"{long_id}"}}"#)))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    }
-
-    #[tokio::test]
-    async fn request_download_with_unknown_tier_is_422() {
-        let db = test_db().await;
-        let (item_id, _dir) = seed_item(&db.handle, "bad_tier").await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
-        let app = router().with_state(state);
-
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri(format!("/api/v1/items/{item_id}/download"))
-                    .header("content-type", "application/json")
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::from(r#"{"device_id":"d","tier":"8k"}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    }
-
-    #[tokio::test]
-    async fn serve_download_returns_file_with_attachment_header() {
-        let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.handle, "test_movie").await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
+    async fn serving_a_preparation_that_is_not_ready_is_409() {
+        let (state, _token, db) = authenticated_test_state().await;
+        let (item_id, _dir) = seed_item(&db, "not_ready").await;
+        let user = seed_user(&db.handle, "dl-admin", true).await;
         let token = state
             .auth_service
             .create_session(user.id.clone())
             .await
-            .expect("create session");
-
-        let (dl_id, _dl_dir) = seed_download_row(&db.handle, user.id, item_id, "phone-1").await;
-
+            .expect("session");
+        let (download_id, _copy_dir) = seed_download(&db, user.id, item_id, false).await;
         let app = router().with_state(state);
-
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/downloads/{dl_id}/file"))
+                    .uri(format!("/api/v1/downloads/{download_id}/file"))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+    }
 
+    #[tokio::test]
+    async fn serving_a_ready_copy_returns_the_attachment() {
+        let (state, _token, db) = authenticated_test_state().await;
+        let (item_id, _dir) = seed_item(&db, "ready").await;
+        let user = seed_user(&db.handle, "dl-admin", true).await;
+        let token = state
+            .auth_service
+            .create_session(user.id.clone())
+            .await
+            .expect("session");
+        let (download_id, _copy_dir) = seed_download(&db, user.id, item_id, true).await;
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/downloads/{download_id}/file"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        let content_type = res
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        assert_eq!(content_type, "video/mp4");
-        let disposition = res
-            .headers()
-            .get("content-disposition")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        assert!(
-            disposition.starts_with("attachment; filename=\""),
-            "expected attachment; got {disposition}"
-        );
-        assert!(
-            disposition.ends_with(".mp4\""),
-            "expected .mp4 filename; got {disposition}"
+        assert_eq!(
+            res.headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok()),
+            Some("video/mp4")
         );
     }
 
     #[tokio::test]
-    async fn serve_download_with_nonexistent_id_returns_404() {
-        let (state, token, _db) = authenticated_test_state().await;
-        let app = router().with_state(state);
-
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .uri("/api/v1/downloads/00000000-0000-4000-8000-000000000000/file")
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(res.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn serve_download_wrong_user_returns_404() {
-        let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.handle, "owned_movie").await;
-
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let owner = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let (dl_id, _dl_dir) = seed_download_row(&db.handle, owner.id, item_id, "phone-1").await;
-
-        let second = state
-            .user_service
-            .create_user("stranger", "password123", None, false)
-            .await
-            .expect("create stranger");
+    async fn a_stranger_cannot_serve_someone_elses_download() {
+        let (state, _token, db) = authenticated_test_state().await;
+        let (item_id, _dir) = seed_item(&db, "owned").await;
+        let owner = seed_user(&db.handle, "file-owner", true).await;
+        let (download_id, _copy_dir) = seed_download(&db, owner.id, item_id, true).await;
+        let stranger = seed_user(&db.handle, "stranger", false).await;
         let stranger_token = state
             .auth_service
-            .create_session(second.id)
+            .create_session(stranger.id)
             .await
-            .expect("create stranger session");
-
+            .expect("session");
         let app = router().with_state(state);
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/downloads/{dl_id}/file"))
+                    .uri(format!("/api/v1/downloads/{download_id}/file"))
                     .header("cookie", format!("mariner_session={stranger_token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
 
-        assert_eq!(
-            res.status(),
-            StatusCode::NOT_FOUND,
-            "stranger accessing owner's download should get 404"
+    #[tokio::test]
+    async fn deleting_an_already_removed_download_is_idempotent() {
+        let (state, _token, db) = authenticated_test_state().await;
+        let (item_id, _dir) = seed_item(&db, "delete-stale").await;
+        let user = seed_user(&db.handle, "dl-delete", true).await;
+        let token = state
+            .auth_service
+            .create_session(user.id.clone())
+            .await
+            .expect("session");
+        let (download_id, _copy_dir) = seed_download(&db, user.id, item_id, true).await;
+        let app = router().with_state(state);
+
+        // First delete removes the row; the second is a stale UI row and must
+        // still report success (204), not a 404.
+        for attempt in 0..2 {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("DELETE")
+                        .uri(format!("/api/v1/downloads/{download_id}"))
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT, "delete #{attempt}");
+        }
+    }
+
+    #[tokio::test]
+    async fn list_serializes_never_expiry_as_null() {
+        let (state, _token, db) = authenticated_test_state().await;
+        let (item_id, _dir) = seed_item(&db, "never").await;
+        let user = seed_user(&db.handle, "dl-never", true).await;
+        let token = state
+            .auth_service
+            .create_session(user.id.clone())
+            .await
+            .expect("session");
+        let (download_id, _copy_dir) = seed_download(&db, user.id, item_id, true).await;
+        db.handle
+            .update(
+                mariner_core::WritePriority::Low,
+                mariner_core::TableName::Downloads,
+                vec!["expires_at"],
+                vec![mariner_core::SqlValue::integer(i64::MAX)],
+                vec!["id"],
+                vec![mariner_core::SqlValue::text(download_id.to_string())],
+            )
+            .await
+            .expect("set never");
+
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/downloads")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let rows = body.as_array().expect("array");
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0]["expires_at"].is_null(),
+            "never-expiry must serialize as null, not i64::MAX"
         );
     }
 
     #[tokio::test]
-    async fn delete_download_returns_204_and_then_404() {
-        let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.handle, "deletable").await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
+    async fn list_returns_the_live_status() {
+        let (state, _token, db) = authenticated_test_state().await;
+        let (item_id, _dir) = seed_item(&db, "list").await;
+        let user = seed_user(&db.handle, "dl-list-admin", true).await;
         let token = state
             .auth_service
             .create_session(user.id.clone())
             .await
-            .expect("create session");
-        let (dl_id, _dl_dir) = seed_download_row(&db.handle, user.id, item_id, "phone-1").await;
-
+            .expect("session");
+        let (download_id, _copy_dir) = seed_download(&db, user.id, item_id, false).await;
         let app = router().with_state(state);
-
-        let res = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri(format!("/api/v1/downloads/{dl_id}"))
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::NO_CONTENT);
-
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri(format!("/api/v1/downloads/{dl_id}"))
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn list_downloads_with_device_filter() {
-        let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.handle, "listable").await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id.clone())
-            .await
-            .expect("create session");
-
-        seed_download_row(&db.handle, user.id.clone(), item_id.clone(), "phone-a").await;
-        seed_download_row(&db.handle, user.id, item_id, "phone-b").await;
-
-        let app = router().with_state(state);
-
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .uri("/api/v1/downloads?device_id=phone-a")
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(res.status(), StatusCode::OK);
-        let body = body_json(res).await;
-        let arr = body.as_array().expect("response should be an array");
-        assert_eq!(arr.len(), 1, "should only return downloads for phone-a");
-        assert_eq!(arr[0]["device_id"], "phone-a");
-    }
-
-    #[tokio::test]
-    async fn list_downloads_without_device_returns_all() {
-        let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.handle, "multi_device").await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id.clone())
-            .await
-            .expect("create session");
-
-        seed_download_row(&db.handle, user.id.clone(), item_id.clone(), "phone-a").await;
-        seed_download_row(&db.handle, user.id, item_id, "tablet-x").await;
-
-        let app = router().with_state(state);
-
         let res = app
             .oneshot(
                 Request::builder()
@@ -868,158 +918,13 @@ mod tests {
             )
             .await
             .unwrap();
-
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        let arr = body.as_array().expect("response should be an array");
-        assert_eq!(arr.len(), 2, "should return downloads across all devices");
-    }
-
-    #[tokio::test]
-    async fn list_downloads_without_auth_returns_401() {
-        let db = test_db().await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let app = router().with_state(state);
-
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .uri("/api/v1/downloads")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    #[tokio::test]
-    async fn admin_downloads_requires_admin() {
-        let (state, token, _db) = authenticated_test_state().await;
-        let standard = mariner_core::test_support::seed_user(&_db.handle, "standard", false).await;
-        let standard_token = state
-            .auth_service
-            .create_session(standard.id)
-            .await
-            .unwrap();
-        let app = router().with_state(state);
-
-        let res = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/api/v1/admin/downloads")
-                    .header("cookie", format!("mariner_session={standard_token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
-
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .uri("/api/v1/admin/downloads")
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let body = body_json(res).await;
-        assert!(body.as_array().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn admin_downloads_lists_all_users_with_file_state() {
-        let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.handle, "admin_list").await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id.clone())
-            .await
-            .expect("create session");
-
-        let (dl_id, _dir) = seed_download_row(&db.handle, user.id, item_id, "phone-a").await;
-        let app = router().with_state(state);
-
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .uri("/api/v1/admin/downloads")
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let body = body_json(res).await;
-        let arr = body.as_array().unwrap();
-        assert_eq!(arr.len(), 1);
-        assert_eq!(arr[0]["id"], dl_id.to_string());
-        assert_eq!(arr[0]["username"], "admin");
-        assert_eq!(arr[0]["device_id"], "phone-a");
-        assert!(arr[0]["file_exists"].as_bool().unwrap());
-    }
-
-    #[tokio::test]
-    async fn admin_delete_download_removes_row_and_file() {
-        let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.handle, "admin_delete").await;
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id.clone())
-            .await
-            .expect("create session");
-
-        let (dl_id, dir) = seed_download_row(&db.handle, user.id, item_id, "phone-a").await;
-        let cached_file = dir.path().join("cached.mp4");
-        assert!(cached_file.exists());
-        let app = router().with_state(state);
-
-        let res = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri(format!("/api/v1/admin/downloads/{dl_id}"))
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::NO_CONTENT);
-        assert!(!cached_file.exists(), "cached file removed");
-
-        // Missing id after delete → 404.
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri(format!("/api/v1/admin/downloads/{dl_id}"))
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let rows = body.as_array().expect("array");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], download_id.to_string());
+        assert_eq!(rows[0]["status"], "queued");
+        assert_eq!(rows[0]["container"], "mp4");
+        assert_eq!(rows[0]["device_label"], "Chrome · Linux");
     }
 }

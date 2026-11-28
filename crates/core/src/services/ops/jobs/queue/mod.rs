@@ -7,4 +7,5 @@ mod run_support;
 #[cfg(test)]
 mod tests;
 
+pub use admin::QueueSummary;
 pub use engine::{EnqueueOutcome, EnqueueRequest, QueueConfig, QueueError, QueueService};

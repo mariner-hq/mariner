@@ -442,6 +442,17 @@ impl Config {
             }
             "activity_feed.max_rows" => serde_json::json!(self.activity_feed.max_rows),
             "downloads.ttl_seconds" => serde_json::json!(self.downloads.ttl_seconds),
+            "downloads.max_concurrent" => serde_json::json!(self.downloads.max_concurrent),
+            "downloads.max_in_flight_per_user" => {
+                serde_json::json!(self.downloads.max_in_flight_per_user)
+            }
+            "downloads.threads" => serde_json::json!(self.downloads.threads),
+            "downloads.max_bytes_per_user" => {
+                serde_json::json!(self.downloads.max_bytes_per_user)
+            }
+            "downloads.min_free_bytes" => serde_json::json!(self.downloads.min_free_bytes),
+            "downloads.max_cache_bytes" => serde_json::json!(self.downloads.max_cache_bytes),
+            "jobs.max_concurrent" => serde_json::json!(self.jobs.max_concurrent),
             "images.enabled" => serde_json::json!(self.images.enabled),
             "images.prefetch" => serde_json::json!(self.images.prefetch),
             "images.max_concurrent_downloads" => {
@@ -560,6 +571,29 @@ impl Config {
             }
             "downloads.ttl_seconds" => {
                 self.downloads.ttl_seconds = value.as_u64().unwrap_or(86_400);
+            }
+            "downloads.max_concurrent" => {
+                self.downloads.max_concurrent = value.as_u64().unwrap_or(1) as usize;
+            }
+            "downloads.max_in_flight_per_user" => {
+                self.downloads.max_in_flight_per_user =
+                    (value.as_u64().unwrap_or(4) as usize).min(32);
+            }
+            "downloads.threads" => {
+                self.downloads.threads = value.as_u64().unwrap_or(0) as u32;
+            }
+            "downloads.max_bytes_per_user" => {
+                self.downloads.max_bytes_per_user =
+                    value.as_u64().unwrap_or(50 * 1024 * 1024 * 1024);
+            }
+            "downloads.min_free_bytes" => {
+                self.downloads.min_free_bytes = value.as_u64().unwrap_or(2 * 1024 * 1024 * 1024);
+            }
+            "downloads.max_cache_bytes" => {
+                self.downloads.max_cache_bytes = value.as_u64().unwrap_or(100 * 1024 * 1024 * 1024);
+            }
+            "jobs.max_concurrent" => {
+                self.jobs.max_concurrent = (value.as_u64().unwrap_or(4) as usize).max(1);
             }
             "images.enabled" => {
                 self.images.enabled = value.as_bool().unwrap_or(true);
@@ -1710,6 +1744,42 @@ impl Config {
                 });
             }
             self.scheduler.max_concurrent_jobs = n as usize;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MAX_CONCURRENT") {
+            let n = parse_env_u32("MARINER_DOWNLOADS__MAX_CONCURRENT", &val)?;
+            self.downloads.max_concurrent = (n as usize).clamp(1, 16);
+        }
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER") {
+            let n = parse_env_u32("MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER", &val)?;
+            self.downloads.max_in_flight_per_user = (n as usize).min(32);
+        }
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__THREADS") {
+            self.downloads.threads = parse_env_u32("MARINER_DOWNLOADS__THREADS", &val)?;
+        }
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MAX_BYTES_PER_USER") {
+            self.downloads.max_bytes_per_user =
+                val.parse::<u64>().map_err(|_| ConfigError::InvalidEnvVar {
+                    key: "MARINER_DOWNLOADS__MAX_BYTES_PER_USER".into(),
+                    value: val,
+                    detail: "expected a byte count".into(),
+                })?;
+        }
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MIN_FREE_BYTES") {
+            self.downloads.min_free_bytes =
+                val.parse::<u64>().map_err(|_| ConfigError::InvalidEnvVar {
+                    key: "MARINER_DOWNLOADS__MIN_FREE_BYTES".into(),
+                    value: val,
+                    detail: "expected a byte count".into(),
+                })?;
+        }
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__MAX_CACHE_BYTES") {
+            self.downloads.max_cache_bytes =
+                val.parse::<u64>().map_err(|_| ConfigError::InvalidEnvVar {
+                    key: "MARINER_DOWNLOADS__MAX_CACHE_BYTES".into(),
+                    value: val,
+                    detail: "expected a byte count".into(),
+                })?;
         }
 
         if let Ok(val) = std::env::var("MARINER_JOBS__MAX_CONCURRENT") {

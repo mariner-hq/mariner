@@ -29,6 +29,16 @@ describe("DownloadDialog", () => {
           { name: "1080p", width: 1920, height: 1080, video_bitrate_kbps: 5000 },
           { name: "720p", width: 1280, height: 720, video_bitrate_kbps: 2800 },
         ],
+        codecs: [{ video_codec: "h264", container: "mp4", label: "H.264" }],
+        original: {
+          filename: "The Silent Void.mkv",
+          size_bytes: 5_000_000_000,
+          content_type: "video/x-matroska",
+          container: "matroska",
+          video_codec: "hevc",
+          audio_codec: "aac",
+          duration_seconds: 6900,
+        },
       }),
     );
     tracksMock.mockResolvedValue(apiOk([]));
@@ -45,7 +55,11 @@ describe("DownloadDialog", () => {
     fireEvent.click(start);
 
     await vi.waitFor(() => expect(startMock).toHaveBeenCalledTimes(1));
-    expect(startMock.mock.calls[0][1]).toMatchObject({ tier: "720p", subtitle_track_id: null });
+    expect(startMock.mock.calls[0][1]).toMatchObject({
+      tier: "720p",
+      video_codec: "h264",
+      subtitle_track_id: null,
+    });
   });
 
   it("surfaces an error when the options cannot be loaded", async () => {

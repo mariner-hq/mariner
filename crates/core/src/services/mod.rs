@@ -45,7 +45,11 @@ pub use cache_cleaner::CacheCleaner;
 pub use collection::{CollectionService, CollectionWithCount};
 pub use db_maintenance::DbMaintenance;
 pub use device::{parse_user_agent, DeviceLabel, DeviceService};
-pub use download::{DownloadRequest, DownloadService, DownloadServiceError, ServedDownload};
+pub use download::{
+    status_from_parts, status_of, DownloadActor, DownloadCodec, DownloadEncoders, DownloadLimits,
+    DownloadOptions, DownloadRendition, DownloadRequest, DownloadService, DownloadServiceError,
+    DownloadStatus, DownloadWithJob, OriginalInfo, ServedDownload, ServedOriginal,
+};
 pub use duplicates::{DuplicateService, ResolveDuplicates};
 pub use enrichment::{
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
@@ -64,7 +68,7 @@ pub use item::ItemService;
 pub use jobs::{
     CancelToken, EnqueueOutcome, EnqueueRequest, ExecutorRegistry, Job, JobContext, JobError,
     JobExecutor, JobKindInfo, JobOrigin, JobOutcome, JobProgressUpdate, ProgressReporter,
-    ProgressSink, QueueConfig, QueueError, QueuePolicy, QueueService, RecoverPolicy,
+    ProgressSink, QueueConfig, QueueError, QueuePolicy, QueueService, QueueSummary, RecoverPolicy,
 };
 pub use library::guess_library_type;
 pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};

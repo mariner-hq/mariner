@@ -28,6 +28,10 @@ pub struct AuthUser {
     /// The raw session token — used by the logout handler to destroy only
     /// this session, not all of the user's sessions.
     pub session_token: String,
+    /// The session's opaque id — recorded as download provenance.
+    pub session_id: mariner_core::SessionId,
+    /// The browser/app installation this session belongs to, when known.
+    pub device_id: Option<mariner_core::DeviceId>,
     /// True while the session-scoped PIN override is active — the
     /// user's content restriction is lifted for this session.
     pub pin_override_active: bool,
@@ -105,6 +109,8 @@ impl FromRequestParts<crate::AppState> for AuthUser {
                     user: session.user,
                     profile: session.profile,
                     session_token: token,
+                    session_id: session.session_id,
+                    device_id: session.device_id,
                     pin_override_active: session.pin_override_active,
                 })
             }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Activity,
   Clapperboard,
+  Download,
   Film,
   FolderSearch,
   HardDrive,
@@ -48,6 +49,7 @@ const STAT_TILES: {
   { id: "movies", label: strings.admin.overviewReal.statMovies, icon: Clapperboard, value: (c) => c.movies },
   { id: "users", label: strings.admin.overviewReal.statUsers, icon: Users, value: (c) => c.users },
   { id: "active_sessions", label: strings.admin.overviewReal.statSessions, icon: MonitorPlay, value: (c) => c.active_sessions },
+  { id: "active_downloads", label: strings.admin.overviewReal.statDownloads, icon: Download, value: (c) => c.active_downloads },
   {
     id: "needs_review_movies",
     label: strings.admin.overviewReal.statNeedsReviewMovies,

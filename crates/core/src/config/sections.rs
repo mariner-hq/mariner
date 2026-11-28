@@ -363,6 +363,45 @@ pub struct DownloadsConfig {
     /// Default: `86400` (24 hours).
     #[serde(default = "default_downloads_ttl")]
     pub ttl_seconds: u64,
+
+    /// In-flight prepared copies (the queue's per-kind concurrency).
+    ///
+    /// Default: 1
+    /// Environment variable: `MARINER_DOWNLOADS__MAX_CONCURRENT`
+    #[serde(default = "default_downloads_max_concurrent")]
+    pub max_concurrent: usize,
+
+    /// Maximum copies one account may have queued/preparing at once
+    /// (0 = unlimited). Bounds queue starvation; an existing copy is still
+    /// reused through the dedupe path.
+    ///
+    /// Default: 4
+    /// Environment variable: `MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER`
+    #[serde(default = "default_downloads_max_in_flight_per_user")]
+    pub max_in_flight_per_user: usize,
+
+    /// ffmpeg thread cap for one copy; `0` = auto (`min(4, cores / 2)`).
+    /// Environment variable: `MARINER_DOWNLOADS__THREADS`
+    #[serde(default)]
+    pub threads: u32,
+
+    /// Per-user cap over ready + reserved download bytes (0 = unlimited).
+    /// Default: 53687091200 (50 GiB)
+    /// Environment variable: `MARINER_DOWNLOADS__MAX_BYTES_PER_USER`
+    #[serde(default = "default_downloads_max_bytes_per_user")]
+    pub max_bytes_per_user: u64,
+
+    /// Never let a copy consume the last bytes of the cache volume.
+    /// Default: 2147483648 (2 GiB)
+    /// Environment variable: `MARINER_DOWNLOADS__MIN_FREE_BYTES`
+    #[serde(default = "default_downloads_min_free_bytes")]
+    pub min_free_bytes: u64,
+
+    /// Global download cache budget (0 = unlimited).
+    /// Default: 107374182400 (100 GiB)
+    /// Environment variable: `MARINER_DOWNLOADS__MAX_CACHE_BYTES`
+    #[serde(default = "default_downloads_max_cache_bytes")]
+    pub max_cache_bytes: u64,
 }
 
 impl Default for DownloadsConfig {
@@ -370,8 +409,34 @@ impl Default for DownloadsConfig {
         Self {
             cache_dir: default_downloads_cache_dir(),
             ttl_seconds: default_downloads_ttl(),
+            max_concurrent: default_downloads_max_concurrent(),
+            max_in_flight_per_user: default_downloads_max_in_flight_per_user(),
+            threads: 0,
+            max_bytes_per_user: default_downloads_max_bytes_per_user(),
+            min_free_bytes: default_downloads_min_free_bytes(),
+            max_cache_bytes: default_downloads_max_cache_bytes(),
         }
     }
+}
+
+const fn default_downloads_max_concurrent() -> usize {
+    1
+}
+
+const fn default_downloads_max_in_flight_per_user() -> usize {
+    4
+}
+
+const fn default_downloads_max_bytes_per_user() -> u64 {
+    50 * 1024 * 1024 * 1024
+}
+
+const fn default_downloads_min_free_bytes() -> u64 {
+    2 * 1024 * 1024 * 1024
+}
+
+const fn default_downloads_max_cache_bytes() -> u64 {
+    100 * 1024 * 1024 * 1024
 }
 
 fn default_downloads_cache_dir() -> PathBuf {

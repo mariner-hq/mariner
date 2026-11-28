@@ -6,7 +6,7 @@
 //! only schedules and dispatches.
 
 use crate::scanner::{ScanOrchestratorError, ScanOrchestratorService};
-use crate::services::ops::jobs::{Job, JobContext, JobError, JobExecutor, JobOutcome};
+use crate::services::ops::jobs::{Job, JobContext, JobError, JobExecutor, JobOutcome, QueuePolicy};
 use crate::services::{
     ActivityFeedService, AuthService, DbMaintenance, DownloadService, HlsService, ImageMaintenance,
     MaintenanceTask, RemuxService, SubtitleService,
@@ -38,7 +38,8 @@ pub fn builtin_jobs(deps: JobDeps) -> Vec<Arc<dyn JobExecutor>> {
         activity_prune_job(deps.activity_feed),
         session_cleanup_job(deps.auth),
         db_maintenance_job(deps.db),
-        downloads_cleanup_job(deps.downloads),
+        downloads_cleanup_job(deps.downloads.clone()),
+        download_transcode_job(deps.downloads),
         hls_cleanup_job(deps.hls),
         remux_cleanup_job(deps.remux),
     ];
@@ -168,6 +169,32 @@ pub(super) fn db_maintenance_job(db: DbMaintenance) -> Arc<dyn JobExecutor> {
             }
         })
         .executor()
+}
+
+/// `kind = "download_transcode"`: prepare one offline copy.
+///
+/// Concurrency and politeness come from the user-facing policy: one encode at a
+/// time, deferring while a live transcode session exists (with a grace period
+/// so a binge-watch cannot starve a download indefinitely).
+pub(super) fn download_transcode_job(downloads: DownloadService) -> Arc<dyn JobExecutor> {
+    let limits = downloads.limits();
+    Job::new(
+        crate::services::media::download::JOB_KIND,
+        "Download preparation",
+    )
+    .queue(
+        QueuePolicy::new()
+            .with_concurrency(limits.max_concurrent)
+            // A wedged ffmpeg (dead mount, hung GPU) would otherwise hold the
+            // only permit forever; 12 h is beyond any realistic encode.
+            .with_timeout_seconds(12 * 3600)
+            .with_politeness(600),
+    )
+    .on(move |ctx| {
+        let downloads = downloads.clone();
+        async move { downloads.run_job(ctx).await }
+    })
+    .executor()
 }
 
 /// `kind = "cleanup_downloads"`: expire cached downloads past their TTL.

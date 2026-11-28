@@ -10,7 +10,7 @@ use super::model::{
 };
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
-use crate::{JobId, JobStatus, WaitingReason};
+use crate::{JobId, JobStatus};
 use sqlx::{Sqlite, SqlitePool};
 
 /// The full column list, spelled once. `sqlx::FromRow` maps by name, so the
@@ -20,9 +20,11 @@ const JOB_COLUMNS: &str = "id, kind, subject, config, status, priority, availabl
      progress_total, progress_unit, progress_rate, waiting_reason, error, cancel_requested, \
      created_at, started_at, finished_at, updated_at";
 
-/// The dispatcher claims sequentially, so one candidate is enough; the guarded
-/// update makes a lost race a no-op rather than a double-claim.
-const CLAIM_CANDIDATES: i64 = 1;
+/// The dispatcher claims sequentially, but a small window matters: a concurrent
+/// cancel can win the guarded update, and with a single candidate that loss
+/// ends the whole drain pass (stalling other eligible jobs until an unrelated
+/// notify). Four candidates make that loss a retry instead.
+const CLAIM_CANDIDATES: i64 = 4;
 
 /// Default admin page size and its hard cap.
 const DEFAULT_LIMIT: i64 = 50;
@@ -531,6 +533,52 @@ pub async fn reset_for_retry(
     Ok(rows == 1)
 }
 
+/// Batch lookup of jobs by id (keeps download lists free of N+1 queries).
+pub async fn find_by_ids(pool: &SqlitePool, ids: &[JobId]) -> Result<Vec<Job>, ModelError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut query = sqlx::QueryBuilder::<Sqlite>::new("SELECT ");
+    query.push(JOB_COLUMNS);
+    query.push(" FROM jobs WHERE id IN (");
+    let mut separated = query.separated(", ");
+    for id in ids {
+        separated.push_bind(id.to_string());
+    }
+    separated.push_unseparated(")");
+    query
+        .build_query_as::<Job>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// One count per status across all retained jobs (admin queue summary).
+pub async fn count_by_status(pool: &SqlitePool) -> Result<Vec<(String, i64)>, ModelError> {
+    sqlx::query_as::<_, (String, i64)>("SELECT status, COUNT(*) FROM jobs GROUP BY status")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Queued jobs parked by a deliberate gate (politeness today).
+pub async fn count_waiting(pool: &SqlitePool) -> Result<i64, ModelError> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM jobs WHERE status = 'queued' AND waiting_reason IS NOT NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Distinct kinds present in the retained history (the queue's kind filter).
+pub async fn distinct_kinds(pool: &SqlitePool) -> Result<Vec<String>, ModelError> {
+    sqlx::query_scalar::<_, String>("SELECT DISTINCT kind FROM jobs ORDER BY kind")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Every `running` row — the boot-reconciliation input.
 pub async fn find_running(pool: &SqlitePool) -> Result<Vec<Job>, ModelError> {
     let mut query = sqlx::QueryBuilder::<Sqlite>::new("SELECT ");
@@ -605,50 +653,19 @@ pub async fn queued_ids_for_kind(
     .collect()
 }
 
-/// Queued job ids of `kind` that carry a waiting reason (bounded).
-pub async fn waiting_ids_for_kind(
-    pool: &SqlitePool,
-    kind: &str,
-    limit: i64,
-) -> Result<Vec<JobId>, ModelError> {
-    sqlx::query_scalar::<_, String>(
-        "SELECT id FROM jobs \
-         WHERE kind = ?1 AND status = 'queued' AND waiting_reason IS NOT NULL \
-         ORDER BY priority DESC, created_at ASC LIMIT ?2",
-    )
-    .bind(kind)
-    .bind(limit.clamp(1, 500))
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
-    .into_iter()
-    .map(|id| JobId::parse_str(&id).map_err(|e| ModelError::DatabaseError(e.to_string())))
-    .collect()
-}
-
 /// Clear the parked reason only on rows that have one (the gate opened again).
+///
+/// One UPDATE through the write actor: a parked kind can hold hundreds of
+/// queued rows, and a per-row loop serialises the single writer.
 pub async fn clear_waiting_reason(
-    pool: &SqlitePool,
     write_actor: &WriteActorHandle,
     kind: &str,
     now: i64,
 ) -> Result<u64, ModelError> {
-    let ids = waiting_ids_for_kind(pool, kind, 500).await?;
-    let mut cleared = 0;
-    for id in ids {
-        cleared += write_actor
-            .update(
-                WritePriority::Low,
-                TableName::Jobs,
-                vec!["waiting_reason", "updated_at"],
-                vec![SqlValue::null(), SqlValue::integer(now)],
-                vec!["id", "waiting_reason"],
-                vec![text(&id), text(WaitingReason::PlaybackActive.as_str())],
-            )
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    }
-    Ok(cleared)
+    write_actor
+        .clear_waiting_reason(kind.to_owned(), now)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Requeue a failed running attempt after a backoff delay (automatic retry).
@@ -703,13 +720,15 @@ pub async fn find_by_id_with_owner(
     id: &JobId,
 ) -> Result<Option<JobListRow>, ModelError> {
     sqlx::query_as::<_, JobListRow>(
-        "SELECT jobs.id, jobs.kind, jobs.subject, jobs.status, jobs.priority, \
-                jobs.attempts, jobs.max_attempts, jobs.interruptions, jobs.max_interruptions, \
-                jobs.owner_user_id, u.username AS owner_username, jobs.progress_done, \
-                jobs.progress_total, jobs.progress_unit, jobs.progress_rate, \
+        "SELECT jobs.id, jobs.kind, jobs.subject, m.title AS subject_title, jobs.status, \
+                jobs.priority, jobs.attempts, jobs.max_attempts, jobs.interruptions, \
+                jobs.max_interruptions, jobs.owner_user_id, u.username AS owner_username, \
+                jobs.progress_done, jobs.progress_total, jobs.progress_unit, jobs.progress_rate, \
                 jobs.waiting_reason, jobs.error, jobs.created_at, jobs.started_at, \
                 jobs.finished_at \
-         FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id WHERE jobs.id = ?1",
+         FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id \
+         LEFT JOIN media_metadata m ON m.media_item_id = jobs.subject \
+         WHERE jobs.id = ?1",
     )
     .bind(id.as_str())
     .fetch_optional(pool)
@@ -731,62 +750,28 @@ pub async fn count_runs(pool: &SqlitePool, job_id: &JobId) -> Result<i64, ModelE
 /// `job_runs` disappears via `ON DELETE CASCADE`. Callers must not prune rows
 /// still referenced by a live artifact.
 pub async fn prune_terminal(
-    pool: &SqlitePool,
     write_actor: &WriteActorHandle,
     before: i64,
     limit: i64,
 ) -> Result<usize, ModelError> {
-    let ids: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM jobs WHERE status IN ('succeeded', 'failed', 'cancelled') \
-         AND finished_at IS NOT NULL AND finished_at < ?1 ORDER BY finished_at ASC LIMIT ?2",
-    )
-    .bind(before)
-    .bind(limit.clamp(1, 1_000))
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    let mut removed = 0;
-    for id in ids {
-        let id = JobId::parse_str(&id).map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-        if delete_by_id(write_actor, id).await.unwrap_or(false) {
-            removed += 1;
-        }
-    }
-    Ok(removed)
+    write_actor
+        .prune_jobs_before(before, limit)
+        .await
+        .map(|rows| rows as usize)
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Keep only the newest `keep` run rows of a job.
 pub async fn prune_runs(
-    pool: &SqlitePool,
     write_actor: &WriteActorHandle,
     job_id: &JobId,
     keep: i64,
 ) -> Result<usize, ModelError> {
-    let ids: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM job_runs WHERE job_id = ?1 \
-         ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?2",
-    )
-    .bind(job_id.as_str())
-    .bind(keep.max(1))
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    let mut removed = 0;
-    for id in ids {
-        let rows = write_actor
-            .delete(
-                WritePriority::Low,
-                TableName::JobRuns,
-                vec!["id"],
-                vec![text(id)],
-            )
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-        if rows > 0 {
-            removed += 1;
-        }
-    }
-    Ok(removed)
+    write_actor
+        .prune_job_runs(job_id.as_str().to_owned(), keep)
+        .await
+        .map(|rows| rows as usize)
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Cap a `job_runs` page request; the API passes user input through.
@@ -817,13 +802,14 @@ pub async fn list(pool: &SqlitePool, filter: &JobFilter) -> Result<Vec<JobListRo
         filter.limit.min(MAX_LIMIT)
     };
     let mut query = sqlx::QueryBuilder::<Sqlite>::new(
-        "SELECT jobs.id, jobs.kind, jobs.subject, jobs.status, jobs.priority, \
-                jobs.attempts, jobs.max_attempts, jobs.interruptions, jobs.max_interruptions, \
-                jobs.owner_user_id, u.username AS owner_username, jobs.progress_done, \
-                jobs.progress_total, jobs.progress_unit, jobs.progress_rate, \
+        "SELECT jobs.id, jobs.kind, jobs.subject, m.title AS subject_title, jobs.status, \
+                jobs.priority, jobs.attempts, jobs.max_attempts, jobs.interruptions, \
+                jobs.max_interruptions, jobs.owner_user_id, u.username AS owner_username, \
+                jobs.progress_done, jobs.progress_total, jobs.progress_unit, jobs.progress_rate, \
                 jobs.waiting_reason, jobs.error, jobs.created_at, jobs.started_at, \
                 jobs.finished_at \
-         FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id",
+         FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id \
+         LEFT JOIN media_metadata m ON m.media_item_id = jobs.subject",
     );
     push_filters(&mut query, filter);
     query.push(" ORDER BY jobs.created_at DESC, jobs.id DESC LIMIT ");

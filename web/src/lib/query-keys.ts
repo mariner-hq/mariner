@@ -207,6 +207,7 @@ export const healthKeys = {
 /** On-demand job queue (admin Queue page). */
 export const jobKeys = {
   all: ["admin", "jobs"] as const,
+  summary: () => [...jobKeys.all, "summary"] as const,
   list: (filter: { status?: string; kind?: string; limit?: number; offset?: number }) =>
     [...jobKeys.all, "list", filter] as const,
   runs: (id: string) => [...jobKeys.all, id, "runs"] as const,

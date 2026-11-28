@@ -17,6 +17,7 @@ const retryMock = vi.fn();
 const refs = vi.hoisted(() => ({
   data: { jobs: [] as unknown[], total: 0 },
   runs: [] as unknown[],
+  summaryError: false,
 }));
 
 const RUNNING_JOB = {
@@ -24,6 +25,7 @@ const RUNNING_JOB = {
   kind: "download_transcode",
   label: "Download transcode",
   subject: "item-1",
+  subject_title: "The Silent Void",
   status: "running",
   priority: 0,
   attempts: 1,
@@ -55,6 +57,23 @@ vi.mock("@/hooks/use-jobs", () => ({
     data: refs.data,
     isLoading: false,
     isError: false,
+    refetch: vi.fn(),
+  }),
+  useJobSummary: () => ({
+    data: refs.summaryError
+      ? undefined
+      : {
+          queued: 0,
+          waiting: 0,
+          running: 1,
+          succeeded: 4,
+          failed: 1,
+          cancelled: 0,
+          total: 6,
+          kinds: [{ kind: "download_transcode", label: "Download transcode" }],
+        },
+    isLoading: false,
+    isError: refs.summaryError,
     refetch: vi.fn(),
   }),
   useJobRuns: () => ({ data: refs.runs, isLoading: false }),
@@ -91,6 +110,7 @@ beforeEach(() => {
   retryMock.mockReset();
   refs.data = { jobs: [RUNNING_JOB], total: 1 };
   refs.runs = [];
+  refs.summaryError = false;
 });
 
 describe("AdminQueuePage", () => {
@@ -100,8 +120,11 @@ describe("AdminQueuePage", () => {
     expect(
       await screen.findByRole("heading", { name: strings.admin.queue.title }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Download transcode")).toBeInTheDocument();
+    expect(screen.getAllByText("Download transcode").length).toBeGreaterThan(0);
+    expect(screen.getByText("The Silent Void")).toBeInTheDocument();
     expect(screen.getByText("nour")).toBeInTheDocument();
+    expect(screen.getAllByText(strings.admin.queue.summaryCompleted).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(strings.admin.queue.summaryCompletedHint).length).toBeGreaterThan(0);
     // The status filter also lists the label; the table row is the one that matters.
     expect(screen.getAllByText("Running").length).toBeGreaterThan(0);
     expect(screen.getByText("42%")).toBeInTheDocument();
@@ -145,6 +168,16 @@ describe("AdminQueuePage", () => {
 
     expect(await screen.findByText(strings.admin.queue.historyTitle)).toBeInTheDocument();
     expect(await screen.findByText(/done/)).toBeInTheDocument();
+  });
+
+  it("shows a retryable error when the queue totals fail", async () => {
+    refs.summaryError = true;
+    renderPage();
+
+    expect(await screen.findByText(strings.admin.queue.summaryError)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: strings.admin.queue.tryAgain }),
+    ).toBeInTheDocument();
   });
 
   it("renders the empty state when nothing is queued", async () => {

@@ -1474,23 +1474,44 @@ mod tests {
 
             let download_file = download_dir.path().join(format!("dl-{}", item.id));
             std::fs::write(&download_file, b"mp4").unwrap();
+            let download_id = mariner_core::DownloadId::new();
+            let created = now_secs();
             mariner_core::models::download::insert(
                 &db.handle,
-                mariner_core::DownloadId::new(),
                 &mariner_core::models::download::NewDownload {
+                    id: download_id.clone(),
                     user_id: user_id.clone(),
                     media_item_id: item.id.clone(),
-                    device_id: "test".to_string(),
-                    file_path: download_file.to_string_lossy().to_string(),
-                    file_size: 4,
-                    tier_name: None,
+                    job_id: None,
+                    device_id: None,
+                    device_label: Some("test".to_owned()),
+                    requested_session_id: None,
+                    tier_name: "720p".to_owned(),
+                    width: 1280,
+                    height: 720,
+                    video_bitrate_kbps: 2800,
+                    container: "mp4".to_owned(),
+                    video_codec: "h264".to_owned(),
+                    audio_codec: "aac".to_owned(),
                     subtitle_track_id: None,
-                    created_at: now_secs(),
-                    expires_at: now_secs(),
+                    rendition_hash: "hash".to_owned(),
+                    estimated_bytes: 4,
+                    created_at: created,
+                    expires_at: created + 86_400,
                 },
             )
             .await
             .expect("store download row");
+            mariner_core::models::download::mark_ready(
+                &db.handle,
+                &download_id,
+                &download_file.to_string_lossy(),
+                4,
+                created,
+                created + 86_400,
+            )
+            .await
+            .expect("mark download ready");
         }
 
         let app = router().with_state(state);

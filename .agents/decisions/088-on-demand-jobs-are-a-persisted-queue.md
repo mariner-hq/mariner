@@ -46,6 +46,14 @@ enforced_by:
     `core/services/ops/jobs`. No `mariner-jobs` crate: it fails ADR-073 §7's
     earning-a-crate bar. This supersedes ADR-079's "likely shape" note.
 
+## Amendments
+
+- 2026-10-28 — Downloads (MAR-161) is the first consumer: `download_transcode`
+  runs one prepared copy per permit, reports `us` progress, and is parked by the
+  politeness gate; the original-file path deliberately bypasses the queue.
+  The job carries a 12 h wall-clock cap so a wedged encoder cannot hold the
+  kind's only permit forever.
+
 ## Enforcement
 
 - `crates/db/src/models/job/tests.rs` — claim ordering and guarded transitions,

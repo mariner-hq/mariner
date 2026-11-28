@@ -68,6 +68,8 @@ pub struct JobListRow {
     pub id: JobId,
     pub kind: String,
     pub subject: Option<String>,
+    /// Display title when the subject is a media item (admin list join).
+    pub subject_title: Option<String>,
     pub status: JobStatus,
     pub priority: i64,
     pub attempts: i64,
