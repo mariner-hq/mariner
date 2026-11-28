@@ -245,6 +245,7 @@ export const webhookKeys = {
 /** Theme catalog (admin Appearance page). */
 export const themeKeys = {
   all: ["themes"] as const,
+  engine: ["themes", "engine"] as const,
 };
 
 /** Share tokens (admin Shares page). */

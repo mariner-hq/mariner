@@ -5,31 +5,33 @@
  * boot payload and any future uploaded package before it reaches the DOM.
  */
 
-export const THEME_SCHEMA_VERSION = 1;
+import contract from "@/features/theming/lib/theme-contract.json";
 
-export const NAV_ROLES = ["rail", "top", "tiles", "bottom"] as const;
-export const NAV_SET_ROLES = ["full", "simple", "kid"] as const;
-export const TARGET_ROLES = ["standard", "large"] as const;
-export const DENSITY_ROLES = ["compact", "comfortable", "spacious"] as const;
-export const CONTENT_ROLES = ["wide", "boxed"] as const;
-export const HERO_ROLES = ["cinema", "simple", "none"] as const;
-export const CARD_ROLES = ["poster", "landscape"] as const;
-export const MOTION_ROLES = ["full", "reduced"] as const;
-export const CHROME_ROLES = ["glass", "flat"] as const;
-export const FOCUS_ROLES = ["subtle", "bold"] as const;
-export const TYPE_SCALE_ROLES = ["standard", "large"] as const;
+export const THEME_SCHEMA_VERSION = contract.schema;
 
-export type NavRole = (typeof NAV_ROLES)[number];
-export type NavSetRole = (typeof NAV_SET_ROLES)[number];
-export type TargetRole = (typeof TARGET_ROLES)[number];
-export type DensityRole = (typeof DENSITY_ROLES)[number];
-export type ContentRole = (typeof CONTENT_ROLES)[number];
-export type HeroRole = (typeof HERO_ROLES)[number];
-export type CardRole = (typeof CARD_ROLES)[number];
-export type MotionRole = (typeof MOTION_ROLES)[number];
-export type ChromeRole = (typeof CHROME_ROLES)[number];
-export type FocusRole = (typeof FOCUS_ROLES)[number];
-export type TypeScaleRole = (typeof TYPE_SCALE_ROLES)[number];
+export type NavRole = "rail" | "top" | "tiles" | "bottom";
+export type NavSetRole = "full" | "simple" | "kid";
+export type TargetRole = "standard" | "large";
+export type DensityRole = "compact" | "comfortable" | "spacious";
+export type ContentRole = "wide" | "boxed";
+export type HeroRole = "cinema" | "simple" | "none";
+export type CardRole = "poster" | "landscape";
+export type MotionRole = "full" | "reduced";
+export type ChromeRole = "glass" | "flat";
+export type FocusRole = "subtle" | "bold";
+export type TypeScaleRole = "standard" | "large";
+
+export const NAV_ROLES: readonly NavRole[] = contract.enums.nav as NavRole[];
+export const NAV_SET_ROLES: readonly NavSetRole[] = contract.enums.navSet as NavSetRole[];
+export const TARGET_ROLES: readonly TargetRole[] = contract.enums.targets as TargetRole[];
+export const DENSITY_ROLES: readonly DensityRole[] = contract.enums.density as DensityRole[];
+export const CONTENT_ROLES: readonly ContentRole[] = contract.enums.content as ContentRole[];
+export const HERO_ROLES: readonly HeroRole[] = contract.enums.hero as HeroRole[];
+export const CARD_ROLES: readonly CardRole[] = contract.enums.cards as CardRole[];
+export const MOTION_ROLES: readonly MotionRole[] = contract.enums.motion as MotionRole[];
+export const CHROME_ROLES: readonly ChromeRole[] = contract.enums.chrome as ChromeRole[];
+export const FOCUS_ROLES: readonly FocusRole[] = contract.enums.focus as FocusRole[];
+export const TYPE_SCALE_ROLES: readonly TypeScaleRole[] = contract.enums.typeScale as TypeScaleRole[];
 
 export interface ThemeLayout {
   nav: NavRole;
@@ -115,32 +117,18 @@ const LAYOUT_KEYS = new Set(Object.keys(DEFAULT_LAYOUT));
 const CAPABILITY_KEYS = new Set(Object.keys(DEFAULT_CAPABILITIES));
 const TOKEN_KEY_PATTERN = /^[a-z][a-z0-9-]*$/;
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
-const MAX_ID_LENGTH = 64;
-const MAX_TOKEN_KEY_LENGTH = 64;
-const MAX_TOKEN_COUNT = 512;
-const MAX_MANIFEST_BYTES = 64 * 1024;
+const MAX_ID_LENGTH = contract.limits.idBytes;
+const MAX_TOKEN_KEY_LENGTH = contract.limits.tokenKeyBytes;
+const MAX_TOKEN_COUNT = contract.limits.tokenCount;
+const MAX_TOKEN_VALUE_LENGTH = contract.limits.tokenValueBytes;
+const MAX_MANIFEST_BYTES = contract.limits.manifestBytes;
 /** Geometry values owned by a layout role, never by a theme token. */
-const LAYOUT_OWNED_TOKENS = new Set([
-  "spacing",
-  "content-max",
-  "focus-width",
-  "focus-offset",
-  "type-scale-factor",
-]);
+const LAYOUT_OWNED_TOKENS = new Set(contract.layoutOwnedTokens);
 // Safe CSS token surface: colours, lengths, font stacks, calc()/max()/var().
 // Deliberately excludes `:`, `;`, `{`, `}`, `@`, `\`, `<`, `>` and `&`, and
 // only allows an ASCII space so the client accepts exactly what the server does.
 const TOKEN_VALUE_PATTERN = /^[A-Za-z0-9#%.,()*+ /'"-]+$/;
-const FORBIDDEN_VALUE_PARTS = [
-  "url(",
-  "expression(",
-  "@import",
-  "javascript:",
-  "/*",
-  "*/",
-  "image-set(",
-  "//",
-];
+const FORBIDDEN_VALUE_PARTS = contract.forbiddenValueParts;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -161,7 +149,7 @@ function validateEnum<T extends string>(
 
 /** A token value safe to forward to `CSSStyleDeclaration.setProperty`. */
 export function isSafeTokenValue(value: unknown): value is string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 512) {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_TOKEN_VALUE_LENGTH) {
     return false;
   }
   if (!TOKEN_VALUE_PATTERN.test(value)) return false;
@@ -170,7 +158,7 @@ export function isSafeTokenValue(value: unknown): value is string {
 }
 
 function validateTokenValue(key: string, value: unknown, issues: string[]): void {
-  if (typeof value !== "string" || value.length === 0 || value.length > 512) {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_TOKEN_VALUE_LENGTH) {
     issues.push(`token ${key} must be a non-empty string`);
     return;
   }

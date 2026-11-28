@@ -1,7 +1,7 @@
 //! Theme catalog responses.
 
 use mariner_core::services::{ThemeSource, ThemeSummary};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// Where a package came from.
@@ -41,4 +41,17 @@ impl ThemeSummaryResponse {
             active: summary.active,
         }
     }
+}
+
+/// The admin kill switch state.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ThemeEngineResponse {
+    /// False pins every viewer to the built-in default package.
+    pub enabled: bool,
+}
+
+/// Toggle the kill switch.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SetThemeEngineRequest {
+    pub enabled: bool,
 }

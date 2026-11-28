@@ -57,6 +57,13 @@ export function ProfilePage() {
   const easyReading = useEasyReading();
   const [name, setName] = useState<string | null>(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [themeSelection, setThemeSelection] = useState<string | null>(null);
+  const savedTheme = user?.profile.theme_id ?? "";
+
+  // Reset the draft when the server value changes (initial load or a reload).
+  useEffect(() => {
+    setThemeSelection(savedTheme);
+  }, [savedTheme]);
 
   const themeOptions = useMemo(
     () => [
@@ -98,10 +105,10 @@ export function ProfilePage() {
   const avatarKey = profile.avatar_key ?? null;
   // A saved theme that was deleted (or a failed catalog read) must render as
   // "System default", not a blank control the browser cannot resolve.
+  const effectiveTheme = themeSelection ?? savedTheme;
   const themeValue =
-    themesLoading || themes.some((theme) => theme.id === profile.theme_id)
-      ? (profile.theme_id ?? "")
-      : "";
+    themesLoading || themes.some((theme) => theme.id === effectiveTheme) ? effectiveTheme : "";
+  const themeDirty = effectiveTheme !== savedTheme;
 
   function selectAvatar(key: string | null) {
     updateProfile.mutate({ display_name: displayName, avatar_key: key });
@@ -173,13 +180,28 @@ export function ProfilePage() {
           <Label htmlFor="profile-theme">{strings.profile.appearance.theme}</Label>
           <Select
             id="profile-theme"
-            value={themesLoading ? "" : themeValue}
-            onChange={(event) =>
-              setMyTheme.mutate({ theme_id: event.target.value || null })
-            }
+            value={themeValue}
+            onChange={(event) => setThemeSelection(event.target.value)}
             options={themeOptions}
             disabled={setMyTheme.isPending || themesLoading}
           />
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="accent"
+              disabled={!themeDirty || setMyTheme.isPending || themesLoading}
+              onClick={() =>
+                setMyTheme.mutate({ theme_id: effectiveTheme === "" ? null : effectiveTheme })
+              }
+            >
+              {setMyTheme.isPending ? strings.profile.appearance.applying : strings.profile.appearance.apply}
+            </Button>
+            {themeDirty && (
+              <span className="text-xs text-on-surface-variant">
+                {strings.profile.appearance.unsaved}
+              </span>
+            )}
+          </div>
           <p className="text-xs text-on-surface-variant">{strings.profile.appearance.hint}</p>
           {themesError && (
             <p role="alert" className="text-xs text-error">

@@ -3,7 +3,21 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyTheme } from "@/features/theming/lib/apply";
 import { resolveTheme } from "@/features/theming/lib/resolve";
+import contract from "@/features/theming/lib/theme-contract.json";
 import {
+  CARD_ROLES,
+  CHROME_ROLES,
+  CONTENT_ROLES,
+  DEFAULT_LAYOUT,
+  DENSITY_ROLES,
+  FOCUS_ROLES,
+  HERO_ROLES,
+  MOTION_ROLES,
+  NAV_ROLES,
+  NAV_SET_ROLES,
+  TARGET_ROLES,
+  THEME_SCHEMA_VERSION,
+  TYPE_SCALE_ROLES,
   ThemeError,
   isResolvedTheme,
   parseThemePackage,
@@ -62,6 +76,22 @@ function contrastRatio(a: string, b: string): number {
 }
 
 describe("mariner-dark theme package", () => {
+  it("matches the shared cross-language contract", () => {
+    expect(THEME_SCHEMA_VERSION).toBe(contract.schema);
+    expect(NAV_ROLES).toEqual(contract.enums.nav);
+    expect(NAV_SET_ROLES).toEqual(contract.enums.navSet);
+    expect(TARGET_ROLES).toEqual(contract.enums.targets);
+    expect(DENSITY_ROLES).toEqual(contract.enums.density);
+    expect(CONTENT_ROLES).toEqual(contract.enums.content);
+    expect(HERO_ROLES).toEqual(contract.enums.hero);
+    expect(CARD_ROLES).toEqual(contract.enums.cards);
+    expect(MOTION_ROLES).toEqual(contract.enums.motion);
+    expect(CHROME_ROLES).toEqual(contract.enums.chrome);
+    expect(FOCUS_ROLES).toEqual(contract.enums.focus);
+    expect(TYPE_SCALE_ROLES).toEqual(contract.enums.typeScale);
+    expect(Object.keys(DEFAULT_LAYOUT)).toEqual(contract.layoutRoles);
+  });
+
   it("is a complete mirror of the CSS token layer", () => {
     const theme = readBuiltin();
     const css = normalize(cssRootTokens());
@@ -318,5 +348,49 @@ describe("isResolvedTheme", () => {
     expect(isResolvedTheme({ ...good, layout: { ...good.layout, nav: "carousel" } })).toBe(false);
     expect(isResolvedTheme({ ...good, tokens: { logo: "image-set('//x' 1x)" } })).toBe(false);
     expect(isResolvedTheme(null)).toBe(false);
+  });
+});
+
+describe("built-in contrast", () => {
+  const files = readdirSync(path.join(REPO_ROOT, "themes")).filter((file) =>
+    file.endsWith(".json"),
+  );
+  const packages = Object.fromEntries(
+    files.map((file) => {
+      const pkg = parseThemePackage(readFileSync(path.join(REPO_ROOT, "themes", file), "utf8"));
+      return [pkg.id, pkg];
+    }),
+  );
+
+  it("keeps text and control borders above AA in every built-in", () => {
+    const textPairs: Array<[string, string]> = [
+      ["foreground", "background"],
+      ["on-surface", "surface"],
+      ["on-surface", "surface-container"],
+      ["on-surface", "surface-container-high"],
+      ["on-surface-variant", "surface"],
+      ["on-surface-variant", "surface-container"],
+    ];
+    for (const pkg of Object.values(packages)) {
+      const tokens = resolveTheme(pkg, packages).tokens;
+      for (const [fg, bg] of textPairs) {
+        const foreground = tokens[fg];
+        const background = tokens[bg];
+        if (!foreground?.startsWith("#") || !background?.startsWith("#")) continue;
+        expect(
+          contrastRatio(foreground, background),
+          `${pkg.id}: ${fg} on ${bg}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+      // Non-text control boundaries need 3:1; alpha and art overlays are out of
+      // scope, but the resting input border must stay visible on light packs.
+      if (tokens["color-scheme"] === "light") {
+        const input = tokens.input;
+        const surface = tokens.surface;
+        if (input?.startsWith("#") && surface?.startsWith("#")) {
+          expect(contrastRatio(input, surface), `${pkg.id}: input border`).toBeGreaterThanOrEqual(3);
+        }
+      }
+    }
   });
 });

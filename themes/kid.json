@@ -17,7 +17,7 @@
     "muted": "#ffedd5",
     "muted-foreground": "#7c2d12",
     "border": "#fdba74",
-    "input": "#fdba74",
+    "input": "#9a3412",
     "ring": "#0d9488",
     "surface": "#fff7ed",
     "surface-dim": "#ffedd5",
@@ -50,7 +50,9 @@
     "chrome-border-strong": "rgba(67, 20, 7, 0.25)",
     "color-scheme": "light",
     "focus-color": "#0d9488",
-    "muted-foreground-reading": "#7c2d12"
+    "muted-foreground-reading": "#7c2d12",
+    "chrome-scrim": "rgba(255, 247, 237, 0.82)",
+    "on-media-accent": "#5eead4"
   },
   "layout": {
     "nav": "bottom",

@@ -118,9 +118,10 @@ describe("ProfilePage", () => {
       }),
     );
     const originalLocation = window.location;
+    const reloadMock = vi.fn();
     Object.defineProperty(window, "location", {
       configurable: true,
-      value: { reload: vi.fn() },
+      value: { reload: reloadMock },
     });
     try {
       renderWithProvider(<ProfilePage />);
@@ -130,9 +131,14 @@ describe("ProfilePage", () => {
         target: { value: "mariner-light" },
       });
 
+      // Nothing is committed until the explicit apply.
+      expect(themePut).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: strings.profile.appearance.apply }));
+
       await waitFor(() =>
         expect(themePut).toHaveBeenCalledWith({ theme_id: "mariner-light" }),
       );
+      await waitFor(() => expect(reloadMock).toHaveBeenCalled());
     } finally {
       Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
     }

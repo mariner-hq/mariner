@@ -67,21 +67,25 @@ function AppShellChrome() {
   const avatarSrc = avatarUrl(profile?.avatar_key ?? null);
   const isAdmin = user?.is_admin ?? false;
   // The boot payload has already applied the theme; the provider exposes the
-  // same manifest. Fall back to the rail when it has not run (tests).
+  // same manifest. If it has not run (tests, failed asset), fall back to the
+  // persona's shell so a kid never lands in the admin-style rail.
   const theme = useTheme();
-  const nav = theme?.layout.nav ?? "rail";
+  const personaNav = profile?.kind === "kid" ? "bottom" : "rail";
+  const personaNavSet = profile?.kind === "kid" ? "kid" : "full";
+  const nav = theme?.layout.nav ?? personaNav;
+  const navSet = theme?.layout.navSet ?? personaNavSet;
 
   // The boot payload owns `data-nav` (the active theme's layout role); the
-  // shell only owns the user's collapse preference. Fall back to the rail when
-  // the boot script has not run (tests, or a missing asset).
+  // shell only owns the user's collapse preference. Keep the attribute in
+  // sync with the resolved fallback too.
   useLayoutEffect(() => {
     const root = document.documentElement;
-    if (!root.dataset.nav) root.dataset.nav = "rail";
+    root.dataset.nav = nav;
     root.dataset.navCollapsed = String(railCollapsed);
     return () => {
       delete root.dataset.navCollapsed;
     };
-  }, [railCollapsed]);
+  }, [nav, railCollapsed]);
 
   const onSearch = useCallback(
     (query: string) => {
@@ -170,7 +174,7 @@ function AppShellChrome() {
         <ShellBottomNav
           isAdmin={isAdmin}
           primary={nav === "bottom"}
-          items={nav === "bottom" ? navFor(theme?.layout.navSet) : BOTTOM_NAV}
+          items={nav === "bottom" ? navFor(navSet) : BOTTOM_NAV}
         />
       </div>
     </PosterHoverProvider>

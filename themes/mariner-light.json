@@ -18,7 +18,7 @@
     "destructive": "#b91c1c",
     "destructive-foreground": "#ffffff",
     "border": "#cbd5e1",
-    "input": "#cbd5e1",
+    "input": "#64748b",
     "ring": "#0d9488",
     "surface": "#f8fafc",
     "surface-dim": "#e2e8f0",
@@ -79,7 +79,9 @@
     "maritime-inner": "#e2e8f0",
     "maritime-outer": "#f8fafc",
     "vignette-color": "rgba(15, 23, 42, 0.12)",
-    "muted-foreground-reading": "#334155"
+    "muted-foreground-reading": "#334155",
+    "chrome-scrim": "rgba(248, 250, 252, 0.78)",
+    "on-media-accent": "#5eead4"
   },
   "layout": {
     "nav": "rail",

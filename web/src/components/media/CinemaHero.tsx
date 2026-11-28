@@ -88,9 +88,9 @@ function SlideFavorite({ itemId, favorited }: { itemId: string; favorited: boole
       aria-pressed={isFavorited}
       disabled={toggle.isPending}
       onClick={() => toggle.mutate({ favorited: isFavorited })}
-      className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/50 text-on-media shadow-lg backdrop-blur-md transition-colors hover:border-white/25 hover:bg-black/70 hover:text-accent-sea-glass disabled:opacity-60"
+      className="flex h-10 w-10 items-center justify-center hero-action rounded-full border text-on-media shadow-lg backdrop-blur-md transition-colors hover:text-on-media-accent disabled:opacity-60"
     >
-      <Heart className={cn("h-5 w-5", isFavorited && "fill-current text-accent-sea-glass")} aria-hidden="true" />
+      <Heart className={cn("h-5 w-5", isFavorited && "fill-current text-on-media-accent")} aria-hidden="true" />
     </button>
   );
 }
@@ -204,7 +204,7 @@ export function CinemaHero({ slides, onOpen, onPlay }: CinemaHeroProps) {
             type="button"
             aria-label={strings.home.heroPrevious}
             onClick={prev}
-            className="absolute left-3 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/50 text-on-media backdrop-blur-md transition hover:bg-black/75 md:-left-5"
+            className="absolute left-3 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center hero-action rounded-full border text-on-media backdrop-blur-md transition md:-left-5"
           >
             <ChevronLeft className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -212,7 +212,7 @@ export function CinemaHero({ slides, onOpen, onPlay }: CinemaHeroProps) {
             type="button"
             aria-label={strings.home.heroNext}
             onClick={next}
-            className="absolute right-3 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/50 text-on-media backdrop-blur-md transition hover:bg-black/75 md:-right-5"
+            className="absolute right-3 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center hero-action rounded-full border text-on-media backdrop-blur-md transition md:-right-5"
           >
             <ChevronRight className="h-5 w-5" aria-hidden="true" />
           </button>

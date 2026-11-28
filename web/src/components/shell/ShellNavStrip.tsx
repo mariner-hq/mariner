@@ -28,7 +28,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
     <nav
       aria-label={strings.shell.primaryNav}
       className={cn(
-        "shell-nav-strip chrome-border fixed inset-x-0 z-30 hidden border-b bg-surface-container-low/30 backdrop-blur-xl lg:block",
+        "shell-nav-strip chrome-border fixed inset-x-0 z-30 hidden border-b chrome-scrim backdrop-blur-xl lg:block",
         tiles && "border-b-2 border-outline bg-surface-container-high",
       )}
     >
@@ -58,9 +58,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
                 )}
               >
                 <Icon className={large || tiles ? "h-5 w-5" : "h-4 w-4"} aria-hidden="true" />
-                <span className={tiles ? undefined : large ? undefined : "hidden xl:inline"}>
-                  {label}
-                </span>
+                <span>{label}</span>
               </Link>
             </li>
           );
@@ -83,9 +81,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
               )}
             >
               <Shield className={large || tiles ? "h-5 w-5" : "h-4 w-4"} aria-hidden="true" />
-              <span className={tiles ? undefined : large ? undefined : "hidden xl:inline"}>
-                {strings.shell.nav.admin}
-              </span>
+              <span>{strings.shell.nav.admin}</span>
             </Link>
           </li>
         )}

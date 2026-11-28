@@ -74,13 +74,13 @@ export function GenresListPage() {
             />
             <span
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent"
+              className="absolute inset-0 bg-gradient-to-t from-overlay-scrim via-overlay-scrim/35 to-transparent"
             />
             <span className="relative flex h-full flex-col justify-end p-4">
-              <span className="text-headline-sm font-headline-sm leading-tight text-white transition-colors group-hover:text-accent-sea-glass">
+              <span className="text-headline-sm font-headline-sm leading-tight text-on-media transition-colors group-hover:text-on-media-accent">
                 {titleCase(genre.name)}
               </span>
-              <span className="mt-1 text-label-md text-white/70">
+              <span className="mt-1 text-label-md text-on-media/70">
                 {strings.genresList.itemCount(genre.item_count)}
               </span>
             </span>

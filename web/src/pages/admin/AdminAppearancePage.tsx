@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { Palette, Trash2 } from "lucide-react";
+import { Palette } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -14,6 +13,8 @@ import {
   useImportTheme,
   useThemes,
 } from "@/features/theming/hooks/use-themes";
+import { ThemeCatalogList } from "@/features/theming/components/ThemeCatalogList";
+import { ThemeEngineSwitch } from "@/features/theming/components/ThemeEngineSwitch";
 import { readFile } from "@/features/theming/lib/read-file";
 import { resolveTheme } from "@/features/theming/lib/resolve";
 import {
@@ -24,6 +25,7 @@ import {
 import { isApiError } from "@/lib/api";
 import { reloadDocument } from "@/lib/navigation";
 import { strings } from "@/lib/strings";
+import contract from "@/features/theming/lib/theme-contract.json";
 import type { components } from "@/types/api";
 
 type ThemeSummary = components["schemas"]["ThemeSummaryResponse"];
@@ -65,6 +67,7 @@ export function AdminAppearancePage() {
     setPreviewError(null);
     setImportError(null);
     setImported(null);
+    // The JSON wrapper adds a few bytes; the manifest cap is the same 64 KiB.
     if (file.size > 64 * 1024) {
       setPending(null);
       setPreviewTheme(null);
@@ -165,9 +168,11 @@ export function AdminAppearancePage() {
                 {strings.admin.appearance.current}:
               </span>
               <span className="font-medium">
-                {activeTheme?.name ?? strings.admin.appearance.defaultName}
+                {activeTheme?.name ?? contract.defaultId}
               </span>
             </div>
+
+            <ThemeEngineSwitch />
 
             <div className="mt-5 space-y-3">
               <label
@@ -238,58 +243,15 @@ export function AdminAppearancePage() {
                 body={strings.admin.appearance.emptyBody}
               />
             ) : (
-              <ul className="divide-y divide-outline-variant/20 rounded-xl border border-outline-variant/30">
-                {themes.map((theme) => (
-                  <li
-                    key={theme.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-sm font-medium text-on-surface">{theme.name}</p>
-                        <Badge variant="outline">
-                          {theme.source === "builtin"
-                            ? strings.admin.appearance.builtin
-                            : strings.admin.appearance.upload}
-                        </Badge>
-                        {theme.active && (
-                          <Badge variant="accent">{strings.admin.appearance.active}</Badge>
-                        )}
-                      </div>
-                      {theme.description && (
-                        <p className="mt-0.5 text-xs text-on-surface-variant">{theme.description}</p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {!theme.active && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => activate(theme.id)}
-                          disabled={activateTheme.isPending}
-                        >
-                          {activateTheme.isPending
-                            ? strings.admin.appearance.activating
-                            : strings.admin.appearance.activate}
-                        </Button>
-                      )}
-                      {theme.source === "upload" && !theme.active && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={strings.admin.appearance.deleteNamed(theme.name)}
-                          onClick={() => {
-                            setMutationError(null);
-                            setDeleteTarget(theme);
-                          }}
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </Button>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <ThemeCatalogList
+                themes={themes}
+                activating={activateTheme.isPending}
+                onActivate={activate}
+                onDelete={(theme) => {
+                  setMutationError(null);
+                  setDeleteTarget(theme);
+                }}
+              />
             )}
           </section>
         </div>

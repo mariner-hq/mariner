@@ -31,8 +31,8 @@ pub use ops::{
 };
 pub use social::{party, share};
 pub use theme::{
-    ResolvedTheme, ThemeCapabilities, ThemeError, ThemeLayout, ThemeManifest, ThemeRegistry,
-    ThemeService, ThemeSource, ThemeSummary, DEFAULT_THEME_ID, THEME_SCHEMA_VERSION,
+    contract, default_theme_id, ResolvedTheme, ThemeCapabilities, ThemeError, ThemeLayout,
+    ThemeManifest, ThemeRegistry, ThemeService, ThemeSource, ThemeSummary,
 };
 
 pub use access::{

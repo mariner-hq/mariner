@@ -325,6 +325,7 @@ export function createClientMockShape() {
           import: { post: vi.fn() },
           activate: { put: vi.fn() },
           deleteById: { delete: vi.fn() },
+          engine: { get: vi.fn(), put: vi.fn() },
         },
       },
     },

@@ -306,7 +306,7 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
                 value={textValue(clauses, field, operator)}
                 placeholder={placeholder}
                 onChange={(event) => setText(field, operator, event.target.value)}
-                className="w-full rounded-md border border-outline-variant bg-surface-container px-2 py-1.5 text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-accent-sea-glass focus:outline-none"
+                className="w-full rounded-md border border-outline-variant bg-surface-container px-2 py-1.5 text-sm text-on-surface placeholder:text-on-surface-variant focus:border-accent-sea-glass focus:outline-none"
               />
             </label>
           ))}
@@ -402,7 +402,7 @@ function RangeInputs({
         aria-label={fromLabel}
         placeholder={fromLabel}
         onChange={(event) => onFromChange(event.target.value)}
-        className="w-full rounded-md border border-outline-variant bg-surface-container px-2 py-1.5 text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-accent-sea-glass focus:outline-none"
+        className="w-full rounded-md border border-outline-variant bg-surface-container px-2 py-1.5 text-sm text-on-surface placeholder:text-on-surface-variant focus:border-accent-sea-glass focus:outline-none"
       />
       <span className="text-on-surface-variant" aria-hidden="true">
         –
@@ -415,7 +415,7 @@ function RangeInputs({
         aria-label={toLabel}
         placeholder={toLabel}
         onChange={(event) => onToChange(event.target.value)}
-        className="w-full rounded-md border border-outline-variant bg-surface-container px-2 py-1.5 text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-accent-sea-glass focus:outline-none"
+        className="w-full rounded-md border border-outline-variant bg-surface-container px-2 py-1.5 text-sm text-on-surface placeholder:text-on-surface-variant focus:border-accent-sea-glass focus:outline-none"
       />
     </div>
   );

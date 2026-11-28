@@ -29,6 +29,7 @@ export const ShellBottomNav = memo(function ShellBottomNav({
   );
   return (
     <nav
+      aria-label={strings.shell.primaryNav}
       className={cn(
         "scrollbar-hidden fixed bottom-0 left-0 z-40 flex w-full items-center justify-around gap-1 overflow-x-auto rounded-t-xl border-t border-outline-variant bg-surface-container-high px-gutter-mobile py-2 shadow-lg",
         !primary && "lg:hidden",

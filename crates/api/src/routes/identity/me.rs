@@ -111,13 +111,9 @@ async fn set_theme(
     auth: AuthUser,
     Json(req): Json<UpdateThemeRequest>,
 ) -> Result<Json<dto::ProfileResponse>, ApiError> {
-    state
-        .theme_service
-        .validate_selection(req.theme_id.as_deref())
-        .await?;
     let profile = state
-        .profile_service
-        .set_theme(auth.profile.id.clone(), auth.id(), req.theme_id.as_deref())
+        .theme_service
+        .select_for_profile(auth.profile.id.clone(), auth.id(), req.theme_id.as_deref())
         .await?;
     Ok(Json(dto::ProfileResponse::from_profile(&profile)))
 }

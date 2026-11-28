@@ -310,6 +310,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::theme::list_themes,
         routes::theme::theme_boot_script,
         routes::theme::import_theme,
+        routes::theme::get_engine,
+        routes::theme::set_engine,
         routes::theme::activate_theme,
         routes::theme::delete_theme,
     ),
@@ -458,6 +460,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::ThemeSummaryResponse,
             routes::dto::ThemeSourceResponse,
             routes::theme::ImportThemeRequest,
+            routes::dto::ThemeEngineResponse,
+            routes::dto::SetThemeEngineRequest,
             ErrorBody
         )
     ),

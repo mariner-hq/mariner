@@ -67,6 +67,7 @@
   --color-on-background: var(--theme-on-background);
 
   --color-accent-sea-glass: var(--theme-accent-sea-glass);
+  --color-on-media-accent: var(--theme-on-media-accent);
   --color-text-foam: var(--theme-text-foam);
   --color-text-muted: var(--theme-text-muted);
   --color-overlay-scrim: var(--theme-overlay-scrim);
@@ -402,6 +403,9 @@
      with dark-on-light alpha. */
   --theme-chrome-border: rgba(255, 255, 255, 0.1);
   --theme-chrome-surface: rgba(255, 255, 255, 0.05);
+  --theme-chrome-scrim: rgba(19, 19, 20, 0.55);
+  --theme-on-media-accent: #7fd3ff;
+  --theme-qr-ink: #0a0a0a;
   --theme-chrome-hover: rgba(255, 255, 255, 0.1);
   --theme-chrome-border-strong: rgba(255, 255, 255, 0.25);
 
@@ -593,6 +597,12 @@ html[data-chrome="flat"] .shell-nav-strip {
 }
 .chrome-surface {
   background-color: var(--theme-chrome-surface);
+}
+.chrome-scrim {
+  background-color: var(--theme-chrome-scrim);
+}
+.qr-ink {
+  color: var(--theme-qr-ink);
 }
 .chrome-hover:hover {
   background-color: var(--theme-chrome-hover);

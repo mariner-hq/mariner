@@ -54,7 +54,7 @@ export const MiniPlayer = memo(function MiniPlayer() {
           type="button"
           aria-label={state.playing ? strings.player.pause : strings.player.play}
           onClick={togglePlay}
-          className="pointer-events-auto rounded-full p-1.5 text-on-media transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+          className="pointer-events-auto rounded-full p-1.5 text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
         >
           {state.playing ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
         </button>
@@ -62,7 +62,7 @@ export const MiniPlayer = memo(function MiniPlayer() {
           type="button"
           aria-label={strings.player.miniRestore}
           onClick={restore}
-          className="pointer-events-auto rounded-full p-1.5 text-on-media transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+          className="pointer-events-auto rounded-full p-1.5 text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
         >
           <Maximize className="h-4 w-4" />
         </button>
@@ -70,7 +70,7 @@ export const MiniPlayer = memo(function MiniPlayer() {
           type="button"
           aria-label={strings.player.miniClose}
           onClick={closeMini}
-          className="pointer-events-auto rounded-full p-1.5 text-on-media transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+          className="pointer-events-auto rounded-full p-1.5 text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
         >
           <X className="h-4 w-4" />
         </button>

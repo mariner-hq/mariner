@@ -58,7 +58,7 @@ export const PlayerTopBar = memo(function PlayerTopBar({
           type="button"
           aria-label={strings.player.back}
           onClick={onBack}
-          className="rounded-full p-unit text-on-media transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+          className="rounded-full p-unit text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
         >
           <ArrowLeft className="h-6 w-6" />
         </button>
@@ -111,7 +111,7 @@ export const PlayerTopBar = memo(function PlayerTopBar({
           type="button"
           aria-label={party ? strings.party.leaveParty : strings.player.close}
           onClick={onClose}
-          className="rounded-full p-unit text-on-media transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+          className="rounded-full p-unit text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
         >
           <X className="h-6 w-6" />
         </button>

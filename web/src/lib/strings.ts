@@ -115,6 +115,9 @@ export const strings = {
       hint: "Choose the look for your account. Admins control the available themes; System default follows the server.",
       saveError: "Couldn't save your theme.",
       loadError: "Couldn't load themes.",
+      apply: "Apply theme",
+      applying: "Applying…",
+      unsaved: "Not saved yet",
     },
     kinds: {
       standard: "Standard",
@@ -1035,7 +1038,9 @@ export const strings = {
       title: "Appearance",
       body: "Choose the server theme, or import a theme package. A theme controls colour, type, density, navigation, and layout.",
       current: "Current theme",
-      defaultName: "Mariner Dark",
+      engineTitle: "Theming engine",
+      engineBody:
+        "When off, every viewer is pinned to the built-in default and per-user/persona packages are ignored.",
       builtin: "Built-in",
       upload: "Uploaded",
       active: "Active",

@@ -16,6 +16,9 @@ export function applyTheme(
 ): void {
   root.dataset.theme = theme.id;
   root.dataset.colorScheme = theme.tokens["color-scheme"] ?? "dark";
+  // Keep native controls (scrollbars, selects, date pickers) in the resolved
+  // scheme during an admin preview; the boot script sets the same property.
+  root.style.colorScheme = theme.tokens["color-scheme"] ?? "dark";
   root.dataset.nav = theme.layout.nav;
   root.dataset.navSet = theme.layout.navSet;
   root.dataset.targets = theme.layout.targets;

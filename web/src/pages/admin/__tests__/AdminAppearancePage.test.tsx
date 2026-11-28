@@ -30,6 +30,8 @@ const mocks = createClientMocksFromRef(clientRef);
 
 const listGetMock = mocks("theme.themes.get");
 const importMock = mocks("theme.admin.themes.import.post");
+const engineGetMock = mocks("theme.admin.themes.engine.get");
+const enginePutMock = mocks("theme.admin.themes.engine.put");
 
 const BUILTIN: ThemeSummaryResponse = {
   id: "mariner-dark",
@@ -80,6 +82,9 @@ function renderPage() {
 beforeEach(() => {
   listGetMock.mockReset();
   importMock.mockReset();
+  engineGetMock.mockReset();
+  enginePutMock.mockReset();
+  engineGetMock.mockResolvedValue(apiOk({ enabled: true }));
 });
 
 afterEach(() => {
@@ -166,5 +171,19 @@ describe("AdminAppearancePage", () => {
     fireEvent.change(input, { target: { files: [file] } });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/not valid JSON/);
+  });
+
+  it("toggles the engine kill switch", async () => {
+    listGetMock.mockResolvedValue(apiOk([BUILTIN]));
+    enginePutMock.mockResolvedValue(apiOk({ enabled: false }));
+    renderPage();
+
+    const toggle = await screen.findByRole("switch", {
+      name: strings.admin.appearance.engineTitle,
+    });
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+
+    await waitFor(() => expect(enginePutMock).toHaveBeenCalledWith({ enabled: false }));
   });
 });

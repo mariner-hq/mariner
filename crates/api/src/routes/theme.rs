@@ -1,12 +1,13 @@
-//! Appearance themes — the public catalog/boot payload and the admin
-//! import/activate/delete surface.
+//! Appearance themes — the authenticated catalog, the public boot payload,
+//! and the admin import/activate/delete surface.
 //!
 //! The boot script is public because the login page needs the active theme
-//! too. Mutations are admin-only.
+//! too. The catalog and every mutation require a session; mutations are
+//! admin-only.
 
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser, OptionalAuthUser};
-use crate::routes::dto::ThemeSummaryResponse;
+use crate::routes::dto::{SetThemeEngineRequest, ThemeEngineResponse, ThemeSummaryResponse};
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::Response;
@@ -23,7 +24,11 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/theme/boot.js", get(theme_boot_script))
         .route(
             "/api/v1/admin/themes/import",
-            post(import_theme).layer(DefaultBodyLimit::max(64 * 1024)),
+            post(import_theme).layer(DefaultBodyLimit::max(96 * 1024)),
+        )
+        .route(
+            "/api/v1/admin/themes/engine",
+            get(get_engine).put(set_engine),
         )
         .route("/api/v1/admin/themes/:id/activate", put(activate_theme))
         .route("/api/v1/admin/themes/:id", delete(delete_theme))
@@ -36,11 +41,13 @@ pub fn router() -> Router<crate::AppState> {
     tag = "theme",
     responses(
         (status = 200, description = "Available theme packages", body = Vec<ThemeSummaryResponse>),
+        (status = 401, description = "Authentication required"),
         (status = 500, description = "Database failure"),
     )
 )]
 async fn list_themes(
     State(service): State<ThemeService>,
+    _auth: AuthUser,
 ) -> Result<Json<Vec<ThemeSummaryResponse>>, ApiError> {
     let themes = service.list().await?;
     Ok(Json(
@@ -70,9 +77,25 @@ async fn theme_boot_script(
     State(service): State<ThemeService>,
     auth: OptionalAuthUser,
 ) -> Result<Response, ApiError> {
-    let theme = service
-        .active_theme_for_profile(auth.profile.as_ref())
-        .await?;
+    // A stalled catalog/profile read must not block first paint. Fall back to
+    // the embedded default package; the client applies the same defaults when
+    // even this asset fails to load.
+    let theme = match tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        service.active_theme_for_profile(auth.profile.as_ref()),
+    )
+    .await
+    {
+        Ok(Ok(theme)) => theme,
+        Ok(Err(err)) => {
+            tracing::warn!(%err, "theme boot resolution failed; serving the built-in default");
+            service.builtin_default()?
+        }
+        Err(_) => {
+            tracing::warn!("theme boot resolution timed out; serving the built-in default");
+            service.builtin_default()?
+        }
+    };
     let payload = serde_json::to_string(&theme)
         .map_err(|err| ApiError::Internal(format!("serialize active theme: {err}")))?
         // JSON is valid JS since ES2019, but escaping these two separators keeps
@@ -86,6 +109,7 @@ async fn theme_boot_script(
     let script = format!(
         "(function(){{var t={payload};var r=document.documentElement;\
          r.dataset.theme=t.id;r.dataset.colorScheme=t.tokens['color-scheme']||'dark';\
+         r.style.colorScheme=t.tokens['color-scheme']||'dark';\
          r.dataset.nav=t.layout.nav;r.dataset.navSet=t.layout.navSet;\
          r.dataset.targets=t.layout.targets;\
          r.dataset.density=t.layout.density;\
@@ -110,11 +134,59 @@ async fn theme_boot_script(
         .map_err(|err| ApiError::Internal(format!("build theme boot response: {err}")))
 }
 
+/// Read the theming-engine kill switch.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/themes/engine",
+    tag = "theme",
+    responses(
+        (status = 200, description = "Engine state", body = ThemeEngineResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 500, description = "Database failure"),
+    )
+)]
+async fn get_engine(
+    State(service): State<ThemeService>,
+    auth: AuthUser,
+) -> Result<Json<ThemeEngineResponse>, ApiError> {
+    require_admin(&auth)?;
+    Ok(Json(ThemeEngineResponse {
+        enabled: service.engine_enabled().await?,
+    }))
+}
+
+/// Toggle the theming-engine kill switch.
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/themes/engine",
+    tag = "theme",
+    request_body = SetThemeEngineRequest,
+    responses(
+        (status = 200, description = "Engine state", body = ThemeEngineResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 500, description = "Database failure"),
+        (status = 503, description = "Theme writes unavailable"),
+    )
+)]
+async fn set_engine(
+    State(service): State<ThemeService>,
+    auth: AuthUser,
+    Json(req): Json<SetThemeEngineRequest>,
+) -> Result<Json<ThemeEngineResponse>, ApiError> {
+    require_admin(&auth)?;
+    service.set_engine_enabled(req.enabled).await?;
+    Ok(Json(ThemeEngineResponse {
+        enabled: req.enabled,
+    }))
+}
+
 /// A complete theme manifest submitted by the admin.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ImportThemeRequest {
     /// The schema-1 manifest; validation happens server-side.
-    pub manifest: serde_json::Value,
+    pub manifest: mariner_core::services::ThemeManifest,
 }
 
 /// Import (or replace) an uploaded theme package.
@@ -243,12 +315,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn theme_list_returns_the_builtin_catalog() {
+    async fn theme_list_requires_a_session() {
         let (app, _db) = app().await;
         let res = app
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/themes")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn theme_list_returns_the_builtin_catalog() {
+        let (state, admin_token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/themes")
+                    .header("cookie", cookie(&admin_token))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -293,6 +382,27 @@ mod tests {
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         let script = String::from_utf8(bytes.to_vec()).unwrap();
         assert!(script.contains("window.__MARINER_THEME__=t"));
+        for key in [
+            "theme",
+            "colorScheme",
+            "nav",
+            "navSet",
+            "targets",
+            "density",
+            "content",
+            "hero",
+            "cards",
+            "motion",
+            "chrome",
+            "focus",
+            "typeScale",
+        ] {
+            assert!(
+                script.contains(&format!("r.dataset.{key}=")),
+                "boot script must stamp r.dataset.{key}"
+            );
+        }
+        assert!(script.contains("r.style.colorScheme=t.tokens['color-scheme']"));
         assert!(script.contains("\"id\":\"mariner-dark\""));
         assert!(script.contains("\"nav\":\"rail\""));
         assert!(script.contains("\"navSet\":\"full\""));
@@ -600,6 +710,81 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn admin_can_toggle_the_engine_kill_switch() {
+        let (app, token, _db) = admin_app().await;
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/admin/themes/engine")
+                    .header("cookie", cookie(&token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"enabled":false}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/themes/engine")
+                    .header("cookie", cookie(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["enabled"], false);
+
+        // Boot still paints (the built-in default), ignoring the catalog.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/theme/boot.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let script = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(script.contains("\"id\":\"mariner-dark\""));
+    }
+
+    #[tokio::test]
+    async fn non_admins_cannot_toggle_the_kill_switch() {
+        let (state, _admin_token, db) = crate::test_helpers::authenticated_test_state().await;
+        let standard = mariner_core::test_support::seed_user(&db.handle, "viewer2", false).await;
+        let token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/admin/themes/engine")
+                    .header("cookie", cookie(&token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"enabled":false}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

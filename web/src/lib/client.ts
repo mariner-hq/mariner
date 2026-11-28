@@ -863,6 +863,12 @@ export const client = {
           delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
             api.DELETE("/api/v1/admin/themes/{id}", { params: { path: { id } }, ...init }),
         },
+        engine: {
+          get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/admin/themes/engine", { ...init }),
+          put: (body: components["schemas"]["SetThemeEngineRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.PUT("/api/v1/admin/themes/engine", { body, ...init }),
+        },
         import: {
           post: (body: components["schemas"]["ImportThemeRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
             api.POST("/api/v1/admin/themes/import", { body, ...init }),

@@ -13,9 +13,10 @@ vocabulary. Personas are built-in packages. The engine is ADR-089.
   admin-controlled system default; each profile may override it with
   `profiles.theme_id` (see [Per-user selection](#per-user-selection)).
 
-The catalog is `GET /api/v1/themes`; the render-blocking boot payload is
-`GET /api/v1/theme/boot.js`; the user's own choice is `PUT /api/v1/me/theme`;
-admin import/activate/delete live under `/api/v1/admin/themes/*`.
+The catalog is the authenticated `GET /api/v1/themes`; the render-blocking boot
+payload is `GET /api/v1/theme/boot.js`; the user's own choice is
+`PUT /api/v1/me/theme`; admin import/activate/delete and the
+`/api/v1/admin/themes/engine` kill switch live under `/api/v1/admin/themes/*`.
 
 ## Package format (schema 1)
 
@@ -104,8 +105,35 @@ curl -X PUT /api/v1/me/theme -H 'content-type: application/json' \
   -d '{"theme_id":null}'
 ```
 
-The profile page exposes the picker; the admin Appearance page remains the
-catalog/system-default manager (import / activate / delete).
+The profile page exposes the picker with an explicit **Apply theme** action.
+The admin Appearance page remains the catalog/system-default manager
+(import / activate / delete) and hosts the engine kill switch: disabling it
+pins every viewer to the built-in default and ignores persona/user packages
+until re-enabled — no redeploy needed.
+
+## Shared contract
+
+`web/src/features/theming/lib/theme-contract.json` is the single source for the
+schema version, default id, limits (manifest/id/token-key/token-value sizes,
+token count, extends depth, import body), layout roles, layout-owned tokens,
+forbidden token fragments, and the closed enum values. Rust embeds the same file
+(`mariner-types::theme_contract`) and TypeScript imports it; there is no second
+list to drift.
+
+## Contrast
+
+`theme-package.test.ts` computes WCAG ratios for every built-in: body text,
+primary text on each surface, secondary text, accent/on-primary, and (for light
+packs) the resting input border. Measured light-theme pairs:
+
+| Package | body | on-surface | secondary | accent | input border |
+|---|---|---|---|---|---|
+| `mariner-light` | 17.06 | 17.06 | 7.24 | 7.58 | 4.55 |
+| `kid` | 16.81 | 14.74 | 8.83 | 7.58 | 6.88 |
+| `paper` | 16.71 | 14.31 | 6.82 | 5.02 | 3.89 |
+
+Body/secondary/accent target 4.5:1; the input border targets 3:1. The dark
+default measures 14.43 / 10.92 / 5.29.
 
 ## Boot, no flash
 
@@ -116,7 +144,10 @@ variable and the `data-*` layout roles on `<html>` **before first paint**, then
 exposes the manifest on `window.__MARINER_THEME__`. The SPA's `ThemeProvider`
 reads that manifest and re-applies it only when a preview needs restoring. The
 response is `no-store` with `Vary: Cookie`, so an activation takes effect on the
-next load.
+next load. Resolution is bounded by a 1.5 s timeout; on timeout or a catalog
+read failure the route serves the embedded default package, and if the asset
+itself never loads the `:root` defaults paint and the shell falls back to the
+persona's nav role.
 
 ## Personas
 

@@ -30,7 +30,7 @@ export const ShellRail = memo(function ShellRail({
   return (
     <nav
       id="shell-rail"
-      className="shell-rail chrome-border fixed bottom-0 left-0 top-0 z-40 hidden flex-col border-r bg-surface-container-low/30 backdrop-blur-xl transition-width duration-300 ease-out lg:flex"
+      className="shell-rail chrome-border fixed bottom-0 left-0 top-0 z-40 hidden flex-col border-r chrome-scrim backdrop-blur-xl transition-width duration-300 ease-out lg:flex"
     >
       {/* Brand lockup — the rail's own header row. The mark is oversized on
           purpose (roughly double the pre-revamp size) with a taller row so

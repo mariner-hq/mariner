@@ -111,7 +111,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   return (
     <header
       className={
-        "shell-topbar chrome-border fixed right-0 top-0 z-50 flex items-center border-b bg-surface-container-low/30 px-gutter-mobile backdrop-blur-xl transition-left duration-300 ease-out md:px-gutter-desktop"
+        "shell-topbar chrome-border fixed right-0 top-0 z-50 flex items-center border-b chrome-scrim px-gutter-mobile backdrop-blur-xl transition-left duration-300 ease-out md:px-gutter-desktop"
       }
     >
       <Link
@@ -160,7 +160,7 @@ export const ShellTopBar = memo(function ShellTopBar({
           <button
             type="submit"
             aria-label={strings.shell.searchLabel}
-            className="absolute left-0 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-on-surface-variant/70 transition-colors duration-200 hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-sea-glass group-focus-within:text-accent-sea-glass"
+            className="absolute left-0 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-on-surface-variant transition-colors duration-200 hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-sea-glass group-focus-within:text-accent-sea-glass"
           >
             <Search className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -170,7 +170,7 @@ export const ShellTopBar = memo(function ShellTopBar({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={strings.shell.searchPlaceholder}
             aria-label={strings.shell.searchLabel}
-            className="h-10 w-full rounded-full border pl-10 pr-4 text-sm text-on-surface backdrop-blur-md transition-all duration-200 placeholder:text-on-surface-variant/50 chrome-border chrome-surface chrome-hover-border focus:border-accent-sea-glass/70 focus:outline-none focus:ring-2 focus:ring-accent-sea-glass/30"
+            className="h-10 w-full rounded-full border pl-10 pr-4 text-sm text-on-surface backdrop-blur-md transition-all duration-200 placeholder:text-on-surface-variant chrome-border chrome-surface chrome-hover-border focus:border-accent-sea-glass/70 focus:outline-none focus:ring-2 focus:ring-accent-sea-glass/30"
           />
         </form>
       </div>
