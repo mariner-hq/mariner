@@ -90,3 +90,34 @@ tables cannot see these; probe-based classification can.
 - **Remux-whitelist extension to ac3/eac3** (~90 items in a typical library →
   zero-CPU remux) and the **player fallback for null-summary items** (HLS
   after a short grace + one refetch) remain the candidate improvements.
+
+## ffmpeg 9.0.1 artifact uplift (2026-11-28)
+
+The `mariner-ffmpeg` artifact was rebuilt and re-published as `:9.0.1`
+(dynamically linked). Re-derived against the new binary and the app runtime:
+
+- **New in the artifact:** `ass`/`subtitles` filters (libass + fonts),
+  `libaom-av1` (software AV1), `h264_qsv`/`hevc_qsv` (oneVPL), and
+  `h264_v4l2m2m` (was already compiled). Still **not built:** Vulkan,
+  software libvpx (VP8/VP9), VideoToolbox.
+- **NVENC floor moved from 13.1 to 12.1.** The previous artifact required
+  driver 610; the new one requires 530.41.03. Verified on RTX 5090 with
+  driver 595.99.02: the real `h264_nvenc` init probe exits 0. The old
+  artifact failed on the same host with `Driver does not support the
+  required nvenc API version. Required: 13.1 Found: 13.0`.
+- **AV1 VAAPI encode is still GPU/driver-dependent.** The reference APU
+  reports `No usable encoding entrypoint found for profile
+  VAProfileAV1Profile0`; the per-codec probe correctly drops AV1 while
+  keeping H.264/HEVC. This is hardware, not the artifact.
+- **The AV1 hardware-decode probe can now run.** `probe_codec_decode` builds
+  its test clip with `libaom-av1`, which the old artifact lacked; capable
+  VAAPI GPUs are now measured instead of always falling back.
+- **Subtitle burn-in verified end-to-end:** `subtitles=<path>` muxes with the
+  new artifact (libass + DejaVu), so the download burn-in path is live. The
+  app image must ship `libass9`, `libaom3`, `fontconfig`, and
+  `fonts-dejavu-core` (it does).
+
+- **QSV is installed-but-unverified.** The artifact ships
+  `h264_qsv`/`hevc_qsv` and the image installs the iHD + oneVPL runtime
+  (`intel-media-va-driver`, `libmfx-gen1.2`, `libvpl2`), but the QSV branch was
+  **not runtime-verified** on the reference deployment (no Intel GPU).
