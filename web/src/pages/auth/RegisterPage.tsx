@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { useRegister } from "@/hooks/use-auth";
 import { isApiError } from "@/lib/api";
+import { assignDocument } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
@@ -41,7 +42,7 @@ export function RegisterPage() {
       await register.mutateAsync({ username, password, display_name: displayName || null });
       // Registration only succeeds when no users exist (first-run only). A full
       // load lets the boot payload resolve the new session's theme before paint.
-      window.location.assign("/setup");
+      assignDocument("/setup");
     } catch {
       // error surfaced in the banner below
     }

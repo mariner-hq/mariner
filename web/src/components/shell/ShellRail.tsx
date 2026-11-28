@@ -22,7 +22,9 @@ export const ShellRail = memo(function ShellRail({
   collapsed: boolean;
 }) {
   const { pathname } = useLocation();
-  const items = navFor(useTheme()?.layout.navSet);
+  const theme = useTheme();
+  const items = navFor(theme?.layout.navSet);
+  const large = theme?.layout.targets === "large";
   const inAdmin = isAdmin && isActive(pathname, "/admin");
 
   return (
@@ -56,7 +58,7 @@ export const ShellRail = memo(function ShellRail({
       ) : (
         <div className="scrollbar-hidden min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-2">
           {items.map((item) => (
-            <RailLink key={item.to} {...item} collapsed={collapsed} />
+            <RailLink key={item.to} {...item} collapsed={collapsed} large={large} />
           ))}
         </div>
       )}

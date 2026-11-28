@@ -39,7 +39,7 @@
     "on-primary-container": "#7c2d12",
     "inverse-primary": "#fdba74",
     "on-background": "#431407",
-    "accent-sea-glass": "#0d9488",
+    "accent-sea-glass": "#115e59",
     "text-foam": "#431407",
     "text-muted": "#7c2d12",
     "overlay-scrim": "rgba(67, 20, 7, 0.65)",
@@ -50,7 +50,8 @@
     "chrome-border-strong": "rgba(67, 20, 7, 0.25)",
     "color-scheme": "light",
     "focus-color": "#0d9488",
-    "muted-foreground-reading": "#7c2d12"
+    "muted-foreground-reading": "#7c2d12",
+    "on-accent": "#ffffff"
   },
   "layout": {
     "nav": "bottom",

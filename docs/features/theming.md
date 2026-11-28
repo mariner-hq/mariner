@@ -49,8 +49,9 @@ admin import/activate/delete live under `/api/v1/admin/themes/*`.
 ```
 
 `extends` resolves once, recursively (cycles and unknown parents are rejected).
-A standalone package can override a few tokens; layout/capabilities fall back to
-the built-in defaults when omitted.
+A child package may declare a partial `layout`/`capabilities`; each omitted role
+inherits from the parent (or the defaults for a root package), matching the
+client preview resolver exactly.
 
 ## Tokens vs layout roles
 
@@ -108,12 +109,14 @@ catalog/system-default manager (import / activate / delete).
 
 ## Boot, no flash
 
-`web/index.html` loads `/api/v1/theme/boot.js` in `<head>` before the module
-script. The script resolves the package server-side, sets every `--theme-*`
+`web/index.html` loads `/api/v1/theme/boot.js` in `<body>` immediately before
+the SPA module, so the parser discovers the module and preloads in `<head>` in
+parallel. The script resolves the package server-side, sets every `--theme-*`
 variable and the `data-*` layout roles on `<html>` **before first paint**, then
 exposes the manifest on `window.__MARINER_THEME__`. The SPA's `ThemeProvider`
-reads that manifest and re-applies it idempotently. The response is
-`no-store`, so an activation takes effect on the next load.
+reads that manifest and re-applies it only when a preview needs restoring. The
+response is `no-store` with `Vary: Cookie`, so an activation takes effect on the
+next load.
 
 ## Personas
 
@@ -142,10 +145,11 @@ package cannot be deleted.
 
 ## Validation and security
 
-- Server-side `parse_manifest` enforces schema 1, id/name/description limits,
-  layout enums, safe token values (no `url(`, `expression(`, `@import`,
-  `javascript:`), token-name syntax, and the layout-owned rejection. Uploads
-  also resolve their `extends` chain before the write.
+- Server-side `parse_manifest` enforces schema 1, a 64 KiB manifest bound,
+  id/name/description/token-key length caps, layout enums, safe token values
+  (no `url(`, `expression(`, `@import`, `javascript:`, `image-set(` or `//`),
+  token-name syntax, and the layout-owned rejection. Uploads also resolve their
+  `extends` chain before the write.
 - Writes are admin-only and go through the WriteActor.
 - Only CSS custom properties are written (the sanctioned design-system
   carve-out); no arbitrary component code or inline layout properties.

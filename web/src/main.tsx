@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { ToastProvider } from "@/components/ui/Toast";
-import { ThemeProvider } from "@/features/theming/hooks/use-theme";
+import { ThemeProvider } from "@/features/theming/ThemeProvider";
 import { router } from "@/router";
 import "@/index.css";
 

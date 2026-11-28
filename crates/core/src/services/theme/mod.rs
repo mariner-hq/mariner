@@ -25,6 +25,12 @@ pub const THEME_SCHEMA_VERSION: u32 = 1;
 /// The appearance used when no profile/theme has been selected.
 pub const DEFAULT_THEME_ID: &str = "mariner-dark";
 
+/// Limits that keep a package from amplifying into the render-blocking boot
+/// payload served on every page load.
+const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+const MAX_ID_LEN: usize = 64;
+const MAX_TOKEN_KEY_LEN: usize = 64;
+
 /// Geometry values owned by a layout role, never by a theme token.
 const LAYOUT_OWNED_TOKENS: [&str; 5] = [
     "spacing",
@@ -108,9 +114,9 @@ pub struct ThemeManifest {
     #[serde(default)]
     pub tokens: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub layout: Option<ThemeLayout>,
+    pub layout: Option<ThemeLayoutPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capabilities: Option<ThemeCapabilities>,
+    pub capabilities: Option<ThemeCapabilitiesPatch>,
 }
 
 /// The closed layout vocabulary. The enums make an invalid token a parse
@@ -235,12 +241,83 @@ impl Default for ThemeLayout {
     }
 }
 
+/// A partial layout, exactly as a package authors it. Missing roles inherit
+/// from the parent package (or the defaults), which is what the client
+/// resolver previews.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThemeLayoutPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nav: Option<NavRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nav_set: Option<NavSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targets: Option<TargetSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub density: Option<Density>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<ContentWidth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hero: Option<HeroMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cards: Option<CardShape>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<MotionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chrome: Option<ChromeMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<FocusMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_scale: Option<TypeScale>,
+}
+
+impl ThemeLayoutPatch {
+    /// Overlay the roles this package declares onto an inherited layout.
+    pub fn apply(&self, layout: &mut ThemeLayout) {
+        macro_rules! apply {
+            ($field:ident) => {
+                if let Some(value) = self.$field {
+                    layout.$field = value;
+                }
+            };
+        }
+        apply!(nav);
+        apply!(nav_set);
+        apply!(targets);
+        apply!(density);
+        apply!(content);
+        apply!(hero);
+        apply!(cards);
+        apply!(motion);
+        apply!(chrome);
+        apply!(focus);
+        apply!(type_scale);
+    }
+}
+
 /// Presentation policy that travels with a persona package. Access control
 /// never depends on this (it is appearance, not authorization).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThemeCapabilities {
     pub show_rating_text: bool,
+}
+
+/// A partial capability set; missing values inherit from the parent package.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThemeCapabilitiesPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_rating_text: Option<bool>,
+}
+
+impl ThemeCapabilitiesPatch {
+    /// Overlay the capabilities this package declares onto inherited values.
+    pub fn apply(&self, capabilities: &mut ThemeCapabilities) {
+        if let Some(value) = self.show_rating_text {
+            capabilities.show_rating_text = value;
+        }
+    }
 }
 
 impl Default for ThemeCapabilities {
@@ -345,6 +422,13 @@ impl ThemeRegistry {
     /// Build a registry from already-parsed packages. `default_id` may name a
     /// missing package; resolution falls back to the first entry.
     pub fn from_manifests(themes: Vec<ThemeManifest>, default_id: impl Into<String>) -> Self {
+        // First declaration wins; a duplicate id (built-in/upload collision or
+        // a hand-edited table) must never silently shadow or double-list.
+        let mut seen = BTreeSet::new();
+        let themes = themes
+            .into_iter()
+            .filter(|theme| seen.insert(theme.id.clone()))
+            .collect();
         Self {
             themes,
             default_id: default_id.into(),
@@ -393,37 +477,44 @@ impl ThemeRegistry {
             return Err(ThemeError::Cycle(theme.id.clone()));
         }
 
-        let (mut tokens, mut layout, mut capabilities) = match theme.extends.as_deref() {
-            Some(parent_id) => {
-                let parent = self
-                    .get(parent_id)
-                    .ok_or_else(|| ThemeError::UnknownParent {
-                        child: theme.id.clone(),
-                        parent: parent_id.to_owned(),
-                    })?;
-                let resolved = self.resolve_chain(parent, seen)?;
-                (resolved.tokens, resolved.layout, resolved.capabilities)
-            }
-            None => (
-                BTreeMap::new(),
-                ThemeLayout::default(),
-                ThemeCapabilities::default(),
-            ),
-        };
+        let (mut tokens, mut layout, mut capabilities, parent_description) =
+            match theme.extends.as_deref() {
+                Some(parent_id) => {
+                    let parent = self
+                        .get(parent_id)
+                        .ok_or_else(|| ThemeError::UnknownParent {
+                            child: theme.id.clone(),
+                            parent: parent_id.to_owned(),
+                        })?;
+                    let resolved = self.resolve_chain(parent, seen)?;
+                    (
+                        resolved.tokens,
+                        resolved.layout,
+                        resolved.capabilities,
+                        resolved.description,
+                    )
+                }
+                None => (
+                    BTreeMap::new(),
+                    ThemeLayout::default(),
+                    ThemeCapabilities::default(),
+                    None,
+                ),
+            };
 
         tokens.extend(theme.tokens.clone());
         if let Some(child_layout) = &theme.layout {
-            layout = child_layout.clone();
+            child_layout.apply(&mut layout);
         }
         if let Some(child_capabilities) = &theme.capabilities {
-            capabilities = child_capabilities.clone();
+            child_capabilities.apply(&mut capabilities);
         }
 
         Ok(ResolvedTheme {
             schema: theme.schema,
             id: theme.id.clone(),
             name: theme.name.clone(),
-            description: theme.description.clone(),
+            description: theme.description.clone().or(parent_description),
             tokens,
             layout,
             capabilities,
@@ -462,7 +553,10 @@ impl ThemeService {
     /// The full catalog with source/active flags.
     pub async fn list(&self) -> Result<Vec<ThemeSummary>, ThemeError> {
         let registry = self.registry().await?;
-        let active = registry.default_id();
+        let active = registry
+            .default_theme()
+            .map(|theme| theme.id.clone())
+            .unwrap_or_else(|| registry.default_id().to_owned());
         let builtin_ids: BTreeSet<&str> = self
             .builtins
             .list()
@@ -481,7 +575,7 @@ impl ThemeService {
                 } else {
                     ThemeSource::Upload
                 },
-                active: theme.id.as_str() == active,
+                active: theme.id.as_str() == active.as_str(),
             })
             .collect())
     }
@@ -614,7 +708,7 @@ impl ThemeService {
             .resolve(Some(manifest.id.as_str()))?;
         let is_active = active == manifest.id;
 
-        let now = crate::util::now_secs().map_err(|err| ThemeError::Invalid(err.to_string()))?;
+        let now = crate::util::now_secs()?;
         let row = theme_model::NewThemeRow {
             id: manifest.id.clone(),
             name: manifest.name.clone(),
@@ -646,7 +740,7 @@ impl ThemeService {
         // must never become the active theme.
         registry.resolve(Some(id))?;
         let actor = self.write_actor.as_ref().ok_or(ThemeError::Unavailable)?;
-        let now = crate::util::now_secs().map_err(|err| ThemeError::Invalid(err.to_string()))?;
+        let now = crate::util::now_secs()?;
         theme_model::set_active(actor, id, now).await?;
         self.invalidate().await;
         Ok(())
@@ -694,6 +788,14 @@ impl ThemeService {
         if let Some(cached) = self.cache.read().await.clone() {
             return Ok(cached);
         }
+        // Single-flight: hold the write lock across the rebuild so concurrent
+        // cold reads (every hard page load fetches the boot payload) cannot
+        // stampede the DB/parser. `invalidate` also takes the write lock, so
+        // a mutation can never be overwritten by a stale in-flight rebuild.
+        let mut cache = self.cache.write().await;
+        if let Some(cached) = cache.clone() {
+            return Ok(cached);
+        }
         let rows = theme_model::find_all(&self.pool).await?;
         let mut themes = self.builtins.list().to_vec();
         for row in &rows {
@@ -704,7 +806,7 @@ impl ThemeService {
         }
         let active = theme_model::active_id(&self.pool).await?;
         let registry = Arc::new(ThemeRegistry::from_manifests(themes, active));
-        *self.cache.write().await = Some(registry.clone());
+        *cache = Some(registry.clone());
         Ok(registry)
     }
 
@@ -716,6 +818,11 @@ impl ThemeService {
 /// Parse and validate a theme package. Public because uploaded manifests and
 /// embedded built-ins go through the same gate.
 pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
+    if raw.len() > MAX_MANIFEST_BYTES {
+        return Err(ThemeError::Invalid(format!(
+            "manifest must be at most {MAX_MANIFEST_BYTES} bytes"
+        )));
+    }
     let manifest: ThemeManifest =
         serde_json::from_str(raw).map_err(|err| ThemeError::Invalid(err.to_string()))?;
     if manifest.schema != THEME_SCHEMA_VERSION {
@@ -724,10 +831,10 @@ pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
             expected: THEME_SCHEMA_VERSION,
         });
     }
-    if !is_valid_id(&manifest.id) {
-        return Err(ThemeError::Invalid(
-            "id must match ^[a-z0-9][a-z0-9-]*$".to_owned(),
-        ));
+    if !is_valid_id(&manifest.id) || manifest.id.len() > MAX_ID_LEN {
+        return Err(ThemeError::Invalid(format!(
+            "id must match ^[a-z0-9][a-z0-9-]*$ and be at most {MAX_ID_LEN} bytes"
+        )));
     }
     if manifest.name.trim().is_empty() || manifest.name.chars().count() > 120 {
         return Err(ThemeError::Invalid(
@@ -742,7 +849,7 @@ pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
         }
     }
     if let Some(parent) = manifest.extends.as_deref() {
-        if !is_valid_id(parent) {
+        if !is_valid_id(parent) || parent.len() > MAX_ID_LEN {
             return Err(ThemeError::Invalid(format!(
                 "extends `{parent}` is not a valid theme id"
             )));
@@ -757,8 +864,10 @@ pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
         ));
     }
     for (key, value) in &manifest.tokens {
-        if !is_valid_token_key(key) {
-            return Err(ThemeError::Invalid(format!("invalid token name: {key}")));
+        if !is_valid_token_key(key) || key.len() > MAX_TOKEN_KEY_LEN {
+            return Err(ThemeError::Invalid(format!(
+                "invalid token name: {key} (max {MAX_TOKEN_KEY_LEN} bytes)"
+            )));
         }
         if LAYOUT_OWNED_TOKENS.contains(&key.as_str()) || key.starts_with("shell-") {
             return Err(ThemeError::Invalid(format!(
@@ -809,9 +918,19 @@ fn is_safe_token_value(value: &str) -> bool {
         return false;
     }
     let lower = value.to_ascii_lowercase();
-    !["url(", "expression(", "@import", "javascript:", "/*", "*/"]
-        .iter()
-        .any(|part| lower.contains(part))
+    ![
+        "url(",
+        "expression(",
+        "@import",
+        "javascript:",
+        "/*",
+        "*/",
+        "image-set(",
+        "-webkit-image-set(",
+        "//",
+    ]
+    .iter()
+    .any(|part| lower.contains(part))
 }
 
 #[cfg(test)]
@@ -902,9 +1021,9 @@ mod tests {
     #[test]
     fn resolve_merges_parent_tokens_and_child_layout() {
         let mut child = manifest("child", Some("parent"), &[("accent", "#fff")]);
-        child.layout = Some(ThemeLayout {
-            nav: NavRole::Tiles,
-            ..ThemeLayout::default()
+        child.layout = Some(ThemeLayoutPatch {
+            nav: Some(NavRole::Tiles),
+            ..ThemeLayoutPatch::default()
         });
         let registry = registry_with(vec![
             manifest("parent", None, &[("accent", "#000"), ("bg", "#111")]),
@@ -918,6 +1037,12 @@ mod tests {
         );
         assert_eq!(resolved.tokens.get("bg").map(String::as_str), Some("#111"));
         assert_eq!(resolved.layout.nav, NavRole::Tiles);
+        // Omitted roles inherit instead of resetting to the hard-coded default.
+        assert_eq!(resolved.layout.density, ThemeLayout::default().density);
+        assert_eq!(
+            resolved.layout.type_scale,
+            ThemeLayout::default().type_scale
+        );
     }
 
     #[test]
@@ -963,6 +1088,69 @@ mod tests {
 
         let raw = r#"{"schema":1,"id":"x","name":"X","tokens":{"shell-main-top":"9rem"}}"#;
         assert!(matches!(parse_manifest(raw), Err(ThemeError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_oversized_manifests_ids_and_token_keys() {
+        let huge = format!(
+            r#"{{"schema":1,"id":"x","name":"X","description":"{}"}}"#,
+            "a".repeat(MAX_MANIFEST_BYTES)
+        );
+        assert!(matches!(parse_manifest(&huge), Err(ThemeError::Invalid(_))));
+
+        let long_id = format!(
+            r#"{{"schema":1,"id":"{}","name":"X"}}"#,
+            "a".repeat(MAX_ID_LEN + 1)
+        );
+        assert!(matches!(
+            parse_manifest(&long_id),
+            Err(ThemeError::Invalid(_))
+        ));
+
+        let long_key = format!(
+            r##"{{"schema":1,"id":"x","name":"X","tokens":{{"{}":"#000"}}}}"##,
+            "a".repeat(MAX_TOKEN_KEY_LEN + 1)
+        );
+        assert!(matches!(
+            parse_manifest(&long_key),
+            Err(ThemeError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_external_image_references() {
+        for value in [
+            "image-set(\"//host/x.png\" 1x)",
+            "-webkit-image-set(\"https://x\" 1x)",
+        ] {
+            let raw =
+                format!(r#"{{"schema":1,"id":"x","name":"X","tokens":{{"logo":"{value}"}}}}"#);
+            assert!(
+                matches!(parse_manifest(&raw), Err(ThemeError::Invalid(_))),
+                "expected {value} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn duplicate_ids_keep_the_first_declaration() {
+        let registry = ThemeRegistry::from_manifests(
+            vec![
+                manifest("dup", None, &[("accent", "#000")]),
+                manifest("dup", None, &[("accent", "#fff")]),
+            ],
+            DEFAULT_THEME_ID,
+        );
+        assert_eq!(registry.list().len(), 1);
+        assert_eq!(
+            registry
+                .resolve(Some("dup"))
+                .expect("resolves")
+                .tokens
+                .get("accent")
+                .map(String::as_str),
+            Some("#000")
+        );
     }
 
     #[tokio::test]

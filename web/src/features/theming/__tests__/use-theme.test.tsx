@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { ThemeProvider } from "@/features/theming/ThemeProvider";
 import {
-  ThemeProvider,
   useSetThemePreview,
   useTheme,
 } from "@/features/theming/hooks/use-theme";
@@ -130,5 +130,46 @@ describe("ThemeProvider", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset preview" }));
     expect(screen.getByText("test")).toBeInTheDocument();
     expect(document.documentElement.dataset.theme).toBe("test");
+  });
+
+  it("restores the boot theme when the preview reuses its id", () => {
+    const sameIdPreview = resolveTheme(
+      validateThemePackage({
+        schema: 1,
+        id: "test",
+        name: "Test edit",
+        tokens: { surface: "#abc" },
+        layout: { nav: "top" },
+      }),
+    );
+
+    function SameIdProbe() {
+      const setPreview = useSetThemePreview();
+      return (
+        <>
+          <button type="button" onClick={() => setPreview(sameIdPreview)}>
+            Apply same-id preview
+          </button>
+          <button type="button" onClick={() => setPreview(null)}>
+            Stop same-id preview
+          </button>
+        </>
+      );
+    }
+
+    render(
+      <ThemeProvider theme={THEME}>
+        <SameIdProbe />
+      </ThemeProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply same-id preview" }));
+    expect(document.documentElement.dataset.theme).toBe("test");
+    expect(document.documentElement.dataset.nav).toBe("top");
+    expect(document.documentElement.style.getPropertyValue("--theme-surface")).toBe("#abc");
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop same-id preview" }));
+    expect(document.documentElement.dataset.nav).toBe("tiles");
+    expect(document.documentElement.style.getPropertyValue("--theme-surface")).toBe("#123");
   });
 });

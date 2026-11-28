@@ -18,9 +18,11 @@ enforced_by:
    grandparents, accessibility, or community themes. `profile.kind` may name
    a preset, but components never branch on it.
 2. **Two layers.**
-   - **Tokens** are CSS custom properties. Every visual constant in
-     `web/src/index.css` is declared as `var(--token)` with a `:root` default;
-     a theme overrides the variable, never the utility.
+   - **Tokens** are CSS custom properties. Every visual constant in the
+     token layer (`@theme inline` and the `:root` defaults) is declared as
+     `var(--token)` with a `:root` default; a theme overrides the variable,
+     never the utility. Fixed geometry utilities sanctioned by
+     `designs/design-system.md` §8 are the documented exception.
    - **Layout** is a closed, versioned vocabulary (`nav`, `navSet`,
      `targets`, `density`, `content`, `hero`, `cards`, `motion`, `chrome`,
      `focus`, `typeScale`). Components consume semantic variables and named
@@ -43,7 +45,9 @@ enforced_by:
 ## Enforcement
 
 - `scripts/adr/guards/adr-089.sh` — fails on literal tokens in the `@theme`
-  block, per-persona shell code, and hardcoded shell offsets.
+  block, per-persona shell code, and the known shell offset classes. Geometry
+  outside that list is reviewed against `designs/design-system.md`; the guard
+  does not claim to catch every literal value.
 - `web/src/features/theming/__tests__/theme-package.test.ts` — schema
   round-trip and the built-in parity fixture.
 - `crates/core/src/services/theme/mod.rs` tests — manifest validation,
@@ -59,8 +63,9 @@ admin-only sanitized layer is a documented follow-up.
   hero/card shape, motion, and focus treatment without touching a component.
 - Arbitrary DOM rearrangement is deliberately out of scope; the admin-only
   power-CSS layer is the escape hatch.
-- Every new visual constant must be a token. Hardcoded colours and one-off
-  layout offsets fail the guard.
+- Every new visual constant in the token layer must be a token. Hardcoded
+  colours in components and one-off shell offsets are reviewed against the
+  design system; the `adr-089` guard covers the enumerated regressions.
 - `mariner-dark` is the parity fixture: extracting the theme must produce a
   pixel-identical default.
 

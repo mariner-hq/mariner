@@ -115,6 +115,10 @@ const LAYOUT_KEYS = new Set(Object.keys(DEFAULT_LAYOUT));
 const CAPABILITY_KEYS = new Set(Object.keys(DEFAULT_CAPABILITIES));
 const TOKEN_KEY_PATTERN = /^[a-z][a-z0-9-]*$/;
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+const MAX_ID_LENGTH = 64;
+const MAX_TOKEN_KEY_LENGTH = 64;
+const MAX_TOKEN_COUNT = 512;
+const MAX_MANIFEST_BYTES = 64 * 1024;
 /** Geometry values owned by a layout role, never by a theme token. */
 const LAYOUT_OWNED_TOKENS = new Set([
   "spacing",
@@ -124,23 +128,36 @@ const LAYOUT_OWNED_TOKENS = new Set([
   "type-scale-factor",
 ]);
 // Safe CSS token surface: colours, lengths, font stacks, calc()/max()/var().
-// Deliberately excludes `:`, `;`, `{`, `}`, `@`, `\`, `<`, `>` and `&`.
-const TOKEN_VALUE_PATTERN = /^[A-Za-z0-9#%.,()*+\s/'"-]+$/;
-const FORBIDDEN_VALUE_PARTS = ["url(", "expression(", "@import", "javascript:", "/*", "*/"];
+// Deliberately excludes `:`, `;`, `{`, `}`, `@`, `\`, `<`, `>` and `&`, and
+// only allows an ASCII space so the client accepts exactly what the server does.
+const TOKEN_VALUE_PATTERN = /^[A-Za-z0-9#%.,()*+ /'"-]+$/;
+const FORBIDDEN_VALUE_PARTS = [
+  "url(",
+  "expression(",
+  "@import",
+  "javascript:",
+  "/*",
+  "*/",
+  "image-set(",
+  "-webkit-image-set(",
+  "//",
+];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function validateEnum(
+function validateEnum<T extends string>(
   value: unknown,
-  allowed: readonly string[],
+  allowed: readonly T[],
   field: string,
   issues: string[],
-): void {
-  if (typeof value !== "string" || !allowed.includes(value)) {
+): value is T {
+  if (typeof value !== "string" || !(allowed as readonly string[]).includes(value)) {
     issues.push(`${field} must be one of ${allowed.join(", ")}`);
+    return false;
   }
+  return true;
 }
 
 /** A token value safe to forward to `CSSStyleDeclaration.setProperty`. */
@@ -187,23 +204,27 @@ export function validateThemePackage(raw: unknown): ThemePackage {
   }
 
   const id = raw.id;
-  if (typeof id !== "string" || !ID_PATTERN.test(id)) {
-    issues.push("id must match ^[a-z0-9][a-z0-9-]*$");
+  if (typeof id !== "string" || !ID_PATTERN.test(id) || id.length > MAX_ID_LENGTH) {
+    issues.push(`id must match ^[a-z0-9][a-z0-9-]*$ and be at most ${MAX_ID_LENGTH} bytes`);
   }
 
   const name = raw.name;
-  if (typeof name !== "string" || name.trim().length === 0) {
-    issues.push("name must be a non-empty string");
+  if (typeof name !== "string" || name.trim().length === 0 || name.length > 120) {
+    issues.push("name must be 1–120 characters");
   }
 
   const description = raw.description;
-  if (description !== undefined && typeof description !== "string") {
-    issues.push("description must be a string");
+  if (description !== undefined && (typeof description !== "string" || description.length > 280)) {
+    issues.push("description must be a string of at most 280 characters");
   }
 
   const extendsId = raw.extends;
   if (extendsId !== undefined) {
-    if (typeof extendsId !== "string" || !ID_PATTERN.test(extendsId)) {
+    if (
+      typeof extendsId !== "string" ||
+      !ID_PATTERN.test(extendsId) ||
+      extendsId.length > MAX_ID_LENGTH
+    ) {
       issues.push("extends must be a theme id");
     } else if (extendsId === id) {
       issues.push("a theme cannot extend itself");
@@ -214,9 +235,11 @@ export function validateThemePackage(raw: unknown): ThemePackage {
   if (raw.tokens !== undefined) {
     if (!isRecord(raw.tokens)) {
       issues.push("tokens must be an object");
+    } else if (Object.keys(raw.tokens).length > MAX_TOKEN_COUNT) {
+      issues.push(`a theme may declare at most ${MAX_TOKEN_COUNT} tokens`);
     } else {
       for (const [key, value] of Object.entries(raw.tokens)) {
-        if (!TOKEN_KEY_PATTERN.test(key)) {
+        if (!TOKEN_KEY_PATTERN.test(key) || key.length > MAX_TOKEN_KEY_LENGTH) {
           issues.push(`invalid token name: ${key}`);
           continue;
         }
@@ -238,61 +261,65 @@ export function validateThemePackage(raw: unknown): ThemePackage {
       for (const key of Object.keys(raw.layout)) {
         if (!LAYOUT_KEYS.has(key)) issues.push(`unknown layout role: ${key}`);
       }
-      if ("nav" in raw.layout) {
-        validateEnum(raw.layout.nav, NAV_ROLES, "layout.nav", issues);
-        if (typeof raw.layout.nav === "string") layout.nav = raw.layout.nav as NavRole;
+      if ("nav" in raw.layout && validateEnum(raw.layout.nav, NAV_ROLES, "layout.nav", issues)) {
+        layout.nav = raw.layout.nav;
       }
-      if ("navSet" in raw.layout) {
-        validateEnum(raw.layout.navSet, NAV_SET_ROLES, "layout.navSet", issues);
-        if (typeof raw.layout.navSet === "string") {
-          layout.navSet = raw.layout.navSet as NavSetRole;
-        }
+      if (
+        "navSet" in raw.layout &&
+        validateEnum(raw.layout.navSet, NAV_SET_ROLES, "layout.navSet", issues)
+      ) {
+        layout.navSet = raw.layout.navSet;
       }
-      if ("targets" in raw.layout) {
-        validateEnum(raw.layout.targets, TARGET_ROLES, "layout.targets", issues);
-        if (typeof raw.layout.targets === "string") {
-          layout.targets = raw.layout.targets as TargetRole;
-        }
+      if (
+        "targets" in raw.layout &&
+        validateEnum(raw.layout.targets, TARGET_ROLES, "layout.targets", issues)
+      ) {
+        layout.targets = raw.layout.targets;
       }
-      if ("density" in raw.layout) {
-        validateEnum(raw.layout.density, DENSITY_ROLES, "layout.density", issues);
-        if (typeof raw.layout.density === "string") {
-          layout.density = raw.layout.density as DensityRole;
-        }
+      if (
+        "density" in raw.layout &&
+        validateEnum(raw.layout.density, DENSITY_ROLES, "layout.density", issues)
+      ) {
+        layout.density = raw.layout.density;
       }
-      if ("content" in raw.layout) {
-        validateEnum(raw.layout.content, CONTENT_ROLES, "layout.content", issues);
-        if (typeof raw.layout.content === "string") {
-          layout.content = raw.layout.content as ContentRole;
-        }
+      if (
+        "content" in raw.layout &&
+        validateEnum(raw.layout.content, CONTENT_ROLES, "layout.content", issues)
+      ) {
+        layout.content = raw.layout.content;
       }
-      if ("hero" in raw.layout) {
-        validateEnum(raw.layout.hero, HERO_ROLES, "layout.hero", issues);
-        if (typeof raw.layout.hero === "string") layout.hero = raw.layout.hero as HeroRole;
+      if ("hero" in raw.layout && validateEnum(raw.layout.hero, HERO_ROLES, "layout.hero", issues)) {
+        layout.hero = raw.layout.hero;
       }
-      if ("cards" in raw.layout) {
-        validateEnum(raw.layout.cards, CARD_ROLES, "layout.cards", issues);
-        if (typeof raw.layout.cards === "string") layout.cards = raw.layout.cards as CardRole;
+      if (
+        "cards" in raw.layout &&
+        validateEnum(raw.layout.cards, CARD_ROLES, "layout.cards", issues)
+      ) {
+        layout.cards = raw.layout.cards;
       }
-      if ("motion" in raw.layout) {
-        validateEnum(raw.layout.motion, MOTION_ROLES, "layout.motion", issues);
-        if (typeof raw.layout.motion === "string") {
-          layout.motion = raw.layout.motion as MotionRole;
-        }
+      if (
+        "motion" in raw.layout &&
+        validateEnum(raw.layout.motion, MOTION_ROLES, "layout.motion", issues)
+      ) {
+        layout.motion = raw.layout.motion;
       }
-      if ("chrome" in raw.layout) {
-        validateEnum(raw.layout.chrome, CHROME_ROLES, "layout.chrome", issues);
-        if (typeof raw.layout.chrome === "string") layout.chrome = raw.layout.chrome as ChromeRole;
+      if (
+        "chrome" in raw.layout &&
+        validateEnum(raw.layout.chrome, CHROME_ROLES, "layout.chrome", issues)
+      ) {
+        layout.chrome = raw.layout.chrome;
       }
-      if ("focus" in raw.layout) {
-        validateEnum(raw.layout.focus, FOCUS_ROLES, "layout.focus", issues);
-        if (typeof raw.layout.focus === "string") layout.focus = raw.layout.focus as FocusRole;
+      if (
+        "focus" in raw.layout &&
+        validateEnum(raw.layout.focus, FOCUS_ROLES, "layout.focus", issues)
+      ) {
+        layout.focus = raw.layout.focus;
       }
-      if ("typeScale" in raw.layout) {
-        validateEnum(raw.layout.typeScale, TYPE_SCALE_ROLES, "layout.typeScale", issues);
-        if (typeof raw.layout.typeScale === "string") {
-          layout.typeScale = raw.layout.typeScale as TypeScaleRole;
-        }
+      if (
+        "typeScale" in raw.layout &&
+        validateEnum(raw.layout.typeScale, TYPE_SCALE_ROLES, "layout.typeScale", issues)
+      ) {
+        layout.typeScale = raw.layout.typeScale;
       }
     }
   }
@@ -316,11 +343,14 @@ export function validateThemePackage(raw: unknown): ThemePackage {
   }
 
   if (issues.length > 0) throw new ThemeError(issues);
+  if (typeof id !== "string" || typeof name !== "string") {
+    throw new ThemeError(["id and name must be strings"]);
+  }
 
   return {
     schema: THEME_SCHEMA_VERSION,
-    id: id as string,
-    name: name as string,
+    id,
+    name,
     ...(typeof description === "string" ? { description } : {}),
     ...(typeof extendsId === "string" ? { extends: extendsId } : {}),
     tokens,
@@ -331,6 +361,9 @@ export function validateThemePackage(raw: unknown): ThemePackage {
 
 /** Parse and validate a theme file. */
 export function parseThemePackage(json: string): ThemePackage {
+  if (json.length > MAX_MANIFEST_BYTES) {
+    throw new ThemeError([`theme package must be at most ${MAX_MANIFEST_BYTES} bytes`]);
+  }
   let raw: unknown;
   try {
     raw = JSON.parse(json);
@@ -345,12 +378,23 @@ export function parseThemePackage(json: string): ThemePackage {
 /** Runtime guard for the boot payload (same-origin, but typed as unknown). */
 export function isResolvedTheme(value: unknown): value is ResolvedTheme {
   if (!isRecord(value)) return false;
-  if (typeof value.id !== "string" || typeof value.name !== "string") return false;
+  if (value.schema !== THEME_SCHEMA_VERSION) return false;
+  if (typeof value.id !== "string" || !ID_PATTERN.test(value.id)) return false;
+  if (typeof value.name !== "string") return false;
+  if (value.description !== null && typeof value.description !== "string") return false;
   if (!isRecord(value.tokens) || !isRecord(value.layout) || !isRecord(value.capabilities)) {
     return false;
   }
-  for (const [key, token] of Object.entries(value.tokens)) {
-    if (!TOKEN_KEY_PATTERN.test(key) || !isSafeTokenValue(token)) return false;
+  const entries = Object.entries(value.tokens);
+  if (entries.length > MAX_TOKEN_COUNT) return false;
+  for (const [key, token] of entries) {
+    if (
+      !TOKEN_KEY_PATTERN.test(key) ||
+      key.length > MAX_TOKEN_KEY_LENGTH ||
+      !isSafeTokenValue(token)
+    ) {
+      return false;
+    }
   }
   if (typeof value.capabilities.showRatingText !== "boolean") return false;
   return (

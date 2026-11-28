@@ -28,11 +28,13 @@ the user has not chosen one; a user may override the visual package with
 payload applies the resolved package; the old persona-only shell registry
 (ADR-078) is superseded and removed.
 
-Kid/grandparent presentation policy (rating text hidden for `kid`, large
-targets/type scale) still applies when the user picks a different theme. Access
-is still the library grants plus the content ceiling. Over-limit items stay
-hidden by the existing parental pushdown; the PIN gate for lifting a limit is
-separate.
+Policy that must survive a user override is enforced after resolution: a `kid`
+profile always gets rating text hidden (`showRatingText = false`), whichever
+package it selects. Large targets and the readable type scale are properties of
+the grandparent/kid packs, not an enforced override — choosing another package
+changes them, and "System default" returns to the persona pack. Access is still
+the library grants plus the content ceiling. Over-limit items stay hidden by the
+existing parental pushdown; the PIN gate for lifting a limit is separate.
 
 ## Avatars
 

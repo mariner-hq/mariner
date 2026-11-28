@@ -38,7 +38,8 @@
     "chrome-hover": "rgba(43, 36, 29, 0.08)",
     "chrome-border-strong": "rgba(43, 36, 29, 0.28)",
     "color-scheme": "light",
-    "muted-foreground-reading": "#5f5548"
+    "muted-foreground-reading": "#5f5548",
+    "on-accent": "#ffffff"
   },
   "layout": {
     "nav": "top",

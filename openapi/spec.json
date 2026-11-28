@@ -7233,6 +7233,9 @@
           "401": {
             "description": "Authentication required"
           },
+          "404": {
+            "description": "Profile not found"
+          },
           "422": {
             "description": "Unknown or unresolvable theme",
             "content": {
@@ -7242,6 +7245,9 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "Database failure"
           }
         }
       }

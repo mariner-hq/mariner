@@ -45,6 +45,21 @@ function normalize(tokens: Record<string, string>): Record<string, string> {
   );
 }
 
+function relativeLuminance(hex: string): number {
+  const value = hex.replace("#", "");
+  const channels = [0, 2, 4].map((offset) => {
+    const channel = Number.parseInt(value.slice(offset, offset + 2), 16) / 255;
+    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+/** WCAG 2.x contrast ratio for two `#rrggbb` colours. */
+function contrastRatio(a: string, b: string): number {
+  const [light, dark] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
 describe("mariner-dark theme package", () => {
   it("is a complete mirror of the CSS token layer", () => {
     const theme = readBuiltin();
@@ -135,6 +150,29 @@ describe("mariner-dark theme package", () => {
 
     expect(root.style.getPropertyValue("--theme-surface")).toBe("#333");
     expect(root.style.getPropertyValue("--theme-accent")).toBe("");
+  });
+
+  it("keeps active-navigation text above AA contrast in every built-in", () => {
+    const files = readdirSync(path.join(REPO_ROOT, "themes")).filter((file) =>
+      file.endsWith(".json"),
+    );
+    const packages = Object.fromEntries(
+      files.map((file) => {
+        const pkg = parseThemePackage(readFileSync(path.join(REPO_ROOT, "themes", file), "utf8"));
+        return [pkg.id, pkg];
+      }),
+    );
+    for (const pkg of Object.values(packages)) {
+      const resolved = resolveTheme(pkg, packages);
+      const accent = resolved.tokens["accent-sea-glass"];
+      const onAccent = resolved.tokens["on-accent"];
+      expect(accent, `${pkg.id}: accent-sea-glass`).toBeDefined();
+      expect(onAccent, `${pkg.id}: on-accent`).toBeDefined();
+      expect(
+        contrastRatio(accent, onAccent),
+        `${pkg.id}: ${onAccent} on ${accent}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
 

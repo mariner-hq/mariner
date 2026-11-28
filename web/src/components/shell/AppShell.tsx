@@ -17,6 +17,7 @@ import { useResetPreference } from "@/features/profile/hooks/use-preferences";
 import { useEasyReading, EasyReadingProvider } from "@/features/profile/hooks/use-easy-reading";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { useTheme } from "@/features/theming/hooks/use-theme";
+import { assignDocument } from "@/lib/navigation";
 import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { strings } from "@/lib/strings";
 
@@ -94,7 +95,7 @@ function AppShellChrome() {
     logout.mutate(undefined, {
       onSuccess: () => {
         // Full load: the boot payload must resolve the anonymous theme.
-        window.location.assign("/login");
+        assignDocument("/login");
       },
     });
   }, [logout]);

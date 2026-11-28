@@ -305,6 +305,8 @@ properties in components. Adding or changing one updates this file **and**
 | `w-mini-player` / `max-w-mini-player` | Mini-player card sizing (22rem wide, capped at 92vw) — the PiP card floats over the app |
 | `volume-slider` | Vertical volume slider (player controls popup) — `writing-mode: vertical-lr` + `direction: rtl` turns the range axis vertical with min at the bottom (dragging up = louder) |
 | `.chrome-border` / `.chrome-surface` / `.chrome-hover` / `.chrome-hover-border` | Shell chrome alpha — reads `--theme-chrome-*`, so a light theme swaps white-on-dark alpha for dark-on-light alpha without component forks |
+| `.shell-topbar` / `.shell-rail` / `.shell-nav-strip` / `.shell-main` | Shell geometry roles. `--theme-shell-topbar-height`, `--shell-nav-width`, `--theme-shell-main-top*` and `--theme-shell-bottom-nav-height` are the single source for the top bar, rail, navigation strip, and content padding; `data-nav` picks the placement |
+| `--theme-hero-button-*` | Hero secondary-action chrome (background/border + hover) so a light or high-contrast pack can swap the on-media button without literal `white`/`black` alpha |
 | `h-form-control` | Create-collection button height (42px) matching the input's natural height (`py-2.5` + `text-sm` line-height + border) so the row reads as one control |
 | `max-h-dialog` | Dialog scroll-region cap (roadmap list, tall pickers) — 60vh |
 | `activity-bar-height` | Profile activity-chart bar height — the component sets only `--activity-bar-height` (via `cssVars`), never `height:` inline |

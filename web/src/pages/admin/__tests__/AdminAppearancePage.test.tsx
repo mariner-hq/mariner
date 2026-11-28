@@ -12,6 +12,7 @@ import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/cl
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { AdminAppearancePage } from "@/pages/admin/AdminAppearancePage";
+import { ThemeProvider } from "@/features/theming/ThemeProvider";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -69,7 +70,11 @@ function renderPage() {
     ]),
     history: createMemoryHistory({ initialEntries: ["/admin/appearance"] }),
   });
-  return renderWithProvider(<RouterProvider router={router} />);
+  return renderWithProvider(
+    <ThemeProvider>
+      <RouterProvider router={router} />
+    </ThemeProvider>,
+  );
 }
 
 beforeEach(() => {

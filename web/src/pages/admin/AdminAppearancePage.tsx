@@ -7,51 +7,40 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
-import { useTheme, useSetThemePreview } from "@/features/theming/hooks/use-theme";
+import { useThemePreview } from "@/features/theming/hooks/use-theme";
 import {
   useActivateTheme,
   useDeleteTheme,
   useImportTheme,
   useThemes,
 } from "@/features/theming/hooks/use-themes";
+import { readFile } from "@/features/theming/lib/read-file";
 import { resolveTheme } from "@/features/theming/lib/resolve";
 import {
   parseThemePackage,
   ThemeError,
-  type ResolvedTheme,
   type ThemePackage,
 } from "@/features/theming/lib/schema";
 import { isApiError } from "@/lib/api";
+import { reloadDocument } from "@/lib/navigation";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
 type ThemeSummary = components["schemas"]["ThemeSummaryResponse"];
-
-/** Read a selected file. `FileReader` is used instead of `Blob.text()` so the
- *  upload path also works on older Safari and in jsdom. */
-function readFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
-    reader.onerror = () => reject(reader.error ?? new Error("file read failed"));
-    reader.readAsText(file);
-  });
-}
 
 /** Admin appearance: choose the server theme or import a package. Selecting a
  *  file previews it live; activating reloads so the render-blocking boot
  *  script applies it before the first paint. */
 export function AdminAppearancePage() {
   const { data: themes = [], isPending, isError, refetch } = useThemes();
-  const activeTheme = useTheme();
-  const setPreviewTheme = useSetThemePreview();
+  const activeTheme = themes.find((theme) => theme.active) ?? null;
+  const { preview, isPreviewing, setPreview: setPreviewTheme } = useThemePreview();
   const importTheme = useImportTheme();
   const activateTheme = useActivateTheme();
   const deleteTheme = useDeleteTheme();
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [pending, setPending] = useState<ThemePackage | null>(null);
-  const [preview, setPreview] = useState<ResolvedTheme | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [imported, setImported] = useState<string | null>(null);
@@ -65,7 +54,6 @@ export function AdminAppearancePage() {
 
   function stopPreview() {
     setPreviewTheme(null);
-    setPreview(null);
     setPending(null);
     setPreviewError(null);
     if (fileRef.current) fileRef.current.value = "";
@@ -77,9 +65,9 @@ export function AdminAppearancePage() {
     setPreviewError(null);
     setImportError(null);
     setImported(null);
-    if (file.size > 1_000_000) {
+    if (file.size > 64 * 1024) {
       setPending(null);
-      setPreview(null);
+      setPreviewTheme(null);
       setPreviewError(strings.admin.appearance.fileTooLarge);
       return;
     }
@@ -91,19 +79,17 @@ export function AdminAppearancePage() {
 
         // A standalone package can be previewed immediately. An extended
         // package needs the server's full built-in/upload catalog, so it is
-        // previewed after import (and activation).
+        // previewed after activation.
         if (pkg.extends) {
-          setPreview(null);
+          setPreviewTheme(null);
           setPreviewError(strings.admin.appearance.previewExtended);
           return;
         }
-        const resolved = resolveTheme(pkg);
-        setPreviewTheme(resolved);
-        setPreview(resolved);
+        setPreviewTheme(resolveTheme(pkg));
       })
       .catch((error: unknown) => {
         setPending(null);
-        setPreview(null);
+        setPreviewTheme(null);
         setPreviewError(
           error instanceof ThemeError
             ? error.message
@@ -134,7 +120,7 @@ export function AdminAppearancePage() {
   function activate(id: string) {
     setMutationError(null);
     activateTheme.mutate(id, {
-      onSuccess: () => window.location.reload(),
+      onSuccess: () => reloadDocument(),
       onError: (error) => {
         setMutationError(
           isApiError(error) ? error.message : strings.common.unknownError,
@@ -184,21 +170,24 @@ export function AdminAppearancePage() {
             </div>
 
             <div className="mt-5 space-y-3">
-              <label className="block text-label-md uppercase tracking-wider text-on-surface-variant">
+              <label
+                htmlFor="theme-import"
+                className="block text-label-md uppercase tracking-wider text-on-surface-variant"
+              >
                 {strings.admin.appearance.import}
               </label>
               <input
                 ref={fileRef}
+                id="theme-import"
                 type="file"
                 accept=".json,application/json"
-                aria-label={strings.admin.appearance.import}
                 onChange={pickFile}
                 className="block w-full cursor-pointer rounded-lg border border-outline-variant/40 bg-surface-container-high px-3 py-2 text-sm text-on-surface file:mr-3 file:rounded-md file:border-0 file:bg-surface-container-highest file:px-3 file:py-1.5 file:text-on-surface"
               />
               <p className="text-xs text-on-surface-variant">{strings.admin.appearance.importHint}</p>
 
-              {preview && (
-                <p role="status" className="text-sm text-accent-sea-glass">
+              {isPreviewing && preview && (
+                <p role="status" className="text-sm text-on-surface">
                   {strings.admin.appearance.previewing}: {preview.name}
                 </p>
               )}
@@ -213,7 +202,7 @@ export function AdminAppearancePage() {
                 </p>
               )}
               {imported && (
-                <p role="status" className="text-sm text-accent-sea-glass">
+                <p role="status" className="text-sm text-on-surface">
                   {imported}
                 </p>
               )}
@@ -233,7 +222,7 @@ export function AdminAppearancePage() {
                     ? strings.admin.appearance.importing
                     : strings.admin.appearance.import}
                 </Button>
-                {preview && (
+                {isPreviewing && (
                   <Button variant="outline" onClick={stopPreview}>
                     {strings.admin.appearance.resetPreview}
                   </Button>
@@ -288,7 +277,7 @@ export function AdminAppearancePage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label={`${strings.admin.appearance.delete} ${theme.name}`}
+                          aria-label={strings.admin.appearance.deleteNamed(theme.name)}
                           onClick={() => {
                             setMutationError(null);
                             setDeleteTarget(theme);

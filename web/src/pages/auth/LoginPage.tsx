@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { useCurrentUser, useLogin, useRegistrationOpen } from "@/hooks/use-auth";
 import { isApiError, isSafeRedirectPath } from "@/lib/api";
+import { assignDocument } from "@/lib/navigation";
 import { strings } from "@/lib/strings";
 
 export function LoginPage() {
@@ -42,9 +43,9 @@ export function LoginPage() {
       // Session-expired redirects carry the original target — send the user
       // back there instead of the home screen (P1.5).
       if (search.redirect && isSafeRedirectPath(search.redirect)) {
-        window.location.assign(search.redirect);
+        assignDocument(search.redirect);
       } else {
-        window.location.assign("/");
+        assignDocument("/");
       }
     } catch {
       // error surfaced in the banner below

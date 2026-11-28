@@ -100,7 +100,9 @@ pub(crate) struct UpdateThemeRequest {
     responses(
         (status = 200, description = "Theme selection saved", body = dto::ProfileResponse),
         (status = 401, description = "Authentication required"),
+        (status = 404, description = "Profile not found"),
         (status = 422, description = "Unknown or unresolvable theme", body = ErrorBody),
+        (status = 500, description = "Database failure"),
     ),
     tag = "me"
 )]

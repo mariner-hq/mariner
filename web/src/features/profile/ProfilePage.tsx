@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
@@ -46,13 +46,27 @@ export function ProfilePage() {
   const { data: user, isLoading } = useCurrentUser();
   const updateProfile = useUpdateProfile();
   const setMyTheme = useSetMyTheme();
-  const { data: themes = [] } = useThemes();
+  const {
+    data: themes = [],
+    isPending: themesLoading,
+    isError: themesError,
+  } = useThemes();
   const { data: preferences, isLoading: prefsLoading, isError: prefsError } = usePreferences();
   const setPreference = useSetPreference();
   const resetPreference = useResetPreference();
   const easyReading = useEasyReading();
   const [name, setName] = useState<string | null>(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
+
+  const themeOptions = useMemo(
+    () => [
+      { value: "", label: strings.profile.appearance.systemDefault },
+      ...themes.map((theme) => ({ value: theme.id, label: theme.name })),
+    ],
+    [themes],
+  );
+  // A saved theme that was deleted (or a failed catalog read) must show
+  // "System default", not a blank control the browser cannot resolve.
 
   const groups = groupBySection(preferences ?? []);
   const updateProfileMutate = updateProfile.mutate;
@@ -84,6 +98,12 @@ export function ProfilePage() {
   const profile = user.profile;
   const displayName = name ?? profile.display_name;
   const avatarKey = profile.avatar_key ?? null;
+  // A saved theme that was deleted (or a failed catalog read) must render as
+  // "System default", not a blank control the browser cannot resolve.
+  const themeValue =
+    themesLoading || themes.some((theme) => theme.id === profile.theme_id)
+      ? (profile.theme_id ?? "")
+      : "";
 
   function selectAvatar(key: string | null) {
     updateProfile.mutate({ display_name: displayName, avatar_key: key });
@@ -155,17 +175,19 @@ export function ProfilePage() {
           <Label htmlFor="profile-theme">{strings.profile.appearance.theme}</Label>
           <Select
             id="profile-theme"
-            value={profile.theme_id ?? ""}
+            value={themeValue}
             onChange={(event) =>
               setMyTheme.mutate({ theme_id: event.target.value || null })
             }
-            options={[
-              { value: "", label: strings.profile.appearance.systemDefault },
-              ...themes.map((theme) => ({ value: theme.id, label: theme.name })),
-            ]}
-            disabled={setMyTheme.isPending}
+            options={themeOptions}
+            disabled={setMyTheme.isPending || themesLoading}
           />
           <p className="text-xs text-on-surface-variant">{strings.profile.appearance.hint}</p>
+          {themesError && (
+            <p role="alert" className="text-xs text-error">
+              {strings.admin.appearance.loadError}
+            </p>
+          )}
           {setMyTheme.isError && (
             <p role="alert" className="text-xs text-error">
               {isApiError(setMyTheme.error)

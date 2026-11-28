@@ -110,10 +110,13 @@ export const ShellTopBar = memo(function ShellTopBar({
   return (
     <header
       className={
-        "shell-topbar chrome-border fixed right-0 top-0 z-50 flex h-16 items-center border-b bg-surface-container-low/30 px-gutter-mobile backdrop-blur-xl transition-left duration-300 ease-out md:px-gutter-desktop"
+        "shell-topbar chrome-border fixed right-0 top-0 z-50 flex h-[var(--theme-shell-topbar-height)] items-center border-b bg-surface-container-low/30 px-gutter-mobile backdrop-blur-xl transition-left duration-300 ease-out md:px-gutter-desktop"
       }
     >
-      <Link to="/" className="flex shrink-0 items-center gap-2 lg:hidden">
+      <Link
+        to="/"
+        className={`flex shrink-0 items-center gap-2 ${hasRail ? "lg:hidden" : "lg:flex"}`}
+      >
         <MarinerMark size={28} aria-hidden="true" />
         <span className="text-headline-md font-headline-md font-bold text-accent-sea-glass">
           {strings.brand.name}

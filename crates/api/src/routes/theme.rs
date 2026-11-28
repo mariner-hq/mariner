@@ -39,10 +39,7 @@ pub fn router() -> Router<crate::AppState> {
 async fn list_themes(
     State(service): State<ThemeService>,
 ) -> Result<Json<Vec<ThemeSummaryResponse>>, ApiError> {
-    let themes = service
-        .list()
-        .await
-        .map_err(|err| ApiError::Internal(format!("list themes: {err}")))?;
+    let themes = service.list().await?;
     Ok(Json(
         themes
             .into_iter()
@@ -72,8 +69,7 @@ async fn theme_boot_script(
 ) -> Result<Response, ApiError> {
     let theme = service
         .active_theme_for_profile(auth.profile.as_ref())
-        .await
-        .map_err(|err| ApiError::Internal(format!("resolve active theme: {err}")))?;
+        .await?;
     let payload = serde_json::to_string(&theme)
         .map_err(|err| ApiError::Internal(format!("serialize active theme: {err}")))?
         // JSON is valid JS since ES2019, but escaping these two separators keeps
