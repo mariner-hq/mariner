@@ -6,7 +6,8 @@ vocabulary. Personas are built-in packages. The engine is ADR-089.
 ## Where packages live
 
 - **Built-ins** — `themes/*.json`, embedded in the binary with `include_str!`
-  (`mariner-dark`, `kid`, `grandparent`, `high-contrast`, `turtle`).
+  (`mariner-dark`, `mariner-light`, `kid`, `grandparent`, `high-contrast`,
+  `turtle`, `midnight-cinema`, `vaporwave`, `forest`, `paper`).
 - **Uploads** — the `themes` table (`manifest_json` kept exactly as validated).
 - **Selection** — the singleton `theme_state` row (`active_theme_id`).
 
@@ -91,8 +92,8 @@ reads that manifest and re-applies it idempotently. The response is
 | kind | package |
 |---|---|
 | `standard` | the server-wide active theme |
-| `kid` | `kid` (tiles, playful palette, rating text hidden) |
-| `grandparent` | `grandparent` (large type, high contrast, simple hero, calm motion) |
+| `kid` | `kid` (bottom nav, bright cream/orange, simple hero, rating text hidden) |
+| `grandparent` | `grandparent` (simple rail, large type, high contrast, no hero, reduced motion) |
 
 If the persona pack is absent, the active theme is used. `capabilities` travels
 with the package; `showRatingText: false` hides rating text on item/show detail

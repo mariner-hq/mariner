@@ -79,7 +79,8 @@ async fn theme_boot_script(
     // `typeScale` dataset key maps to `data-type-scale`.
     let script = format!(
         "(function(){{var t={payload};var r=document.documentElement;\
-         r.dataset.theme=t.id;r.dataset.nav=t.layout.nav;r.dataset.navSet=t.layout.navSet;\
+         r.dataset.theme=t.id;r.dataset.colorScheme=t.tokens['color-scheme']||'dark';\
+         r.dataset.nav=t.layout.nav;r.dataset.navSet=t.layout.navSet;\
          r.dataset.density=t.layout.density;\
          r.dataset.content=t.layout.content;r.dataset.hero=t.layout.hero;\
          r.dataset.cards=t.layout.cards;r.dataset.motion=t.layout.motion;\
@@ -342,7 +343,7 @@ mod tests {
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         let script = String::from_utf8(bytes.to_vec()).unwrap();
         assert!(script.contains("\"id\":\"kid\""));
-        assert!(script.contains("\"nav\":\"tiles\""));
+        assert!(script.contains("\"nav\":\"bottom\""));
         assert!(script.contains("\"navSet\":\"kid\""));
         assert!(script.contains("\"showRatingText\":false"));
     }

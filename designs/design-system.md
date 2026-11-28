@@ -304,6 +304,7 @@ properties in components. Adding or changing one updates this file **and**
 | `max-w-subtitle` | Subtitle cue box width cap (80%) — keeps long lines off the screen edges |
 | `w-mini-player` / `max-w-mini-player` | Mini-player card sizing (22rem wide, capped at 92vw) — the PiP card floats over the app |
 | `volume-slider` | Vertical volume slider (player controls popup) — `writing-mode: vertical-lr` + `direction: rtl` turns the range axis vertical with min at the bottom (dragging up = louder) |
+| `.chrome-border` / `.chrome-surface` / `.chrome-hover` / `.chrome-hover-border` | Shell chrome alpha — reads `--theme-chrome-*`, so a light theme swaps white-on-dark alpha for dark-on-light alpha without component forks |
 | `h-form-control` | Create-collection button height (42px) matching the input's natural height (`py-2.5` + `text-sm` line-height + border) so the row reads as one control |
 | `max-h-dialog` | Dialog scroll-region cap (roadmap list, tall pickers) — 60vh |
 | `activity-bar-height` | Profile activity-chart bar height — the component sets only `--activity-bar-height` (via `cssVars`), never `height:` inline |
@@ -392,8 +393,9 @@ Appearance is a **declarative theme package** (ADR-089): one manifest declares
 tokens (colour, type, density, radius, motion) and layout roles (navigation
 placement and destination set, content width, hero/card shape, focus treatment). Personas are
 built-in packages, not a second rendering system; a new theme or persona is
-data, not a fork. Built-ins live in `themes/` (`mariner-dark`, `kid`,
-`grandparent`, `high-contrast`, `turtle`); the boot payload resolves
+data, not a fork. Built-ins live in `themes/` (`mariner-dark`, `mariner-light`,
+`kid`, `grandparent`, `high-contrast`, `turtle`, `midnight-cinema`,
+`vaporwave`, `forest`, `paper`); the boot payload resolves
 `profile.kind` to a persona pack and otherwise uses the server-wide active
 theme. The previous persona-only registry (ADR-078) is superseded and removed.
 

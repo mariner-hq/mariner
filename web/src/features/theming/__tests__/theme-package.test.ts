@@ -85,6 +85,7 @@ describe("mariner-dark theme package", () => {
     applyTheme(theme, root);
 
     expect(root.dataset.theme).toBe("mariner-dark");
+    expect(root.dataset.colorScheme).toBe("dark");
     expect(root.dataset.nav).toBe("rail");
     expect(root.dataset.navSet).toBe("full");
     expect(root.dataset.density).toBe("comfortable");

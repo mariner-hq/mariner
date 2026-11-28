@@ -2,7 +2,7 @@ import { memo } from "react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Home, Shield } from "lucide-react";
 import { AdminSidebarNav } from "@/components/admin/AdminSidebarNav";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { isActive, navFor, RailLink } from "@/components/shell/ShellNav";
 import { useTheme } from "@/features/theming/hooks/use-theme";
 import { strings } from "@/lib/strings";
@@ -28,7 +28,7 @@ export const ShellRail = memo(function ShellRail({
   return (
     <nav
       id="shell-rail"
-      className="shell-rail fixed bottom-0 left-0 top-0 z-40 hidden flex-col border-r border-white/10 bg-surface-container-low/30 backdrop-blur-xl transition-width duration-300 ease-out lg:flex"
+      className="shell-rail chrome-border fixed bottom-0 left-0 top-0 z-40 hidden flex-col border-r bg-surface-container-low/30 backdrop-blur-xl transition-width duration-300 ease-out lg:flex"
     >
       {/* Brand lockup — the rail's own header row. The mark is oversized on
           purpose (roughly double the pre-revamp size) with a taller row so
@@ -43,7 +43,7 @@ export const ShellRail = memo(function ShellRail({
           collapsed ? "justify-center" : "gap-2.5 px-gutter-desktop",
         )}
       >
-        <MarinerLogo size={collapsed ? 48 : 64} aria-hidden="true" />
+        <MarinerMark size={collapsed ? 48 : 64} aria-hidden="true" />
         {!collapsed && (
           <span className="truncate text-headline-md font-headline-md font-bold text-accent-sea-glass">
             {strings.brand.name}
@@ -62,7 +62,7 @@ export const ShellRail = memo(function ShellRail({
       )}
 
       {isAdmin && (
-        <div className="shrink-0 border-t border-white/10 px-4 py-2.5">
+        <div className="chrome-border shrink-0 border-t px-4 py-2.5">
           {inAdmin ? (
             <RailLink to="/" label={strings.admin.backToHome} icon={Home} collapsed={collapsed} />
           ) : (

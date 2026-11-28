@@ -15,7 +15,7 @@ import {
   User,
 } from "lucide-react";
 import { ActivityList } from "@/components/activity/ActivityList";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { Avatar } from "@/components/ui/Avatar";
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui/DropdownMenu";
 import { Popover, usePopoverClose } from "@/components/ui/Popover";
@@ -72,7 +72,7 @@ function ActivityLink() {
  *  The wrapper button owns the accessible name, so the visuals are inert. */
 function IconTrigger({ children }: { children: ReactNode }) {
   return (
-    <span className="relative flex h-10 w-10 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors hover:border-white/10 hover:bg-white/10 hover:text-on-surface">
+    <span className="relative flex h-10 w-10 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors chrome-hover-border chrome-hover hover:text-on-surface">
       {children}
     </span>
   );
@@ -110,11 +110,11 @@ export const ShellTopBar = memo(function ShellTopBar({
   return (
     <header
       className={
-        "shell-topbar fixed right-0 top-0 z-50 flex h-16 items-center border-b border-white/10 bg-surface-container-low/30 px-gutter-mobile backdrop-blur-xl transition-left duration-300 ease-out md:px-gutter-desktop"
+        "shell-topbar chrome-border fixed right-0 top-0 z-50 flex h-16 items-center border-b bg-surface-container-low/30 px-gutter-mobile backdrop-blur-xl transition-left duration-300 ease-out md:px-gutter-desktop"
       }
     >
       <Link to="/" className="flex shrink-0 items-center gap-2 lg:hidden">
-        <MarinerLogo size={28} aria-hidden="true" />
+        <MarinerMark size={28} aria-hidden="true" />
         <span className="text-headline-md font-headline-md font-bold text-accent-sea-glass">
           {strings.brand.name}
         </span>
@@ -128,7 +128,7 @@ export const ShellTopBar = memo(function ShellTopBar({
           aria-label={railCollapsed ? strings.shell.expandSidebar : strings.shell.collapseSidebar}
           aria-expanded={!railCollapsed}
           aria-controls="shell-rail"
-          className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors hover:border-white/10 hover:bg-white/10 hover:text-on-surface lg:flex"
+          className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors chrome-hover-border chrome-hover hover:text-on-surface lg:flex"
         >
           {railCollapsed ? (
             <PanelLeftOpen className="h-5 w-5" aria-hidden="true" />
@@ -166,7 +166,7 @@ export const ShellTopBar = memo(function ShellTopBar({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={strings.shell.searchPlaceholder}
             aria-label={strings.shell.searchLabel}
-            className="h-10 w-full rounded-full border border-white/10 bg-white/5 pl-10 pr-4 text-sm text-on-surface backdrop-blur-md transition-all duration-200 placeholder:text-on-surface-variant/50 hover:border-white/25 focus:border-accent-sea-glass/70 focus:bg-white/10 focus:outline-none focus:ring-2 focus:ring-accent-sea-glass/30"
+            className="h-10 w-full rounded-full border pl-10 pr-4 text-sm text-on-surface backdrop-blur-md transition-all duration-200 placeholder:text-on-surface-variant/50 chrome-border chrome-surface chrome-hover-border focus:border-accent-sea-glass/70 focus:outline-none focus:ring-2 focus:ring-accent-sea-glass/30"
           />
         </form>
       </div>
@@ -178,7 +178,7 @@ export const ShellTopBar = memo(function ShellTopBar({
           onClick={onReplayTour}
           aria-label={strings.shell.nav.help}
           title={strings.shell.nav.help}
-          className="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-white/10 hover:text-on-surface"
+          className="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors chrome-hover hover:text-on-surface"
         >
           <Compass className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -213,7 +213,7 @@ export const ShellTopBar = memo(function ShellTopBar({
           <Link
             to="/admin"
             aria-label={strings.shell.nav.settings}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-white/10 hover:text-on-surface"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors chrome-hover hover:text-on-surface"
           >
             <Settings className="h-5 w-5" />
           </Link>
@@ -223,7 +223,7 @@ export const ShellTopBar = memo(function ShellTopBar({
           trigger={
             // Account capsule: avatar + display name + chevron. The wrapper
             // button owns the accessible name; the capsule is presentational.
-            <span className="flex h-10 items-center gap-2 rounded-full border border-white/10 bg-white/5 py-1 pl-1 pr-2.5 text-on-surface backdrop-blur-md transition-colors hover:border-white/20 hover:bg-white/10 md:pr-3.5">
+            <span className="flex h-10 items-center gap-2 rounded-full border py-1 pl-1 pr-2.5 text-on-surface backdrop-blur-md transition-colors chrome-border chrome-surface chrome-hover-border chrome-hover md:pr-3.5">
               <Avatar name={displayName} src={avatarUrl} size="sm" className="h-7 w-7 rounded-full border-0 md:h-8 md:w-8" />
               <span className="hidden max-w-36 truncate text-sm font-medium md:block">{displayName}</span>
               <ChevronDown className="hidden h-4 w-4 text-on-surface-variant md:block" aria-hidden="true" />

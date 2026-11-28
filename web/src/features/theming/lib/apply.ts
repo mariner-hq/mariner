@@ -15,6 +15,7 @@ export function applyTheme(
   root: HTMLElement = document.documentElement,
 ): void {
   root.dataset.theme = theme.id;
+  root.dataset.colorScheme = theme.tokens["color-scheme"] ?? "dark";
   root.dataset.nav = theme.layout.nav;
   root.dataset.navSet = theme.layout.navSet;
   root.dataset.density = theme.layout.density;

@@ -39,6 +39,10 @@ const MARINER_DARK: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../themes/mariner-dark.json"
 ));
+const MARINER_LIGHT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../themes/mariner-light.json"
+));
 const KID: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../themes/kid.json"
@@ -55,11 +59,38 @@ const TURTLE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../themes/turtle.json"
 ));
+const MIDNIGHT_CINEMA: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../themes/midnight-cinema.json"
+));
+const VAPORWAVE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../themes/vaporwave.json"
+));
+const FOREST: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../themes/forest.json"
+));
+const PAPER: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../themes/paper.json"
+));
 
 /// Every built-in package, in catalog order. The first is the default; the
 /// persona packs (`kid`, `grandparent`) resolve from `profile.kind`; the
-/// accessibility packs are selectable server-wide.
-const BUILTIN_MANIFESTS: [&str; 5] = [MARINER_DARK, KID, GRANDPARENT, HIGH_CONTRAST, TURTLE];
+/// accessibility and fun packs are selectable server-wide.
+const BUILTIN_MANIFESTS: [&str; 10] = [
+    MARINER_DARK,
+    MARINER_LIGHT,
+    KID,
+    GRANDPARENT,
+    HIGH_CONTRAST,
+    TURTLE,
+    MIDNIGHT_CINEMA,
+    VAPORWAVE,
+    FOREST,
+    PAPER,
+];
 
 /// A raw theme package as authored on disk. `layout` and `capabilities` are
 /// optional so a package can inherit them through `extends`.
@@ -687,7 +718,7 @@ mod tests {
     #[test]
     fn builtin_manifest_parses_and_is_complete() {
         let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
-        assert!(registry.list().len() >= 5);
+        assert!(registry.list().len() >= 10);
         let theme = registry.default_theme();
         assert_eq!(theme.id, DEFAULT_THEME_ID);
         assert_eq!(theme.schema, THEME_SCHEMA_VERSION);
@@ -700,16 +731,28 @@ mod tests {
         let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
 
         let kid = registry.resolve(Some("kid")).expect("kid resolves");
-        assert_eq!(kid.layout.nav, "tiles");
+        assert_eq!(kid.layout.nav, "bottom");
+        assert_eq!(kid.layout.nav_set, "kid");
         assert_eq!(kid.layout.focus, "bold");
         assert!(!kid.capabilities.show_rating_text);
 
         let grandparent = registry
             .resolve(Some("grandparent"))
             .expect("grandparent resolves");
+        assert_eq!(grandparent.layout.nav, "rail");
+        assert_eq!(grandparent.layout.nav_set, "simple");
+        assert_eq!(grandparent.layout.hero, "none");
         assert_eq!(grandparent.layout.type_scale, "large");
         assert_eq!(grandparent.layout.motion, "reduced");
         assert!(grandparent.capabilities.show_rating_text);
+
+        let light = registry
+            .resolve(Some("mariner-light"))
+            .expect("mariner-light resolves");
+        assert_eq!(
+            light.tokens.get("color-scheme").map(String::as_str),
+            Some("light")
+        );
     }
 
     #[test]
@@ -777,10 +820,12 @@ mod tests {
     fn summaries_list_the_catalog() {
         let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
         let summaries = registry.summaries();
-        assert!(summaries.len() >= 5);
+        assert!(summaries.len() >= 10);
         assert_eq!(summaries[0].id, DEFAULT_THEME_ID);
         assert!(summaries.iter().any(|theme| theme.id == "kid"));
         assert!(summaries.iter().any(|theme| theme.id == "grandparent"));
+        assert!(summaries.iter().any(|theme| theme.id == "mariner-light"));
+        assert!(summaries.iter().any(|theme| theme.id == "vaporwave"));
     }
 
     #[test]

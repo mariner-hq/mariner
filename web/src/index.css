@@ -68,6 +68,7 @@
   --color-text-foam: var(--theme-text-foam);
   --color-text-muted: var(--theme-text-muted);
   --color-overlay-scrim: var(--theme-overlay-scrim);
+  --color-on-media: var(--theme-on-media);
 
   --radius-sm: var(--theme-radius-sm);
   --radius-md: var(--theme-radius-md);
@@ -388,6 +389,14 @@
   --theme-text-foam: #f8fafc;
   --theme-text-muted: #94a3b8;
   --theme-overlay-scrim: rgba(0, 0, 0, 0.7);
+  --theme-on-media: #f8fafc;
+
+  /* Shell chrome: white-on-dark alpha by default; light themes override these
+     with dark-on-light alpha. */
+  --theme-chrome-border: rgba(255, 255, 255, 0.1);
+  --theme-chrome-surface: rgba(255, 255, 255, 0.05);
+  --theme-chrome-hover: rgba(255, 255, 255, 0.1);
+  --theme-chrome-border-strong: rgba(255, 255, 255, 0.25);
 
   --theme-radius-sm: 0.25rem;
   --theme-radius-md: 0.375rem;
@@ -567,6 +576,21 @@ html[data-chrome="flat"] .shell-nav-strip {
 .input-ring:focus-within {
   box-shadow: 0 0 0 var(--theme-focus-width) var(--theme-focus-color);
   border-color: transparent;
+}
+
+/* Shell chrome alpha (design-system.md §8): these read tokens so a light
+   theme can swap white-on-dark alpha for dark-on-light alpha. */
+.chrome-border {
+  border-color: var(--theme-chrome-border);
+}
+.chrome-surface {
+  background-color: var(--theme-chrome-surface);
+}
+.chrome-hover:hover {
+  background-color: var(--theme-chrome-hover);
+}
+.chrome-hover-border:hover {
+  border-color: var(--theme-chrome-border-strong);
 }
 
 /* Page content column: fills the shell's content area up to a comfortable

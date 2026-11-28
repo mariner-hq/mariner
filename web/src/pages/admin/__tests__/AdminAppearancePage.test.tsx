@@ -82,6 +82,7 @@ afterEach(() => {
   const root = document.documentElement;
   for (const attribute of [
     "data-theme",
+    "data-color-scheme",
     "data-nav",
     "data-nav-set",
     "data-density",

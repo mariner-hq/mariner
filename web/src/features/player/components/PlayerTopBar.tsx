@@ -58,15 +58,15 @@ export const PlayerTopBar = memo(function PlayerTopBar({
           type="button"
           aria-label={strings.player.back}
           onClick={onBack}
-          className="rounded-full p-unit text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+          className="rounded-full p-unit text-on-media transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
         >
           <ArrowLeft className="h-6 w-6" />
         </button>
         <div>
-          <h1 className="m-0 text-headline-md font-headline-md tracking-tight text-on-surface">
+          <h1 className="m-0 text-headline-md font-headline-md tracking-tight text-on-media">
             {episodeLabel ? strings.player.episodeTitle(title, episodeLabel, episodeName) : title}
           </h1>
-          <p className="mt-1 flex items-center gap-1 text-label-md text-on-surface-variant">
+          <p className="mt-1 flex items-center gap-1 text-label-md text-on-media/70">
             <MonitorPlay className="h-4 w-4" aria-hidden="true" />
             <span>{strings.player.watchingOn(strings.player.thisBrowser)}</span>
           </p>
@@ -98,7 +98,7 @@ export const PlayerTopBar = memo(function PlayerTopBar({
                 />
               ))}
             </span>
-            <span className="flex h-7 items-center gap-1 rounded-full bg-black/50 px-2 text-xs text-on-surface backdrop-blur">
+            <span className="flex h-7 items-center gap-1 rounded-full bg-black/50 px-2 text-xs text-on-media backdrop-blur">
               <Users className="h-3 w-3" aria-hidden="true" />
               {party.seats.length}
             </span>
@@ -111,7 +111,7 @@ export const PlayerTopBar = memo(function PlayerTopBar({
           type="button"
           aria-label={party ? strings.party.leaveParty : strings.player.close}
           onClick={onClose}
-          className="rounded-full p-unit text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+          className="rounded-full p-unit text-on-media transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
         >
           <X className="h-6 w-6" />
         </button>

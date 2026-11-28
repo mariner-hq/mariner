@@ -25,7 +25,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
     <nav
       aria-label="Primary"
       className={cn(
-        "shell-nav-strip fixed inset-x-0 top-16 z-30 hidden border-b border-white/10 bg-surface-container-low/30 backdrop-blur-xl lg:block",
+        "shell-nav-strip chrome-border fixed inset-x-0 top-16 z-30 hidden border-b bg-surface-container-low/30 backdrop-blur-xl lg:block",
         tiles && "border-b-2 border-outline bg-surface-container-high",
       )}
     >

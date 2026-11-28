@@ -145,10 +145,10 @@ export function PosterCard({
             </button>
           )}
           {displayTitle && (
-            <p className="line-clamp-1 px-4 text-center text-sm font-medium text-on-surface">{displayTitle}</p>
+            <p className="line-clamp-1 px-4 text-center text-sm font-medium text-on-media">{displayTitle}</p>
           )}
           {item.overview && (
-            <p className="line-clamp-2 px-4 text-center text-label-md text-on-surface-variant">{item.overview}</p>
+            <p className="line-clamp-2 px-4 text-center text-label-md text-on-media/80">{item.overview}</p>
           )}
         </div>
 

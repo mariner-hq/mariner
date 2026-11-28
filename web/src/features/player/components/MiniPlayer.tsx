@@ -49,12 +49,12 @@ export const MiniPlayer = memo(function MiniPlayer() {
         onClick={restore}
       />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 bg-linear-to-t from-black/80 via-black/40 to-transparent p-2">
-        <p className="min-w-0 flex-1 truncate text-label-md text-on-surface">{title}</p>
+        <p className="min-w-0 flex-1 truncate text-label-md text-on-media">{title}</p>
         <button
           type="button"
           aria-label={state.playing ? strings.player.pause : strings.player.play}
           onClick={togglePlay}
-          className="pointer-events-auto rounded-full p-1.5 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+          className="pointer-events-auto rounded-full p-1.5 text-on-media transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
         >
           {state.playing ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
         </button>
@@ -62,7 +62,7 @@ export const MiniPlayer = memo(function MiniPlayer() {
           type="button"
           aria-label={strings.player.miniRestore}
           onClick={restore}
-          className="pointer-events-auto rounded-full p-1.5 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+          className="pointer-events-auto rounded-full p-1.5 text-on-media transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
         >
           <Maximize className="h-4 w-4" />
         </button>
@@ -70,7 +70,7 @@ export const MiniPlayer = memo(function MiniPlayer() {
           type="button"
           aria-label={strings.player.miniClose}
           onClick={closeMini}
-          className="pointer-events-auto rounded-full p-1.5 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+          className="pointer-events-auto rounded-full p-1.5 text-on-media transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
         >
           <X className="h-4 w-4" />
         </button>

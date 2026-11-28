@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { cn } from "@/lib/utils";
 
 export interface EmptyStateProps {
@@ -22,7 +22,7 @@ export function EmptyState({ title, body, action, className }: EmptyStateProps) 
       )}
     >
       <div className="flex h-24 w-24 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container">
-        <MarinerLogo size={72} aria-hidden="true" />
+        <MarinerMark size={72} aria-hidden="true" />
       </div>
       <div className="space-y-1.5">
         <h3 className="text-headline-md font-headline-md text-on-surface">{title}</h3>
