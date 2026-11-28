@@ -130,14 +130,20 @@ describe("LoginPage", () => {
   });
 
   it("navigates home after a successful login without a redirect target", async () => {
-    const { router } = renderLoginPage();
+    const assignMock = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { assign: assignMock } });
+    try {
+      renderLoginPage();
 
-    fireEvent.change(await screen.findByLabelText("Username or Email"), { target: { value: "alice" } });
-    fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "secret" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Sign In" }));
+      fireEvent.change(await screen.findByLabelText("Username or Email"), { target: { value: "alice" } });
+      fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "secret" } });
+      fireEvent.click(await screen.findByRole("button", { name: "Sign In" }));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
-    expect(await screen.findByText("home screen")).toBeInTheDocument();
+      await waitFor(() => expect(assignMock).toHaveBeenCalledWith("/"));
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    }
   });
 
   it("submits through the native form mechanism (Enter-to-submit, no key handlers)", async () => {

@@ -76,9 +76,10 @@
     "chrome-border-strong": "rgba(15, 23, 42, 0.25)",
     "color-scheme": "light",
     "focus-color": "#0d9488",
-    "maritime-inner": "#1a2235",
-    "maritime-outer": "#0b1220",
-    "vignette-color": "rgba(15, 23, 42, 0.18)"
+    "maritime-inner": "#e2e8f0",
+    "maritime-outer": "#f8fafc",
+    "vignette-color": "rgba(15, 23, 42, 0.12)",
+    "muted-foreground-reading": "#334155"
   },
   "layout": {
     "nav": "rail",

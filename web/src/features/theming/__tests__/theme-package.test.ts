@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyTheme } from "@/features/theming/lib/apply";
@@ -60,12 +60,28 @@ describe("mariner-dark theme package", () => {
     expect(Object.keys(theme.tokens).some((key) => key.startsWith("shell-"))).toBe(false);
   });
 
+  it("validates every built-in package against the token layer", () => {
+    const css = normalize(cssRootTokens());
+    const files = readdirSync(path.join(REPO_ROOT, "themes")).filter((file) =>
+      file.endsWith(".json"),
+    );
+    expect(files.length).toBeGreaterThanOrEqual(10);
+    for (const file of files) {
+      const raw = readFileSync(path.join(REPO_ROOT, "themes", file), "utf8");
+      const pkg = parseThemePackage(raw);
+      for (const key of Object.keys(pkg.tokens)) {
+        expect(css[key], `${file}: unknown token ${key}`).toBeDefined();
+      }
+    }
+  });
+
   it("resolves to the expected default layout", () => {
     const resolved = resolveTheme(readBuiltin());
     expect(resolved.id).toBe("mariner-dark");
     expect(resolved.layout).toEqual({
       nav: "rail",
       navSet: "full",
+      targets: "standard",
       density: "comfortable",
       content: "wide",
       hero: "cinema",
@@ -88,6 +104,7 @@ describe("mariner-dark theme package", () => {
     expect(root.dataset.colorScheme).toBe("dark");
     expect(root.dataset.nav).toBe("rail");
     expect(root.dataset.navSet).toBe("full");
+    expect(root.dataset.targets).toBe("standard");
     expect(root.dataset.density).toBe("comfortable");
     expect(root.dataset.typeScale).toBe("standard");
     expect(root.style.getPropertyValue("--theme-surface-container-high")).toBe("#2a2a2b");

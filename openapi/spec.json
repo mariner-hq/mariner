@@ -1383,8 +1383,17 @@
           "403": {
             "description": "Admin only"
           },
+          "409": {
+            "description": "Reserved built-in id"
+          },
           "422": {
-            "description": "Invalid manifest or reserved id"
+            "description": "Invalid manifest"
+          },
+          "500": {
+            "description": "Database failure"
+          },
+          "503": {
+            "description": "Theme writes unavailable"
           }
         }
       }
@@ -1420,7 +1429,13 @@
             "description": "Unknown theme"
           },
           "409": {
-            "description": "Built-in or active theme"
+            "description": "Built-in, active, or extended-by-another theme"
+          },
+          "500": {
+            "description": "Database failure"
+          },
+          "503": {
+            "description": "Theme writes unavailable"
           }
         }
       }
@@ -1454,6 +1469,15 @@
           },
           "404": {
             "description": "Unknown theme"
+          },
+          "422": {
+            "description": "Theme cannot be resolved"
+          },
+          "500": {
+            "description": "Database failure"
+          },
+          "503": {
+            "description": "Theme writes unavailable"
           }
         }
       }
@@ -7178,6 +7202,50 @@
         }
       }
     },
+    "/api/v1/me/theme": {
+      "put": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Set the caller's per-user theme override.",
+        "operationId": "set_theme",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateThemeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Theme selection saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "422": {
+            "description": "Unknown or unresolvable theme",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/parties": {
       "get": {
         "tags": [
@@ -10510,6 +10578,9 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "Database failure"
           }
         }
       }
@@ -15276,6 +15347,13 @@
             ],
             "description": "Admin-set content ceiling; null = unrestricted. Read-only for the\nprofile owner."
           },
+          "theme_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Per-user theme override; null = persona preset / system default."
+          },
           "updated_at": {
             "type": "integer",
             "format": "int64"
@@ -17073,6 +17151,14 @@
           }
         }
       },
+      "ThemeSourceResponse": {
+        "type": "string",
+        "description": "Where a package came from.",
+        "enum": [
+          "builtin",
+          "upload"
+        ]
+      },
       "ThemeSummaryResponse": {
         "type": "object",
         "description": "One built-in (or uploaded) theme package in the catalog.",
@@ -17103,7 +17189,7 @@
             "description": "Human-readable name."
           },
           "source": {
-            "type": "string",
+            "$ref": "#/components/schemas/ThemeSourceResponse",
             "description": "`builtin` or `upload`."
           }
         }
@@ -17482,6 +17568,19 @@
           "value": {}
         }
       },
+      "UpdateThemeRequest": {
+        "type": "object",
+        "description": "Choose the caller's own appearance theme. `null` clears the override and\nfalls back to the persona preset / system default.",
+        "properties": {
+          "theme_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Catalog theme id, or `null` to use the persona/system default."
+          }
+        }
+      },
       "UpdateUserRequest": {
         "type": "object",
         "description": "Body for `PUT /users/{id}`. `display_name`, `is_admin`, `max_content_rating`\nand `pin` are full-replace (`null` clears); `kind` and `avatar_key`\n**preserve** the current value when omitted (the owner clears an avatar from\n`/me/profile`). The PIN is hashed before storage. No `Debug`: carries a\nplaintext PIN.",
@@ -17702,6 +17801,10 @@
       "description": "Runtime settings — read, apply, and reset editable config"
     },
     {
+      "name": "theme",
+      "description": "Appearance themes — catalog, per-user selection, and the render-blocking boot payload"
+    },
+    {
       "name": "users",
       "description": "User management — admin-invite flow, profile, library grants, parental controls"
     },
@@ -17812,10 +17915,6 @@
     {
       "name": "scheduled-tasks",
       "description": "Background scheduled tasks — list, edit, run, and inspect run history"
-    },
-    {
-      "name": "theme",
-      "description": "Appearance themes — the package catalog and the render-blocking boot payload"
     }
   ]
 }

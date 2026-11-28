@@ -2243,6 +2243,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/theme": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the caller's per-user theme override. */
+        put: operations["set_theme"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/parties": {
         parameters: {
             query?: never;
@@ -5123,6 +5140,8 @@ export interface components {
              *     profile owner.
              */
             max_content_rating?: string | null;
+            /** @description Per-user theme override; null = persona preset / system default. */
+            theme_id?: string | null;
             /** Format: int64 */
             updated_at: number;
         };
@@ -5806,6 +5825,11 @@ export interface components {
             video_pix_fmt?: string | null;
             video_profile?: string | null;
         };
+        /**
+         * @description Where a package came from.
+         * @enum {string}
+         */
+        ThemeSourceResponse: "builtin" | "upload";
         /** @description One built-in (or uploaded) theme package in the catalog. */
         ThemeSummaryResponse: {
             /** @description True for the server-wide active package. */
@@ -5817,7 +5841,7 @@ export interface components {
             /** @description Human-readable name. */
             name: string;
             /** @description `builtin` or `upload`. */
-            source: string;
+            source: components["schemas"]["ThemeSourceResponse"];
         };
         /** @description One most-watched title in the admin watch-stats breakdown. */
         TopTitleResponse: {
@@ -6000,6 +6024,14 @@ export interface components {
         /** @description The body for `PUT /api/v1/settings/{key}`. */
         UpdateSettingRequest: {
             value: unknown;
+        };
+        /**
+         * @description Choose the caller's own appearance theme. `null` clears the override and
+         *     falls back to the persona preset / system default.
+         */
+        UpdateThemeRequest: {
+            /** @description Catalog theme id, or `null` to use the persona/system default. */
+            theme_id?: string | null;
         };
         /**
          * @description Body for `PUT /users/{id}`. `display_name`, `is_admin`, `max_content_rating`
@@ -7361,8 +7393,29 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Invalid manifest or reserved id */
+            /** @description Reserved built-in id */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid manifest */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme writes unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7409,8 +7462,22 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Built-in or active theme */
+            /** @description Built-in, active, or extended-by-another theme */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme writes unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7452,6 +7519,27 @@ export interface operations {
             };
             /** @description Unknown theme */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme cannot be resolved */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme writes unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12344,6 +12432,46 @@ export interface operations {
             };
         };
     };
+    set_theme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateThemeRequest"];
+            };
+        };
+        responses: {
+            /** @description Theme selection saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown or unresolvable theme */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_parties: {
         parameters: {
             query?: never;
@@ -15219,6 +15347,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ThemeSummaryResponse"][];
                 };
+            };
+            /** @description Database failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

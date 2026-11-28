@@ -11,6 +11,7 @@ type ImportThemeRequest = components["schemas"]["ImportThemeRequest"];
 export function useThemes() {
   return useQuery({
     queryKey: themeKeys.all,
+    staleTime: 5 * 60_000,
     queryFn: async () => assertOk(await client.theme.themes.get()),
   });
 }

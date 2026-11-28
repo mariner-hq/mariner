@@ -184,8 +184,9 @@ themes — all admin-only).
 Appearance is theme-driven: one package controls colour, type, density,
 navigation, and layout. Built-ins include Mariner Dark, Mariner Light, Kid,
 Grandparent, High Contrast, Turtle, Midnight Cinema, Vaporwave, Forest, and
-Paper; admins can import and activate packages at `/admin/appearance`. Persona
-profiles (`kid` / `grandparent`) resolve their pack automatically.
+Paper; admins can import and activate packages at `/admin/appearance`. Every
+user can choose their own theme from their profile (the system default and
+persona packs are the fallbacks).
 
 Quick smoke test:
 

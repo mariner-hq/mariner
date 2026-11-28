@@ -3,10 +3,12 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Switch } from "@/components/ui/Switch";
+import { Select } from "@/components/ui/Select";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { useCurrentUser } from "@/hooks/use-auth";
-import { useUpdateProfile } from "@/features/profile/hooks/use-profile";
+import { useSetMyTheme, useUpdateProfile } from "@/features/profile/hooks/use-profile";
+import { useThemes } from "@/features/theming/hooks/use-themes";
 import {
   usePreferences,
   useResetPreference,
@@ -43,6 +45,8 @@ function groupBySection(preferences: Preference[]): Array<[string, Preference[]]
 export function ProfilePage() {
   const { data: user, isLoading } = useCurrentUser();
   const updateProfile = useUpdateProfile();
+  const setMyTheme = useSetMyTheme();
+  const { data: themes = [] } = useThemes();
   const { data: preferences, isLoading: prefsLoading, isError: prefsError } = usePreferences();
   const setPreference = useSetPreference();
   const resetPreference = useResetPreference();
@@ -144,6 +148,32 @@ export function ProfilePage() {
             </dd>
           </div>
         </dl>
+      </ProfileSection>
+
+      <ProfileSection title={strings.profile.sections.appearance}>
+        <div className="space-y-1.5">
+          <Label htmlFor="profile-theme">{strings.profile.appearance.theme}</Label>
+          <Select
+            id="profile-theme"
+            value={profile.theme_id ?? ""}
+            onChange={(event) =>
+              setMyTheme.mutate({ theme_id: event.target.value || null })
+            }
+            options={[
+              { value: "", label: strings.profile.appearance.systemDefault },
+              ...themes.map((theme) => ({ value: theme.id, label: theme.name })),
+            ]}
+            disabled={setMyTheme.isPending}
+          />
+          <p className="text-xs text-on-surface-variant">{strings.profile.appearance.hint}</p>
+          {setMyTheme.isError && (
+            <p role="alert" className="text-xs text-error">
+              {isApiError(setMyTheme.error)
+                ? setMyTheme.error.message
+                : strings.profile.appearance.saveError}
+            </p>
+          )}
+        </div>
       </ProfileSection>
 
       <ProfileSection title={strings.profile.sections.activity}>

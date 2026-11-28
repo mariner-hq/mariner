@@ -395,22 +395,26 @@ placement and destination set, content width, hero/card shape, focus treatment).
 built-in packages, not a second rendering system; a new theme or persona is
 data, not a fork. Built-ins live in `themes/` (`mariner-dark`, `mariner-light`,
 `kid`, `grandparent`, `high-contrast`, `turtle`, `midnight-cinema`,
-`vaporwave`, `forest`, `paper`); the boot payload resolves
-`profile.kind` to a persona pack and otherwise uses the server-wide active
-theme. The previous persona-only registry (ADR-078) is superseded and removed.
+`vaporwave`, `forest`, `paper`); the boot payload resolves the user's
+`profiles.theme_id` first, then `profile.kind` to a persona pack, then the
+server-wide active theme. The previous persona-only registry (ADR-078) is
+superseded and removed.
 
 - **Admin:** everything — users, shares, webhooks, settings, health.
 - **Standard user:** the full rail, browse/search/play/collections; no admin
   surfaces exist in the rail, not even greyed out.
-- **Kid:** tile nav (Home / Libraries / Favorites), rating text omitted, large
-  targets; the server-side PIN gate lifts the content ceiling for one session.
+- **Kid:** bottom nav over a short destination set, large tap targets, a simple
+  static hero, rating text omitted; the server-side PIN gate lifts the content
+  ceiling for one session.
 - **Guest:** no rail, no profile, no search — the token's scope and nothing
   else; distinct expired/revoked states.
-- **Grandparent:** tile nav with large targets and a forced readable type
-  scale + higher contrast, independent of the standard Easy Reading toggle.
+- **Grandparent:** simple rail, large type and targets, no hero carousel, boxed
+  content, bold focus, flat chrome, reduced motion.
 
 The active package is exposed as `data-theme` plus layout attributes on
 `<html>`; token/scale overrides are pure CSS and stay out of components.
+Every user can choose any catalog package from their profile; admins own the
+catalog and the system default.
 
 
 ---

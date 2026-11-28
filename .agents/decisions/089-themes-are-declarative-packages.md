@@ -21,33 +21,37 @@ enforced_by:
    - **Tokens** are CSS custom properties. Every visual constant in
      `web/src/index.css` is declared as `var(--token)` with a `:root` default;
      a theme overrides the variable, never the utility.
-   - **Layout** is a closed, versioned vocabulary (`nav`, `navPosition`,
-     `density`, `content`, `hero`, `cards`, `motion`, `chrome`, `focus`,
-     `typeScale`). Components consume semantic variables and named utilities
-     (`--shell-nav-width`, `--content-max`, `--card-min`, `--grid-gap`), never
-     per-theme components.
+   - **Layout** is a closed, versioned vocabulary (`nav`, `navSet`,
+     `targets`, `density`, `content`, `hero`, `cards`, `motion`, `chrome`,
+     `focus`, `typeScale`). Components consume semantic variables and named
+     utilities (`--shell-nav-width`, `--theme-content-max`,
+     `--theme-spacing`), never per-theme components.
 3. **Packages are data.** Built-ins live in `themes/*.json`; uploads are
    stored server-side and validated against the schema. No theme ships code.
 4. **No arbitrary CSS from non-admins.** An admin-only, sanitized, scoped
    `theme.css` layer may accompany a package. It is prefixed under
    `html[data-theme="<id>"]`; `@import`, `url()`, `expression()`, and external
    references are rejected.
-5. **The server resolves, the client applies.** Resolution is profile
-   override → persona preset → server default. A render-blocking, same-origin
-   `/api/v1/theme/boot.js` applies variables and `data-*` before first paint,
-   so there is no flash.
+5. **The server resolves, the client applies.** Resolution is per-user
+   `profiles.theme_id` → persona preset (`profile.kind`) → server default
+   (`theme_state`), then any resolvable built-in if a saved/default id is
+   stale. A render-blocking, same-origin `/api/v1/theme/boot.js` applies
+   variables and `data-*` before first paint, so there is no flash.
 6. **No per-theme components.** A new persona or theme is a new package, not
    a fork. The old `features/personas` shell code is deleted.
 
 ## Enforcement
 
 - `scripts/adr/guards/adr-089.sh` — fails on literal tokens in the `@theme`
-  block, per-persona shell code, and unvalidated theme assets.
+  block, per-persona shell code, and hardcoded shell offsets.
 - `web/src/features/theming/__tests__/theme-package.test.ts` — schema
   round-trip and the built-in parity fixture.
+- `crates/core/src/services/theme/mod.rs` tests — manifest validation,
+  `extends` cycles, and the per-user/persona/default resolution order.
 
-The token/geometry gate landed with Phase 0; the loader/parity test landed
-with Phase 1.
+The power-CSS layer described in rule 4 is not implemented yet; the manifest
+schema rejects unknown fields, so a `css` key cannot enter a package. The
+admin-only sanitized layer is a documented follow-up.
 
 ## Consequences
 
@@ -64,3 +68,7 @@ with Phase 1.
 
 - 2026-11-28 — supersedes ADR-078's persona-only shell registry. The registry
   is kept as the seam and generalized from personas to all themes.
+- 2026-11-28 — themes are per-user: `profiles.theme_id` overrides the persona
+  preset and the server default; admins own the catalog and the system default.
+  `navSet`/`targets` joined the layout vocabulary; the power-CSS layer remains
+  deferred.

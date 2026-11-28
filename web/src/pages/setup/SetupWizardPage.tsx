@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@/components/ui/Button";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { WavePattern } from "@/components/WavePattern";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useDetectedFolders, useLibraries } from "@/hooks/use-libraries";
@@ -79,7 +79,7 @@ export function SetupWizardPage() {
       <div className="relative z-10 w-full max-w-lg rounded-xl border border-outline-variant/30 bg-surface-container-high p-8 shadow-2xl">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
-            <MarinerLogo size={28} aria-hidden="true" />
+            <MarinerMark size={28} aria-hidden="true" />
             {strings.setup.brand}
           </span>
           <span className="text-label-md text-on-surface-variant">{strings.setup.step(step, TOTAL_STEPS)}</span>
@@ -96,7 +96,7 @@ export function SetupWizardPage() {
 
         {step === 1 && (
           <div className="mt-10 text-center">
-            <MarinerLogo className="mx-auto h-50 w-50" aria-hidden="true" />
+            <MarinerMark className="mx-auto h-50 w-50" aria-hidden="true" />
             <h1 className="mt-6 text-headline-lg font-headline-lg text-on-surface">{strings.setup.getStarted}</h1>
             <p className="mx-auto mt-3 max-w-sm text-body-md text-on-surface-variant">{strings.setup.welcomeBody}</p>
             <Button variant="accent" className="mt-8" onClick={() => setStep(2)}>

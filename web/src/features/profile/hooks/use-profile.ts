@@ -7,6 +7,7 @@ import type { components } from "@/types/api";
 
 type ProfileResponse = components["schemas"]["ProfileResponse"];
 type UpdateProfileRequest = components["schemas"]["UpdateProfileRequest"];
+type UpdateThemeRequest = components["schemas"]["UpdateThemeRequest"];
 type ChangePasswordRequest = components["schemas"]["ChangePasswordRequest"];
 
 /** The signed-in account's profile (persona, avatar, ceiling). The profile
@@ -22,6 +23,20 @@ export function useUpdateProfile() {
     mutationFn: async (body) => assertOk(await client.me.profile.put(body)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: authKeys.me });
+    },
+  });
+}
+
+/** Set the caller's per-user theme override — `PUT /api/v1/me/theme`. A full
+ *  reload is deliberate: the theme is resolved by the server's boot payload
+ *  before first paint, so it must be re-fetched through that boundary. */
+export function useSetMyTheme() {
+  const queryClient = useQueryClient();
+  return useMutation<ProfileResponse, ApiErrorBody, UpdateThemeRequest>({
+    mutationFn: async (body) => assertOk(await client.me.theme.put(body)),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: authKeys.me });
+      window.location.reload();
     },
   });
 }

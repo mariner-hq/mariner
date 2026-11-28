@@ -46,21 +46,6 @@ pub async fn find_all(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// One uploaded package by id.
-pub async fn find_by_id(
-    executor: impl sqlx::Executor<'_, Database = Sqlite>,
-    id: &str,
-) -> Result<Option<ThemeRow>, ModelError> {
-    sqlx::query_as::<_, ThemeRow>(
-        "SELECT id, name, description, manifest_json, created_at, updated_at
-         FROM themes WHERE id = ?1",
-    )
-    .bind(id)
-    .fetch_optional(executor)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
-
 /// The active theme id (`mariner-dark` when the state row is missing).
 pub async fn active_id(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,

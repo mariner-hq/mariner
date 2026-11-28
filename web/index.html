@@ -13,12 +13,13 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
-    <!-- Render-blocking, same-origin: applies the active theme's CSS variables
-         and layout roles before first paint. It must stay before the module
-         script so there is no theme flash. -->
-    <script src="/api/v1/theme/boot.js"></script>
   </head>
   <body>
+    <!-- Render-blocking, same-origin: applies the active theme's CSS variables
+         and layout roles before first paint. It must execute before the SPA
+         module, but lives in the body so the module/preload links in <head>
+         are discovered in parallel. -->
+    <script src="/api/v1/theme/boot.js"></script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

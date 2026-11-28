@@ -18,6 +18,7 @@ export function applyTheme(
   root.dataset.colorScheme = theme.tokens["color-scheme"] ?? "dark";
   root.dataset.nav = theme.layout.nav;
   root.dataset.navSet = theme.layout.navSet;
+  root.dataset.targets = theme.layout.targets;
   root.dataset.density = theme.layout.density;
   root.dataset.content = theme.layout.content;
   root.dataset.hero = theme.layout.hero;

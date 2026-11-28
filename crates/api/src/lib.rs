@@ -215,6 +215,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::auth::oidc_login,
         routes::auth::oidc_callback,
         routes::me::update_profile,
+        routes::me::set_theme,
         routes::me::change_password,
         routes::me::get_preferences,
         routes::me::set_preference,
@@ -366,6 +367,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::PreferenceAppliedResponse,
             routes::dto::ChangePasswordResponse,
             routes::me::UpdateProfileRequest,
+            routes::me::UpdateThemeRequest,
             routes::me::ChangePasswordRequest,
             routes::me::UpdatePreferenceRequest,
             routes::dto::ShareTokenResponse,
@@ -454,6 +456,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::libraries::ScheduleRequest,
             routes::webhooks::CreateWebhookRequest,
             routes::dto::ThemeSummaryResponse,
+            routes::dto::ThemeSourceResponse,
             routes::theme::ImportThemeRequest,
             ErrorBody
         )
@@ -465,6 +468,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "sessions", description = "Session management — admin device list and revocation"),
         (name = "devices", description = "Client devices — admin device list and revocation"),
         (name = "settings", description = "Runtime settings — read, apply, and reset editable config"),
+        (name = "theme", description = "Appearance themes — catalog, per-user selection, and the render-blocking boot payload"),
         (name = "users", description = "User management — admin-invite flow, profile, library grants, parental controls"),
         (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
         (name = "browse", description = "Compound browsing — one query with multi-key sort and compound filters across every listing surface"),
@@ -493,7 +497,6 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "admin", description = "Admin diagnostics — duplicates and media health"),
         (name = "backups", description = "Database backups — create, list, download, delete, restore"),
         (name = "scheduled-tasks", description = "Background scheduled tasks — list, edit, run, and inspect run history"),
-        (name = "theme", description = "Appearance themes — the package catalog and the render-blocking boot payload"),
     )
 )]
 pub struct ApiDoc;

@@ -31,7 +31,8 @@
     "motion": "reduced",
     "chrome": "flat",
     "focus": "bold",
-    "typeScale": "large"
+    "typeScale": "large",
+    "targets": "large"
   },
   "capabilities": {
     "showRatingText": true

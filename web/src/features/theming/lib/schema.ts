@@ -9,6 +9,7 @@ export const THEME_SCHEMA_VERSION = 1;
 
 export const NAV_ROLES = ["rail", "top", "tiles", "bottom"] as const;
 export const NAV_SET_ROLES = ["full", "simple", "kid"] as const;
+export const TARGET_ROLES = ["standard", "large"] as const;
 export const DENSITY_ROLES = ["compact", "comfortable", "spacious"] as const;
 export const CONTENT_ROLES = ["wide", "boxed"] as const;
 export const HERO_ROLES = ["cinema", "simple", "none"] as const;
@@ -20,6 +21,7 @@ export const TYPE_SCALE_ROLES = ["standard", "large"] as const;
 
 export type NavRole = (typeof NAV_ROLES)[number];
 export type NavSetRole = (typeof NAV_SET_ROLES)[number];
+export type TargetRole = (typeof TARGET_ROLES)[number];
 export type DensityRole = (typeof DENSITY_ROLES)[number];
 export type ContentRole = (typeof CONTENT_ROLES)[number];
 export type HeroRole = (typeof HERO_ROLES)[number];
@@ -32,6 +34,7 @@ export type TypeScaleRole = (typeof TYPE_SCALE_ROLES)[number];
 export interface ThemeLayout {
   nav: NavRole;
   navSet: NavSetRole;
+  targets: TargetRole;
   density: DensityRole;
   content: ContentRole;
   hero: HeroRole;
@@ -72,6 +75,7 @@ export interface ResolvedTheme {
 export const DEFAULT_LAYOUT: ThemeLayout = {
   nav: "rail",
   navSet: "full",
+  targets: "standard",
   density: "comfortable",
   content: "wide",
   hero: "cinema",
@@ -137,6 +141,16 @@ function validateEnum(
   if (typeof value !== "string" || !allowed.includes(value)) {
     issues.push(`${field} must be one of ${allowed.join(", ")}`);
   }
+}
+
+/** A token value safe to forward to `CSSStyleDeclaration.setProperty`. */
+export function isSafeTokenValue(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 512) {
+    return false;
+  }
+  if (!TOKEN_VALUE_PATTERN.test(value)) return false;
+  const lower = value.toLowerCase();
+  return !FORBIDDEN_VALUE_PARTS.some((part) => lower.includes(part));
 }
 
 function validateTokenValue(key: string, value: unknown, issues: string[]): void {
@@ -234,6 +248,12 @@ export function validateThemePackage(raw: unknown): ThemePackage {
           layout.navSet = raw.layout.navSet as NavSetRole;
         }
       }
+      if ("targets" in raw.layout) {
+        validateEnum(raw.layout.targets, TARGET_ROLES, "layout.targets", issues);
+        if (typeof raw.layout.targets === "string") {
+          layout.targets = raw.layout.targets as TargetRole;
+        }
+      }
       if ("density" in raw.layout) {
         validateEnum(raw.layout.density, DENSITY_ROLES, "layout.density", issues);
         if (typeof raw.layout.density === "string") {
@@ -304,8 +324,8 @@ export function validateThemePackage(raw: unknown): ThemePackage {
     ...(typeof description === "string" ? { description } : {}),
     ...(typeof extendsId === "string" ? { extends: extendsId } : {}),
     tokens,
-    layout,
-    capabilities,
+    ...(Object.keys(layout).length > 0 ? { layout } : {}),
+    ...(Object.keys(capabilities).length > 0 ? { capabilities } : {}),
   };
 }
 
@@ -329,10 +349,14 @@ export function isResolvedTheme(value: unknown): value is ResolvedTheme {
   if (!isRecord(value.tokens) || !isRecord(value.layout) || !isRecord(value.capabilities)) {
     return false;
   }
+  for (const [key, token] of Object.entries(value.tokens)) {
+    if (!TOKEN_KEY_PATTERN.test(key) || !isSafeTokenValue(token)) return false;
+  }
   if (typeof value.capabilities.showRatingText !== "boolean") return false;
   return (
     (NAV_ROLES as readonly unknown[]).includes(value.layout.nav) &&
     (NAV_SET_ROLES as readonly unknown[]).includes(value.layout.navSet) &&
+    (TARGET_ROLES as readonly unknown[]).includes(value.layout.targets) &&
     (DENSITY_ROLES as readonly unknown[]).includes(value.layout.density) &&
     (CONTENT_ROLES as readonly unknown[]).includes(value.layout.content) &&
     (HERO_ROLES as readonly unknown[]).includes(value.layout.hero) &&

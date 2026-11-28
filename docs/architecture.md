@@ -859,7 +859,7 @@ probe/enrich; it now also shows honest per-phase elapsed (Part 3).
 
 > **Update (2026-08-24):** the separate Enrich action/`useEnrichShow` hook was **removed**. `missing_metadata`/`needs_review`/`fallback` show rows now render through the same shared `ResolveMetadataDialog` ("Fix metadata") as media items, `kind: "show"`; the `POST /shows/{id}/enrich` batch endpoint remains for the programmatic/scan path.
 
-- **Profiles (MAR-155, 2026-10-03):** `profiles` (1:1 with `users`, `UNIQUE(user_id)`) and `profile_preferences` (composite PK `(profile_id, key)`, JSON value) are described in the ERD above and in ADR-072. The migration drops `users.max_content_rating` — the content ceiling moved to the profile and is enforced by the existing parental pushdown (nothing else about enforcement changed). The owner edits only name/avatar; `kind` and the ceiling are admin-only. **ERD drift note:** the diagram above predates `media_item_images`, `tv_show_images`, `tv_season_images`, `people_images`, `media_markers`, `marker_analysis`, and the appearance pair `themes`/`theme_state` — all shipped tables documented in the bullets above and §10 (themes in §5); the ERD is a projection of the core auth/media graph, and those tables join it when the diagram is next regenerated.
+- **Profiles (MAR-155, 2026-10-03):** `profiles` (1:1 with `users`, `UNIQUE(user_id)`) and `profile_preferences` (composite PK `(profile_id, key)`, JSON value) are described in the ERD above and in ADR-072. The migration drops `users.max_content_rating` — the content ceiling moved to the profile and is enforced by the existing parental pushdown (nothing else about enforcement changed). The owner edits display name, avatar, and theme; `kind` and the ceiling are admin-only. **Appearance tables (MAR-149, ADR-089):** `themes(id TEXT PK, name, description, manifest_json, created_at, updated_at)` stores uploaded packages; `theme_state(id TEXT PK = 'active', active_theme_id, updated_at)` is the single system default; `profiles.theme_id` is the nullable per-user override. None is a foreign key because built-in theme ids are embedded in the binary, not rows. **ERD drift note:** the diagram above predates `media_item_images`, `tv_show_images`, `tv_season_images`, `people_images`, `media_markers`, `marker_analysis`, and the appearance pair `themes`/`theme_state` — all shipped tables documented in this bullet and the bullets above/§10; the ERD is a projection of the core auth/media graph, and those tables join it when the diagram is next regenerated.
 - **Hidden preferences + onboarding tour (MAR-097, 2026-10-09):** the preference registry supports a `hidden` flag (ADR-076). A hidden preference is stored, validated, and transported so the client can read it, but the settings UI never renders it as a control. The first such key is `onboarding.tour_completed` (Bool, default off) — account-scoped (one profile per account) first-run tour state. The tour is a self-contained walkthrough of mock UI (no live-DOM anchoring, no positioning dependency), so it runs on any home state including an empty library; see ADR-076.
 
 ---
@@ -996,10 +996,9 @@ render-blocking, same-origin script linked before the SPA module in
 a component. `GET /api/v1/themes` is the catalog. Uploaded packages live in
 `themes` and the single active selection in `theme_state`; admins
 import/activate/delete through `/api/v1/admin/themes/*`, all writes through the
-WriteActor. Boot resolves `profile.kind` to the `kid`/`grandparent` package
-when present, otherwise the active package. The optional power-CSS layer and a
-free per-profile theme override remain deferred (see
-[`docs/features/theming.md`](features/theming.md)).
+WriteActor. Boot resolves `profile.theme_id` first, then `profile.kind` to the
+`kid`/`grandparent` package, then the active package. The optional power-CSS
+layer remains deferred (see [`docs/features/theming.md`](features/theming.md)).
 
 **OpenAPI spec pipeline (MAR-074 / ADR-028/031):** the spec is a compile-time
 utoipa constant. `bin/gen-openapi.sh` runs `mariner --dump-openapi` to write

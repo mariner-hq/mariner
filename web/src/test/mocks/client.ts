@@ -278,6 +278,7 @@ export function createClientMockShape() {
         merge: { post: vi.fn() },
       },
       stats: { get: vi.fn() },
+      theme: { put: vi.fn() },
     },
     share: {
       getById: { get: vi.fn() },

@@ -91,6 +91,7 @@ export const strings = {
       settings: "Settings",
       help: "Help",
     },
+    primaryNav: "Primary navigation",
     profile: {
       menuLabel: "Profile menu",
       signOut: "Sign out",
@@ -103,9 +104,16 @@ export const strings = {
     loading: "Loading your profile…",
     sections: {
       profile: "Profile",
+      appearance: "Appearance",
       activity: "Activity",
       accessibility: "Accessibility",
       security: "Security",
+    },
+    appearance: {
+      theme: "Theme",
+      systemDefault: "System default",
+      hint: "Choose the look for your account. Admins control the available themes; System default follows the server.",
+      saveError: "Couldn't save your theme.",
     },
     kinds: {
       standard: "Standard",
@@ -1026,6 +1034,7 @@ export const strings = {
       title: "Appearance",
       body: "Choose the server theme, or import a theme package. A theme controls colour, type, density, navigation, and layout.",
       current: "Current theme",
+      defaultName: "Mariner Dark",
       source: "Source",
       builtin: "Built-in",
       upload: "Uploaded",
@@ -1042,6 +1051,7 @@ export const strings = {
       resetPreview: "Stop preview",
       previewExtended: "This package extends another theme; import it to preview.",
       previewError: "That file is not a valid theme package.",
+      fileTooLarge: "That file is too large (max 1 MB).",
       imported: "Theme imported.",
       empty: "No themes",
       emptyBody: "The default theme is always available.",

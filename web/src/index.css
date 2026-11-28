@@ -43,6 +43,7 @@
   --color-on-secondary-container: var(--theme-on-secondary-container);
   --color-tertiary: var(--theme-tertiary);
   --color-on-tertiary: var(--theme-on-tertiary);
+  --color-tertiary-foreground: var(--theme-tertiary-foreground);
   --color-tertiary-container: var(--theme-tertiary-container);
   --color-on-tertiary-container: var(--theme-on-tertiary-container);
   --color-error: var(--theme-error);
@@ -364,6 +365,7 @@
   --theme-on-secondary-container: #acb5cc;
   --theme-tertiary: #bcc7de;
   --theme-on-tertiary: #263143;
+  --theme-tertiary-foreground: #263143;
   --theme-tertiary-container: #071223;
   --theme-on-tertiary-container: #737e93;
   --theme-error: #ffb4ab;

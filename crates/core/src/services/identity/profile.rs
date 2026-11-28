@@ -92,6 +92,7 @@ impl ProfileService {
                         display_name: display_name.to_owned(),
                         kind: ProfileKind::Standard,
                         avatar_key: None,
+                        theme_id: None,
                         max_content_rating: None,
                         created_at: now,
                         updated_at: now,
@@ -128,6 +129,18 @@ impl ProfileService {
             },
         )
         .await?)
+    }
+
+    /// Set or clear the caller's per-user theme override.
+    pub async fn set_theme(
+        &self,
+        profile_id: ProfileId,
+        user_id: UserId,
+        theme_id: Option<&str>,
+    ) -> Result<profile::Profile, ServiceError> {
+        // Ownership check first: a foreign profile id is not found, not forbidden.
+        profile::find_by_id_for_user(&self.pool, profile_id.clone(), user_id).await?;
+        Ok(profile::update_theme(&self.pool, self.wa()?, profile_id, theme_id).await?)
     }
 
     /// Full-replace the admin-controlled fields of a profile.

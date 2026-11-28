@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
@@ -22,6 +22,8 @@ const mocks = createClientMocksFromRef(clientRef);
 const prefsGet = mocks("me.preferences.get");
 const statsGet = mocks("me.stats.get");
 const devicesGet = mocks("me.devices.get");
+const themesGet = mocks("theme.themes.get");
+const themePut = mocks("me.theme.put");
 
 const PREFS = {
   preferences: [
@@ -41,6 +43,19 @@ beforeEach(() => {
   prefsGet.mockReset();
   statsGet.mockReset();
   devicesGet.mockReset();
+  themesGet.mockReset();
+  themePut.mockReset();
+  themesGet.mockResolvedValue(
+    apiOk([
+      {
+        id: "mariner-light",
+        name: "Mariner Light",
+        description: null,
+        source: "builtin",
+        active: true,
+      },
+    ]),
+  );
   vi.mocked(useCurrentUser).mockReturnValue(
     authSession({ username: "alice", display_name: "Alice", kind: "kid" }) as never,
   );
@@ -87,6 +102,40 @@ describe("ProfilePage", () => {
       name: strings.profile.preferences.labels["playback.next_up_wait"],
     });
     expect(wait).toBeEnabled();
+  });
+
+  it("selects a per-user theme from the catalog", async () => {
+    themePut.mockResolvedValue(
+      apiOk({
+        id: "p1",
+        display_name: "Alice",
+        kind: "kid",
+        theme_id: "mariner-light",
+        avatar_key: null,
+        max_content_rating: null,
+        created_at: 0,
+        updated_at: 0,
+      }),
+    );
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { reload: vi.fn() },
+    });
+    try {
+      renderWithProvider(<ProfilePage />);
+
+      expect(await screen.findByRole("option", { name: "Mariner Light" })).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText(strings.profile.appearance.theme), {
+        target: { value: "mariner-light" },
+      });
+
+      await waitFor(() =>
+        expect(themePut).toHaveBeenCalledWith({ theme_id: "mariner-light" }),
+      );
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    }
   });
 
   it("shows the persona and the admin-managed note", async () => {

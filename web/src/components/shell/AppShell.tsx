@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import { Suspense } from "react";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { ShellBottomNav } from "@/components/shell/ShellBottomNav";
+import { BOTTOM_NAV, navFor } from "@/components/shell/ShellNav";
 import { ShellNavStrip } from "@/components/shell/ShellNavStrip";
 import { ShellRail } from "@/components/shell/ShellRail";
 import { ShellTopBar } from "@/components/shell/ShellTopBar";
@@ -92,10 +93,11 @@ function AppShellChrome() {
   const onSignOut = useCallback(() => {
     logout.mutate(undefined, {
       onSuccess: () => {
-        void navigate({ to: "/login" });
+        // Full load: the boot payload must resolve the anonymous theme.
+        window.location.assign("/login");
       },
     });
-  }, [logout, navigate]);
+  }, [logout]);
 
   const onMarkAllRead = useCallback(() => markAllRead(), [markAllRead]);
 
@@ -164,7 +166,11 @@ function AppShellChrome() {
             </Suspense>
           </div>
         </main>
-        <ShellBottomNav isAdmin={isAdmin} primary={nav === "bottom"} />
+        <ShellBottomNav
+          isAdmin={isAdmin}
+          primary={nav === "bottom"}
+          items={nav === "bottom" ? navFor(theme?.layout.navSet) : BOTTOM_NAV}
+        />
       </div>
     </PosterHoverProvider>
   );

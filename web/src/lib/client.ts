@@ -447,6 +447,10 @@ export const client = {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/me/stats", { ...init }),
     },
+    theme: {
+      put: (body: components["schemas"]["UpdateThemeRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.PUT("/api/v1/me/theme", { body, ...init }),
+    },
   },
   metadata: {
     items: {

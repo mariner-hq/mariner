@@ -58,6 +58,7 @@ afterEach(() => {
     "data-color-scheme",
     "data-nav",
     "data-nav-set",
+    "data-targets",
     "data-density",
     "data-content",
     "data-hero",

@@ -77,6 +77,12 @@ export function AdminAppearancePage() {
     setPreviewError(null);
     setImportError(null);
     setImported(null);
+    if (file.size > 1_000_000) {
+      setPending(null);
+      setPreview(null);
+      setPreviewError(strings.admin.appearance.fileTooLarge);
+      return;
+    }
 
     void readFile(file)
       .then((text) => {
@@ -172,7 +178,9 @@ export function AdminAppearancePage() {
               <span className="text-on-surface-variant">
                 {strings.admin.appearance.current}:
               </span>
-              <span className="font-medium">{activeTheme?.name ?? "Mariner Dark"}</span>
+              <span className="font-medium">
+                {activeTheme?.name ?? strings.admin.appearance.defaultName}
+              </span>
             </div>
 
             <div className="mt-5 space-y-3">
@@ -281,7 +289,10 @@ export function AdminAppearancePage() {
                           size="sm"
                           variant="ghost"
                           aria-label={`${strings.admin.appearance.delete} ${theme.name}`}
-                          onClick={() => setDeleteTarget(theme)}
+                          onClick={() => {
+                            setMutationError(null);
+                            setDeleteTarget(theme);
+                          }}
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </Button>

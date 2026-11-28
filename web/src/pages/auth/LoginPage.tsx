@@ -4,7 +4,7 @@ import { KeyRound, LogIn, User } from "lucide-react";
 import { AuthCard, AuthField, AuthLayout } from "@/components/auth/AuthLayout";
 import { Banner } from "@/components/ui/Banner";
 import { Button } from "@/components/ui/Button";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { useCurrentUser, useLogin, useRegistrationOpen } from "@/hooks/use-auth";
 import { isApiError, isSafeRedirectPath } from "@/lib/api";
 import { strings } from "@/lib/strings";
@@ -44,7 +44,7 @@ export function LoginPage() {
       if (search.redirect && isSafeRedirectPath(search.redirect)) {
         window.location.assign(search.redirect);
       } else {
-        await navigate({ to: "/" });
+        window.location.assign("/");
       }
     } catch {
       // error surfaced in the banner below
@@ -74,7 +74,7 @@ export function LoginPage() {
       <div className="flex w-full max-w-md flex-col gap-3">
         {sessionExpired && <Banner variant="neutral">{strings.auth.sessionExpired}</Banner>}
         <AuthCard
-          icon={<MarinerLogo className="h-50 w-50" aria-hidden="true" />}
+          icon={<MarinerMark className="h-50 w-50" aria-hidden="true" />}
           title={strings.auth.loginTitle}
           subtitle={strings.auth.loginSubtitle}
         >

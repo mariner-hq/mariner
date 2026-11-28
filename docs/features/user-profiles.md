@@ -9,7 +9,7 @@ OpenAPI spec and the ADR is ADR-072.
 | Concept | Owns |
 |---|---|
 | Account (`users`) | username, password/PIN hash, admin flag, sessions |
-| Profile (`profiles`) | display name, persona `kind`, avatar, content ceiling, preferences |
+| Profile (`profiles`) | display name, persona `kind`, theme override, avatar, content ceiling, preferences |
 | Device | a client installation (browser/app), identified by a server-issued opaque token; groups its sessions and is revocable/renameable/mergeable |
 
 The relationship is **strict 1:1, with no switching**. Every account is born
@@ -22,14 +22,14 @@ JOIN it already needed.
 ## Personas (`kind`)
 
 `kind` is **admin-set** and recorded on the profile: `standard | kid |
-grandparent`. It selects a built-in **theme package** (ADR-089): `standard`
-uses the server-wide active theme, `kid` resolves the `kid` pack, and
-`grandparent` resolves the `grandparent` pack. The render-blocking boot payload
-applies the pack's tokens and layout roles; the old persona-only shell registry
+grandparent`. It selects the built-in persona **theme package** (ADR-089) when
+the user has not chosen one; a user may override the visual package with
+`profiles.theme_id` via `PUT /api/v1/me/theme`. The render-blocking boot
+payload applies the resolved package; the old persona-only shell registry
 (ADR-078) is superseded and removed.
 
-Kid/grandparent presentation flags (rating text, large targets, readable type
-scale) travel with the pack's capabilities, not an authorization input. Access
+Kid/grandparent presentation policy (rating text hidden for `kid`, large
+targets/type scale) still applies when the user picks a different theme. Access
 is still the library grants plus the content ceiling. Over-limit items stay
 hidden by the existing parental pushdown; the PIN gate for lifting a limit is
 separate.

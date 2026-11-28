@@ -23,7 +23,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
 
   return (
     <nav
-      aria-label="Primary"
+      aria-label={strings.shell.primaryNav}
       className={cn(
         "shell-nav-strip chrome-border fixed inset-x-0 top-16 z-30 hidden border-b bg-surface-container-low/30 backdrop-blur-xl lg:block",
         tiles && "border-b-2 border-outline bg-surface-container-high",
@@ -41,6 +41,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
             <li key={to} className={tiles ? "min-w-0 flex-1" : "shrink-0"}>
               <Link
                 to={to}
+                aria-label={label}
                 className={cn(
                   "flex items-center justify-center rounded-xl border-2 transition-colors",
                   tiles
@@ -61,6 +62,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
           <li className={tiles ? "shrink-0" : "ml-auto shrink-0"}>
             <Link
               to="/admin"
+              aria-label={strings.shell.nav.admin}
               aria-current={adminActive ? "page" : undefined}
               className={cn(
                 "flex items-center justify-center rounded-xl border-2 transition-colors",

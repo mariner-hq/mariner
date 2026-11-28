@@ -52,8 +52,13 @@ export function ThemeProvider({
   const resolved = preview ?? boot;
 
   useEffect(() => {
-    if (resolved) applyTheme(resolved);
-  }, [resolved]);
+    if (!resolved) return;
+    // The boot payload already painted this exact package before first paint;
+    // re-writing 117 properties would force a document-wide style recalc for
+    // no visual change. Previews and a missing boot payload still apply.
+    if (!preview && document.documentElement.dataset.theme === resolved.id) return;
+    applyTheme(resolved);
+  }, [resolved, preview]);
 
   const value = useMemo<ThemeContextValue>(
     () => ({ theme: resolved, setPreview }),

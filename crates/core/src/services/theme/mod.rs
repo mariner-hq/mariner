@@ -6,6 +6,7 @@
 //! registry when persistence lands.
 
 use crate::profile::ProfileKind;
+use crate::Profile;
 use mariner_db::models::theme as theme_model;
 use mariner_db::models::ModelError;
 use mariner_db::write_actor::WriteActorHandle;
@@ -112,42 +113,124 @@ pub struct ThemeManifest {
     pub capabilities: Option<ThemeCapabilities>,
 }
 
-/// The closed layout vocabulary. Values are enums in the frontend schema; the
-/// server keeps them as strings so a future role can ship without a Rust
-/// release (the client validates what it can render).
+/// The closed layout vocabulary. The enums make an invalid token a parse
+/// error instead of a runtime string check.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NavRole {
+    Rail,
+    Top,
+    Tiles,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NavSet {
+    #[default]
+    Full,
+    Simple,
+    Kid,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TargetSize {
+    #[default]
+    Standard,
+    Large,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    Compact,
+    Comfortable,
+    Spacious,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ContentWidth {
+    Wide,
+    Boxed,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum HeroMode {
+    Cinema,
+    Simple,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CardShape {
+    Poster,
+    Landscape,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MotionMode {
+    Full,
+    Reduced,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ChromeMode {
+    Glass,
+    Flat,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FocusMode {
+    Subtle,
+    Bold,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TypeScale {
+    Standard,
+    Large,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThemeLayout {
-    pub nav: String,
-    #[serde(default = "default_nav_set")]
-    pub nav_set: String,
-    pub density: String,
-    pub content: String,
-    pub hero: String,
-    pub cards: String,
-    pub motion: String,
-    pub chrome: String,
-    pub focus: String,
-    pub type_scale: String,
-}
-
-fn default_nav_set() -> String {
-    "full".to_owned()
+    pub nav: NavRole,
+    #[serde(default)]
+    pub nav_set: NavSet,
+    #[serde(default)]
+    pub targets: TargetSize,
+    pub density: Density,
+    pub content: ContentWidth,
+    pub hero: HeroMode,
+    pub cards: CardShape,
+    pub motion: MotionMode,
+    pub chrome: ChromeMode,
+    pub focus: FocusMode,
+    pub type_scale: TypeScale,
 }
 
 impl Default for ThemeLayout {
     fn default() -> Self {
         Self {
-            nav: "rail".to_owned(),
-            nav_set: default_nav_set(),
-            density: "comfortable".to_owned(),
-            content: "wide".to_owned(),
-            hero: "cinema".to_owned(),
-            cards: "poster".to_owned(),
-            motion: "full".to_owned(),
-            chrome: "glass".to_owned(),
-            focus: "subtle".to_owned(),
-            type_scale: "standard".to_owned(),
+            nav: NavRole::Rail,
+            nav_set: NavSet::Full,
+            targets: TargetSize::Standard,
+            density: Density::Comfortable,
+            content: ContentWidth::Wide,
+            hero: HeroMode::Cinema,
+            cards: CardShape::Poster,
+            motion: MotionMode::Full,
+            chrome: ChromeMode::Glass,
+            focus: FocusMode::Subtle,
+            type_scale: TypeScale::Standard,
         }
     }
 }
@@ -221,6 +304,8 @@ pub enum ThemeError {
     Builtin(String),
     #[error("active theme `{0}` cannot be deleted")]
     Active(String),
+    #[error("theme `{0}` is extended by another uploaded package")]
+    InUse(String),
 }
 
 /// In-process registry of theme packages. Phase 1 holds built-ins only; the
@@ -266,18 +351,6 @@ impl ThemeRegistry {
         }
     }
 
-    /// Add packages to the registry (uploaded rows).
-    pub fn with_themes(mut self, themes: impl IntoIterator<Item = ThemeManifest>) -> Self {
-        self.themes.extend(themes);
-        self
-    }
-
-    /// Select the default package.
-    pub fn with_default(mut self, id: impl Into<String>) -> Self {
-        self.default_id = id.into();
-        self
-    }
-
     /// The selected package id.
     pub fn default_id(&self) -> &str {
         &self.default_id
@@ -293,13 +366,9 @@ impl ThemeRegistry {
         self.themes.iter().find(|theme| theme.id == id)
     }
 
-    /// The default package. The registry is constructed non-empty (built-ins
-    /// are embedded; uploads are additive), so the fallback cannot be reached
-    /// in practice.
-    pub fn default_theme(&self) -> &ThemeManifest {
-        self.get(&self.default_id)
-            .or_else(|| self.themes.first())
-            .unwrap_or_else(|| panic!("theme registry is empty"))
+    /// The default package, if the registry has one.
+    pub fn default_theme(&self) -> Option<&ThemeManifest> {
+        self.get(&self.default_id).or_else(|| self.themes.first())
     }
 
     /// Resolve `id` (or the default) through its `extends` chain.
@@ -308,24 +377,11 @@ impl ThemeRegistry {
             Some(id) => self
                 .get(id)
                 .ok_or_else(|| ThemeError::Unknown(id.to_owned()))?,
-            None => self.default_theme(),
+            None => self.default_theme().ok_or_else(|| {
+                ThemeError::Unknown(format!("default theme `{}`", self.default_id))
+            })?,
         };
         self.resolve_chain(start, &mut BTreeSet::new())
-    }
-
-    /// List-page summaries (built-in entries; the service adds upload source
-    /// information for the full catalog).
-    pub fn summaries(&self) -> Vec<ThemeSummary> {
-        self.themes
-            .iter()
-            .map(|theme| ThemeSummary {
-                id: theme.id.clone(),
-                name: theme.name.clone(),
-                description: theme.description.clone(),
-                source: ThemeSource::Builtin,
-                active: theme.id == self.default_id,
-            })
-            .collect()
     }
 
     fn resolve_chain(
@@ -381,7 +437,7 @@ impl ThemeRegistry {
 pub struct ThemeService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
-    builtins: ThemeRegistry,
+    builtins: Arc<ThemeRegistry>,
     cache: Arc<RwLock<Option<Arc<ThemeRegistry>>>>,
 }
 
@@ -392,7 +448,7 @@ impl ThemeService {
         Self {
             pool,
             write_actor: None,
-            builtins,
+            builtins: Arc::new(builtins),
             cache: Arc::new(RwLock::new(None)),
         }
     }
@@ -432,25 +488,103 @@ impl ThemeService {
 
     /// The resolved active package (the boot payload's source).
     pub async fn active_theme(&self) -> Result<ResolvedTheme, ThemeError> {
-        self.active_theme_for(None).await
+        self.active_theme_for_profile(None).await
     }
 
-    /// The package for a viewer: persona packs win over the server selection,
-    /// falling back to the active package when the pack is absent.
+    /// The package for a viewer. Resolution order: user-selected `theme_id`
+    /// → persona preset → server default → any resolvable built-in. A stale
+    /// saved theme never fails the boot route.
+    pub async fn active_theme_for_profile(
+        &self,
+        profile: Option<&Profile>,
+    ) -> Result<ResolvedTheme, ThemeError> {
+        let registry = self.registry().await?;
+        self.resolve_for(
+            &registry,
+            profile.and_then(|p| p.theme_id.as_deref()),
+            profile.map(|p| p.kind),
+        )
+    }
+
+    /// Persona-only resolution (tests and internal callers).
     pub async fn active_theme_for(
         &self,
         kind: Option<ProfileKind>,
     ) -> Result<ResolvedTheme, ThemeError> {
         let registry = self.registry().await?;
-        let persona = match kind {
+        self.resolve_for(&registry, None, kind)
+    }
+
+    /// Validate a user's selection before persisting it.
+    pub async fn validate_selection(&self, id: Option<&str>) -> Result<(), ThemeError> {
+        let Some(id) = id else {
+            return Ok(());
+        };
+        let registry = self.registry().await?;
+        if registry.get(id).is_none() {
+            return Err(ThemeError::Invalid(format!("unknown theme: {id}")));
+        }
+        registry.resolve(Some(id))?;
+        Ok(())
+    }
+
+    fn resolve_for(
+        &self,
+        registry: &ThemeRegistry,
+        theme_id: Option<&str>,
+        kind: Option<ProfileKind>,
+    ) -> Result<ResolvedTheme, ThemeError> {
+        if let Some(id) = theme_id {
+            if registry.get(id).is_some() {
+                match registry.resolve(Some(id)) {
+                    Ok(theme) => return Ok(self.apply_persona_policy(theme, kind)),
+                    Err(err) => {
+                        warn!(theme = id, %err, "saved theme is not resolvable; using fallback")
+                    }
+                }
+            } else {
+                warn!(
+                    theme = id,
+                    "saved theme is not in the catalog; using fallback"
+                );
+            }
+        }
+
+        if let Some(id) = match kind {
             Some(ProfileKind::Kid) => Some("kid"),
             Some(ProfileKind::Grandparent) => Some("grandparent"),
             _ => None,
-        };
-        let id = persona
-            .filter(|id| registry.get(id).is_some())
-            .unwrap_or_else(|| registry.default_id());
-        registry.resolve(Some(id))
+        } {
+            if registry.get(id).is_some() {
+                if let Ok(theme) = registry.resolve(Some(id)) {
+                    return Ok(self.apply_persona_policy(theme, kind));
+                }
+            }
+        }
+
+        let default = registry.default_id();
+        if let Ok(theme) = registry.resolve(Some(default)) {
+            return Ok(self.apply_persona_policy(theme, kind));
+        }
+        for theme in registry.list() {
+            if let Ok(resolved) = registry.resolve(Some(theme.id.as_str())) {
+                return Ok(self.apply_persona_policy(resolved, kind));
+            }
+        }
+        Err(ThemeError::Unknown(default.to_owned()))
+    }
+
+    fn apply_persona_policy(
+        &self,
+        mut theme: ResolvedTheme,
+        kind: Option<ProfileKind>,
+    ) -> ResolvedTheme {
+        // Content visibility is policy, not theme choice: a kid profile cannot
+        // re-enable rating text by selecting a different package.
+        if matches!(kind, Some(ProfileKind::Kid)) {
+            theme.capabilities.show_rating_text = false;
+        }
+        theme
     }
 
     /// Validate and store a manifest. Re-importing the same id updates it.
@@ -480,7 +614,7 @@ impl ThemeService {
             .resolve(Some(manifest.id.as_str()))?;
         let is_active = active == manifest.id;
 
-        let now = crate::util::now_secs().unwrap_or(0);
+        let now = crate::util::now_secs().map_err(|err| ThemeError::Invalid(err.to_string()))?;
         let row = theme_model::NewThemeRow {
             id: manifest.id.clone(),
             name: manifest.name.clone(),
@@ -508,18 +642,33 @@ impl ThemeService {
         if registry.get(id).is_none() {
             return Err(ThemeError::Unknown(id.to_owned()));
         }
+        // Resolve the full chain before persisting: an orphaned/cyclic package
+        // must never become the active theme.
+        registry.resolve(Some(id))?;
         let actor = self.write_actor.as_ref().ok_or(ThemeError::Unavailable)?;
-        let now = crate::util::now_secs().unwrap_or(0);
+        let now = crate::util::now_secs().map_err(|err| ThemeError::Invalid(err.to_string()))?;
         theme_model::set_active(actor, id, now).await?;
         self.invalidate().await;
         Ok(())
     }
 
-    /// Delete an uploaded package. Built-ins and the active package are
-    /// immutable until another theme is activated.
+    /// Delete an uploaded package. Built-ins, the active package, and packages
+    /// that another upload extends are immutable.
     pub async fn delete(&self, id: &str) -> Result<(), ThemeError> {
         if self.builtins.get(id).is_some() {
             return Err(ThemeError::Builtin(id.to_owned()));
+        }
+        // Refuse to orphan a child package; its boot resolution would fail.
+        let rows = theme_model::find_all(&self.pool).await?;
+        for row in &rows {
+            if row.id == id {
+                continue;
+            }
+            if let Ok(theme) = parse_manifest(&row.manifest_json) {
+                if theme.extends.as_deref() == Some(id) {
+                    return Err(ThemeError::InUse(id.to_owned()));
+                }
+            }
         }
         let active = theme_model::active_id(&self.pool).await?;
         if active == id {
@@ -528,6 +677,14 @@ impl ThemeService {
         let actor = self.write_actor.as_ref().ok_or(ThemeError::Unavailable)?;
         if !theme_model::delete(actor, id).await? {
             return Err(ThemeError::Unknown(id.to_owned()));
+        }
+        // Repair a concurrent activate/delete race: if the pointer still names
+        // the removed row, reset it to the default. Boot also falls back.
+        let active_after = theme_model::active_id(&self.pool).await?;
+        if active_after == id {
+            let now =
+                crate::util::now_secs().map_err(|err| ThemeError::Invalid(err.to_string()))?;
+            theme_model::set_active(actor, DEFAULT_THEME_ID, now).await?;
         }
         self.invalidate().await;
         Ok(())
@@ -572,13 +729,13 @@ pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
             "id must match ^[a-z0-9][a-z0-9-]*$".to_owned(),
         ));
     }
-    if manifest.name.trim().is_empty() || manifest.name.len() > 120 {
+    if manifest.name.trim().is_empty() || manifest.name.chars().count() > 120 {
         return Err(ThemeError::Invalid(
             "name must be 1–120 characters".to_owned(),
         ));
     }
     if let Some(description) = &manifest.description {
-        if description.len() > 280 {
+        if description.chars().count() > 280 {
             return Err(ThemeError::Invalid(
                 "description must be at most 280 characters".to_owned(),
             ));
@@ -613,9 +770,6 @@ pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
                 "token `{key}` contains an unsupported value"
             )));
         }
-    }
-    if let Some(layout) = &manifest.layout {
-        validate_layout(layout)?;
     }
     Ok(manifest)
 }
@@ -660,34 +814,6 @@ fn is_safe_token_value(value: &str) -> bool {
         .any(|part| lower.contains(part))
 }
 
-fn validate_layout(layout: &ThemeLayout) -> Result<(), ThemeError> {
-    let checks: [(&str, &str, &[&str]); 10] = [
-        ("nav", &layout.nav, &["rail", "top", "tiles", "bottom"]),
-        ("navSet", &layout.nav_set, &["full", "simple", "kid"]),
-        (
-            "density",
-            &layout.density,
-            &["compact", "comfortable", "spacious"],
-        ),
-        ("content", &layout.content, &["wide", "boxed"]),
-        ("hero", &layout.hero, &["cinema", "simple", "none"]),
-        ("cards", &layout.cards, &["poster", "landscape"]),
-        ("motion", &layout.motion, &["full", "reduced"]),
-        ("chrome", &layout.chrome, &["glass", "flat"]),
-        ("focus", &layout.focus, &["subtle", "bold"]),
-        ("typeScale", &layout.type_scale, &["standard", "large"]),
-    ];
-    for (field, value, allowed) in checks {
-        if !allowed.contains(&value) {
-            return Err(ThemeError::Invalid(format!(
-                "{field} must be one of {}",
-                allowed.join(", ")
-            )));
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -719,7 +845,7 @@ mod tests {
     fn builtin_manifest_parses_and_is_complete() {
         let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
         assert!(registry.list().len() >= 10);
-        let theme = registry.default_theme();
+        let theme = registry.default_theme().expect("default theme exists");
         assert_eq!(theme.id, DEFAULT_THEME_ID);
         assert_eq!(theme.schema, THEME_SCHEMA_VERSION);
         assert!(theme.tokens.len() > 100, "every token must be declared");
@@ -731,19 +857,21 @@ mod tests {
         let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
 
         let kid = registry.resolve(Some("kid")).expect("kid resolves");
-        assert_eq!(kid.layout.nav, "bottom");
-        assert_eq!(kid.layout.nav_set, "kid");
-        assert_eq!(kid.layout.focus, "bold");
+        assert_eq!(kid.layout.nav, NavRole::Bottom);
+        assert_eq!(kid.layout.nav_set, NavSet::Kid);
+        assert_eq!(kid.layout.targets, TargetSize::Large);
+        assert_eq!(kid.layout.focus, FocusMode::Bold);
         assert!(!kid.capabilities.show_rating_text);
 
         let grandparent = registry
             .resolve(Some("grandparent"))
             .expect("grandparent resolves");
-        assert_eq!(grandparent.layout.nav, "rail");
-        assert_eq!(grandparent.layout.nav_set, "simple");
-        assert_eq!(grandparent.layout.hero, "none");
-        assert_eq!(grandparent.layout.type_scale, "large");
-        assert_eq!(grandparent.layout.motion, "reduced");
+        assert_eq!(grandparent.layout.nav, NavRole::Rail);
+        assert_eq!(grandparent.layout.nav_set, NavSet::Simple);
+        assert_eq!(grandparent.layout.targets, TargetSize::Large);
+        assert_eq!(grandparent.layout.hero, HeroMode::None);
+        assert_eq!(grandparent.layout.type_scale, TypeScale::Large);
+        assert_eq!(grandparent.layout.motion, MotionMode::Reduced);
         assert!(grandparent.capabilities.show_rating_text);
 
         let light = registry
@@ -760,7 +888,7 @@ mod tests {
         let registry = ThemeRegistry::try_builtin().expect("built-in theme must parse");
         let resolved = registry.resolve(None).expect("default resolves");
         assert_eq!(resolved.id, DEFAULT_THEME_ID);
-        assert_eq!(resolved.layout.nav, "rail");
+        assert_eq!(resolved.layout.nav, NavRole::Rail);
         assert!(resolved.capabilities.show_rating_text);
         assert_eq!(
             resolved
@@ -775,7 +903,7 @@ mod tests {
     fn resolve_merges_parent_tokens_and_child_layout() {
         let mut child = manifest("child", Some("parent"), &[("accent", "#fff")]);
         child.layout = Some(ThemeLayout {
-            nav: "tiles".to_owned(),
+            nav: NavRole::Tiles,
             ..ThemeLayout::default()
         });
         let registry = registry_with(vec![
@@ -789,7 +917,7 @@ mod tests {
             Some("#fff")
         );
         assert_eq!(resolved.tokens.get("bg").map(String::as_str), Some("#111"));
-        assert_eq!(resolved.layout.nav, "tiles");
+        assert_eq!(resolved.layout.nav, NavRole::Tiles);
     }
 
     #[test]
@@ -817,15 +945,15 @@ mod tests {
     }
 
     #[test]
-    fn summaries_list_the_catalog() {
+    fn catalog_lists_the_builtins() {
         let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
-        let summaries = registry.summaries();
-        assert!(summaries.len() >= 10);
-        assert_eq!(summaries[0].id, DEFAULT_THEME_ID);
-        assert!(summaries.iter().any(|theme| theme.id == "kid"));
-        assert!(summaries.iter().any(|theme| theme.id == "grandparent"));
-        assert!(summaries.iter().any(|theme| theme.id == "mariner-light"));
-        assert!(summaries.iter().any(|theme| theme.id == "vaporwave"));
+        let themes = registry.list();
+        assert!(themes.len() >= 10);
+        assert_eq!(themes[0].id, DEFAULT_THEME_ID);
+        assert!(themes.iter().any(|theme| theme.id == "kid"));
+        assert!(themes.iter().any(|theme| theme.id == "grandparent"));
+        assert!(themes.iter().any(|theme| theme.id == "mariner-light"));
+        assert!(themes.iter().any(|theme| theme.id == "vaporwave"));
     }
 
     #[test]
@@ -835,6 +963,58 @@ mod tests {
 
         let raw = r#"{"schema":1,"id":"x","name":"X","tokens":{"shell-main-top":"9rem"}}"#;
         assert!(matches!(parse_manifest(raw), Err(ThemeError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn user_theme_wins_then_persona_then_default() {
+        let db = crate::test_support::test_db().await;
+        let service = ThemeService::new(db.pool.clone(), ThemeRegistry::builtin());
+
+        let user = profile_with(Some("mariner-light"), ProfileKind::Standard);
+        let resolved = service
+            .active_theme_for_profile(Some(&user))
+            .await
+            .expect("user theme resolves");
+        assert_eq!(resolved.id, "mariner-light");
+
+        let missing = profile_with(Some("deleted-theme"), ProfileKind::Standard);
+        let resolved = service
+            .active_theme_for_profile(Some(&missing))
+            .await
+            .expect("stale user theme falls back");
+        assert_eq!(resolved.id, DEFAULT_THEME_ID);
+
+        let kid = profile_with(Some("mariner-light"), ProfileKind::Kid);
+        let resolved = service
+            .active_theme_for_profile(Some(&kid))
+            .await
+            .expect("kid user theme resolves");
+        assert_eq!(resolved.id, "mariner-light");
+        assert!(
+            !resolved.capabilities.show_rating_text,
+            "kid policy must survive a theme override"
+        );
+
+        let kid_default = profile_with(None, ProfileKind::Kid);
+        let resolved = service
+            .active_theme_for_profile(Some(&kid_default))
+            .await
+            .expect("kid default resolves");
+        assert_eq!(resolved.id, "kid");
+    }
+
+    fn profile_with(theme_id: Option<&str>, kind: ProfileKind) -> Profile {
+        Profile {
+            id: crate::ProfileId::new(),
+            user_id: crate::UserId::new(),
+            display_name: "Test".to_owned(),
+            kind,
+            avatar_key: None,
+            theme_id: theme_id.map(str::to_owned),
+            max_content_rating: None,
+            created_at: 0,
+            updated_at: 0,
+        }
     }
 
     #[tokio::test]
@@ -872,7 +1052,7 @@ mod tests {
         service.activate("custom").await.expect("activate");
         let active = service.active_theme().await.expect("active");
         assert_eq!(active.id, "custom");
-        assert_eq!(active.layout.nav, "top");
+        assert_eq!(active.layout.nav, NavRole::Top);
 
         assert_eq!(
             service.delete("custom").await,
@@ -889,6 +1069,25 @@ mod tests {
             .expect("list")
             .iter()
             .all(|theme| theme.id != "custom"));
+    }
+
+    #[tokio::test]
+    async fn delete_refuses_a_parent_that_is_extended() {
+        let db = crate::test_support::test_db().await;
+        let service = ThemeService::new(db.pool.clone(), ThemeRegistry::builtin())
+            .with_write_actor(db.handle.clone());
+
+        let base = r##"{"schema":1,"id":"base","name":"Base","tokens":{"surface":"#111"}}"##;
+        let child = r##"{"schema":1,"id":"child","name":"Child","extends":"base","tokens":{"accent":"#222"}}"##;
+        service.import(base).await.expect("import base");
+        service.import(child).await.expect("import child");
+
+        assert_eq!(
+            service.delete("base").await,
+            Err(ThemeError::InUse("base".to_owned()))
+        );
+        service.delete("child").await.expect("delete child");
+        service.delete("base").await.expect("delete base");
     }
 
     #[tokio::test]
