@@ -28,7 +28,8 @@ export function ThemeProvider({
   theme?: ResolvedTheme | null;
   children: ReactNode;
 }) {
-  const boot = theme ?? readBootTheme();
+  const bootFromPayload = useMemo(() => readBootTheme(), []);
+  const boot = theme ?? bootFromPayload;
   const [preview, setPreview] = useState<ResolvedTheme | null>(null);
   const resolved = preview ?? boot;
   // Track whether the last paint came from a preview, so restoring the boot

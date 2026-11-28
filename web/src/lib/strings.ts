@@ -114,6 +114,7 @@ export const strings = {
       systemDefault: "System default",
       hint: "Choose the look for your account. Admins control the available themes; System default follows the server.",
       saveError: "Couldn't save your theme.",
+      loadError: "Couldn't load themes.",
     },
     kinds: {
       standard: "Standard",

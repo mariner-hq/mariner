@@ -65,8 +65,6 @@ export function ProfilePage() {
     ],
     [themes],
   );
-  // A saved theme that was deleted (or a failed catalog read) must show
-  // "System default", not a blank control the browser cannot resolve.
 
   const groups = groupBySection(preferences ?? []);
   const updateProfileMutate = updateProfile.mutate;
@@ -175,7 +173,7 @@ export function ProfilePage() {
           <Label htmlFor="profile-theme">{strings.profile.appearance.theme}</Label>
           <Select
             id="profile-theme"
-            value={themeValue}
+            value={themesLoading ? "" : themeValue}
             onChange={(event) =>
               setMyTheme.mutate({ theme_id: event.target.value || null })
             }
@@ -185,7 +183,7 @@ export function ProfilePage() {
           <p className="text-xs text-on-surface-variant">{strings.profile.appearance.hint}</p>
           {themesError && (
             <p role="alert" className="text-xs text-error">
-              {strings.admin.appearance.loadError}
+              {strings.profile.appearance.loadError}
             </p>
           )}
           {setMyTheme.isError && (

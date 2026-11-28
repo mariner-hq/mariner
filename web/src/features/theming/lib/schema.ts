@@ -361,7 +361,8 @@ export function validateThemePackage(raw: unknown): ThemePackage {
 
 /** Parse and validate a theme file. */
 export function parseThemePackage(json: string): ThemePackage {
-  if (json.length > MAX_MANIFEST_BYTES) {
+  const bytes = new TextEncoder().encode(json).length;
+  if (bytes > MAX_MANIFEST_BYTES) {
     throw new ThemeError([`theme package must be at most ${MAX_MANIFEST_BYTES} bytes`]);
   }
   let raw: unknown;
@@ -380,8 +381,14 @@ export function isResolvedTheme(value: unknown): value is ResolvedTheme {
   if (!isRecord(value)) return false;
   if (value.schema !== THEME_SCHEMA_VERSION) return false;
   if (typeof value.id !== "string" || !ID_PATTERN.test(value.id)) return false;
-  if (typeof value.name !== "string") return false;
-  if (value.description !== null && typeof value.description !== "string") return false;
+  if (value.id.length > MAX_ID_LENGTH) return false;
+  if (typeof value.name !== "string" || value.name.length > 120) return false;
+  if (
+    value.description !== null &&
+    (typeof value.description !== "string" || value.description.length > 280)
+  ) {
+    return false;
+  }
   if (!isRecord(value.tokens) || !isRecord(value.layout) || !isRecord(value.capabilities)) {
     return false;
   }

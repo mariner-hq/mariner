@@ -30,6 +30,8 @@ pub const DEFAULT_THEME_ID: &str = "mariner-dark";
 const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 const MAX_ID_LEN: usize = 64;
 const MAX_TOKEN_KEY_LEN: usize = 64;
+const MAX_TOKEN_COUNT: usize = 512;
+const MAX_EXTENDS_DEPTH: usize = 8;
 
 /// Geometry values owned by a layout role, never by a theme token.
 const LAYOUT_OWNED_TOKENS: [&str; 5] = [
@@ -476,6 +478,11 @@ impl ThemeRegistry {
         if !seen.insert(theme.id.clone()) {
             return Err(ThemeError::Cycle(theme.id.clone()));
         }
+        if seen.len() > MAX_EXTENDS_DEPTH {
+            return Err(ThemeError::Invalid(format!(
+                "`extends` chain is deeper than {MAX_EXTENDS_DEPTH}"
+            )));
+        }
 
         let (mut tokens, mut layout, mut capabilities, parent_description) =
             match theme.extends.as_deref() {
@@ -503,6 +510,14 @@ impl ThemeRegistry {
             };
 
         tokens.extend(theme.tokens.clone());
+        if tokens.len() > MAX_TOKEN_COUNT {
+            // A chain of legal packages must not resolve past the ceiling the
+            // client guard enforces, or the boot payload would be rejected and
+            // every consumer would render without a theme.
+            return Err(ThemeError::Invalid(format!(
+                "resolved theme declares more than {MAX_TOKEN_COUNT} tokens"
+            )));
+        }
         if let Some(child_layout) = &theme.layout {
             child_layout.apply(&mut layout);
         }
@@ -858,10 +873,10 @@ pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
             return Err(ThemeError::Cycle(manifest.id));
         }
     }
-    if manifest.tokens.len() > 512 {
-        return Err(ThemeError::Invalid(
-            "a theme may declare at most 512 tokens".to_owned(),
-        ));
+    if manifest.tokens.len() > MAX_TOKEN_COUNT {
+        return Err(ThemeError::Invalid(format!(
+            "a theme may declare at most {MAX_TOKEN_COUNT} tokens"
+        )));
     }
     for (key, value) in &manifest.tokens {
         if !is_valid_token_key(key) || key.len() > MAX_TOKEN_KEY_LEN {
@@ -1130,6 +1145,41 @@ mod tests {
                 "expected {value} to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn rejects_a_resolved_theme_past_the_token_ceiling() {
+        let mut parent = manifest("parent", None, &[]);
+        parent.tokens = (0..MAX_TOKEN_COUNT)
+            .map(|index| (format!("p{index}"), "#000".to_owned()))
+            .collect();
+        let mut child = manifest("child", Some("parent"), &[]);
+        child.tokens = (0..MAX_TOKEN_COUNT)
+            .map(|index| (format!("c{index}"), "#fff".to_owned()))
+            .collect();
+        let registry = registry_with(vec![parent, child]);
+        assert!(matches!(
+            registry.resolve(Some("child")),
+            Err(ThemeError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_an_extends_chain_past_the_depth_ceiling() {
+        let mut themes = Vec::new();
+        for index in 0..=MAX_EXTENDS_DEPTH {
+            let parent = if index == 0 {
+                None
+            } else {
+                Some(format!("t{}", index - 1))
+            };
+            themes.push(manifest(&format!("t{index}"), parent.as_deref(), &[]));
+        }
+        let registry = registry_with(themes);
+        assert!(matches!(
+            registry.resolve(Some(&format!("t{MAX_EXTENDS_DEPTH}"))),
+            Err(ThemeError::Invalid(_))
+        ));
     }
 
     #[test]
