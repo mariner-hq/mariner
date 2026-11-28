@@ -95,7 +95,16 @@ async fn queued_job_runs_and_records_history() {
         vec!["library-1".to_owned()]
     );
 
-    let runs = service.runs(&id, 10).await.expect("runs");
+    // The verdict is persisted before the attempt-history row, so the
+    // succeeded status can land first under load; poll for the row.
+    let mut runs = service.runs(&id, 10).await.expect("runs");
+    for _ in 0..100 {
+        if !runs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        runs = service.runs(&id, 10).await.expect("runs");
+    }
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].status, "succeeded");
     assert_eq!(runs[0].summary.as_deref(), Some("done"));

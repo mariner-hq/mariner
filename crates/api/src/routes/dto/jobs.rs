@@ -28,6 +28,9 @@ pub struct JobResponse {
     /// Human label from the job catalog (falls back to `kind`).
     pub label: String,
     pub subject: Option<String>,
+    /// Display title for an item subject (when it resolves), so the queue can
+    /// show "Example Title" instead of an opaque UUID.
+    pub subject_title: Option<String>,
     /// `queued` | `running` | `succeeded` | `failed` | `cancelled`.
     pub status: String,
     pub priority: i64,
@@ -50,7 +53,8 @@ pub struct JobResponse {
 }
 
 impl JobResponse {
-    /// Build a DTO from an admin list row (includes the owner's name).
+    /// Build a DTO from an admin list row (owner name + subject title joined
+    /// by the repository).
     pub fn from_list_row(row: &JobListRow, label: &str) -> Self {
         let progress = row.progress_done.and_then(|done| {
             row.progress_unit.as_ref().map(|unit| JobProgressResponse {
@@ -65,6 +69,7 @@ impl JobResponse {
             kind: row.kind.clone(),
             label: label.to_owned(),
             subject: row.subject.clone(),
+            subject_title: row.subject_title.clone(),
             status: row.status.as_str().to_owned(),
             priority: row.priority,
             attempts: row.attempts,
@@ -79,6 +84,53 @@ impl JobResponse {
             created_at: row.created_at,
             started_at: row.started_at,
             finished_at: row.finished_at,
+        }
+    }
+}
+
+/// Aggregate queue state for the admin header.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct JobSummaryResponse {
+    pub queued: i64,
+    /// Queued jobs parked by the politeness gate.
+    pub waiting: i64,
+    pub running: i64,
+    pub succeeded: i64,
+    pub failed: i64,
+    pub cancelled: i64,
+    pub total: i64,
+    /// Kinds present in the retained history (the kind filter's options).
+    pub kinds: Vec<JobKindOptionResponse>,
+}
+
+/// One selectable kind in the queue's kind filter.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct JobKindOptionResponse {
+    pub kind: String,
+    pub label: String,
+}
+
+impl JobSummaryResponse {
+    pub fn from_summary(
+        summary: &mariner_core::services::QueueSummary,
+        label_for: impl Fn(&str) -> Option<&'static str>,
+    ) -> Self {
+        Self {
+            queued: summary.queued,
+            waiting: summary.waiting,
+            running: summary.running,
+            succeeded: summary.succeeded,
+            failed: summary.failed,
+            cancelled: summary.cancelled,
+            total: summary.total,
+            kinds: summary
+                .kinds
+                .iter()
+                .map(|kind| JobKindOptionResponse {
+                    kind: kind.clone(),
+                    label: label_for(kind).unwrap_or(kind.as_str()).to_owned(),
+                })
+                .collect(),
         }
     }
 }

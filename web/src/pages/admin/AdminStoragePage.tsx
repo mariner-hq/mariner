@@ -1,7 +1,9 @@
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Banner } from "@/components/ui/Banner";
 import { Badge } from "@/components/ui/Badge";
+import { DOWNLOAD_STATUS_TONE } from "@/components/downloads/status";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
@@ -30,6 +32,7 @@ export function AdminStoragePage() {
   } = useAdminDownloads();
   const deleteDownload = useDeleteAdminDownload();
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AdminDownloadResponse | null>(null);
 
   if (isPending) {
     return (
@@ -142,6 +145,7 @@ export function AdminStoragePage() {
             <TableHeader>
               <TableRow>
                 <TableHead>{strings.admin.storageReal.size}</TableHead>
+                <TableHead>{strings.admin.storageReal.status}</TableHead>
                 <TableHead>{strings.admin.storageReal.user}</TableHead>
                 <TableHead>{strings.admin.storageReal.expires}</TableHead>
                 <TableHead>
@@ -154,12 +158,10 @@ export function AdminStoragePage() {
                 <DownloadRow
                   key={download.id}
                   download={download}
-                  onDelete={() =>
-                    deleteDownload.mutate(download.id, {
-                      onError: (err) =>
-                        setDeleteError(isApiError(err) ? err.message : strings.common.unknownError),
-                    })
-                  }
+                  onDelete={() => {
+                    setDeleteError(null);
+                    setDeleteTarget(download);
+                  }}
                   deleting={deleteDownload.isPending}
                 />
               ))}
@@ -172,6 +174,29 @@ export function AdminStoragePage() {
           </p>
         )}
       </section>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={strings.admin.storageReal.deleteDownloadTitle(deleteTarget?.title ?? "")}
+        description={strings.admin.storageReal.deleteDownloadBody(deleteTarget?.username ?? "")}
+        confirmLabel={strings.admin.storageReal.deleteDownload}
+        busyLabel={strings.admin.storageReal.deletingDownload}
+        busy={deleteDownload.isPending}
+        error={deleteError !== null}
+        errorMessage={deleteError ?? undefined}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          setDeleteError(null);
+          deleteDownload.mutate(deleteTarget.id, {
+            onError: (err) =>
+              setDeleteError(isApiError(err) ? err.message : strings.common.unknownError),
+            onSettled: () => setDeleteTarget(null),
+          });
+        }}
+      />
     </AdminPageLayout>
   );
 }
@@ -181,13 +206,26 @@ function DownloadRow({ download, onDelete, deleting }: { download: AdminDownload
     <TableRow>
       <TableCell>
         <span className="block text-on-surface">{download.title}</span>
-        <span className="block text-xs text-on-surface-variant">{formatBytes(download.size)}</span>
+        <span className="block text-xs text-on-surface-variant">
+          {download.size != null
+            ? formatBytes(download.size)
+            : strings.downloads.estimated(formatBytes(download.estimated_bytes))}
+        </span>
+      </TableCell>
+      <TableCell>
+        <Badge variant={DOWNLOAD_STATUS_TONE[download.status] ?? "muted"} dot>
+          {strings.downloads.statusLabels[download.status] ?? download.status}
+        </Badge>
       </TableCell>
       <TableCell>{download.username}</TableCell>
       <TableCell>
         <span className="flex items-center gap-2">
-          {formatRelativeTime(download.expires_at)}
-          {!download.file_exists && <Badge variant="destructive">{strings.admin.storageReal.fileMissing}</Badge>}
+          {download.expires_at != null
+            ? formatRelativeTime(download.expires_at)
+            : strings.admin.storageReal.never}
+          {download.status === "ready" && !download.file_exists && (
+            <Badge variant="destructive">{strings.admin.storageReal.fileMissing}</Badge>
+          )}
         </span>
       </TableCell>
       <TableCell className="text-right">

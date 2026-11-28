@@ -345,6 +345,39 @@ cache_dir = "./data/downloads"
 # Environment variable: MARINER_DOWNLOADS__TTL_SECONDS
 ttl_seconds = 86400
 
+# Concurrent prepared copies. One encode at a time keeps small boxes responsive;
+# queued copies wait and yield while a live transcode is playing.
+# Default: 1
+# Environment variable: MARINER_DOWNLOADS__MAX_CONCURRENT
+max_concurrent = 1
+
+# Maximum copies one account may have queued or preparing at once (0 = unlimited).
+# Stops one account from occupying the whole queue with tier/codec permutations.
+# Requesting an existing copy is still deduped and allowed.
+# Default: 4
+# Environment variable: MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER
+max_in_flight_per_user = 4
+
+# ffmpeg thread cap for one prepared copy. 0 = auto (min(4, cores / 2)).
+# Environment variable: MARINER_DOWNLOADS__THREADS
+threads = 0
+
+# Per-user cap over ready + reserved download bytes (0 = unlimited).
+# Default: 53687091200 (50 GiB)
+# Environment variable: MARINER_DOWNLOADS__MAX_BYTES_PER_USER
+max_bytes_per_user = 53687091200
+
+# Free-space floor: a copy is refused rather than consuming the last bytes.
+# Default: 2147483648 (2 GiB)
+# Environment variable: MARINER_DOWNLOADS__MIN_FREE_BYTES
+min_free_bytes = 2147483648
+
+# Global download cache budget (0 = unlimited). The maintenance pass evicts the
+# oldest ready copies when the budget is exceeded.
+# Default: 107374182400 (100 GiB)
+# Environment variable: MARINER_DOWNLOADS__MAX_CACHE_BYTES
+max_cache_bytes = 107374182400
+
 # ── [images] ──────────────────────────────────────────────────────────────────
 # Local artwork cache configuration (ADR-068).
 # Posters, backdrops, and episode stills are served through a local

@@ -25,12 +25,22 @@ const DOWNLOAD = {
   user_id: "u-1",
   media_item_id: "item-1",
   title: "Example Title",
-  device_id: "dev-1",
-  file_size: 1_230_000_000,
+  device_label: "Chrome · Linux",
+  status: "ready",
+  job_id: "job-1",
+  progress: { done: 100, total: 100, unit: "us", percent: 100, rate: 1 },
+  waiting_reason: null,
   tier_name: "1080p",
+  container: "mp4",
+  video_codec: "h264",
+  audio_codec: "aac",
   subtitle_track_id: "sub-1",
+  file_size: 1_230_000_000,
+  estimated_bytes: 1_300_000_000,
   created_at: 1_700_000_000,
+  ready_at: 1_700_000_100,
   expires_at: 1_700_086_400,
+  error: null,
 };
 
 describe("DownloadsPage", () => {
@@ -43,6 +53,12 @@ describe("DownloadsPage", () => {
     renderWithProvider(<DownloadsPage />);
     expect(await screen.findByText("Example Title")).toBeInTheDocument();
     expect(screen.getByText(/1080p/)).toBeInTheDocument();
+  });
+
+  it("renders a ready row with no expiry as 'No expiry'", async () => {
+    listMock.mockResolvedValue(apiOk([{ ...DOWNLOAD, expires_at: null }]));
+    renderWithProvider(<DownloadsPage />);
+    expect(await screen.findByText(/No expiry/)).toBeInTheDocument();
   });
 
   it("shows the empty state when there are no downloads", async () => {

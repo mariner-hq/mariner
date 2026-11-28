@@ -29,7 +29,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List every download across all users (expired included). Admin only. */
+        /** Every download across all users (expired included). Admin only. */
         get: operations["list_admin_downloads"];
         put?: never;
         post?: never;
@@ -49,10 +49,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Delete any download record (owner check bypassed) and its cache file.
-         *     Admin only.
-         */
+        /** Delete any download (owner check bypassed) and its artifact. Admin only. */
         delete: operations["delete_admin_download"];
         options?: never;
         head?: never;
@@ -176,6 +173,23 @@ export interface paths {
         };
         /** List jobs newest-first, optionally filtered. */
         get: operations["list_jobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/jobs/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Aggregate counts for the queue header. */
+        get: operations["queue_summary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -984,11 +998,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List active downloads for the authenticated user.
-         * @description Optionally filtered by `device_id` query parameter. When no device_id
-         *     is provided, returns downloads across all devices.
-         */
+        /** The caller's downloads, newest first, with live preparation state. */
         get: operations["list_downloads"];
         put?: never;
         post?: never;
@@ -1008,8 +1018,25 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete a download record and its cached file. */
+        /** Cancel (if needed) and remove a download and its artifact. */
         delete: operations["delete_download"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/downloads/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a queued/running preparation. Idempotent for terminal jobs. */
+        post: operations["cancel_download"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1022,15 +1049,27 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Serve a cached download file.
-         * @description Returns the file with `Content-Disposition: attachment` so browsers
-         *     and mobile clients download rather than display. Supports Range
-         *     requests for resumable downloads.
-         */
+        /** Serve a ready prepared copy. */
         get: operations["serve_download"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/downloads/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry a failed/cancelled preparation in place. */
+        post: operations["retry_download"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1279,13 +1318,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Request a download for a media item.
-         * @description Transcodes the source file to the selected quality tier (from
-         *     `GET /items/{id}/download/options`; defaults to 720p) as h264+AAC mp4,
-         *     optionally burning in one of the item's existing subtitle tracks, caches the
-         *     result, and returns download metadata.
-         */
+        /** Enqueue a prepared copy. Returns immediately with the job's live state. */
         post: operations["request_download"];
         delete?: never;
         options?: never;
@@ -1300,11 +1333,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * The quality tiers available for an item's download, given its source
-         *     resolution.
-         */
+        /** The item's download options: source file, quality ladder, codecs. */
         get: operations["download_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{id}/download/original": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve the original source file as an attachment, regardless of playability. */
+        get: operations["serve_original"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3342,23 +3389,35 @@ export interface components {
         };
         /** @description A download row as exposed to admins (any user, expired included). */
         AdminDownloadResponse: {
+            container: string;
             /** Format: int64 */
             created_at: number;
-            device_id: string;
+            device_id?: string | null;
+            device_label?: string | null;
             /** Format: int64 */
-            expires_at: number;
+            estimated_bytes: number;
+            /**
+             * Format: int64
+             * @description `None` means the copy never expires (`downloads.ttl_seconds = 0`).
+             */
+            expires_at?: number | null;
             file_exists: boolean;
             id: string;
             item_id: string;
-            /** Format: int64 */
-            size: number;
-            /** @description Subtitle track burned into the video, if one was selected. */
+            ready: boolean;
+            /**
+             * Format: int64
+             * @description Artifact size once prepared (`None` while queued/preparing).
+             */
+            size?: number | null;
+            /** @description `queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`. */
+            status: string;
             subtitle_track_id?: string | null;
-            /** @description Quality tier name from the shared HLS ladder, if chosen. */
-            tier_name?: string | null;
+            tier_name: string;
             title: string;
             user_id: string;
             username: string;
+            video_codec: string;
         };
         /** @description Rich watch stats for one user — the admin user-detail Stats tab. */
         AdminUserStatsResponse: {
@@ -3720,44 +3779,92 @@ export interface components {
             /** Format: int64 */
             used_bytes: number;
         };
-        /**
-         * @description The download options for an item — the quality tiers available given the
-         *     source resolution.
-         */
+        /** @description One encodable video codec. */
+        DownloadCodecResponse: {
+            container: string;
+            /** @description True when this copy will be encoded on the GPU. */
+            hardware: boolean;
+            label: string;
+            video_codec: string;
+        };
+        /** @description The download options for an item: original file, quality ladder and codecs. */
         DownloadOptionsResponse: {
+            codecs: components["schemas"]["DownloadCodecResponse"][];
+            original?: null | components["schemas"]["DownloadOriginalResponse"];
             tiers: components["schemas"]["DownloadTierResponse"][];
         };
-        DownloadRequest: {
-            device_id: string;
-            /**
-             * @description A subtitle track to burn into the video, from the item's existing
-             *     tracks. Omitted = no burned subtitles.
-             */
-            subtitle_track_id?: string | null;
-            /**
-             * @description Quality tier name (from `GET /items/{id}/download/options`). Omitted =
-             *     720p (or the best rung for below-ladder sources).
-             */
-            tier?: string | null;
+        /** @description The source file as offered by the download dialog. */
+        DownloadOriginalResponse: {
+            audio_codec?: string | null;
+            container?: string | null;
+            content_type: string;
+            /** Format: double */
+            duration_seconds?: number | null;
+            filename: string;
+            /** Format: int64 */
+            size_bytes: number;
+            video_codec?: string | null;
         };
-        /** @description A download record as exposed over the API. */
+        /** @description Numeric progress of a download preparation. */
+        DownloadProgressResponse: {
+            /** Format: int64 */
+            done: number;
+            /** Format: double */
+            percent?: number | null;
+            /** Format: double */
+            rate?: number | null;
+            /** Format: int64 */
+            total?: number | null;
+            /** @description `us` | `bytes` | `items` | `percent`. */
+            unit: string;
+        };
+        DownloadRequest: {
+            /** @description An existing subtitle track to burn in. Omitted = none. */
+            subtitle_track_id?: string | null;
+            /** @description Quality tier name (from the options endpoint). Omitted = 720p. */
+            tier?: string | null;
+            /** @description Video codec from the options endpoint. Omitted = H.264. */
+            video_codec?: string | null;
+        };
+        /** @description A download as exposed over the API: artifact + live preparation state. */
         DownloadResponse: {
+            audio_codec: string;
+            container: string;
             /** Format: int64 */
             created_at: number;
-            device_id: string;
+            /** @description The device that requested it (cosmetic snapshot). */
+            device_label?: string | null;
+            /** @description The preparation's failure reason, when it failed. */
+            error?: string | null;
+            /**
+             * Format: int64
+             * @description Admission estimate (also the reservation while unfinished).
+             */
+            estimated_bytes: number;
+            /**
+             * Format: int64
+             * @description `None` means the copy never expires (`downloads.ttl_seconds = 0`).
+             *     Sending `i64::MAX` would overflow JS `Date` in the web client.
+             */
+            expires_at?: number | null;
             /** Format: int64 */
-            expires_at: number;
-            /** Format: int64 */
-            file_size: number;
+            file_size?: number | null;
             id: string;
+            job_id?: string | null;
             media_item_id: string;
-            /** @description Subtitle track burned into the video, if one was selected. */
+            progress?: null | components["schemas"]["DownloadProgressResponse"];
+            /** Format: int64 */
+            ready_at?: number | null;
+            /** @description `queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`. */
+            status: string;
             subtitle_track_id?: string | null;
-            /** @description Quality tier name from the shared HLS ladder (e.g. `"720p"`), if chosen. */
-            tier_name?: string | null;
+            tier_name: string;
             /** @description The media item's effective display title. */
             title: string;
             user_id: string;
+            video_codec: string;
+            /** @description `playback_active` when the preparation is parked behind playback. */
+            waiting_reason?: string | null;
         };
         /** @description One selectable download quality tier. */
         DownloadTierResponse: {
@@ -4174,6 +4281,11 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        /** @description One selectable kind in the queue's kind filter. */
+        JobKindOptionResponse: {
+            kind: string;
+            label: string;
+        };
         /** @description A registered task kind (the admin UI's dropdown). */
         JobKindResponse: {
             /** @description Per-kind in-flight limit when queueable. */
@@ -4247,6 +4359,11 @@ export interface components {
             /** @description `queued` | `running` | `succeeded` | `failed` | `cancelled`. */
             status: string;
             subject?: string | null;
+            /**
+             * @description Display title for an item subject (when it resolves), so the queue can
+             *     show "Example Title" instead of an opaque UUID.
+             */
+            subject_title?: string | null;
             /** @description `playback_active` when parked by the politeness gate. */
             waiting_reason?: string | null;
         };
@@ -4263,6 +4380,28 @@ export interface components {
             /** @description `succeeded` | `failed` | `cancelled` | `interrupted`. */
             status: string;
             summary?: string | null;
+        };
+        /** @description Aggregate queue state for the admin header. */
+        JobSummaryResponse: {
+            /** Format: int64 */
+            cancelled: number;
+            /** Format: int64 */
+            failed: number;
+            /** @description Kinds present in the retained history (the kind filter's options). */
+            kinds: components["schemas"]["JobKindOptionResponse"][];
+            /** Format: int64 */
+            queued: number;
+            /** Format: int64 */
+            running: number;
+            /** Format: int64 */
+            succeeded: number;
+            /** Format: int64 */
+            total: number;
+            /**
+             * Format: int64
+             * @description Queued jobs parked by the politeness gate.
+             */
+            waiting: number;
         };
         /**
          * @description A structured, type-tagged library entry — the only shape browse/listing
@@ -5942,15 +6081,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Invalid id */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
         };
     };
     get_duplicates: {
@@ -6210,6 +6340,35 @@ export interface operations {
             };
             /** @description Invalid status or owner id */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    queue_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queue counts by status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobSummaryResponse"];
+                };
+            };
+            /** @description Admin only */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8523,17 +8682,14 @@ export interface operations {
     };
     list_downloads: {
         parameters: {
-            query?: {
-                /** @description Filter by device ID */
-                device_id?: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description List of active downloads */
+            /** @description The caller's downloads */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8581,6 +8737,47 @@ export interface operations {
             };
         };
     };
+    cancel_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Download record ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current download state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadResponse"];
+                };
+            };
+            /** @description Download not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No active preparation to cancel */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     serve_download: {
         parameters: {
             query?: never;
@@ -8593,7 +8790,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Download file */
+            /** @description Prepared copy attachment */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8607,8 +8804,58 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Download is still being prepared */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Invalid id */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    retry_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Download record ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current download state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadResponse"];
+                };
+            };
+            /** @description Download not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The download is already ready or not retryable */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9162,8 +9409,8 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Download ready */
-            200: {
+            /** @description Preparation queued */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9178,8 +9425,44 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Invalid id, unknown tier, or unburnable subtitle */
+            /** @description Item must be probed first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Per-user download quota exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid tier/codec or unburnable subtitle */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The download queue is full */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not enough disk space */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9201,7 +9484,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Available download quality tiers */
+            /** @description Available download options */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9210,8 +9493,8 @@ export interface operations {
                     "application/json": components["schemas"]["DownloadOptionsResponse"];
                 };
             };
-            /** @description Not authenticated */
-            401: {
+            /** @description Item not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9219,7 +9502,37 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Item not found */
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    serve_original: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Original file attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item or source file not found */
             404: {
                 headers: {
                     [name: string]: unknown;

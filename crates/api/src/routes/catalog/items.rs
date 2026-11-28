@@ -231,24 +231,43 @@ mod tests {
         let t = now_secs();
         let dl_path = download_dir.path().join("cached.mp4");
         std::fs::write(&dl_path, b"cached bytes").expect("write cached file");
-        let dl = mariner_core::models::download::insert(
+        let dl_id = mariner_core::DownloadId::new();
+        mariner_core::models::download::insert(
             &db.handle,
-            mariner_core::DownloadId::new(),
             &NewDownload {
+                id: dl_id.clone(),
                 user_id: admin.id.clone(),
                 media_item_id: item.id.clone(),
-                device_id: "phone-a".to_owned(),
-                file_path: dl_path.to_string_lossy().to_string(),
-                file_size: 12,
-                tier_name: None,
+                job_id: None,
+                device_id: None,
+                device_label: Some("phone-a".to_owned()),
+                requested_session_id: None,
+                tier_name: "720p".to_owned(),
+                width: 1280,
+                height: 720,
+                video_bitrate_kbps: 2800,
+                container: "mp4".to_owned(),
+                video_codec: "h264".to_owned(),
+                audio_codec: "aac".to_owned(),
                 subtitle_track_id: None,
+                rendition_hash: "hash".to_owned(),
+                estimated_bytes: 12,
                 created_at: t,
                 expires_at: t + 86400,
             },
         )
         .await
         .expect("insert download");
-        let _ = dl;
+        mariner_core::models::download::mark_ready(
+            &db.handle,
+            &dl_id,
+            &dl_path.to_string_lossy(),
+            12,
+            t,
+            t + 86400,
+        )
+        .await
+        .expect("mark ready");
 
         // Server-owned caches that must be cleaned up.
         let subtitle_file = subtitle_dir.path().join(item.id.to_string()).join("1.vtt");

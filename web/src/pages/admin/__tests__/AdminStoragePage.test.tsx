@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -48,11 +48,18 @@ const DOWNLOADS: AdminDownloadResponse[] = [
     title: "Example Title",
     size: 2_000,
     file_exists: true,
+    status: "ready",
     created_at: 1_700_000_000,
     expires_at: 1_800_000_000,
     user_id: "u-1",
     username: "ahmed",
     device_id: "dev-1",
+    device_label: "Chrome · Linux",
+    estimated_bytes: 4_000_000,
+    ready: true,
+    tier_name: "1080p",
+    container: "mp4",
+    video_codec: "h264",
   },
 ];
 
@@ -116,6 +123,11 @@ describe("AdminStoragePage", () => {
     renderAdminStorage();
 
     fireEvent.click(await screen.findByRole("button", { name: strings.admin.storageReal.deleteDownload }));
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: strings.admin.storageReal.deleteDownload,
+      }),
+    );
 
     await waitFor(() => expect(downloadsDeleteMock).toHaveBeenCalledWith("dl-1"));
   });
@@ -126,6 +138,35 @@ describe("AdminStoragePage", () => {
     renderAdminStorage();
 
     expect(await screen.findByText(strings.admin.storageReal.fileMissing)).toBeInTheDocument();
+  });
+
+  it("shows Preparing, not File missing, while a copy is still being prepared", async () => {
+    storageGetMock.mockResolvedValue(apiOk(STORAGE));
+    downloadsGetMock.mockResolvedValue(
+      apiOk([
+        {
+          ...DOWNLOADS[0],
+          ready: false,
+          status: "preparing",
+          size: null,
+          file_exists: false,
+        },
+      ]),
+    );
+    renderAdminStorage();
+
+    expect(
+      await screen.findByText(strings.downloads.statusLabels.preparing),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(strings.admin.storageReal.fileMissing)).not.toBeInTheDocument();
+  });
+
+  it("renders a never-expiring download as Never", async () => {
+    storageGetMock.mockResolvedValue(apiOk(STORAGE));
+    downloadsGetMock.mockResolvedValue(apiOk([{ ...DOWNLOADS[0], expires_at: null }]));
+    renderAdminStorage();
+
+    expect(await screen.findByText(strings.admin.storageReal.never)).toBeInTheDocument();
   });
 
   it("shows the inline retry surface when the downloads query fails", async () => {
@@ -154,6 +195,11 @@ describe("AdminStoragePage", () => {
     renderAdminStorage();
 
     fireEvent.click(await screen.findByRole("button", { name: strings.admin.storageReal.deleteDownload }));
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: strings.admin.storageReal.deleteDownload,
+      }),
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent("download not found");
   });

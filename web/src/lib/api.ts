@@ -93,9 +93,14 @@ export function isApiError(error: unknown): error is ApiErrorBody {
  * without a non-null assertion.
  */
 export function assertOk<T>(
-  result: { data?: T; error?: ApiErrorBody },
+  result: { data?: T; error?: ApiErrorBody; response?: Response },
 ): T {
   if (result.error) throw result.error;
-  if (result.data === undefined) throw new ApiError("no_data", "No data in response");
+  if (result.data === undefined) {
+    // 204 is success with intentionally no body (every DELETE in the API).
+    // Do not turn a completed delete into a client-side error.
+    if (result.response?.status === 204) return undefined as T;
+    throw new ApiError("no_data", "No data in response");
+  }
   return result.data;
 }

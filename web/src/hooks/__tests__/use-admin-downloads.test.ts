@@ -31,11 +31,18 @@ const DOWNLOADS: AdminDownloadResponse[] = [
     title: "Example Title",
     size: 2_000,
     file_exists: true,
+    status: "ready",
     created_at: 1_700_000_000,
     expires_at: 1_800_000_000,
     user_id: "u-1",
     username: "ahmed",
     device_id: "dev-1",
+    device_label: "Chrome · Linux",
+    estimated_bytes: 4_000_000,
+    ready: true,
+    tier_name: "1080p",
+    container: "mp4",
+    video_codec: "h264",
   },
 ];
 
