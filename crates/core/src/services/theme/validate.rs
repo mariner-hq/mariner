@@ -298,6 +298,9 @@ fn scope_selector(selector: &str, id: &str) -> Result<String, ThemeError> {
         )));
     }
     let scope = format!("html[data-theme=\"{id}\"]");
+    if selector.starts_with(&scope) {
+        return Ok(selector.to_owned());
+    }
     if selector == "html" || selector == ":root" {
         Ok(scope)
     } else {

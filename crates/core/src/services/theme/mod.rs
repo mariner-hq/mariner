@@ -207,6 +207,17 @@ mod tests {
         let css = manifest.css.expect("sanitized css");
         assert!(css.contains("html[data-theme=\"x\"] body{color:#fff;background:#000;}"));
         assert!(css.contains("html[data-theme=\"x\"] a:hover,html[data-theme=\"x\"]{"));
+        let reparsed = parse_manifest(
+            &serde_json::json!({
+                "schema": 1,
+                "id": "x",
+                "name": "X",
+                "css": css,
+            })
+            .to_string(),
+        )
+        .expect("sanitized css reparses");
+        assert_eq!(reparsed.css.as_deref(), Some(css.as_str()));
     }
 
     #[test]
