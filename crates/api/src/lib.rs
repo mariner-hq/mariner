@@ -46,8 +46,8 @@ use mariner_core::services::{
     PartyService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool, ProfileService,
     QueueService, RemuxService, ScheduleService, SchedulerService, SearchService, SettingsService,
     ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService,
-    SystemService, ThemeRegistry, TranscodeService, TrickplayService, TrickplayWorkerPool,
-    UserService, WebhookService,
+    SystemService, ThemeRegistry, ThemeService, TranscodeService, TrickplayService,
+    TrickplayWorkerPool, UserService, WebhookService,
 };
 use mariner_core::Mechanism;
 use sqlx::SqlitePool;
@@ -308,6 +308,9 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::webhooks::delete_webhook,
         routes::theme::list_themes,
         routes::theme::theme_boot_script,
+        routes::theme::import_theme,
+        routes::theme::activate_theme,
+        routes::theme::delete_theme,
     ),
     components(
         schemas(
@@ -451,6 +454,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::libraries::ScheduleRequest,
             routes::webhooks::CreateWebhookRequest,
             routes::dto::ThemeSummaryResponse,
+            routes::theme::ImportThemeRequest,
             ErrorBody
         )
     ),
@@ -632,8 +636,9 @@ pub struct AppState {
     pub config_store: std::sync::Arc<ConfigStore>,
     /// Runtime settings management (read/apply/reset).
     pub settings_service: SettingsService,
-    /// Appearance theme packages: built-in catalog + boot payload.
-    pub theme_registry: Arc<ThemeRegistry>,
+    /// Appearance theme packages: built-in catalog, uploads, and the active
+    /// selection. The boot payload and admin surface read through it.
+    pub theme_service: ThemeService,
     /// Database backups (snapshot/list/delete/restore).
     pub backup_service: BackupService,
     /// Per-library scan scheduling.
@@ -805,7 +810,7 @@ impl AppState {
                 mariner_core::config::Config::default(),
                 std::collections::HashMap::new(),
             ))),
-            theme_registry: Arc::new(ThemeRegistry::builtin()),
+            theme_service: ThemeService::new(pool.clone(), ThemeRegistry::builtin()),
             backup_service: BackupService::new(
                 pool.clone(),
                 std::path::PathBuf::from("./data/mariner.db"),
@@ -934,6 +939,7 @@ impl AppState {
         self.download_service = self.download_service.with_write_actor(h.clone());
         self.override_service = self.override_service.with_write_actor(h.clone());
         self.subtitle_service = self.subtitle_service.with_write_actor(h.clone());
+        self.theme_service = self.theme_service.with_write_actor(h.clone());
         self
     }
 
@@ -1075,9 +1081,9 @@ impl AppState {
 }
 
 /// Allow handlers to extract each service directly from `AppState`.
-impl axum::extract::FromRef<AppState> for Arc<ThemeRegistry> {
+impl axum::extract::FromRef<AppState> for ThemeService {
     fn from_ref(state: &AppState) -> Self {
-        state.theme_registry.clone()
+        state.theme_service.clone()
     }
 }
 

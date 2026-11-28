@@ -1,6 +1,10 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { ThemeProvider, useTheme } from "@/features/theming/hooks/use-theme";
+import {
+  ThemeProvider,
+  useSetThemePreview,
+  useTheme,
+} from "@/features/theming/hooks/use-theme";
 import { resolveTheme } from "@/features/theming/lib/resolve";
 import { validateThemePackage } from "@/features/theming/lib/schema";
 
@@ -14,9 +18,35 @@ const THEME = resolveTheme(
   }),
 );
 
+const PREVIEW = resolveTheme(
+  validateThemePackage({
+    schema: 1,
+    id: "preview",
+    name: "Preview",
+    tokens: { surface: "#abc" },
+    layout: { nav: "top" },
+  }),
+);
+
 function Probe() {
   const current = useTheme();
   return <span>{current ? `${current.id}:${current.layout.nav}` : "none"}</span>;
+}
+
+function PreviewProbe() {
+  const setPreview = useSetThemePreview();
+  const current = useTheme();
+  return (
+    <>
+      <button type="button" onClick={() => setPreview(PREVIEW)}>
+        Apply preview
+      </button>
+      <button type="button" onClick={() => setPreview(null)}>
+        Reset preview
+      </button>
+      <span>{current?.id ?? "none"}</span>
+    </>
+  );
 }
 
 afterEach(() => {
@@ -80,5 +110,22 @@ describe("ThemeProvider", () => {
 
     expect(screen.getByText("none")).toBeInTheDocument();
     expect(document.documentElement.dataset.theme).toBeUndefined();
+  });
+
+  it("applies an admin preview and restores the boot theme", () => {
+    render(
+      <ThemeProvider theme={THEME}>
+        <PreviewProbe />
+      </ThemeProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply preview" }));
+    expect(screen.getByText("preview")).toBeInTheDocument();
+    expect(document.documentElement.dataset.theme).toBe("preview");
+    expect(document.documentElement.dataset.nav).toBe("top");
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset preview" }));
+    expect(screen.getByText("test")).toBeInTheDocument();
+    expect(document.documentElement.dataset.theme).toBe("test");
   });
 });

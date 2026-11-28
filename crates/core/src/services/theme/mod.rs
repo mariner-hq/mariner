@@ -5,9 +5,17 @@
 //! has no runtime file dependency; uploaded packages will use the same
 //! registry when persistence lands.
 
+use crate::profile::ProfileKind;
+use mariner_db::models::theme as theme_model;
+use mariner_db::models::ModelError;
+use mariner_db::write_actor::WriteActorHandle;
 use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use thiserror::Error;
+use tokio::sync::RwLock;
+use tracing::warn;
 
 /// The manifest schema this binary understands. A package with a newer schema
 /// fails loudly instead of half-rendering.
@@ -31,6 +39,27 @@ const MARINER_DARK: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../themes/mariner-dark.json"
 ));
+const KID: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../themes/kid.json"
+));
+const GRANDPARENT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../themes/grandparent.json"
+));
+const HIGH_CONTRAST: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../themes/high-contrast.json"
+));
+const TURTLE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../themes/turtle.json"
+));
+
+/// Every built-in package, in catalog order. The first is the default; the
+/// persona packs (`kid`, `grandparent`) resolve from `profile.kind`; the
+/// accessibility packs are selectable server-wide.
+const BUILTIN_MANIFESTS: [&str; 5] = [MARINER_DARK, KID, GRANDPARENT, HIGH_CONTRAST, TURTLE];
 
 /// A raw theme package as authored on disk. `layout` and `capabilities` are
 /// optional so a package can inherit them through `extends`.
@@ -115,12 +144,22 @@ pub struct ResolvedTheme {
     pub capabilities: ThemeCapabilities,
 }
 
-/// List-page projection for the read-only theme catalog.
+/// Where a package came from.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeSource {
+    Builtin,
+    Upload,
+}
+
+/// List-page projection for the theme catalog.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ThemeSummary {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
+    pub source: ThemeSource,
+    pub active: bool,
 }
 
 /// Theme loading/resolution failures.
@@ -136,6 +175,14 @@ pub enum ThemeError {
     Cycle(String),
     #[error("theme `{child}` extends unknown theme `{parent}`")]
     UnknownParent { child: String, parent: String },
+    #[error("theme writes are unavailable")]
+    Unavailable,
+    #[error(transparent)]
+    Repository(#[from] ModelError),
+    #[error("built-in theme `{0}` cannot be modified")]
+    Builtin(String),
+    #[error("active theme `{0}` cannot be deleted")]
+    Active(String),
 }
 
 /// In-process registry of theme packages. Phase 1 holds built-ins only; the
@@ -147,26 +194,55 @@ pub struct ThemeRegistry {
 }
 
 impl ThemeRegistry {
-    /// Parse the embedded built-ins. Used by tests and by [`Self::builtin`].
+    /// Parse and validate every embedded package, then verify each `extends`
+    /// chain. Used by tests and by [`Self::builtin`].
     pub fn try_builtin() -> Result<Self, ThemeError> {
-        let theme = parse_manifest(MARINER_DARK)?;
-        let default_id = DEFAULT_THEME_ID.to_owned();
-        if theme.id != default_id {
+        let themes = BUILTIN_MANIFESTS
+            .iter()
+            .map(|raw| parse_manifest(raw))
+            .collect::<Result<Vec<_>, _>>()?;
+        if !themes.iter().any(|theme| theme.id == DEFAULT_THEME_ID) {
             return Err(ThemeError::Invalid(format!(
-                "default theme id `{default_id}` missing (found `{}`)",
-                theme.id
+                "default theme id `{DEFAULT_THEME_ID}` missing"
             )));
         }
-        Ok(Self {
-            themes: vec![theme],
-            default_id,
-        })
+        let registry = Self::from_manifests(themes, DEFAULT_THEME_ID);
+        for theme in registry.list() {
+            registry.resolve(Some(theme.id.as_str()))?;
+        }
+        Ok(registry)
     }
 
     /// Startup constructor: a checked-in manifest that fails to parse is a
     /// build invariant violation, so fail fast rather than serve a broken UI.
     pub fn builtin() -> Self {
         Self::try_builtin().unwrap_or_else(|err| panic!("invalid built-in theme manifest: {err}"))
+    }
+
+    /// Build a registry from already-parsed packages. `default_id` may name a
+    /// missing package; resolution falls back to the first entry.
+    pub fn from_manifests(themes: Vec<ThemeManifest>, default_id: impl Into<String>) -> Self {
+        Self {
+            themes,
+            default_id: default_id.into(),
+        }
+    }
+
+    /// Add packages to the registry (uploaded rows).
+    pub fn with_themes(mut self, themes: impl IntoIterator<Item = ThemeManifest>) -> Self {
+        self.themes.extend(themes);
+        self
+    }
+
+    /// Select the default package.
+    pub fn with_default(mut self, id: impl Into<String>) -> Self {
+        self.default_id = id.into();
+        self
+    }
+
+    /// The selected package id.
+    pub fn default_id(&self) -> &str {
+        &self.default_id
     }
 
     /// Every registered package, in declaration order.
@@ -199,7 +275,8 @@ impl ThemeRegistry {
         self.resolve_chain(start, &mut BTreeSet::new())
     }
 
-    /// List-page summaries.
+    /// List-page summaries (built-in entries; the service adds upload source
+    /// information for the full catalog).
     pub fn summaries(&self) -> Vec<ThemeSummary> {
         self.themes
             .iter()
@@ -207,6 +284,8 @@ impl ThemeRegistry {
                 id: theme.id.clone(),
                 name: theme.name.clone(),
                 description: theme.description.clone(),
+                source: ThemeSource::Builtin,
+                active: theme.id == self.default_id,
             })
             .collect()
     }
@@ -258,7 +337,190 @@ impl ThemeRegistry {
     }
 }
 
-fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
+/// DB-backed catalog: built-ins plus uploaded packages and the active
+/// selection. The manifest cache is invalidated by every mutation.
+#[derive(Clone)]
+pub struct ThemeService {
+    pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
+    builtins: ThemeRegistry,
+    cache: Arc<RwLock<Option<Arc<ThemeRegistry>>>>,
+}
+
+impl ThemeService {
+    /// Build the service around the embedded built-ins. Call
+    /// [`Self::with_write_actor`] before any mutation.
+    pub fn new(pool: SqlitePool, builtins: ThemeRegistry) -> Self {
+        Self {
+            pool,
+            write_actor: None,
+            builtins,
+            cache: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    /// Attach the write actor — every upload/selection write goes through it.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    /// The full catalog with source/active flags.
+    pub async fn list(&self) -> Result<Vec<ThemeSummary>, ThemeError> {
+        let registry = self.registry().await?;
+        let active = registry.default_id();
+        let builtin_ids: BTreeSet<&str> = self
+            .builtins
+            .list()
+            .iter()
+            .map(|theme| theme.id.as_str())
+            .collect();
+        Ok(registry
+            .list()
+            .iter()
+            .map(|theme| ThemeSummary {
+                id: theme.id.clone(),
+                name: theme.name.clone(),
+                description: theme.description.clone(),
+                source: if builtin_ids.contains(theme.id.as_str()) {
+                    ThemeSource::Builtin
+                } else {
+                    ThemeSource::Upload
+                },
+                active: theme.id.as_str() == active,
+            })
+            .collect())
+    }
+
+    /// The resolved active package (the boot payload's source).
+    pub async fn active_theme(&self) -> Result<ResolvedTheme, ThemeError> {
+        self.active_theme_for(None).await
+    }
+
+    /// The package for a viewer: persona packs win over the server selection,
+    /// falling back to the active package when the pack is absent.
+    pub async fn active_theme_for(
+        &self,
+        kind: Option<ProfileKind>,
+    ) -> Result<ResolvedTheme, ThemeError> {
+        let registry = self.registry().await?;
+        let persona = match kind {
+            Some(ProfileKind::Kid) => Some("kid"),
+            Some(ProfileKind::Grandparent) => Some("grandparent"),
+            _ => None,
+        };
+        let id = persona
+            .filter(|id| registry.get(id).is_some())
+            .unwrap_or_else(|| registry.default_id());
+        registry.resolve(Some(id))
+    }
+
+    /// Validate and store a manifest. Re-importing the same id updates it.
+    pub async fn import(&self, manifest_json: &str) -> Result<ThemeSummary, ThemeError> {
+        let manifest = parse_manifest(manifest_json)?;
+        if self.builtins.get(&manifest.id).is_some() {
+            return Err(ThemeError::Builtin(manifest.id));
+        }
+        let actor = self.write_actor.as_ref().ok_or(ThemeError::Unavailable)?;
+
+        // Validate the complete chain against the current uploads, replacing
+        // any previous row with this id so an update resolves the new package.
+        let rows = theme_model::find_all(&self.pool).await?;
+        let mut themes = self.builtins.list().to_vec();
+        for row in &rows {
+            if row.id == manifest.id {
+                continue;
+            }
+            match parse_manifest(&row.manifest_json) {
+                Ok(existing) => themes.push(existing),
+                Err(err) => warn!(theme = %row.id, %err, "skipping invalid uploaded theme"),
+            }
+        }
+        themes.push(manifest.clone());
+        let active = theme_model::active_id(&self.pool).await?;
+        ThemeRegistry::from_manifests(themes, active.clone())
+            .resolve(Some(manifest.id.as_str()))?;
+        let is_active = active == manifest.id;
+
+        let now = crate::util::now_secs().unwrap_or(0);
+        let row = theme_model::NewThemeRow {
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            description: manifest.description.clone(),
+            manifest_json: serde_json::to_string(&manifest)
+                .map_err(|err| ThemeError::Invalid(err.to_string()))?,
+            created_at: now,
+            updated_at: now,
+        };
+        theme_model::upsert(actor, &row).await?;
+        self.invalidate().await;
+
+        Ok(ThemeSummary {
+            id: manifest.id,
+            name: manifest.name,
+            description: manifest.description,
+            source: ThemeSource::Upload,
+            active: is_active,
+        })
+    }
+
+    /// Select a package (built-in or uploaded).
+    pub async fn activate(&self, id: &str) -> Result<(), ThemeError> {
+        let registry = self.registry().await?;
+        if registry.get(id).is_none() {
+            return Err(ThemeError::Unknown(id.to_owned()));
+        }
+        let actor = self.write_actor.as_ref().ok_or(ThemeError::Unavailable)?;
+        let now = crate::util::now_secs().unwrap_or(0);
+        theme_model::set_active(actor, id, now).await?;
+        self.invalidate().await;
+        Ok(())
+    }
+
+    /// Delete an uploaded package. Built-ins and the active package are
+    /// immutable until another theme is activated.
+    pub async fn delete(&self, id: &str) -> Result<(), ThemeError> {
+        if self.builtins.get(id).is_some() {
+            return Err(ThemeError::Builtin(id.to_owned()));
+        }
+        let active = theme_model::active_id(&self.pool).await?;
+        if active == id {
+            return Err(ThemeError::Active(id.to_owned()));
+        }
+        let actor = self.write_actor.as_ref().ok_or(ThemeError::Unavailable)?;
+        if !theme_model::delete(actor, id).await? {
+            return Err(ThemeError::Unknown(id.to_owned()));
+        }
+        self.invalidate().await;
+        Ok(())
+    }
+
+    async fn registry(&self) -> Result<Arc<ThemeRegistry>, ThemeError> {
+        if let Some(cached) = self.cache.read().await.clone() {
+            return Ok(cached);
+        }
+        let rows = theme_model::find_all(&self.pool).await?;
+        let mut themes = self.builtins.list().to_vec();
+        for row in &rows {
+            match parse_manifest(&row.manifest_json) {
+                Ok(theme) => themes.push(theme),
+                Err(err) => warn!(theme = %row.id, %err, "skipping invalid uploaded theme"),
+            }
+        }
+        let active = theme_model::active_id(&self.pool).await?;
+        let registry = Arc::new(ThemeRegistry::from_manifests(themes, active));
+        *self.cache.write().await = Some(registry.clone());
+        Ok(registry)
+    }
+
+    async fn invalidate(&self) {
+        *self.cache.write().await = None;
+    }
+}
+
+/// Parse and validate a theme package. Public because uploaded manifests and
+/// embedded built-ins go through the same gate.
+pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
     let manifest: ThemeManifest =
         serde_json::from_str(raw).map_err(|err| ThemeError::Invalid(err.to_string()))?;
     if manifest.schema != THEME_SCHEMA_VERSION {
@@ -267,23 +529,124 @@ fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
             expected: THEME_SCHEMA_VERSION,
         });
     }
-    if manifest.id.trim().is_empty() {
-        return Err(ThemeError::Invalid("id must not be empty".to_owned()));
+    if !is_valid_id(&manifest.id) {
+        return Err(ThemeError::Invalid(
+            "id must match ^[a-z0-9][a-z0-9-]*$".to_owned(),
+        ));
     }
-    if manifest.name.trim().is_empty() {
-        return Err(ThemeError::Invalid("name must not be empty".to_owned()));
+    if manifest.name.trim().is_empty() || manifest.name.len() > 120 {
+        return Err(ThemeError::Invalid(
+            "name must be 1–120 characters".to_owned(),
+        ));
     }
-    if manifest.extends.as_deref() == Some(manifest.id.as_str()) {
-        return Err(ThemeError::Cycle(manifest.id));
+    if let Some(description) = &manifest.description {
+        if description.len() > 280 {
+            return Err(ThemeError::Invalid(
+                "description must be at most 280 characters".to_owned(),
+            ));
+        }
     }
-    for key in manifest.tokens.keys() {
+    if let Some(parent) = manifest.extends.as_deref() {
+        if !is_valid_id(parent) {
+            return Err(ThemeError::Invalid(format!(
+                "extends `{parent}` is not a valid theme id"
+            )));
+        }
+        if parent == manifest.id {
+            return Err(ThemeError::Cycle(manifest.id));
+        }
+    }
+    if manifest.tokens.len() > 512 {
+        return Err(ThemeError::Invalid(
+            "a theme may declare at most 512 tokens".to_owned(),
+        ));
+    }
+    for (key, value) in &manifest.tokens {
+        if !is_valid_token_key(key) {
+            return Err(ThemeError::Invalid(format!("invalid token name: {key}")));
+        }
         if LAYOUT_OWNED_TOKENS.contains(&key.as_str()) || key.starts_with("shell-") {
             return Err(ThemeError::Invalid(format!(
                 "token `{key}` is layout-owned; use the layout role"
             )));
         }
+        if !is_safe_token_value(value) {
+            return Err(ThemeError::Invalid(format!(
+                "token `{key}` contains an unsupported value"
+            )));
+        }
+    }
+    if let Some(layout) = &manifest.layout {
+        validate_layout(layout)?;
     }
     Ok(manifest)
+}
+
+fn is_valid_id(value: &str) -> bool {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() || first.is_ascii_digit() => {
+            chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        }
+        _ => false,
+    }
+}
+
+fn is_valid_token_key(value: &str) -> bool {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {
+            chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        }
+        _ => false,
+    }
+}
+
+fn is_safe_token_value(value: &str) -> bool {
+    if value.is_empty() || value.len() > 512 {
+        return false;
+    }
+    let safe = value.chars().all(|c| {
+        c.is_ascii_alphanumeric()
+            || matches!(
+                c,
+                '#' | '%' | '.' | ',' | '(' | ')' | '*' | '+' | '/' | '\'' | '"' | '-' | ' '
+            )
+    });
+    if !safe {
+        return false;
+    }
+    let lower = value.to_ascii_lowercase();
+    !["url(", "expression(", "@import", "javascript:", "/*", "*/"]
+        .iter()
+        .any(|part| lower.contains(part))
+}
+
+fn validate_layout(layout: &ThemeLayout) -> Result<(), ThemeError> {
+    let checks: [(&str, &str, &[&str]); 9] = [
+        ("nav", &layout.nav, &["rail", "top", "tiles", "bottom"]),
+        (
+            "density",
+            &layout.density,
+            &["compact", "comfortable", "spacious"],
+        ),
+        ("content", &layout.content, &["wide", "boxed"]),
+        ("hero", &layout.hero, &["cinema", "simple", "none"]),
+        ("cards", &layout.cards, &["poster", "landscape"]),
+        ("motion", &layout.motion, &["full", "reduced"]),
+        ("chrome", &layout.chrome, &["glass", "flat"]),
+        ("focus", &layout.focus, &["subtle", "bold"]),
+        ("typeScale", &layout.type_scale, &["standard", "large"]),
+    ];
+    for (field, value, allowed) in checks {
+        if !allowed.contains(&value) {
+            return Err(ThemeError::Invalid(format!(
+                "{field} must be one of {}",
+                allowed.join(", ")
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -315,12 +678,30 @@ mod tests {
 
     #[test]
     fn builtin_manifest_parses_and_is_complete() {
-        let registry = ThemeRegistry::try_builtin().expect("built-in theme must parse");
+        let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
+        assert!(registry.list().len() >= 5);
         let theme = registry.default_theme();
         assert_eq!(theme.id, DEFAULT_THEME_ID);
         assert_eq!(theme.schema, THEME_SCHEMA_VERSION);
         assert!(theme.tokens.len() > 100, "every token must be declared");
         assert!(theme.layout.is_some());
+    }
+
+    #[test]
+    fn persona_packs_override_layout_and_capabilities() {
+        let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
+
+        let kid = registry.resolve(Some("kid")).expect("kid resolves");
+        assert_eq!(kid.layout.nav, "tiles");
+        assert_eq!(kid.layout.focus, "bold");
+        assert!(!kid.capabilities.show_rating_text);
+
+        let grandparent = registry
+            .resolve(Some("grandparent"))
+            .expect("grandparent resolves");
+        assert_eq!(grandparent.layout.type_scale, "large");
+        assert_eq!(grandparent.layout.motion, "reduced");
+        assert!(grandparent.capabilities.show_rating_text);
     }
 
     #[test]
@@ -386,10 +767,12 @@ mod tests {
 
     #[test]
     fn summaries_list_the_catalog() {
-        let registry = ThemeRegistry::try_builtin().expect("built-in theme must parse");
+        let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
         let summaries = registry.summaries();
-        assert_eq!(summaries.len(), 1);
+        assert!(summaries.len() >= 5);
         assert_eq!(summaries[0].id, DEFAULT_THEME_ID);
+        assert!(summaries.iter().any(|theme| theme.id == "kid"));
+        assert!(summaries.iter().any(|theme| theme.id == "grandparent"));
     }
 
     #[test]
@@ -399,5 +782,78 @@ mod tests {
 
         let raw = r#"{"schema":1,"id":"x","name":"X","tokens":{"shell-main-top":"9rem"}}"#;
         assert!(matches!(parse_manifest(raw), Err(ThemeError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn imports_activates_and_deletes_an_uploaded_theme() {
+        let db = crate::test_support::test_db().await;
+        let service = ThemeService::new(db.pool.clone(), ThemeRegistry::builtin())
+            .with_write_actor(db.handle.clone());
+
+        let manifest = r##"{
+            "schema": 1,
+            "id": "custom",
+            "name": "Custom",
+            "tokens": {"surface": "#000"},
+            "layout": {
+                "nav": "top",
+                "density": "compact",
+                "content": "boxed",
+                "hero": "none",
+                "cards": "landscape",
+                "motion": "reduced",
+                "chrome": "flat",
+                "focus": "bold",
+                "typeScale": "large"
+            }
+        }"##;
+        let imported = service.import(manifest).await.expect("import");
+        assert_eq!(imported.source, ThemeSource::Upload);
+        assert!(!imported.active);
+
+        let list = service.list().await.expect("list");
+        assert!(list
+            .iter()
+            .any(|theme| theme.id == "custom" && theme.source == ThemeSource::Upload));
+
+        service.activate("custom").await.expect("activate");
+        let active = service.active_theme().await.expect("active");
+        assert_eq!(active.id, "custom");
+        assert_eq!(active.layout.nav, "top");
+
+        assert_eq!(
+            service.delete("custom").await,
+            Err(ThemeError::Active("custom".to_owned()))
+        );
+        service
+            .activate(DEFAULT_THEME_ID)
+            .await
+            .expect("re-activate default");
+        service.delete("custom").await.expect("delete");
+        assert!(service
+            .list()
+            .await
+            .expect("list")
+            .iter()
+            .all(|theme| theme.id != "custom"));
+    }
+
+    #[tokio::test]
+    async fn rejects_builtin_ids_and_invalid_manifests() {
+        let db = crate::test_support::test_db().await;
+        let service = ThemeService::new(db.pool.clone(), ThemeRegistry::builtin())
+            .with_write_actor(db.handle.clone());
+
+        let builtin = r#"{"schema":1,"id":"mariner-dark","name":"Nope"}"#;
+        assert!(matches!(
+            service.import(builtin).await,
+            Err(ThemeError::Builtin(_))
+        ));
+
+        let invalid = r#"{"schema":1,"id":"bad","name":"Bad","tokens":{"background":"url(evil)"}}"#;
+        assert!(matches!(
+            service.import(invalid).await,
+            Err(ThemeError::Invalid(_))
+        ));
     }
 }

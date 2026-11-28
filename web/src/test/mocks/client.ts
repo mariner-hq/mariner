@@ -316,6 +316,17 @@ export function createClientMockShape() {
       deleteById: { delete: vi.fn() },
       test: { post: vi.fn() },
     },
+    theme: {
+      themes: { get: vi.fn() },
+      "boot.js": { get: vi.fn() },
+      admin: {
+        themes: {
+          import: { post: vi.fn() },
+          activate: { put: vi.fn() },
+          deleteById: { delete: vi.fn() },
+        },
+      },
+    },
     events: {
       activity_feed: { get: vi.fn() },
     },

@@ -6,8 +6,6 @@
 
 ## Active (in flight)
 
-- MAR-149 — Theming and layouts (ADR-089): one declarative theme package for tokens + layout roles; personas become built-in packs. Working plan: `docs/plans/mar-149-theming-engine.md`.
-
 ## Lane 1 — Table Stakes
 - MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory — DESCoped 2026-10-05: the subtitle global prefs shipped in MAR-155; the audio half is blocked on serving, not preferences — session playback maps only the primary audio stream (`-map 0:a:0` in `crates/media/src/hls.rs`, `0:a:0?` in `crates/media/src/remux.rs`), so selectable audio tracks need an audio-index serving design first. Per-show/per-item track memory follows that design.
 - MAR-088 — Multi-language UI + auto locale detection
@@ -15,7 +13,6 @@
 - MAR-068 — Bulk metadata edit
 - MAR-079 — "Request something" inbox for non-admin users
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
-- MAR-089 — Grandparent mode — the ADR-078 shell was removed (ADR-089); re-ships as a built-in theme pack under MAR-149 (large type, contrast, calm tiles).
 - MAR-099 — Custom home screen row builder
 - MAR-098 — Roadmap/changelog screen (UI shape + async states done; real release/changelog source still mock-backed, blocked on v0.1.0 content)
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
@@ -29,7 +26,7 @@
 
 ## Lane 3 — Together
 - MAR-058 — Household activity presence
-- MAR-081 — Kid-safe simplified home screen — the ADR-078 shell was removed (ADR-089); the kid pack + rating-text hiding re-ship under MAR-149. Remaining: a dedicated simplified home layout and the over-limit PIN gate (the PIN override endpoint exists, security-sensitive; overlaps MAR-109).
+- MAR-081 — Kid-safe simplified home screen — the kid theme pack, tile nav, and rating-text hiding ship (MAR-149). Remaining: the over-limit PIN gate (the PIN override endpoint exists, security-sensitive; overlaps MAR-109).
 - MAR-066 — Parental screen-time limits (separate from content rating; overlaps MAR-109)
 - MAR-052 — QR-code device pairing
 - MAR-057 — Send-to-TV handoff

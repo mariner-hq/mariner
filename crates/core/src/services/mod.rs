@@ -32,7 +32,7 @@ pub use ops::{
 pub use social::{party, share};
 pub use theme::{
     ResolvedTheme, ThemeCapabilities, ThemeError, ThemeLayout, ThemeManifest, ThemeRegistry,
-    ThemeSummary, DEFAULT_THEME_ID, THEME_SCHEMA_VERSION,
+    ThemeService, ThemeSource, ThemeSummary, DEFAULT_THEME_ID, THEME_SCHEMA_VERSION,
 };
 
 pub use access::{

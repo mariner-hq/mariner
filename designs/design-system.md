@@ -392,8 +392,10 @@ Appearance is a **declarative theme package** (ADR-089): one manifest declares
 tokens (colour, type, density, radius, motion) and layout roles (navigation
 placement, content width, hero/card shape, focus treatment). Personas are
 built-in packages, not a second rendering system; a new theme or persona is
-data, not a fork. The engine is tracked by MAR-149; the previous persona-only
-shell registry (ADR-078) is superseded and its code is removed.
+data, not a fork. Built-ins live in `themes/` (`mariner-dark`, `kid`,
+`grandparent`, `high-contrast`, `turtle`); the boot payload resolves
+`profile.kind` to a persona pack and otherwise uses the server-wide active
+theme. The previous persona-only registry (ADR-078) is superseded and removed.
 
 - **Admin:** everything — users, shares, webhooks, settings, health.
 - **Standard user:** the full rail, browse/search/play/collections; no admin

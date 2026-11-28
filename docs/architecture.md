@@ -993,8 +993,13 @@ render-blocking, same-origin script linked before the SPA module in
 `data-*` roles on `<html>` before first paint, then exposes the manifest on
 `window.__MARINER_THEME__`. Tokens in `web/src/index.css` are declared as
 `var(--theme-*)`, so an override repaints and rescales the UI without touching
-a component. `GET /api/v1/themes` is the read-only catalog; per-profile
-assignment, upload, and the admin editor land in later MAR-149 phases.
+a component. `GET /api/v1/themes` is the catalog. Uploaded packages live in
+`themes` and the single active selection in `theme_state`; admins
+import/activate/delete through `/api/v1/admin/themes/*`, all writes through the
+WriteActor. Boot resolves `profile.kind` to the `kid`/`grandparent` package
+when present, otherwise the active package. The optional power-CSS layer and a
+free per-profile theme override remain deferred (see
+[`docs/features/theming.md`](features/theming.md)).
 
 **OpenAPI spec pipeline (MAR-074 / ADR-028/031):** the spec is a compile-time
 utoipa constant. `bin/gen-openapi.sh` runs `mariner --dump-openapi` to write

@@ -849,6 +849,22 @@ export const client = {
     },
   },
   theme: {
+    admin: {
+      themes: {
+        activate: {
+          put: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.PUT("/api/v1/admin/themes/{id}/activate", { params: { path: { id } }, ...init }),
+        },
+        deleteById: {
+          delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.DELETE("/api/v1/admin/themes/{id}", { params: { path: { id } }, ...init }),
+        },
+        import: {
+          post: (body: components["schemas"]["ImportThemeRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.POST("/api/v1/admin/themes/import", { body, ...init }),
+        },
+      },
+    },
     "boot.js": {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/theme/boot.js", { ...init }),

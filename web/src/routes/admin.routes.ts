@@ -19,6 +19,7 @@ import { AdminQueuePage } from "@/pages/admin/AdminQueuePage";
 import { AdminScheduledTasksPage } from "@/pages/admin/AdminScheduledTasksPage";
 import { AdminHealthPage } from "@/pages/admin/AdminHealthPage";
 import { AdminSyncPage } from "@/pages/admin/AdminSyncPage";
+import { AdminAppearancePage } from "@/pages/admin/AdminAppearancePage";
 import { AdminSharesPage } from "@/pages/admin/AdminSharesPage";
 import { AdminRequestsPage } from "@/pages/admin/AdminRequestsPage";
 
@@ -138,6 +139,12 @@ export const adminSyncRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/admin/sync",
   component: AdminSyncPage,
+});
+
+export const adminAppearanceRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/admin/appearance",
+  component: AdminAppearancePage,
 });
 
 export const adminSharesRoute = createRoute({

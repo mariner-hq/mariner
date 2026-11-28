@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "id": "kid",
+  "name": "Kid",
+  "description": "Playful tiles, large targets, and rating text hidden.",
+  "extends": "mariner-dark",
+  "tokens": {
+    "background": "#170f24",
+    "surface-container": "#241733",
+    "surface-container-high": "#322046",
+    "surface-container-highest": "#3d2855",
+    "on-surface": "#fdf4ff",
+    "on-surface-variant": "#e9d5ff",
+    "outline-variant": "#6b4c8a",
+    "accent-sea-glass": "#f472b6",
+    "focus-color": "#f9a8d4",
+    "primary": "#f0abfc",
+    "primary-foreground": "#3b0764"
+  },
+  "layout": {
+    "nav": "tiles",
+    "density": "comfortable",
+    "content": "wide",
+    "hero": "cinema",
+    "cards": "poster",
+    "motion": "full",
+    "chrome": "glass",
+    "focus": "bold",
+    "typeScale": "standard"
+  },
+  "capabilities": {
+    "showRatingText": false
+  }
+}

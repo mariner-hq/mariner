@@ -1349,6 +1349,115 @@
         }
       }
     },
+    "/api/v1/admin/themes/import": {
+      "post": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "Import (or replace) an uploaded theme package.",
+        "operationId": "import_theme",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportThemeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Theme imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeSummaryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "422": {
+            "description": "Invalid manifest or reserved id"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/themes/{id}": {
+      "delete": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "Delete an uploaded package (built-ins and the active package are refused).",
+        "operationId": "delete_theme",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Theme deleted"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "404": {
+            "description": "Unknown theme"
+          },
+          "409": {
+            "description": "Built-in or active theme"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/themes/{id}/activate": {
+      "put": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "Activate one package server-wide.",
+        "operationId": "activate_theme",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Theme activated"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "404": {
+            "description": "Unknown theme"
+          }
+        }
+      }
+    },
     "/api/v1/admin/trickplay/generate": {
       "post": {
         "tags": [
@@ -10376,7 +10485,7 @@
             }
           },
           "500": {
-            "description": "Built-in theme could not be resolved"
+            "description": "Active theme could not be resolved"
           }
         }
       }
@@ -13092,6 +13201,18 @@
             ],
             "format": "int64",
             "description": "Width in pixels, when the provider reports it."
+          }
+        }
+      },
+      "ImportThemeRequest": {
+        "type": "object",
+        "description": "A complete theme manifest submitted by the admin.",
+        "required": [
+          "manifest"
+        ],
+        "properties": {
+          "manifest": {
+            "description": "The schema-1 manifest; validation happens server-side."
           }
         }
       },
@@ -16954,12 +17075,18 @@
       },
       "ThemeSummaryResponse": {
         "type": "object",
-        "description": "One built-in (or, later, custom) theme package in the catalog.",
+        "description": "One built-in (or uploaded) theme package in the catalog.",
         "required": [
           "id",
-          "name"
+          "name",
+          "source",
+          "active"
         ],
         "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "True for the server-wide active package."
+          },
           "description": {
             "type": [
               "string",
@@ -16974,6 +17101,10 @@
           "name": {
             "type": "string",
             "description": "Human-readable name."
+          },
+          "source": {
+            "type": "string",
+            "description": "`builtin` or `upload`."
           }
         }
       },

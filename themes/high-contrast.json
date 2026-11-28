@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "id": "high-contrast",
+  "name": "High Contrast",
+  "description": "Maximum contrast, bold focus, flat chrome, and reduced motion.",
+  "extends": "mariner-dark",
+  "tokens": {
+    "background": "#000000",
+    "surface-container": "#101012",
+    "surface-container-high": "#1c1c1f",
+    "surface-container-highest": "#26262a",
+    "on-surface": "#ffffff",
+    "on-surface-variant": "#f2f2f5",
+    "muted-foreground": "#f2f2f5",
+    "outline": "#e4e4ea",
+    "outline-variant": "#9a9aa4",
+    "accent-sea-glass": "#7fd3ff",
+    "focus-color": "#7fd3ff"
+  },
+  "layout": {
+    "nav": "rail",
+    "density": "comfortable",
+    "content": "wide",
+    "hero": "cinema",
+    "cards": "poster",
+    "motion": "reduced",
+    "chrome": "flat",
+    "focus": "bold",
+    "typeScale": "standard"
+  },
+  "capabilities": {
+    "showRatingText": true
+  }
+}

@@ -487,6 +487,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/themes/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import (or replace) an uploaded theme package. */
+        post: operations["import_theme"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/themes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an uploaded package (built-ins and the active package are refused). */
+        delete: operations["delete_theme"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/themes/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Activate one package server-wide. */
+        put: operations["activate_theme"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/trickplay/generate": {
         parameters: {
             query?: never;
@@ -4192,6 +4243,11 @@ export interface components {
              */
             width?: number | null;
         };
+        /** @description A complete theme manifest submitted by the admin. */
+        ImportThemeRequest: {
+            /** @description The schema-1 manifest; validation happens server-side. */
+            manifest: unknown;
+        };
         /** @description A media item with its effective metadata merged in. */
         ItemResponse: {
             /** @description Album this track belongs to; NULL for movies/TV. */
@@ -5750,14 +5806,18 @@ export interface components {
             video_pix_fmt?: string | null;
             video_profile?: string | null;
         };
-        /** @description One built-in (or, later, custom) theme package in the catalog. */
+        /** @description One built-in (or uploaded) theme package in the catalog. */
         ThemeSummaryResponse: {
+            /** @description True for the server-wide active package. */
+            active: boolean;
             /** @description Optional one-line description. */
             description?: string | null;
             /** @description Stable theme id (e.g. `mariner-dark`). */
             id: string;
             /** @description Human-readable name. */
             name: string;
+            /** @description `builtin` or `upload`. */
+            source: string;
         };
         /** @description One most-watched title in the admin watch-stats breakdown. */
         TopTitleResponse: {
@@ -7258,6 +7318,140 @@ export interface operations {
             };
             /** @description No metadata providers configured */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    import_theme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportThemeRequest"];
+            };
+        };
+        responses: {
+            /** @description Theme imported */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThemeSummaryResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid manifest or reserved id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_theme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Theme deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown theme */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Built-in or active theme */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    activate_theme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Theme activated */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown theme */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14999,7 +15193,7 @@ export interface operations {
                     "application/javascript": unknown;
                 };
             };
-            /** @description Built-in theme could not be resolved */
+            /** @description Active theme could not be resolved */
             500: {
                 headers: {
                     [name: string]: unknown;

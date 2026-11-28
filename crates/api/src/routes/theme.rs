@@ -1,25 +1,29 @@
-//! Appearance themes — the read-only catalog and the render-blocking
-//! boot payload the SPA loads before its module script.
+//! Appearance themes — the public catalog/boot payload and the admin
+//! import/activate/delete surface.
 //!
-//! Both routes are public: the login page needs the theme too, and the
-//! manifest contains no user data. Profile-specific resolution arrives with
-//! the per-profile assignment work; today every session gets the default.
+//! The boot script is public because the login page needs the active theme
+//! too. Mutations are admin-only.
 
 use crate::error::ApiError;
+use crate::middleware::{require_admin, AuthUser, OptionalAuthUser};
 use crate::routes::dto::ThemeSummaryResponse;
-use axum::extract::State;
-use axum::http::header;
+use axum::extract::{Path, State};
+use axum::http::{header, StatusCode};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use mariner_core::services::ThemeRegistry;
-use std::sync::Arc;
+use mariner_core::services::{ThemeError, ThemeService};
+use serde::Deserialize;
+use utoipa::ToSchema;
 
 /// Routes for the theme resource.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/themes", get(list_themes))
         .route("/api/v1/theme/boot.js", get(theme_boot_script))
+        .route("/api/v1/admin/themes/import", post(import_theme))
+        .route("/api/v1/admin/themes/:id/activate", put(activate_theme))
+        .route("/api/v1/admin/themes/:id", delete(delete_theme))
 }
 
 /// The catalog of available theme packages.
@@ -32,15 +36,15 @@ pub fn router() -> Router<crate::AppState> {
     )
 )]
 async fn list_themes(
-    State(registry): State<Arc<ThemeRegistry>>,
-) -> Json<Vec<ThemeSummaryResponse>> {
-    Json(
-        registry
-            .summaries()
-            .into_iter()
-            .map(ThemeSummaryResponse::from)
-            .collect(),
-    )
+    State(service): State<ThemeService>,
+) -> Result<Json<Vec<ThemeSummaryResponse>>, ApiError> {
+    let themes = service
+        .list()
+        .await
+        .map_err(|err| ApiError::Internal(format!("list themes: {err}")))?;
+    Ok(Json(
+        themes.into_iter().map(ThemeSummaryResponse::from).collect(),
+    ))
 }
 
 /// Render-blocking boot script: applies the resolved package's CSS variables
@@ -55,17 +59,20 @@ async fn list_themes(
     tag = "theme",
     responses(
         (status = 200, description = "JavaScript that applies the active theme", content_type = "application/javascript"),
-        (status = 500, description = "Built-in theme could not be resolved"),
+        (status = 500, description = "Active theme could not be resolved"),
     )
 )]
 async fn theme_boot_script(
-    State(registry): State<Arc<ThemeRegistry>>,
+    State(service): State<ThemeService>,
+    auth: OptionalAuthUser,
 ) -> Result<Response, ApiError> {
-    let theme = registry
-        .resolve(None)
-        .map_err(|err| ApiError::Internal(format!("resolve default theme: {err}")))?;
+    let kind = auth.profile.map(|profile| profile.kind);
+    let theme = service
+        .active_theme_for(kind)
+        .await
+        .map_err(|err| ApiError::Internal(format!("resolve active theme: {err}")))?;
     let payload = serde_json::to_string(&theme)
-        .map_err(|err| ApiError::Internal(format!("serialize default theme: {err}")))?;
+        .map_err(|err| ApiError::Internal(format!("serialize active theme: {err}")))?;
 
     // Keep the generated script dependency-free and idempotent: set every
     // token, stamp the layout roles, expose the manifest, nothing else. The
@@ -83,7 +90,7 @@ async fn theme_boot_script(
     );
 
     Response::builder()
-        .status(axum::http::StatusCode::OK)
+        .status(StatusCode::OK)
         .header(
             header::CONTENT_TYPE,
             "application/javascript; charset=utf-8",
@@ -91,6 +98,101 @@ async fn theme_boot_script(
         .header(header::CACHE_CONTROL, "no-store")
         .body(axum::body::Body::from(script))
         .map_err(|err| ApiError::Internal(format!("build theme boot response: {err}")))
+}
+
+/// A complete theme manifest submitted by the admin.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ImportThemeRequest {
+    /// The schema-1 manifest; validation happens server-side.
+    pub manifest: serde_json::Value,
+}
+
+/// Import (or replace) an uploaded theme package.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/themes/import",
+    tag = "theme",
+    request_body = ImportThemeRequest,
+    responses(
+        (status = 200, description = "Theme imported", body = ThemeSummaryResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 422, description = "Invalid manifest or reserved id"),
+    )
+)]
+async fn import_theme(
+    State(service): State<ThemeService>,
+    auth: AuthUser,
+    Json(req): Json<ImportThemeRequest>,
+) -> Result<Json<ThemeSummaryResponse>, ApiError> {
+    require_admin(&auth)?;
+    let raw = serde_json::to_string(&req.manifest).map_err(|err| {
+        ApiError::BadRequest(format!("theme manifest is not serializable: {err}"))
+    })?;
+    let summary = service.import(&raw).await.map_err(theme_error)?;
+    Ok(Json(ThemeSummaryResponse::from(summary)))
+}
+
+/// Activate one package server-wide.
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/themes/{id}/activate",
+    tag = "theme",
+    responses(
+        (status = 204, description = "Theme activated"),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "Unknown theme"),
+    )
+)]
+async fn activate_theme(
+    State(service): State<ThemeService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_admin(&auth)?;
+    service.activate(&id).await.map_err(theme_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Delete an uploaded package (built-ins and the active package are refused).
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/themes/{id}",
+    tag = "theme",
+    responses(
+        (status = 204, description = "Theme deleted"),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "Unknown theme"),
+        (status = 409, description = "Built-in or active theme"),
+    )
+)]
+async fn delete_theme(
+    State(service): State<ThemeService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_admin(&auth)?;
+    service.delete(&id).await.map_err(theme_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn theme_error(err: ThemeError) -> ApiError {
+    match err {
+        ThemeError::Unknown(id) => ApiError::NotFound(format!("theme not found: {id}")),
+        ThemeError::Builtin(id) => {
+            ApiError::Conflict(format!("built-in theme cannot be modified: {id}"))
+        }
+        ThemeError::Active(id) => {
+            ApiError::Conflict(format!("active theme cannot be deleted: {id}"))
+        }
+        ThemeError::Repository(err) => ApiError::Model(err),
+        ThemeError::Unavailable => {
+            ApiError::ServiceUnavailable("theme writes are unavailable".to_owned())
+        }
+        other => ApiError::UnprocessableEntity(other.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -106,6 +208,37 @@ mod tests {
         let db = mariner_core::test_support::test_db().await;
         let state = AppState::new(db.pool.clone(), None);
         (router().with_state(state), db)
+    }
+
+    async fn admin_app() -> (axum::Router, String, mariner_core::test_support::TestDb) {
+        let (state, token, db) = crate::test_helpers::authenticated_test_state().await;
+        (router().with_state(state), token, db)
+    }
+
+    fn cookie(token: &str) -> String {
+        format!("mariner_session={token}")
+    }
+
+    const CUSTOM_MANIFEST: &str = r##"{
+        "schema": 1,
+        "id": "custom",
+        "name": "Custom",
+        "tokens": {"surface": "#000"},
+        "layout": {
+            "nav": "top",
+            "density": "compact",
+            "content": "boxed",
+            "hero": "none",
+            "cards": "landscape",
+            "motion": "reduced",
+            "chrome": "flat",
+            "focus": "bold",
+            "typeScale": "large"
+        }
+    }"##;
+
+    fn import_body() -> String {
+        format!(r#"{{"manifest":{CUSTOM_MANIFEST}}}"#)
     }
 
     #[tokio::test]
@@ -125,7 +258,8 @@ mod tests {
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body[0]["id"], "mariner-dark");
-        assert_eq!(body[0]["name"], "Mariner Dark");
+        assert_eq!(body[0]["source"], "builtin");
+        assert_eq!(body[0]["active"], true);
     }
 
     #[tokio::test]
@@ -167,5 +301,205 @@ mod tests {
         assert!(!script.contains("\"shell-"));
         assert!(!script.contains("\"content-max\""));
         assert!(!script.contains("\"focus-width\""));
+    }
+
+    #[tokio::test]
+    async fn boot_script_uses_the_persona_pack() {
+        let (state, _admin_token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let (kid, _profile) = state
+            .user_service
+            .create_user_with_profile(mariner_core::services::CreateUserParams {
+                username: "kid".to_owned(),
+                password: "password".to_owned(),
+                display_name: None,
+                is_admin: false,
+                kind: mariner_core::ProfileKind::Kid,
+                avatar_key: None,
+            })
+            .await
+            .expect("create kid");
+        let token = state
+            .auth_service
+            .create_session(kid.id)
+            .await
+            .expect("kid session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/theme/boot.js")
+                    .header("cookie", cookie(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let script = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(script.contains("\"id\":\"kid\""));
+        assert!(script.contains("\"nav\":\"tiles\""));
+        assert!(script.contains("\"showRatingText\":false"));
+    }
+
+    #[tokio::test]
+    async fn admin_can_import_activate_and_delete() {
+        let (app, token, _db) = admin_app().await;
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/themes/import")
+                    .header("cookie", cookie(&token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(import_body()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["id"], "custom");
+        assert_eq!(body["source"], "upload");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/admin/themes/custom/activate")
+                    .header("cookie", cookie(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/theme/boot.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let script = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(script.contains("\"id\":\"custom\""));
+        assert!(script.contains("\"nav\":\"top\""));
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/admin/themes/mariner-dark/activate")
+                    .header("cookie", cookie(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/v1/admin/themes/custom")
+                    .header("cookie", cookie(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn active_and_builtin_themes_cannot_be_deleted() {
+        let (app, token, _db) = admin_app().await;
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/v1/admin/themes/mariner-dark")
+                    .header("cookie", cookie(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/v1/admin/themes/custom")
+                    .header("cookie", cookie(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // Unknown is a 404; the active case is exercised by the service test.
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn non_admins_cannot_import() {
+        let (state, _admin_token, db) = crate::test_helpers::authenticated_test_state().await;
+        let standard = mariner_core::test_support::seed_user(&db.handle, "viewer", false).await;
+        let standard_token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/themes/import")
+                    .header("cookie", cookie(&standard_token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(import_body()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn invalid_manifest_is_rejected() {
+        let (app, token, _db) = admin_app().await;
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/themes/import")
+                    .header("cookie", cookie(&token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"manifest":{"schema":1,"id":"bad","name":"Bad","tokens":{"background":"url(evil)"}}}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

@@ -22,16 +22,17 @@ JOIN it already needed.
 ## Personas (`kind`)
 
 `kind` is **admin-set** and recorded on the profile: `standard | kid |
-grandparent`. It names the persona preset; rendering comes from the theme
-engine (ADR-089), where each persona is a built-in theme package (tokens +
-layout roles), not a bespoke shell. The old persona-only shell registry
-(ADR-078) is superseded and its code is removed; MAR-149 builds the packs.
+grandparent`. It selects a built-in **theme package** (ADR-089): `standard`
+uses the server-wide active theme, `kid` resolves the `kid` pack, and
+`grandparent` resolves the `grandparent` pack. The render-blocking boot payload
+applies the pack's tokens and layout roles; the old persona-only shell registry
+(ADR-078) is superseded and removed.
 
 Kid/grandparent presentation flags (rating text, large targets, readable type
-scale) are part of the package's capability/policy layer, not an
-authorization input. Access is still the library grants plus the content
-ceiling. Over-limit items stay hidden by the existing parental pushdown; the
-PIN gate for lifting a limit is separate.
+scale) travel with the pack's capabilities, not an authorization input. Access
+is still the library grants plus the content ceiling. Over-limit items stay
+hidden by the existing parental pushdown; the PIN gate for lifting a limit is
+separate.
 
 ## Avatars
 
