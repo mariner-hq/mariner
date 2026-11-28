@@ -179,7 +179,7 @@ export function CinemaHero({ slides, onOpen, onPlay }: CinemaHeroProps) {
               )}
               <Button
                 variant="outline"
-                className="rounded-full border-white/15 bg-black/40 text-on-media backdrop-blur-md transition hover:border-white/25 hover:bg-black/60"
+                className="hero-action rounded-full text-on-media backdrop-blur-md transition"
                 onClick={() => onOpen(active)}
               >
                 {strings.home.moreInfo}

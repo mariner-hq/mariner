@@ -166,10 +166,10 @@ spacing:
 
 ## 3. Color — decided
 
-**Dark theme is the only v1 theme.** Light theme is deferred; don't
-design it first. The exact token values live in the frontmatter (and are
-reproduced verbatim in `web/src/index.css` as Tailwind v4 `@theme`
-tokens). The system is a navy-neutral M3 scale with **one** accent:
+**Dark is the default package; light, persona, and fun packages override the
+same tokens.** The token values below are the `mariner-dark` baseline (and are
+reproduced verbatim in `web/src/index.css` as Tailwind v4 `@theme` tokens).
+The system is a navy-neutral M3 scale with **one** accent per package:
 
 | Token | Value | Role |
 |---|---|---|
@@ -188,9 +188,11 @@ Rules:
 - Accent is used sparingly — one accent per screen, never rainbow.
 - Content-rating chips, role badges, and status pills use the semantic
   set but stay muted (tinted surfaces, not neon).
-- All text-on-background pairs target **WCAG AA** (4.5:1) at rest, with
-  the dark palette doing the heavy lifting. Sea-glass carries dark text
-  (`on-primary` `#2A3040`), never white.
+- All text-on-background pairs target **WCAG AA** (4.5:1) at rest. On the
+  default dark accent `on-primary` is dark (`#2A3040`); light packages darken
+  `accent-sea-glass` (`#115e59`) and set `on-primary` to white. The
+  `theme-package` AA test checks every built-in pair, so an accent/on-primary
+  change cannot land without passing.
 
 ---
 
@@ -306,7 +308,7 @@ properties in components. Adding or changing one updates this file **and**
 | `volume-slider` | Vertical volume slider (player controls popup) — `writing-mode: vertical-lr` + `direction: rtl` turns the range axis vertical with min at the bottom (dragging up = louder) |
 | `.chrome-border` / `.chrome-surface` / `.chrome-hover` / `.chrome-hover-border` | Shell chrome alpha — reads `--theme-chrome-*`, so a light theme swaps white-on-dark alpha for dark-on-light alpha without component forks |
 | `.shell-topbar` / `.shell-rail` / `.shell-nav-strip` / `.shell-main` | Shell geometry roles. `--theme-shell-topbar-height`, `--shell-nav-width`, `--theme-shell-main-top*` and `--theme-shell-bottom-nav-height` are the single source for the top bar, rail, navigation strip, and content padding; `data-nav` picks the placement |
-| `--theme-hero-button-*` | Hero secondary-action chrome (background/border + hover) so a light or high-contrast pack can swap the on-media button without literal `white`/`black` alpha |
+| `--theme-hero-button-*` | Hero secondary-action chrome (background/border + hover) so a package can swap the on-media button without literal `white`/`black` alpha. Light/persona packs inherit the dark-media defaults because their hero scrim is dark. |
 | `h-form-control` | Create-collection button height (42px) matching the input's natural height (`py-2.5` + `text-sm` line-height + border) so the row reads as one control |
 | `max-h-dialog` | Dialog scroll-region cap (roadmap list, tall pickers) — 60vh |
 | `activity-bar-height` | Profile activity-chart bar height — the component sets only `--activity-bar-height` (via `cssVars`), never `height:` inline |

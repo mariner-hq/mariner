@@ -139,7 +139,6 @@ const FORBIDDEN_VALUE_PARTS = [
   "/*",
   "*/",
   "image-set(",
-  "-webkit-image-set(",
   "//",
 ];
 
@@ -214,7 +213,11 @@ export function validateThemePackage(raw: unknown): ThemePackage {
   }
 
   const description = raw.description;
-  if (description !== undefined && (typeof description !== "string" || description.length > 280)) {
+  if (
+    description !== undefined &&
+    description !== null &&
+    (typeof description !== "string" || description.length > 280)
+  ) {
     issues.push("description must be a string of at most 280 characters");
   }
 

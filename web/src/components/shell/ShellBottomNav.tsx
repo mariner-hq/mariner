@@ -44,7 +44,7 @@ export const ShellBottomNav = memo(function ShellBottomNav({
             aria-current={active ? "page" : undefined}
             className={cn(
               itemClass,
-              active ? "bg-accent-sea-glass text-on-accent" : "text-on-surface-variant",
+              active ? "bg-accent-sea-glass text-on-primary" : "text-on-surface-variant",
             )}
           >
             <Icon className={largeTargets ? "h-6 w-6" : "h-5 w-5"} />
@@ -61,7 +61,7 @@ export const ShellBottomNav = memo(function ShellBottomNav({
           aria-current={adminActive ? "page" : undefined}
           className={cn(
             itemClass,
-            adminActive ? "bg-accent-sea-glass text-on-accent" : "text-on-surface-variant",
+            adminActive ? "bg-accent-sea-glass text-on-primary" : "text-on-surface-variant",
           )}
         >
           <Shield className={largeTargets ? "h-6 w-6" : "h-5 w-5"} />

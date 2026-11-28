@@ -69,7 +69,7 @@ export function SimpleHero({
             )}
             <Button
               variant="outline"
-              className="rounded-full border-[var(--theme-hero-button-border)] bg-[var(--theme-hero-button-bg)] text-on-media backdrop-blur-md transition hover:border-[var(--theme-hero-button-border-hover)] hover:bg-[var(--theme-hero-button-bg-hover)]"
+              className="hero-action rounded-full text-on-media backdrop-blur-md transition"
               onClick={() => onOpen(slide)}
             >
               {strings.home.moreInfo}

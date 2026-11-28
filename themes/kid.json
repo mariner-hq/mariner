@@ -50,8 +50,7 @@
     "chrome-border-strong": "rgba(67, 20, 7, 0.25)",
     "color-scheme": "light",
     "focus-color": "#0d9488",
-    "muted-foreground-reading": "#7c2d12",
-    "on-accent": "#ffffff"
+    "muted-foreground-reading": "#7c2d12"
   },
   "layout": {
     "nav": "bottom",

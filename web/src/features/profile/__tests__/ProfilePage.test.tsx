@@ -138,6 +138,16 @@ describe("ProfilePage", () => {
     }
   });
 
+  it("falls back to System default when the saved theme was deleted", async () => {
+    vi.mocked(useCurrentUser).mockReturnValue(
+      authSession({ username: "alice", display_name: "Alice", theme_id: "deleted" }) as never,
+    );
+    renderWithProvider(<ProfilePage />);
+
+    const select = await screen.findByLabelText(strings.profile.appearance.theme);
+    expect(select).toHaveValue("");
+  });
+
   it("shows the persona and the admin-managed note", async () => {
     renderWithProvider(<ProfilePage />);
 

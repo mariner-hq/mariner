@@ -84,7 +84,7 @@ export function RailLink({
         collapsed ? "h-11 justify-center px-0" : "gap-3 px-4 py-3",
         large && !collapsed && "py-4 text-lg",
         active
-          ? "border-accent-sea-glass bg-accent-sea-glass text-on-accent"
+          ? "border-accent-sea-glass bg-accent-sea-glass text-on-primary"
           : "border-transparent text-on-surface-variant hover:bg-surface-variant",
       )}
     >

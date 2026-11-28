@@ -22,7 +22,8 @@ enforced_by:
      token layer (`@theme inline` and the `:root` defaults) is declared as
      `var(--token)` with a `:root` default; a theme overrides the variable,
      never the utility. Fixed geometry utilities sanctioned by
-     `designs/design-system.md` §8 are the documented exception.
+     `designs/design-system.md` §8 → “Sanctioned CSS utilities” are the
+     documented exception.
    - **Layout** is a closed, versioned vocabulary (`nav`, `navSet`,
      `targets`, `density`, `content`, `hero`, `cards`, `motion`, `chrome`,
      `focus`, `typeScale`). Components consume semantic variables and named

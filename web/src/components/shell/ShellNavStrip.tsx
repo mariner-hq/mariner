@@ -28,23 +28,20 @@ export const ShellNavStrip = memo(function ShellNavStrip({
     <nav
       aria-label={strings.shell.primaryNav}
       className={cn(
-        "shell-nav-strip chrome-border fixed inset-x-0 top-[var(--theme-shell-topbar-height)] z-30 hidden border-b bg-surface-container-low/30 backdrop-blur-xl lg:block",
+        "shell-nav-strip chrome-border fixed inset-x-0 z-30 hidden border-b bg-surface-container-low/30 backdrop-blur-xl lg:block",
         tiles && "border-b-2 border-outline bg-surface-container-high",
       )}
     >
       <ul
         className={cn(
-          "mx-auto flex max-w-5xl items-center",
-          tiles ? "flex-wrap justify-center gap-2 px-6 py-3" : "gap-1 px-6 py-2",
+          "scrollbar-hidden mx-auto flex max-w-5xl flex-nowrap items-center overflow-x-auto",
+          tiles ? "justify-center gap-2 px-6 py-3" : "gap-1 px-6 py-2",
         )}
       >
         {items.map(({ to, label, icon: Icon }) => {
           const active = isActive(pathname, to);
           return (
-            <li
-              key={to}
-              className={cn(tiles ? "min-w-0 flex-1 basis-40" : "shrink-0")}
-            >
+            <li key={to} className="shrink-0">
               <Link
                 to={to}
                 aria-label={label}
@@ -56,7 +53,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
                     : "gap-2 border-transparent px-3 py-2 font-medium",
                   large ? "text-lg" : tiles ? "text-lg" : "text-sm",
                   active
-                    ? "border-accent-sea-glass bg-accent-sea-glass text-on-accent"
+                    ? "border-accent-sea-glass bg-accent-sea-glass text-on-primary"
                     : "border-transparent text-on-surface-variant hover:bg-surface-variant hover:text-on-surface",
                 )}
               >
@@ -81,7 +78,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
                   : "gap-2 border-transparent px-3 py-2 font-medium",
                 large ? "text-lg" : tiles ? "text-lg" : "text-sm",
                 adminActive
-                  ? "border-accent-sea-glass bg-accent-sea-glass text-on-accent"
+                  ? "border-accent-sea-glass bg-accent-sea-glass text-on-primary"
                   : "border-transparent text-on-surface-variant hover:bg-surface-variant hover:text-on-surface",
               )}
             >

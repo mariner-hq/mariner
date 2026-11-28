@@ -79,8 +79,7 @@
     "maritime-inner": "#e2e8f0",
     "maritime-outer": "#f8fafc",
     "vignette-color": "rgba(15, 23, 42, 0.12)",
-    "muted-foreground-reading": "#334155",
-    "on-accent": "#ffffff"
+    "muted-foreground-reading": "#334155"
   },
   "layout": {
     "nav": "rail",

@@ -791,8 +791,7 @@ impl ThemeService {
         // the removed row, reset it to the default. Boot also falls back.
         let active_after = theme_model::active_id(&self.pool).await?;
         if active_after == id {
-            let now =
-                crate::util::now_secs().map_err(|err| ThemeError::Invalid(err.to_string()))?;
+            let now = crate::util::now_secs()?;
             theme_model::set_active(actor, DEFAULT_THEME_ID, now).await?;
         }
         self.invalidate().await;
@@ -941,7 +940,6 @@ fn is_safe_token_value(value: &str) -> bool {
         "/*",
         "*/",
         "image-set(",
-        "-webkit-image-set(",
         "//",
     ]
     .iter()
@@ -1035,15 +1033,18 @@ mod tests {
 
     #[test]
     fn resolve_merges_parent_tokens_and_child_layout() {
+        let mut parent = manifest("parent", None, &[("accent", "#000"), ("bg", "#111")]);
+        parent.layout = Some(ThemeLayoutPatch {
+            density: Some(Density::Compact),
+            type_scale: Some(TypeScale::Large),
+            ..ThemeLayoutPatch::default()
+        });
         let mut child = manifest("child", Some("parent"), &[("accent", "#fff")]);
         child.layout = Some(ThemeLayoutPatch {
             nav: Some(NavRole::Tiles),
             ..ThemeLayoutPatch::default()
         });
-        let registry = registry_with(vec![
-            manifest("parent", None, &[("accent", "#000"), ("bg", "#111")]),
-            child,
-        ]);
+        let registry = registry_with(vec![parent, child]);
 
         let resolved = registry.resolve(Some("child")).expect("resolves");
         assert_eq!(
@@ -1052,12 +1053,9 @@ mod tests {
         );
         assert_eq!(resolved.tokens.get("bg").map(String::as_str), Some("#111"));
         assert_eq!(resolved.layout.nav, NavRole::Tiles);
-        // Omitted roles inherit instead of resetting to the hard-coded default.
-        assert_eq!(resolved.layout.density, ThemeLayout::default().density);
-        assert_eq!(
-            resolved.layout.type_scale,
-            ThemeLayout::default().type_scale
-        );
+        // Omitted roles inherit the parent's non-default values.
+        assert_eq!(resolved.layout.density, Density::Compact);
+        assert_eq!(resolved.layout.type_scale, TypeScale::Large);
     }
 
     #[test]

@@ -67,7 +67,6 @@
   --color-on-background: var(--theme-on-background);
 
   --color-accent-sea-glass: var(--theme-accent-sea-glass);
-  --color-on-accent: var(--theme-on-accent);
   --color-text-foam: var(--theme-text-foam);
   --color-text-muted: var(--theme-text-muted);
   --color-overlay-scrim: var(--theme-overlay-scrim);
@@ -359,7 +358,6 @@
   --theme-surface-tint: #c0c6da;
   --theme-surface-variant: #353436;
   --theme-on-primary: #2a3040;
-  --theme-on-accent: #0a0a0b;
   --theme-primary-container: #0b1220;
   --theme-on-primary-container: #777d8f;
   --theme-inverse-primary: #585e6f;
@@ -558,7 +556,7 @@ html[data-chrome="flat"] .shell-nav-strip {
     font-family: var(--font-sans);
   }
   ::selection {
-    @apply bg-accent-sea-glass text-on-accent;
+    @apply bg-accent-sea-glass text-on-primary;
   }
   :focus-visible {
     outline: var(--theme-focus-width) solid var(--theme-focus-color);
@@ -617,6 +615,18 @@ html[data-chrome="flat"] .shell-nav-strip {
    components. */
 .shell-topbar {
   left: 0;
+  height: var(--theme-shell-topbar-height);
+}
+.shell-nav-strip {
+  top: var(--theme-shell-topbar-height);
+}
+.hero-action {
+  border-color: var(--theme-hero-button-border);
+  background-color: var(--theme-hero-button-bg);
+}
+.hero-action:hover {
+  border-color: var(--theme-hero-button-border-hover);
+  background-color: var(--theme-hero-button-bg-hover);
 }
 .shell-rail {
   width: var(--shell-nav-width);

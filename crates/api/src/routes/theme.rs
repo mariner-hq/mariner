@@ -7,7 +7,7 @@
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser, OptionalAuthUser};
 use crate::routes::dto::ThemeSummaryResponse;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::routing::{delete, get, post, put};
@@ -21,7 +21,10 @@ pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/themes", get(list_themes))
         .route("/api/v1/theme/boot.js", get(theme_boot_script))
-        .route("/api/v1/admin/themes/import", post(import_theme))
+        .route(
+            "/api/v1/admin/themes/import",
+            post(import_theme).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
         .route("/api/v1/admin/themes/:id/activate", put(activate_theme))
         .route("/api/v1/admin/themes/:id", delete(delete_theme))
 }

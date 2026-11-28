@@ -9,17 +9,30 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { ShellNavStrip } from "@/components/shell/ShellNavStrip";
+import { ThemeProvider } from "@/features/theming/ThemeProvider";
+import { resolveTheme } from "@/features/theming/lib/resolve";
+import { validateThemePackage } from "@/features/theming/lib/schema";
 import { strings } from "@/lib/strings";
 
 function renderStrip({
   variant = "top",
   isAdmin = false,
   path = "/",
+  targets = "standard",
 }: {
   variant?: "top" | "tiles";
   isAdmin?: boolean;
   path?: string;
+  targets?: "standard" | "large";
 } = {}) {
+  const theme = resolveTheme(
+    validateThemePackage({
+      schema: 1,
+      id: "test",
+      name: "Test",
+      layout: { targets },
+    }),
+  );
   const rootRoute = createRootRoute({
     component: () => (
       <>
@@ -38,7 +51,11 @@ function renderStrip({
     routeTree: rootRoute.addChildren([homeRoute, catchAll]),
     history: createMemoryHistory({ initialEntries: [path] }),
   });
-  return render(<RouterProvider router={router} />);
+  return render(
+    <ThemeProvider theme={theme}>
+      <RouterProvider router={router} />
+    </ThemeProvider>,
+  );
 }
 
 describe("ShellNavStrip", () => {
@@ -69,5 +86,11 @@ describe("ShellNavStrip", () => {
 
     renderStrip({ variant: "tiles", isAdmin: true });
     expect(await screen.findByText(strings.shell.nav.admin)).toBeInTheDocument();
+  });
+
+  it("grows every link when the theme targets large tap sizes", async () => {
+    renderStrip({ variant: "top", targets: "large" });
+    const link = await screen.findByRole("link", { name: strings.shell.nav.home });
+    expect(link).toHaveClass("text-lg");
   });
 });

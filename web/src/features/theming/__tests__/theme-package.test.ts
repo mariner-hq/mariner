@@ -5,6 +5,7 @@ import { applyTheme } from "@/features/theming/lib/apply";
 import { resolveTheme } from "@/features/theming/lib/resolve";
 import {
   ThemeError,
+  isResolvedTheme,
   parseThemePackage,
   validateThemePackage,
   type ThemePackage,
@@ -165,9 +166,9 @@ describe("mariner-dark theme package", () => {
     for (const pkg of Object.values(packages)) {
       const resolved = resolveTheme(pkg, packages);
       const accent = resolved.tokens["accent-sea-glass"];
-      const onAccent = resolved.tokens["on-accent"];
+      const onAccent = resolved.tokens["on-primary"];
       expect(accent, `${pkg.id}: accent-sea-glass`).toBeDefined();
-      expect(onAccent, `${pkg.id}: on-accent`).toBeDefined();
+      expect(onAccent, `${pkg.id}: on-primary`).toBeDefined();
       expect(
         contrastRatio(accent, onAccent),
         `${pkg.id}: ${onAccent} on ${accent}`,
@@ -197,6 +198,41 @@ describe("theme package validation", () => {
     expect(() => validateThemePackage({ ...minimal, layout: { nav: "carousel" } })).toThrow(
       /layout.nav/,
     );
+  });
+
+  it("enforces the same caps as the server", () => {
+    const longId = { ...minimal, id: "a".repeat(65) };
+    expect(() => validateThemePackage(longId)).toThrow(/at most 64/);
+
+    const longKey = {
+      ...minimal,
+      tokens: { ["a".repeat(65)]: "#000" },
+    };
+    expect(() => validateThemePackage(longKey)).toThrow(/invalid token name/);
+
+    const tooMany = {
+      ...minimal,
+      tokens: Object.fromEntries(
+        Array.from({ length: 513 }, (_, index) => [`t${index}`, "#000"]),
+      ),
+    };
+    expect(() => validateThemePackage(tooMany)).toThrow(/at most 512 tokens/);
+
+    const huge = {
+      ...minimal,
+      tokens: Object.fromEntries(
+        Array.from({ length: 512 }, (_, index) => [`t${index}`, `#${"a".repeat(200)}`]),
+      ),
+    };
+    expect(() => parseThemePackage(JSON.stringify(huge))).toThrow(/at most 65536 bytes/);
+  });
+
+  it("rejects external image references", () => {
+    for (const value of ["image-set('//host/x.png' 1x)", "-webkit-image-set('//host/x.png' 1x)"]) {
+      expect(() => validateThemePackage({ ...minimal, tokens: { logo: value } })).toThrow(
+        /forbidden reference/,
+      );
+    }
   });
 
   it("rejects unsafe token references", () => {
@@ -234,7 +270,7 @@ describe("resolveTheme", () => {
     id: "parent",
     name: "Parent",
     tokens: { surface: "#111", accent: "#222" },
-    layout: { nav: "rail", density: "comfortable" },
+    layout: { nav: "rail", density: "compact", typeScale: "large" },
     capabilities: { showRatingText: false },
   });
   const child = validateThemePackage({
@@ -250,7 +286,8 @@ describe("resolveTheme", () => {
     const resolved = resolveTheme(child, { parent });
     expect(resolved.tokens).toEqual({ surface: "#111", accent: "#333" });
     expect(resolved.layout.nav).toBe("tiles");
-    expect(resolved.layout.density).toBe("comfortable");
+    expect(resolved.layout.density).toBe("compact");
+    expect(resolved.layout.typeScale).toBe("large");
     expect(resolved.capabilities.showRatingText).toBe(false);
   });
 
@@ -262,5 +299,24 @@ describe("resolveTheme", () => {
     const a = validateThemePackage({ schema: 1, id: "a", name: "A", extends: "b" });
     const b = validateThemePackage({ schema: 1, id: "b", name: "B", extends: "a" });
     expect(() => resolveTheme(a, { a, b })).toThrow(/extends cycle/);
+  });
+});
+
+describe("isResolvedTheme", () => {
+  const good = resolveTheme(
+    validateThemePackage({ schema: 1, id: "good", name: "Good", tokens: { surface: "#123" } }),
+  );
+
+  it("accepts a resolved package", () => {
+    expect(isResolvedTheme(good)).toBe(true);
+  });
+
+  it("rejects a bad schema, id, or layout role", () => {
+    expect(isResolvedTheme({ ...good, schema: 2 })).toBe(false);
+    expect(isResolvedTheme({ ...good, id: "Bad Id" })).toBe(false);
+    expect(isResolvedTheme({ ...good, id: "a".repeat(65) })).toBe(false);
+    expect(isResolvedTheme({ ...good, layout: { ...good.layout, nav: "carousel" } })).toBe(false);
+    expect(isResolvedTheme({ ...good, tokens: { logo: "image-set('//x' 1x)" } })).toBe(false);
+    expect(isResolvedTheme(null)).toBe(false);
   });
 });

@@ -1041,7 +1041,6 @@ export const strings = {
       active: "Active",
       activate: "Activate",
       activating: "Activating…",
-      delete: "Delete",
       deleteNamed: (name: string) => `Delete ${name}`,
       deleting: "Deleting…",
       import: "Import theme",
