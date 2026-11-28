@@ -70,8 +70,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # Full sources. `migrations/` is required: sqlx::migrate!() embeds the
 # migration files into the binary at compile time (crates/mariner/src/db.rs).
+# `themes/` is required: core's ThemeRegistry include_str!s the built-in
+# appearance packages at compile time.
 COPY crates/ ./crates/
 COPY migrations/ ./migrations/
+COPY themes/ ./themes/
 
 # BuildKit may cache the `COPY crates/` layer and the /build/target cargo cache
 # in a way that leaves a stale workspace-crate artifact (cargo's freshness
