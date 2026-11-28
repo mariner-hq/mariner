@@ -1,0 +1,322 @@
+/** Theme package schema (ADR-089).
+ *
+ * A package is data: CSS token values plus a closed layout vocabulary. The
+ * server owns the source of truth (`themes/*.json`); this module validates the
+ * boot payload and any future uploaded package before it reaches the DOM.
+ */
+
+export const THEME_SCHEMA_VERSION = 1;
+
+export const NAV_ROLES = ["rail", "top", "tiles", "bottom"] as const;
+export const DENSITY_ROLES = ["compact", "comfortable", "spacious"] as const;
+export const CONTENT_ROLES = ["wide", "boxed"] as const;
+export const HERO_ROLES = ["cinema", "simple", "none"] as const;
+export const CARD_ROLES = ["poster", "landscape"] as const;
+export const MOTION_ROLES = ["full", "reduced"] as const;
+export const CHROME_ROLES = ["glass", "flat"] as const;
+export const FOCUS_ROLES = ["subtle", "bold"] as const;
+export const TYPE_SCALE_ROLES = ["standard", "large"] as const;
+
+export type NavRole = (typeof NAV_ROLES)[number];
+export type DensityRole = (typeof DENSITY_ROLES)[number];
+export type ContentRole = (typeof CONTENT_ROLES)[number];
+export type HeroRole = (typeof HERO_ROLES)[number];
+export type CardRole = (typeof CARD_ROLES)[number];
+export type MotionRole = (typeof MOTION_ROLES)[number];
+export type ChromeRole = (typeof CHROME_ROLES)[number];
+export type FocusRole = (typeof FOCUS_ROLES)[number];
+export type TypeScaleRole = (typeof TYPE_SCALE_ROLES)[number];
+
+export interface ThemeLayout {
+  nav: NavRole;
+  density: DensityRole;
+  content: ContentRole;
+  hero: HeroRole;
+  cards: CardRole;
+  motion: MotionRole;
+  chrome: ChromeRole;
+  focus: FocusRole;
+  typeScale: TypeScaleRole;
+}
+
+export interface ThemeCapabilities {
+  showRatingText: boolean;
+}
+
+/** A raw package: layout/capabilities may be inherited through `extends`. */
+export interface ThemePackage {
+  schema: number;
+  id: string;
+  name: string;
+  description?: string;
+  extends?: string;
+  tokens: Record<string, string>;
+  layout?: Partial<ThemeLayout>;
+  capabilities?: Partial<ThemeCapabilities>;
+}
+
+/** A package with `extends` resolved and every role concrete. */
+export interface ResolvedTheme {
+  schema: number;
+  id: string;
+  name: string;
+  description: string | null;
+  tokens: Record<string, string>;
+  layout: ThemeLayout;
+  capabilities: ThemeCapabilities;
+}
+
+export const DEFAULT_LAYOUT: ThemeLayout = {
+  nav: "rail",
+  density: "comfortable",
+  content: "wide",
+  hero: "cinema",
+  cards: "poster",
+  motion: "full",
+  chrome: "glass",
+  focus: "subtle",
+  typeScale: "standard",
+};
+
+export const DEFAULT_CAPABILITIES: ThemeCapabilities = {
+  showRatingText: true,
+};
+
+/** Validation/resolution failure with every issue, not just the first. */
+export class ThemeError extends Error {
+  readonly issues: readonly string[];
+
+  constructor(issues: readonly string[]) {
+    super(issues.join("; "));
+    this.name = "ThemeError";
+    this.issues = issues;
+  }
+}
+
+const TOP_LEVEL_KEYS = new Set([
+  "schema",
+  "id",
+  "name",
+  "description",
+  "extends",
+  "tokens",
+  "layout",
+  "capabilities",
+]);
+const LAYOUT_KEYS = new Set(Object.keys(DEFAULT_LAYOUT));
+const CAPABILITY_KEYS = new Set(Object.keys(DEFAULT_CAPABILITIES));
+const TOKEN_KEY_PATTERN = /^[a-z][a-z0-9-]*$/;
+const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+// Safe CSS token surface: colours, lengths, font stacks, calc()/max()/var().
+// Deliberately excludes `:`, `;`, `{`, `}`, `@`, `\`, `<`, `>` and `&`.
+const TOKEN_VALUE_PATTERN = /^[A-Za-z0-9#%.,()*+\s/'"-]+$/;
+const FORBIDDEN_VALUE_PARTS = ["url(", "expression(", "@import", "javascript:", "/*", "*/"];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function validateEnum(
+  value: unknown,
+  allowed: readonly string[],
+  field: string,
+  issues: string[],
+): void {
+  if (typeof value !== "string" || !allowed.includes(value)) {
+    issues.push(`${field} must be one of ${allowed.join(", ")}`);
+  }
+}
+
+function validateTokenValue(key: string, value: unknown, issues: string[]): void {
+  if (typeof value !== "string" || value.length === 0 || value.length > 512) {
+    issues.push(`token ${key} must be a non-empty string`);
+    return;
+  }
+  if (!TOKEN_VALUE_PATTERN.test(value)) {
+    issues.push(`token ${key} contains unsupported characters`);
+    return;
+  }
+  const lower = value.toLowerCase();
+  if (FORBIDDEN_VALUE_PARTS.some((part) => lower.includes(part))) {
+    issues.push(`token ${key} contains a forbidden reference`);
+  }
+}
+
+/** Validate an unknown value and return the normalized package. */
+export function validateThemePackage(raw: unknown): ThemePackage {
+  if (!isRecord(raw)) {
+    throw new ThemeError(["theme package must be an object"]);
+  }
+
+  const issues: string[] = [];
+  for (const key of Object.keys(raw)) {
+    if (!TOP_LEVEL_KEYS.has(key)) issues.push(`unknown package field: ${key}`);
+  }
+
+  const schema = raw.schema;
+  if (typeof schema !== "number" || !Number.isInteger(schema)) {
+    issues.push("schema must be an integer");
+  } else if (schema !== THEME_SCHEMA_VERSION) {
+    issues.push(`unsupported schema ${schema} (expected ${THEME_SCHEMA_VERSION})`);
+  }
+
+  const id = raw.id;
+  if (typeof id !== "string" || !ID_PATTERN.test(id)) {
+    issues.push("id must match ^[a-z0-9][a-z0-9-]*$");
+  }
+
+  const name = raw.name;
+  if (typeof name !== "string" || name.trim().length === 0) {
+    issues.push("name must be a non-empty string");
+  }
+
+  const description = raw.description;
+  if (description !== undefined && typeof description !== "string") {
+    issues.push("description must be a string");
+  }
+
+  const extendsId = raw.extends;
+  if (extendsId !== undefined) {
+    if (typeof extendsId !== "string" || !ID_PATTERN.test(extendsId)) {
+      issues.push("extends must be a theme id");
+    } else if (extendsId === id) {
+      issues.push("a theme cannot extend itself");
+    }
+  }
+
+  const tokens: Record<string, string> = {};
+  if (raw.tokens !== undefined) {
+    if (!isRecord(raw.tokens)) {
+      issues.push("tokens must be an object");
+    } else {
+      for (const [key, value] of Object.entries(raw.tokens)) {
+        if (!TOKEN_KEY_PATTERN.test(key)) {
+          issues.push(`invalid token name: ${key}`);
+          continue;
+        }
+        validateTokenValue(key, value, issues);
+        if (typeof value === "string") tokens[key] = value;
+      }
+    }
+  }
+
+  const layout: Partial<ThemeLayout> = {};
+  if (raw.layout !== undefined) {
+    if (!isRecord(raw.layout)) {
+      issues.push("layout must be an object");
+    } else {
+      for (const key of Object.keys(raw.layout)) {
+        if (!LAYOUT_KEYS.has(key)) issues.push(`unknown layout role: ${key}`);
+      }
+      if ("nav" in raw.layout) {
+        validateEnum(raw.layout.nav, NAV_ROLES, "layout.nav", issues);
+        if (typeof raw.layout.nav === "string") layout.nav = raw.layout.nav as NavRole;
+      }
+      if ("density" in raw.layout) {
+        validateEnum(raw.layout.density, DENSITY_ROLES, "layout.density", issues);
+        if (typeof raw.layout.density === "string") {
+          layout.density = raw.layout.density as DensityRole;
+        }
+      }
+      if ("content" in raw.layout) {
+        validateEnum(raw.layout.content, CONTENT_ROLES, "layout.content", issues);
+        if (typeof raw.layout.content === "string") {
+          layout.content = raw.layout.content as ContentRole;
+        }
+      }
+      if ("hero" in raw.layout) {
+        validateEnum(raw.layout.hero, HERO_ROLES, "layout.hero", issues);
+        if (typeof raw.layout.hero === "string") layout.hero = raw.layout.hero as HeroRole;
+      }
+      if ("cards" in raw.layout) {
+        validateEnum(raw.layout.cards, CARD_ROLES, "layout.cards", issues);
+        if (typeof raw.layout.cards === "string") layout.cards = raw.layout.cards as CardRole;
+      }
+      if ("motion" in raw.layout) {
+        validateEnum(raw.layout.motion, MOTION_ROLES, "layout.motion", issues);
+        if (typeof raw.layout.motion === "string") {
+          layout.motion = raw.layout.motion as MotionRole;
+        }
+      }
+      if ("chrome" in raw.layout) {
+        validateEnum(raw.layout.chrome, CHROME_ROLES, "layout.chrome", issues);
+        if (typeof raw.layout.chrome === "string") layout.chrome = raw.layout.chrome as ChromeRole;
+      }
+      if ("focus" in raw.layout) {
+        validateEnum(raw.layout.focus, FOCUS_ROLES, "layout.focus", issues);
+        if (typeof raw.layout.focus === "string") layout.focus = raw.layout.focus as FocusRole;
+      }
+      if ("typeScale" in raw.layout) {
+        validateEnum(raw.layout.typeScale, TYPE_SCALE_ROLES, "layout.typeScale", issues);
+        if (typeof raw.layout.typeScale === "string") {
+          layout.typeScale = raw.layout.typeScale as TypeScaleRole;
+        }
+      }
+    }
+  }
+
+  const capabilities: Partial<ThemeCapabilities> = {};
+  if (raw.capabilities !== undefined) {
+    if (!isRecord(raw.capabilities)) {
+      issues.push("capabilities must be an object");
+    } else {
+      for (const key of Object.keys(raw.capabilities)) {
+        if (!CAPABILITY_KEYS.has(key)) issues.push(`unknown capability: ${key}`);
+      }
+      if ("showRatingText" in raw.capabilities) {
+        if (typeof raw.capabilities.showRatingText !== "boolean") {
+          issues.push("capabilities.showRatingText must be a boolean");
+        } else {
+          capabilities.showRatingText = raw.capabilities.showRatingText;
+        }
+      }
+    }
+  }
+
+  if (issues.length > 0) throw new ThemeError(issues);
+
+  return {
+    schema: THEME_SCHEMA_VERSION,
+    id: id as string,
+    name: name as string,
+    ...(typeof description === "string" ? { description } : {}),
+    ...(typeof extendsId === "string" ? { extends: extendsId } : {}),
+    tokens,
+    layout,
+    capabilities,
+  };
+}
+
+/** Parse and validate a theme file. */
+export function parseThemePackage(json: string): ThemePackage {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch (error) {
+    throw new ThemeError([
+      `theme is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+    ]);
+  }
+  return validateThemePackage(raw);
+}
+
+/** Runtime guard for the boot payload (same-origin, but typed as unknown). */
+export function isResolvedTheme(value: unknown): value is ResolvedTheme {
+  if (!isRecord(value)) return false;
+  if (typeof value.id !== "string" || typeof value.name !== "string") return false;
+  if (!isRecord(value.tokens) || !isRecord(value.layout) || !isRecord(value.capabilities)) {
+    return false;
+  }
+  if (typeof value.capabilities.showRatingText !== "boolean") return false;
+  return (
+    (NAV_ROLES as readonly unknown[]).includes(value.layout.nav) &&
+    (DENSITY_ROLES as readonly unknown[]).includes(value.layout.density) &&
+    (CONTENT_ROLES as readonly unknown[]).includes(value.layout.content) &&
+    (HERO_ROLES as readonly unknown[]).includes(value.layout.hero) &&
+    (CARD_ROLES as readonly unknown[]).includes(value.layout.cards) &&
+    (MOTION_ROLES as readonly unknown[]).includes(value.layout.motion) &&
+    (CHROME_ROLES as readonly unknown[]).includes(value.layout.chrome) &&
+    (FOCUS_ROLES as readonly unknown[]).includes(value.layout.focus) &&
+    (TYPE_SCALE_ROLES as readonly unknown[]).includes(value.layout.typeScale)
+  );
+}

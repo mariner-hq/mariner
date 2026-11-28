@@ -10360,6 +10360,51 @@
         }
       }
     },
+    "/api/v1/theme/boot.js": {
+      "get": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "Render-blocking boot script: applies the resolved package's CSS variables\nand layout attributes to `<html>` before the first paint, then exposes the\nmanifest on `window.__MARINER_THEME__` for the SPA.",
+        "description": "Served as a separate same-origin resource (not inline) so the strict CSP\nstays intact. `no-store` keeps a theme change effective on the next load.",
+        "operationId": "theme_boot_script",
+        "responses": {
+          "200": {
+            "description": "JavaScript that applies the active theme",
+            "content": {
+              "application/javascript": {}
+            }
+          },
+          "500": {
+            "description": "Built-in theme could not be resolved"
+          }
+        }
+      }
+    },
+    "/api/v1/themes": {
+      "get": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "The catalog of available theme packages.",
+        "operationId": "list_themes",
+        "responses": {
+          "200": {
+            "description": "Available theme packages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ThemeSummaryResponse"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/users": {
       "get": {
         "tags": [
@@ -16907,6 +16952,31 @@
           }
         }
       },
+      "ThemeSummaryResponse": {
+        "type": "object",
+        "description": "One built-in (or, later, custom) theme package in the catalog.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional one-line description."
+          },
+          "id": {
+            "type": "string",
+            "description": "Stable theme id (e.g. `mariner-dark`)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable name."
+          }
+        }
+      },
       "TopTitleResponse": {
         "type": "object",
         "description": "One most-watched title in the admin watch-stats breakdown.",
@@ -17611,6 +17681,10 @@
     {
       "name": "scheduled-tasks",
       "description": "Background scheduled tasks — list, edit, run, and inspect run history"
+    },
+    {
+      "name": "theme",
+      "description": "Appearance themes — the package catalog and the render-blocking boot payload"
     }
   ]
 }

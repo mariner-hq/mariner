@@ -63,14 +63,15 @@ function AppShellChrome() {
   const avatarSrc = avatarUrl(profile?.avatar_key ?? null);
   const isAdmin = user?.is_admin ?? false;
 
-  // The shell's layout role drives the content offsets from CSS variables,
-  // so the rail width has one source of truth (index.css `--shell-nav-width`).
+  // The boot payload owns `data-nav` (the active theme's layout role); the
+  // shell only owns the user's collapse preference. Fall back to the rail when
+  // the boot script has not run (tests, or a missing asset).
   useLayoutEffect(() => {
-    document.documentElement.dataset.nav = "rail";
-    document.documentElement.dataset.navCollapsed = String(railCollapsed);
+    const root = document.documentElement;
+    if (!root.dataset.nav) root.dataset.nav = "rail";
+    root.dataset.navCollapsed = String(railCollapsed);
     return () => {
-      delete document.documentElement.dataset.nav;
-      delete document.documentElement.dataset.navCollapsed;
+      delete root.dataset.navCollapsed;
     };
   }, [railCollapsed]);
 

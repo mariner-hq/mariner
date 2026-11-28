@@ -6,6 +6,7 @@ area: frontend
 date: 2026-11-28
 enforced_by:
   - scripts/adr/guards/adr-089.sh
+  - web/src/features/theming/__tests__/theme-package.test.ts
 ---
 
 # ADR-089: Themes are declarative token-and-layout packages
@@ -43,10 +44,10 @@ enforced_by:
 - `scripts/adr/guards/adr-089.sh` — fails on literal tokens in the `@theme`
   block, per-persona shell code, and unvalidated theme assets.
 - `web/src/features/theming/__tests__/theme-package.test.ts` — schema
-  round-trip and the built-in parity fixture (added with the loader).
+  round-trip and the built-in parity fixture.
 
-The token/geometry gate lands with Phase 0; the loader test lands with
-Phase 1 and extends `enforced_by` then.
+The token/geometry gate landed with Phase 0; the loader/parity test landed
+with Phase 1.
 
 ## Consequences
 

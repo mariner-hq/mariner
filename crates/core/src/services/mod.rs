@@ -12,6 +12,7 @@ pub mod identity;
 pub mod media;
 pub mod ops;
 pub mod social;
+pub mod theme;
 
 // Flat module aliases: services are grouped into bounded-context directories,
 // but the historical `services::<name>::…` paths stay valid so call sites and
@@ -29,6 +30,10 @@ pub use ops::{
     scheduler, settings, system, webhook,
 };
 pub use social::{party, share};
+pub use theme::{
+    ResolvedTheme, ThemeCapabilities, ThemeError, ThemeLayout, ThemeManifest, ThemeRegistry,
+    ThemeSummary, DEFAULT_THEME_ID, THEME_SCHEMA_VERSION,
+};
 
 pub use access::{
     assert_item_grant, assert_season_grant, assert_show_grant, can_access_library,

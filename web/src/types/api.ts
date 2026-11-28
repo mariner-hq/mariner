@@ -3222,6 +3222,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/theme/boot.js": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Render-blocking boot script: applies the resolved package's CSS variables
+         *     and layout attributes to `<html>` before the first paint, then exposes the
+         *     manifest on `window.__MARINER_THEME__` for the SPA.
+         * @description Served as a separate same-origin resource (not inline) so the strict CSP
+         *     stays intact. `no-store` keeps a theme change effective on the next load.
+         */
+        get: operations["theme_boot_script"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/themes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The catalog of available theme packages. */
+        get: operations["list_themes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users": {
         parameters: {
             query?: never;
@@ -5709,6 +5749,15 @@ export interface components {
             video_frame_rate?: number | null;
             video_pix_fmt?: string | null;
             video_profile?: string | null;
+        };
+        /** @description One built-in (or, later, custom) theme package in the catalog. */
+        ThemeSummaryResponse: {
+            /** @description Optional one-line description. */
+            description?: string | null;
+            /** @description Stable theme id (e.g. `mariner-dark`). */
+            id: string;
+            /** @description Human-readable name. */
+            name: string;
         };
         /** @description One most-watched title in the admin watch-stats breakdown. */
         TopTitleResponse: {
@@ -14929,6 +14978,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    theme_boot_script: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JavaScript that applies the active theme */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/javascript": unknown;
+                };
+            };
+            /** @description Built-in theme could not be resolved */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_themes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available theme packages */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThemeSummaryResponse"][];
+                };
             };
         };
     };

@@ -16,6 +16,7 @@ pub mod identity;
 pub mod media;
 pub mod ops;
 pub mod social;
+pub mod theme;
 
 // Flat module aliases: resources are grouped into context directories, but the
 // historical `routes::<name>::…` paths and the router composition below stay
@@ -46,6 +47,7 @@ pub fn router() -> Router<crate::AppState> {
     Router::new()
         .merge(health::router())
         .merge(openapi::router())
+        .merge(theme::router())
         .merge(home::router())
         .merge(browse::router())
         .merge(libraries::router())

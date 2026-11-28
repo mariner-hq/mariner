@@ -983,6 +983,19 @@ API paths (never index.html), then the `ServeDir` fallback serves the SPA.
 A missing `web/dist/index.html` is a startup warning, not a failure -- a dev
 workflow runs the Vite dev server instead, which proxies `/api` to the binary.
 
+**Appearance theme boot (MAR-149 / ADR-089):** appearance is one declarative
+package in `themes/*.json` (embedded in the binary with `include_str!`), not
+per-persona components. `ThemeRegistry` in
+`crates/core/src/services/theme/` resolves the `extends` chain and exposes the
+catalog plus the default package. `GET /api/v1/theme/boot.js` is a public,
+render-blocking, same-origin script linked before the SPA module in
+`web/index.html`; it sets every `--theme-*` custom property and the layout
+`data-*` roles on `<html>` before first paint, then exposes the manifest on
+`window.__MARINER_THEME__`. Tokens in `web/src/index.css` are declared as
+`var(--theme-*)`, so an override repaints and rescales the UI without touching
+a component. `GET /api/v1/themes` is the read-only catalog; per-profile
+assignment, upload, and the admin editor land in later MAR-149 phases.
+
 **OpenAPI spec pipeline (MAR-074 / ADR-028/031):** the spec is a compile-time
 utoipa constant. `bin/gen-openapi.sh` runs `mariner --dump-openapi` to write
 `openapi/spec.json` (checked in); `web`'s `pnpm run codegen` regenerates

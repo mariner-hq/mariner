@@ -1,0 +1,182 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { applyTheme } from "@/features/theming/lib/apply";
+import { resolveTheme } from "@/features/theming/lib/resolve";
+import {
+  ThemeError,
+  parseThemePackage,
+  validateThemePackage,
+  type ThemePackage,
+} from "@/features/theming/lib/schema";
+
+const REPO_ROOT = path.resolve(process.cwd(), "..");
+const THEME_FILE = path.join(REPO_ROOT, "themes", "mariner-dark.json");
+const CSS_FILE = path.join(process.cwd(), "src", "index.css");
+
+function readBuiltin(): ThemePackage {
+  return parseThemePackage(readFileSync(THEME_FILE, "utf8"));
+}
+
+/** The `--theme-*` declarations in `index.css`'s `:root` block. */
+function cssRootTokens(): Record<string, string> {
+  const css = readFileSync(CSS_FILE, "utf8");
+  const root = css.split(":root {")[1]?.split("\n}")[0] ?? "";
+  const tokens: Record<string, string> = {};
+  const pattern = /--theme-([a-z0-9-]+)\s*:\s*([^;]+);/g;
+  for (const match of root.matchAll(pattern)) {
+    tokens[match[1]] = match[2].trim().replace(/\s+/g, " ");
+  }
+  return tokens;
+}
+
+function normalize(tokens: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(tokens).map(([key, value]) => [key, value.trim().replace(/\s+/g, " ")]),
+  );
+}
+
+describe("mariner-dark theme package", () => {
+  it("is a complete mirror of the CSS token layer", () => {
+    const theme = readBuiltin();
+    const css = normalize(cssRootTokens());
+    expect(theme.tokens).toEqual(css);
+    expect(Object.keys(theme.tokens).length).toBeGreaterThan(100);
+  });
+
+  it("resolves to the expected default layout", () => {
+    const resolved = resolveTheme(readBuiltin());
+    expect(resolved.id).toBe("mariner-dark");
+    expect(resolved.layout).toEqual({
+      nav: "rail",
+      density: "comfortable",
+      content: "wide",
+      hero: "cinema",
+      cards: "poster",
+      motion: "full",
+      chrome: "glass",
+      focus: "subtle",
+      typeScale: "standard",
+    });
+    expect(resolved.capabilities.showRatingText).toBe(true);
+  });
+
+  it("applies tokens and layout roles to a root element", () => {
+    const theme = resolveTheme(readBuiltin());
+    const root = document.createElement("div");
+
+    applyTheme(theme, root);
+
+    expect(root.dataset.theme).toBe("mariner-dark");
+    expect(root.dataset.nav).toBe("rail");
+    expect(root.dataset.typeScale).toBe("standard");
+    expect(root.style.getPropertyValue("--theme-surface-container-high")).toBe("#2a2a2b");
+    expect(root.style.getPropertyValue("--theme-spacing")).toBe("0.25rem");
+  });
+
+  it("clears stale tokens when switching to a leaner package", () => {
+    const root = document.createElement("div");
+    const first = resolveTheme(
+      validateThemePackage({
+        schema: 1,
+        id: "first",
+        name: "First",
+        tokens: { surface: "#111", accent: "#222" },
+      }),
+    );
+    const second = resolveTheme(
+      validateThemePackage({
+        schema: 1,
+        id: "second",
+        name: "Second",
+        tokens: { surface: "#333" },
+      }),
+    );
+
+    applyTheme(first, root);
+    applyTheme(second, root);
+
+    expect(root.style.getPropertyValue("--theme-surface")).toBe("#333");
+    expect(root.style.getPropertyValue("--theme-accent")).toBe("");
+  });
+});
+
+describe("theme package validation", () => {
+  const minimal = { schema: 1, id: "test", name: "Test" };
+
+  it("accepts a minimal package", () => {
+    const theme = validateThemePackage(minimal);
+    expect(theme.id).toBe("test");
+    expect(theme.tokens).toEqual({});
+  });
+
+  it("rejects an unsupported schema", () => {
+    expect(() => validateThemePackage({ ...minimal, schema: 2 })).toThrow(ThemeError);
+  });
+
+  it("rejects unknown top-level fields", () => {
+    expect(() => validateThemePackage({ ...minimal, extra: true })).toThrow(/unknown package field/);
+  });
+
+  it("rejects unknown layout roles", () => {
+    expect(() => validateThemePackage({ ...minimal, layout: { nav: "carousel" } })).toThrow(
+      /layout.nav/,
+    );
+  });
+
+  it("rejects unsafe token references", () => {
+    expect(() =>
+      validateThemePackage({
+        ...minimal,
+        tokens: { background: "url(/evil.png)" },
+      }),
+    ).toThrow(/forbidden reference/);
+  });
+
+  it("rejects a token value with statement characters", () => {
+    expect(() =>
+      validateThemePackage({ ...minimal, tokens: { background: "red; } body { display:none" } }),
+    ).toThrow(/unsupported characters/);
+  });
+
+  it("rejects a package that extends itself", () => {
+    expect(() => validateThemePackage({ ...minimal, extends: "test" })).toThrow(/cannot extend/);
+  });
+});
+
+describe("resolveTheme", () => {
+  const parent = validateThemePackage({
+    schema: 1,
+    id: "parent",
+    name: "Parent",
+    tokens: { surface: "#111", accent: "#222" },
+    layout: { nav: "rail", density: "comfortable" },
+    capabilities: { showRatingText: false },
+  });
+  const child = validateThemePackage({
+    schema: 1,
+    id: "child",
+    name: "Child",
+    extends: "parent",
+    tokens: { accent: "#333" },
+    layout: { nav: "tiles" },
+  });
+
+  it("merges parent tokens and child overrides", () => {
+    const resolved = resolveTheme(child, { parent });
+    expect(resolved.tokens).toEqual({ surface: "#111", accent: "#333" });
+    expect(resolved.layout.nav).toBe("tiles");
+    expect(resolved.layout.density).toBe("comfortable");
+    expect(resolved.capabilities.showRatingText).toBe(false);
+  });
+
+  it("rejects an unknown parent", () => {
+    expect(() => resolveTheme(child)).toThrow(/unknown theme parent/);
+  });
+
+  it("rejects an extends cycle", () => {
+    const a = validateThemePackage({ schema: 1, id: "a", name: "A", extends: "b" });
+    const b = validateThemePackage({ schema: 1, id: "b", name: "B", extends: "a" });
+    expect(() => resolveTheme(a, { a, b })).toThrow(/extends cycle/);
+  });
+});

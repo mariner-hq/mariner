@@ -848,6 +848,16 @@ export const client = {
         api.GET("/api/v1/system/storage", { ...init }),
     },
   },
+  theme: {
+    "boot.js": {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/theme/boot.js", { ...init }),
+    },
+    themes: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/themes", { ...init }),
+    },
+  },
   users: {
     deleteById: {
       delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

@@ -13,6 +13,10 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <!-- Render-blocking, same-origin: applies the active theme's CSS variables
+         and layout roles before first paint. It must stay before the module
+         script so there is no theme flash. -->
+    <script src="/api/v1/theme/boot.js"></script>
   </head>
   <body>
     <div id="root"></div>
