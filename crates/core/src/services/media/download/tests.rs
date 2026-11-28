@@ -1,6 +1,7 @@
 //! Download service authorization and passthrough tests.
 
 use super::*;
+use crate::services::{CancelToken, JobContext, JobOrigin, ProgressReporter};
 use crate::test_support::{
     insert_media_metadata, now_secs, seed_library, seed_media_item, seed_user, test_db, TestDb,
 };
@@ -554,4 +555,136 @@ async fn listing_filters_ratings_in_one_bulk_check() {
         .expect("list");
     assert_eq!(rows.len(), 1, "only the PG-13-safe item remains");
     assert_eq!(rows[0].download.media_item_id, allowed);
+}
+
+#[tokio::test]
+async fn admission_refuses_over_the_global_cache_budget() {
+    let db = test_db().await;
+    let (item_id, _dir) = seed_probed_item(&db, "budget").await;
+    let user = seed_user(&db.handle, "budgeted", false).await;
+    let service = service(&db)
+        .with_limits(DownloadLimits {
+            max_cache_bytes: 1,
+            ..offline_limits()
+        })
+        .with_queue(queue_with(&db));
+
+    let error = service
+        .request_download(
+            &actor(user.id, true),
+            item_id,
+            None,
+            DownloadRequest::default(),
+        )
+        .await
+        .expect_err("a byte-sized budget cannot hold the minimum estimate");
+    assert!(matches!(error, DownloadServiceError::StorageFull(_)));
+}
+
+#[tokio::test]
+async fn completion_refuses_an_artifact_over_the_per_user_cap() {
+    let db = test_db().await;
+    let user = seed_user(&db.handle, "post-cap", false).await;
+    let service = service(&db).with_limits(DownloadLimits {
+        max_bytes_per_user: 1_000,
+        ..offline_limits()
+    });
+
+    let error = service
+        .check_completed_size(&user.id, 2_000, now_secs())
+        .await
+        .expect_err("the finished size exceeds the cap");
+    assert!(matches!(error, DownloadServiceError::UserQuotaExceeded(_)));
+}
+
+#[tokio::test]
+async fn request_download_caps_in_flight_per_account_but_still_dedupes() {
+    let db = test_db().await;
+    let user = seed_user(&db.handle, "inflight", false).await;
+    let service = service(&db)
+        .with_limits(offline_limits())
+        .with_queue(queue_with(&db));
+
+    // Default cap is four; keep the temp dirs alive so each item stays present.
+    let mut items = Vec::new();
+    for name in ["one", "two", "three", "four"] {
+        let (item_id, dir) = seed_probed_item(&db, name).await;
+        service
+            .request_download(
+                &actor(user.id.clone(), true),
+                item_id.clone(),
+                None,
+                DownloadRequest::default(),
+            )
+            .await
+            .expect("enqueue under the cap");
+        items.push((item_id, dir));
+    }
+
+    let (fifth, _fifth_dir) = seed_probed_item(&db, "five").await;
+    let error = service
+        .request_download(
+            &actor(user.id.clone(), true),
+            fifth,
+            None,
+            DownloadRequest::default(),
+        )
+        .await
+        .expect_err("a fifth in-flight request must be rejected");
+    assert!(matches!(
+        error,
+        DownloadServiceError::TooManyActiveDownloads
+    ));
+
+    // The cap is admission-only: an existing copy is still returned.
+    let repeated = service
+        .request_download(
+            &actor(user.id.clone(), true),
+            items[0].0.clone(),
+            None,
+            DownloadRequest::default(),
+        )
+        .await
+        .expect("dedupe is allowed at the cap");
+    assert!(repeated.job.is_some());
+}
+
+#[tokio::test]
+async fn a_missing_source_is_reported_without_the_server_path() {
+    let db = test_db().await;
+    let (item_id, dir) = seed_probed_item(&db, "vanished").await;
+    let user = seed_user(&db.handle, "missing-source", false).await;
+    let service = service(&db)
+        .with_limits(offline_limits())
+        .with_queue(queue_with(&db));
+
+    let view = service
+        .request_download(
+            &actor(user.id, true),
+            item_id,
+            None,
+            DownloadRequest::default(),
+        )
+        .await
+        .expect("enqueue");
+    let job = view.job.expect("job");
+    // Remove the source file; the handler must fail before any encode.
+    drop(dir);
+
+    let error = service
+        .run_job(JobContext {
+            origin: JobOrigin::Queued(job.id),
+            subject: None,
+            config: serde_json::json!({}),
+            now: now_secs(),
+            progress: ProgressReporter::noop(),
+            cancel: CancelToken::new(),
+        })
+        .await
+        .expect_err("missing source");
+
+    let message = error.to_string();
+    assert_eq!(message, "the source file is no longer available");
+    assert!(!message.contains("vanished.mkv"), "{message}");
+    assert!(!message.contains("tmp"), "{message}");
 }

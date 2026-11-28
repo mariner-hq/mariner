@@ -26,7 +26,7 @@ impl DownloadService {
             .ok_or_else(|| JobError::new("download job has no queue job id"))?;
         let job = job_repo::find_by_id(&self.pool, &job_id)
             .await
-            .map_err(|e| JobError::new(e.to_string()))?
+            .map_err(|e| internal_error("load queue job", e))?
             .ok_or_else(|| JobError::new("download job row vanished"))?;
         let download_id: crate::DownloadId = serde_json::from_str::<serde_json::Value>(&job.config)
             .ok()
@@ -42,7 +42,7 @@ impl DownloadService {
 
         let mut row = download_repo::find_by_id(&self.pool, download_id.clone())
             .await
-            .map_err(|e| JobError::new(e.to_string()))?;
+            .map_err(|e| internal_error("load download row", e))?;
         if row.job_id.is_none() {
             // A crash between enqueue and the link leaves the row unlinked;
             // repair it before working so retention never treats it as an
@@ -63,13 +63,16 @@ impl DownloadService {
         }
         let item = media_item::find_by_id(&self.pool, row.media_item_id.clone())
             .await
-            .map_err(|e| JobError::new(e.to_string()))?;
+            .map_err(|e| internal_error("load media item", e))?;
         let source = PathBuf::from(&item.path);
         if !tokio::fs::try_exists(&source).await.unwrap_or(false) {
-            return Err(JobError::new(format!(
-                "source file is missing: {}",
-                item.path
-            )));
+            // The owner gets a stable reason; the path stays in the log.
+            tracing::warn!(
+                download_id = %download_id,
+                path = %item.path,
+                "download: source file is missing"
+            );
+            return Err(JobError::new("the source file is no longer available"));
         }
 
         // Encode exactly what was hashed and admitted at request time. The
@@ -120,15 +123,13 @@ impl DownloadService {
             Some(track_id) => Some(
                 self.materialize_burn(row.media_item_id.clone(), track_id.clone())
                     .await
-                    .map_err(|e| JobError::new(e.to_string()))?,
+                    .map_err(|e| internal_error("materialize subtitle burn-in", e))?,
             ),
             None => None,
         };
 
         if let Err(error) = tokio::fs::create_dir_all(&self.cache_dir).await {
-            return Err(JobError::new(format!(
-                "cannot create the download cache: {error}"
-            )));
+            return Err(internal_error("create download cache", error));
         }
         let extension = row.container.as_str();
         let output = self.cache_dir.join(format!("{download_id}.{extension}"));
@@ -140,7 +141,7 @@ impl DownloadService {
         let total_us =
             technical_info::find_optional_by_media_item_id(&self.pool, row.media_item_id.clone())
                 .await
-                .map_err(|e| JobError::new(e.to_string()))?
+                .map_err(|e| internal_error("load technical info", e))?
                 .and_then(|info| info.duration_seconds)
                 .map(|seconds| (seconds * 1_000_000.0) as i64);
 
@@ -215,12 +216,13 @@ impl DownloadService {
 
         if let Err(error) = tokio::fs::rename(&temp, &output).await {
             let _ = tokio::fs::remove_file(&temp).await;
-            return Err(JobError::new(format!("cannot finalize the copy: {error}")));
+            return Err(internal_error("finalize the copy", error));
         }
 
         let expires_at = self.expires_at(now);
         let Some(wa) = self.write_actor.as_ref() else {
-            return Err(JobError::new("write actor not configured"));
+            tracing::error!("download: write actor is not configured");
+            return Err(JobError::new(PREPARE_FAILED));
         };
         let linked = download_repo::mark_ready(
             wa,
@@ -231,7 +233,7 @@ impl DownloadService {
             expires_at,
         )
         .await
-        .map_err(|e| JobError::new(e.to_string()))?;
+        .map_err(|e| internal_error("record the finished artifact", e))?;
         if !linked {
             // The row was deleted (or expired) while the encode ran; nothing
             // references this artifact, so do not leave it behind.
@@ -310,6 +312,18 @@ pub(super) fn effective_threads(configured: u32) -> u32 {
     (cores / 2).clamp(1, 4)
 }
 
+/// Owner-visible reason for an internal preparation failure.
+const PREPARE_FAILED: &str = "the copy could not be prepared";
+
+/// Log an internal failure and return an opaque error.
+///
+/// `jobs.error` is copied into `DownloadResponse.error`, so it must never carry
+/// database text or filesystem paths. Those go to the log only.
+fn internal_error(step: &'static str, error: impl std::fmt::Display) -> JobError {
+    tracing::warn!(step, error = %error, "download: prepared-copy failure");
+    JobError::new(PREPARE_FAILED)
+}
+
 /// Map an ffmpeg failure to a **user-facing** reason.
 ///
 /// `jobs.error` is returned to the download's owner (and rendered in the UI),
@@ -346,5 +360,16 @@ mod tests {
     #[test]
     fn kind_token_is_stable() {
         assert_eq!(super::super::JOB_KIND, "download_transcode");
+    }
+
+    #[test]
+    fn internal_failures_are_opaque() {
+        let error = internal_error(
+            "load download row",
+            "no such table: media_items at /srv/mariner/mariner.db",
+        );
+        assert_eq!(error.to_string(), PREPARE_FAILED);
+        assert!(!error.to_string().contains("/srv/"));
+        assert!(!error.to_string().contains("media_items"));
     }
 }
