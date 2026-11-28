@@ -5904,6 +5904,8 @@ export interface components {
          */
         ThemeManifest: {
             capabilities?: null | components["schemas"]["ThemeCapabilitiesPatch"];
+            /** @description Optional admin-only, sanitized power-CSS layer (scoped to the package). */
+            css?: string | null;
             description?: string | null;
             extends?: string | null;
             id: string;

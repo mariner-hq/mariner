@@ -151,7 +151,7 @@ export const ShellTopBar = memo(function ShellTopBar({
             event.preventDefault();
             onSearch(query);
           }}
-          className="group relative hidden w-full max-w-xl sm:block"
+          className="topbar-search group relative hidden w-full sm:block"
           role="search"
         >
           {/* z-10 is load-bearing: the input's backdrop-blur and this

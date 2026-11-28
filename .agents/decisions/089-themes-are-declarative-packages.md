@@ -54,9 +54,11 @@ enforced_by:
 - `crates/core/src/services/theme/mod.rs` tests — manifest validation,
   `extends` cycles, and the per-user/persona/default resolution order.
 
-The power-CSS layer described in rule 4 is not implemented yet; the manifest
-schema rejects unknown fields, so a `css` key cannot enter a package. The
-admin-only sanitized layer is a documented follow-up.
+The power-CSS layer described in rule 4 is implemented as an optional `css`
+string in the manifest. The server sanitizer strips comments, rejects at-rules,
+URL/expression/escape/markup constructs, allows only paint/type properties and
+`--theme-*` custom properties, and scopes every selector under
+`html[data-theme="<id>"]`; the boot payload injects the sanitized copy.
 
 ## Consequences
 

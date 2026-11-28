@@ -25,6 +25,9 @@ pub struct ThemeManifest {
     pub layout: Option<ThemeLayoutPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<ThemeCapabilitiesPatch>,
+    /// Optional admin-only, sanitized power-CSS layer (scoped to the package).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub css: Option<String>,
 }
 
 /// The closed layout vocabulary. The enums make an invalid token a parse
@@ -248,6 +251,8 @@ pub struct ResolvedTheme {
     pub tokens: BTreeMap<String, String>,
     pub layout: ThemeLayout,
     pub capabilities: ThemeCapabilities,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub css: Option<String>,
 }
 
 /// Where a package came from.

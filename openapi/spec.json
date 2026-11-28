@@ -17482,6 +17482,13 @@
               }
             ]
           },
+          "css": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional admin-only, sanitized power-CSS layer (scoped to the package)."
+          },
           "description": {
             "type": [
               "string",

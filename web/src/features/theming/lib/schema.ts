@@ -61,6 +61,7 @@ export interface ThemePackage {
   tokens: Record<string, string>;
   layout?: Partial<ThemeLayout>;
   capabilities?: Partial<ThemeCapabilities>;
+  css?: string;
 }
 
 /** A package with `extends` resolved and every role concrete. */
@@ -72,6 +73,8 @@ export interface ResolvedTheme {
   tokens: Record<string, string>;
   layout: ThemeLayout;
   capabilities: ThemeCapabilities;
+  /** Sanitized, scoped admin power-CSS (server-produced only). */
+  css?: string;
 }
 
 export const DEFAULT_LAYOUT: ThemeLayout = {
@@ -112,6 +115,7 @@ const TOP_LEVEL_KEYS = new Set([
   "tokens",
   "layout",
   "capabilities",
+  "css",
 ]);
 const LAYOUT_KEYS = new Set(Object.keys(DEFAULT_LAYOUT));
 const CAPABILITY_KEYS = new Set(Object.keys(DEFAULT_CAPABILITIES));
@@ -333,6 +337,15 @@ export function validateThemePackage(raw: unknown): ThemePackage {
     }
   }
 
+  const css = raw.css;
+  if (css !== undefined) {
+    if (typeof css !== "string") {
+      issues.push("css must be a string");
+    } else if (new TextEncoder().encode(css).length > contract.limits.cssBytes) {
+      issues.push(`css must be at most ${contract.limits.cssBytes} bytes`);
+    }
+  }
+
   if (issues.length > 0) throw new ThemeError(issues);
   if (typeof id !== "string" || typeof name !== "string") {
     throw new ThemeError(["id and name must be strings"]);
@@ -347,6 +360,7 @@ export function validateThemePackage(raw: unknown): ThemePackage {
     tokens,
     ...(Object.keys(layout).length > 0 ? { layout } : {}),
     ...(Object.keys(capabilities).length > 0 ? { capabilities } : {}),
+    ...(typeof css === "string" ? { css } : {}),
   };
 }
 
@@ -374,9 +388,12 @@ export function isResolvedTheme(value: unknown): value is ResolvedTheme {
   if (typeof value.id !== "string" || !ID_PATTERN.test(value.id)) return false;
   if (value.id.length > MAX_ID_LENGTH) return false;
   if (typeof value.name !== "string" || value.name.length > 120) return false;
+  if (value.description !== null && (typeof value.description !== "string" || value.description.length > 280)) {
+    return false;
+  }
   if (
-    value.description !== null &&
-    (typeof value.description !== "string" || value.description.length > 280)
+    value.css !== undefined &&
+    (typeof value.css !== "string" || new TextEncoder().encode(value.css).length > contract.limits.cssBytes)
   ) {
     return false;
   }

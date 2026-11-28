@@ -128,7 +128,10 @@
     "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
     "chrome-scrim": "rgba(19, 19, 20, 0.55)",
     "on-media-accent": "#7fd3ff",
-    "qr-ink": "#0a0a0a"
+    "qr-ink": "#0a0a0a",
+    "hero-height": "clamp(20rem, 38vw, 26.25rem)",
+    "row-card-width": "clamp(18rem, 30vw, 24rem)",
+    "search-width": "36rem"
   },
   "layout": {
     "nav": "rail",

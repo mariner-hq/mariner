@@ -156,7 +156,7 @@ export function HomePage() {
     return (
       <div className="space-y-12 py-4">
         {/* Hero slab skeleton, then one poster rail. */}
-        <div className="h-80 animate-pulse rounded-2xl bg-surface-container-high md:h-96 lg:h-105" />
+        <div className="hero-stage animate-pulse rounded-2xl bg-surface-container-high" />
         <div className="space-y-4">
           <div className="h-4 w-56 animate-pulse rounded bg-surface-container-high" />
           <div className="flex gap-4 overflow-hidden">

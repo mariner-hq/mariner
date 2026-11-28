@@ -162,7 +162,7 @@ export function MediaRow({
         <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{title}</h2>
         <MediaScroller>
           {playable.map((item) => (
-            <div key={item.id} className="w-72 shrink-0 snap-start sm:w-96">
+            <div key={item.id} className="row-card shrink-0 snap-start">
               <ContinueWatchingCard
                 item={item}
                 progress={progress?.[item.id]}

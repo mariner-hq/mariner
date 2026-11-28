@@ -20,6 +20,7 @@ pub struct ThemeLimits {
     pub token_value_bytes: usize,
     pub extends_depth: usize,
     pub import_body_bytes: usize,
+    pub css_bytes: usize,
 }
 
 /// The checked-in theme contract (see `web/src/features/theming/lib/theme-contract.json`).

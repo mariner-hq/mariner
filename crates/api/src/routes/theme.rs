@@ -119,6 +119,9 @@ async fn theme_boot_script(
          r.dataset.typeScale=t.layout.typeScale;\
          for(var k in t.tokens){{if(Object.prototype.hasOwnProperty.call(t.tokens,k)){{\
          r.style.setProperty('--theme-'+k,t.tokens[k]);}}}}\
+         var p=document.getElementById('theme-power-css');\
+         if(t.css){{if(!p){{p=document.createElement('style');p.id='theme-power-css';document.head.appendChild(p);}}p.textContent=t.css;}}\
+         else if(p){{p.remove();}}\
          window.__MARINER_THEME__=t;}})();"
     );
 
@@ -403,6 +406,7 @@ mod tests {
             );
         }
         assert!(script.contains("r.style.colorScheme=t.tokens['color-scheme']"));
+        assert!(script.contains("theme-power-css"));
         assert!(script.contains("\"id\":\"mariner-dark\""));
         assert!(script.contains("\"nav\":\"rail\""));
         assert!(script.contains("\"navSet\":\"full\""));

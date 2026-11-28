@@ -45,7 +45,8 @@ payload is `GET /api/v1/theme/boot.js`; the user's own choice is
     "focus": "bold",
     "typeScale": "large"
   },
-  "capabilities": { "showRatingText": true }
+  "capabilities": { "showRatingText": true },
+  "css": "html[data-theme=\"paper\"] .hero-action { border-color: #8a7a66; }"
 }
 ```
 
@@ -187,9 +188,24 @@ package cannot be deleted.
 
 ## Deferred
 
-- **Power-CSS layer** — the ADR allows an admin-only, scoped, sanitized CSS
-  file alongside a package. v1 is JSON-only: a robust scope/sanitizer needs a
-  CSS parser and a contract version, so it is a separate follow-up.
+- **Power-CSS layer** — an optional admin-only `css` string (max 16 KiB) in
+  the manifest. `parse_manifest` strips comments, rejects at-rules,
+  `url(`/`expression(`/`image-set(`/`javascript:`/external references, escapes,
+  and markup, allows only paint/type properties (plus `--theme-*` custom
+  properties), and prefixes every selector with
+  `html[data-theme="<id>"]`. The sanitized CSS ships in the boot payload and
+  is injected through a single `<style id="theme-power-css">` element. Client
+  previews deliberately omit raw CSS; only the server's sanitized copy is
+  applied.
+
+## Visual fixtures
+
+`pnpm run build && pnpm run themes:fixtures` applies each resolved package to a
+representative shell and writes 1440×1600 screenshots for every built-in to
+`docs/features/themes/<id>.png`. The fixture is intentionally lightweight (no
+browser test runner); regenerate it when tokens or layout roles change and
+review the diff.
+
+## Deferred
+
 - **Theme marketplace** — built-ins + admin upload only.
-- **Visual regression fixtures** — token parity is covered by
-  `theme-package.test.ts`; screenshot fixtures for each built-in remain.

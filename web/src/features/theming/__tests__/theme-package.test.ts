@@ -157,6 +157,20 @@ describe("mariner-dark theme package", () => {
     expect(root.style.getPropertyValue("--theme-spacing")).toBe("");
   });
 
+  it("applies and removes a server-sanitized power-CSS layer", () => {
+    const resolved = resolveTheme(readBuiltin());
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+
+    applyTheme({ ...resolved, css: 'html[data-theme="mariner-dark"] body{color:red;}' }, root);
+    const style = document.getElementById("theme-power-css");
+    expect(style?.textContent).toContain("color:red");
+
+    applyTheme(resolved, root);
+    expect(document.getElementById("theme-power-css")).toBeNull();
+    root.remove();
+  });
+
   it("clears stale tokens when switching to a leaner package", () => {
     const root = document.createElement("div");
     const first = resolveTheme(

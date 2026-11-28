@@ -8,7 +8,8 @@
     "tokenCount": 512,
     "tokenValueBytes": 512,
     "extendsDepth": 8,
-    "importBodyBytes": 98304
+    "importBodyBytes": 98304,
+    "cssBytes": 16384
   },
   "layoutRoles": [
     "nav",
@@ -41,16 +42,54 @@
     "//"
   ],
   "enums": {
-    "nav": ["rail", "top", "tiles", "bottom"],
-    "navSet": ["full", "simple", "kid"],
-    "targets": ["standard", "large"],
-    "density": ["compact", "comfortable", "spacious"],
-    "content": ["wide", "boxed"],
-    "hero": ["cinema", "simple", "none"],
-    "cards": ["poster", "landscape"],
-    "motion": ["full", "reduced"],
-    "chrome": ["glass", "flat"],
-    "focus": ["subtle", "bold"],
-    "typeScale": ["standard", "large"]
+    "nav": [
+      "rail",
+      "top",
+      "tiles",
+      "bottom"
+    ],
+    "navSet": [
+      "full",
+      "simple",
+      "kid"
+    ],
+    "targets": [
+      "standard",
+      "large"
+    ],
+    "density": [
+      "compact",
+      "comfortable",
+      "spacious"
+    ],
+    "content": [
+      "wide",
+      "boxed"
+    ],
+    "hero": [
+      "cinema",
+      "simple",
+      "none"
+    ],
+    "cards": [
+      "poster",
+      "landscape"
+    ],
+    "motion": [
+      "full",
+      "reduced"
+    ],
+    "chrome": [
+      "glass",
+      "flat"
+    ],
+    "focus": [
+      "subtle",
+      "bold"
+    ],
+    "typeScale": [
+      "standard",
+      "large"
+    ]
   }
 }

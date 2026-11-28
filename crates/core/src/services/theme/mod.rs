@@ -39,6 +39,7 @@ mod tests {
                 .collect(),
             layout: None,
             capabilities: None,
+            css: None,
         }
     }
 
@@ -197,6 +198,38 @@ mod tests {
             parse_manifest(&long_key),
             Err(ThemeError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn sanitizes_power_css_and_scopes_selectors() {
+        let raw = r##"{"schema":1,"id":"x","name":"X","css":"body { color: #fff; background: #000 } a:hover, :root { --theme-accent-sea-glass: #0ff }"}"##;
+        let manifest = parse_manifest(raw).expect("css sanitizes");
+        let css = manifest.css.expect("sanitized css");
+        assert!(css.contains("html[data-theme=\"x\"] body{color:#fff;background:#000;}"));
+        assert!(css.contains("html[data-theme=\"x\"] a:hover,html[data-theme=\"x\"]{"));
+    }
+
+    #[test]
+    fn rejects_unsafe_power_css() {
+        for css in [
+            "@import 'x.css';",
+            "body { background-image: url(x) }",
+            "body { color: expression(alert(1)) }",
+            "body { content: 'x' }",
+            "body { position: fixed }",
+        ] {
+            let raw = serde_json::json!({
+                "schema": 1,
+                "id": "x",
+                "name": "X",
+                "css": css,
+            })
+            .to_string();
+            assert!(
+                matches!(parse_manifest(&raw), Err(ThemeError::Invalid(_))),
+                "expected css to be rejected: {css}"
+            );
+        }
     }
 
     #[test]

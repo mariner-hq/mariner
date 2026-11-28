@@ -137,7 +137,7 @@ export function CinemaHero({ slides, onOpen, onPlay }: CinemaHeroProps) {
       onBlur={() => setPaused(false)}
     >
       <div
-        className="relative h-80 overflow-hidden rounded-2xl border border-outline-variant/40 bg-surface-container shadow-2xl md:h-96 lg:h-105"
+        className="relative hero-stage overflow-hidden rounded-2xl border border-outline-variant/40 bg-surface-container shadow-2xl"
         // Hovering the hero echoes its art through the shell's ambient wash —
         // the "glowing aura" around the panel (design-system §8).
         onMouseEnter={() => {

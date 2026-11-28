@@ -479,6 +479,9 @@
   --theme-shell-nav-collapsed: calc(var(--theme-spacing) * 20);
   --theme-shell-content-gap: calc(var(--theme-spacing) * 8);
   --theme-shell-bottom-nav-height: calc(var(--theme-spacing) * 24);
+  --theme-hero-height: clamp(20rem, 38vw, 26.25rem);
+  --theme-row-card-width: clamp(18rem, 30vw, 24rem);
+  --theme-search-width: 36rem;
 
   /* Layout roles own geometry: the rail is one placement among rail/top/
      tiles/bottom. The width is one source of truth for the rail, the top bar,
@@ -603,6 +606,15 @@ html[data-chrome="flat"] .shell-nav-strip {
 }
 .qr-ink {
   color: var(--theme-qr-ink);
+}
+.hero-stage {
+  height: var(--theme-hero-height);
+}
+.row-card {
+  width: var(--theme-row-card-width);
+}
+.topbar-search {
+  max-width: var(--theme-search-width);
 }
 .chrome-hover:hover {
   background-color: var(--theme-chrome-hover);

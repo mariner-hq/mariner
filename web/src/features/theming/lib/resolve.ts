@@ -48,5 +48,8 @@ function resolveInternal(
       ...(parent?.capabilities ?? {}),
       ...(theme.capabilities ?? {}),
     },
+    // Raw CSS is validated and scoped server-side; never inject a preview's
+    // unsanitized layer. The server's boot payload carries the sanitized copy.
+    css: undefined,
   };
 }
