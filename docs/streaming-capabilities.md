@@ -195,11 +195,21 @@ Verified against ffmpeg 9.0.1 source: VAAPI hwaccels for av1/hevc/vp9/h264
 decode attaches to the native decoders via hwaccel tables, which is why
 `hwdecode=true` must be verified by the debug marker, not the stream mapping.
 
-**Encoders in the artifact:** `h264_vaapi` · `h264_nvenc` · `h264_qsv` ·
-`libx264` · `hevc_vaapi` · `hevc_nvenc` · `av1_nvenc` · `av1_vaapi` (Mariner
-today uses **only the H.264 set**). **Not built:** VideoToolbox (macOS),
-Vulkan, V4L2-M2M, AMF, Mediacodec — the Linux artifact surface is
-**VAAPI + NVIDIA (NVENC/NVDEC/CUVID) + QSV + software**.
+**Encoders in the artifact (ffmpeg 9.0.1, 2026-11-28):** `h264_vaapi` ·
+`h264_nvenc` · `h264_qsv` · `libx264` · `hevc_vaapi` · `hevc_nvenc` ·
+`hevc_qsv` · `libx265` · `av1_nvenc` · `av1_vaapi` · `libaom-av1` ·
+`h264_v4l2m2m` (compiled; functional only with a V4L2-M2M device) · the
+`ass`/`subtitles` filters (libass + DejaVu fonts). Mariner wires
+H.264/HEVC/AV1 for HLS and downloads; VP8/VP9 remain unwired (their software
+`libvpx` encoder is not built, so a VP8/VP9 stream request is rejected with
+a 422 instead of a spawn failure). **Not built:** VideoToolbox (macOS),
+Vulkan, software libvpx (VP8/VP9 encode), AMF, MediaCodec — the Linux
+artifact surface is **VAAPI + NVIDIA (NVENC/NVDEC/CUVID) + QSV + V4L2-M2M +
+software**.
+
+**NVENC driver floor:** the artifact is built against NVENC API **12.1**, so
+the host Linux driver must be **≥ 530.41.03**. A lower driver disables every
+NVENC codec (not just AV1); Mariner's boot probe fails closed to software.
 
 ---
 

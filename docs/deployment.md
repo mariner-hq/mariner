@@ -26,16 +26,20 @@ One image covers both software and hardware transcoding -- there is no
 - **The built web UI** (MAR-074 / ADR-031) -- the React SPA at `/app/web/dist`,
   served by the binary at `/` (login, home shell; feature pages pending
   design). Built by a `node:22-trixie-slim` stage in the Dockerfile.
-- **ffmpeg + ffprobe** -- statically linked binaries built from upstream
+- **ffmpeg + ffprobe** -- dynamically linked binaries built from upstream
   source in the separate
   [`mariner-ffmpeg`](https://github.com/mariner-hq/mariner-ffmpeg) repo
   (published to GHCR as `mariner-ffmpeg:<version>`). Mariner resolves both
   from `PATH` at runtime -- probing, software transcoding, subtitle
   extraction/conversion, and HLS segmentation all depend on them. The build
-  includes `libx264`, the `h264_nvenc`/`hevc_nvenc` encoders (NVENC), and
-  NVENC decode; VAAPI is added by source-building `libva` in the artifact
-  (see "Hardware transcoding (NVENC)" → the VAAPI note below), so GPU
-  passthrough works when the host provides it.
+  includes `libx264`, `libx265`, `libaom-av1`, the NVENC encoders
+  (`h264_nvenc`/`hevc_nvenc`/`av1_nvenc`), QSV (`h264_qsv`/`hevc_qsv`),
+  VAAPI (`h264_vaapi`/`hevc_vaapi`/`av1_vaapi`), V4L2-M2M, and the
+  `ass`/`subtitles` filters (libass + fonts). VAAPI/QSV work through the
+  distro runtime libraries installed in the image (`libva`,
+  `mesa-va-drivers`, `libvpl2`, Intel's iHD/oneVPL runtime), so GPU
+  passthrough works when the host provides it. NVENC requires host driver
+  **≥ 530.41.03** (NVENC API 12.1) — see the NVENC section.
 - **ca-certificates** -- HTTPS to metadata providers.
 - **A non-root user** (`mariner`, uid 1000).
 - **A `HEALTHCHECK`** -- `curl -fsS http://127.0.0.1:7797/api/v1/health`.
@@ -49,13 +53,18 @@ upstream tools (Jellyfin, Navidrome, Immich) are handled:
 | Who | What | Where |
 |---|---|---|
 | Producer (this repo) | `.github/workflows/publish.yml` — builds `mariner-app`, pushes `:<sha>` + `:latest` on `main`, `:vX.Y.Z` on semver tags | `ghcr.io/mariner-hq/mariner-app` |
-| Producer (separate repo) | [`mariner-ffmpeg`](https://github.com/mariner-hq/mariner-ffmpeg) — builds the static ffmpeg artifact image (manual, per ffmpeg version) | `ghcr.io/mariner-hq/mariner-ffmpeg` |
+| Producer (separate repo) | [`mariner-ffmpeg`](https://github.com/mariner-hq/mariner-ffmpeg) — builds the ffmpeg artifact image (manual, per ffmpeg version) | `ghcr.io/mariner-hq/mariner-ffmpeg` |
 | Consumer (separate repo) | a `docker-compose.yml` pinning an image tag (e.g. `mariner-app:v0.4.0`), plus the `MARINER_*` env block and the deploy webhook | your own repo |
 
 Upgrading Mariner = bumping the pinned tag in the consumer repo, exactly
 like upgrading Jellyfin — deployments stay deliberate, and no deploy
 secrets live in the source repo. The `dokploy.env.example` at the repo root
 documents the full `MARINER_*` env surface to paste into Dokploy.
+
+When the ffmpeg artifact is republished, rebuild the app with **`--pull`**
+(or `pull: true` in the publish workflow): `:9.0.1` is a mutable tag, and a
+cached manifest otherwise shadows the new digest. For reproducible deploys
+pin the app image **by digest**, not just the version tag.
 
 ### Quick start
 
@@ -157,7 +166,8 @@ can or should check at build time:
 1. An NVIDIA GPU + driver with NVENC support.
 2. The **NVIDIA Container Toolkit** installed and configured as the
    default runtime.
-3. The GPU passed into the container with the `video` capability.
+3. The GPU passed into the container with the `video,compute` capabilities
+   (`video` carries the encode/decode libraries, `compute` carries CUDA).
 
 In compose, uncomment the `deploy:` block in the repo's
 `docker-compose.yml`:
@@ -175,7 +185,7 @@ deploy:
 With `docker run` instead:
 
 ```bash
-docker run -d --gpus all --env NVIDIA_DRIVER_CAPABILITIES=video ...
+docker run -d --gpus all --env NVIDIA_DRIVER_CAPABILITIES=video,compute ...
 ```
 
 Then verify the GPU path actually works from inside the container before
@@ -196,13 +206,29 @@ docker exec mariner ffmpeg -f lavfi -i testsrc=duration=0.2:size=320x180:rate=30
 ```
 
 If the encoders don't appear at runtime, the GPU is not being passed
-through -- fix the container runtime, not Mariner. If the **encoders
-appear but the encode probe fails** (`CreateInputBuffer failed: invalid
-param`), the installed ffmpeg was built against older NVENC headers than
-your GPU/driver expects (common on Blackwell) — upgrade the container's
-ffmpeg and the host NVIDIA driver, not Mariner. A missing Container
+through -- fix the container runtime, not Mariner. A missing Container
 Toolkit does **not** break the image: `--gpus`/`deploy` fail loudly at
 container start, and Mariner keeps transcoding in software.
+
+**NVENC driver floor.** The current artifact is built against NVENC API
+**12.1**, so the host Linux driver must be **≥ 530.41.03**. The check runs
+when an encoder session opens, so a driver below the floor disables **every**
+NVENC codec (H.264/HEVC included), not just AV1. Mariner logs
+`Driver does not support the required nvenc API version`, fails the boot
+probe, and falls back to software. Cards supported by the 530+ driver branch
+(Maxwell 2 and newer) are fine; Kepler-era cards (last supported by 470)
+need a legacy artifact. Debian 12's stock 525 driver is below the floor —
+install NVIDIA's driver repository (or use a legacy artifact). The previous
+artifact required driver 610 (NVENC API 13.1), which excluded most hosts.
+
+Two failure signatures:
+
+- `Driver does not support the required nvenc API version` — host driver
+  below the artifact's API floor: upgrade the driver, or use an artifact
+  built against an older NVENC API.
+- `CreateInputBuffer failed: invalid param` — the artifact was built against
+  older NVENC headers than the GPU/driver expects: upgrade the artifact
+  (and the driver).
 
 Mariner resolves hardware acceleration from the unified `[hardware]` config
 section at startup and runs an **init probe** on each selected mechanism (one
@@ -310,12 +336,14 @@ The make-or-break pieces, in order:
    config — `vaapi:0` names the first detected node. (`group_add` is Linux-only; on
    Docker Desktop / macOS it is a no-op and there is no iGPU passthrough
    anyway.)
-2. **The ffmpeg build must include VAAPI.** The shipped static artifact links
-   NVENC today; VAAPI is added by source-building `libva` in the
-   `mariner-ffmpeg` repo and re-publishing `mariner-ffmpeg:<version>` (see
-   that repo's Dockerfile). Until an artifact with VAAPI is published, the
-   startup probe fails closed and transcoding runs in software even though the
-   UI offers `vaapi`.
+2. **The runtime needs the VAAPI/QSV userspace.** The artifact is dynamically
+   linked, so the app image installs `libva2 libva-drm2 mesa-va-drivers
+   libdrm2` (AMD) and, on amd64, `libvpl2` + `intel-media-va-driver` (iHD) +
+   `libmfx-gen1.2` (oneVPL runtime) for Intel. `libvpl2` alone is only the
+   dispatcher — QSV needs the iHD media driver and the oneVPL implementation.
+   The Intel packages are amd64-only, so the image gates them by `TARGETARCH`.
+   Without the right driver the startup probe fails closed and transcoding
+   runs in software even though the UI offers `vaapi`.
 3. Verify with a real encode from inside the container:
 
    ```
@@ -365,13 +393,16 @@ per-layer upload cap of the Cloudflare proxy in front of the old Gitea
 registry (`413 Payload Too Large`), and staying lean keeps pull times
 short. Measured on the current image (trixie-slim, amd64, ffmpeg 9.0.1):
 
-- **ffmpeg + ffprobe** (static, source-built in the `mariner-ffmpeg` repo) --
-  **~42MB compressed total** in two layers (21MB + 21MB), each a separate
-  COPY. Debian's apt ffmpeg was ~453MB in a single layer.
-- **Whole image: roughly ~140MB compressed** vs ~570MB with apt ffmpeg
-  (and ~797MB on the old bookworm base).
+- **ffmpeg + ffprobe** (dynamically linked, built in the `mariner-ffmpeg`
+  repo) -- two separate COPY layers, ~33MB each on disk. Debian's apt ffmpeg
+  was ~453MB in a single layer.
+- **ffmpeg runtime libraries** (libass, libaom, Intel iHD + oneVPL, fonts) add
+  ~27MB compressed over the previous artifact; the shared libraries replace
+  what the previous static artifact embedded.
+- **Whole image:** ~167MB compressed (~680MB on disk) after the 2026-11-28
+  uplift, vs ~140MB compressed before it.
 
-The static ffmpeg is built once by the `mariner-ffmpeg` repo's publish
+The ffmpeg artifact is built once by the `mariner-ffmpeg` repo's publish
 workflow and pulled into the image via a `COPY --from` pass-through stage;
 the app publish never recompiles it. The artifact image must exist before
 the first publish (run the ffmpeg repo's workflow once manually).
@@ -480,7 +511,7 @@ run build` is run.
 path. Mariner will not start without them, and it tells you so in plain
 language at startup.** The Docker image bundles them.
 
-Why not vendor static ffmpeg builds in the binary? Two reasons, both
+Why not vendor ffmpeg builds in the binary? Two reasons, both
 deliberate:
 
 1. **Licensing.** Mariner is dual-licensed MIT / Apache-2.0 (ADR-007,
@@ -490,8 +521,8 @@ deliberate:
    real, ongoing maintenance burden (security releases, build matrix
    upkeep, feature drift). Both are costs the project chose not to take
    on.
-2. **It already exists elsewhere.** The Docker image bundles a static
-   ffmpeg built from upstream source (in the separate
+2. **It already exists elsewhere.** The Docker image bundles a dynamically
+   linked ffmpeg built from upstream source (in the separate
    [`mariner-ffmpeg`](https://github.com/mariner-hq/mariner-ffmpeg) repo,
    published to GHCR) -- that is the "batteries included" path. The single
    binary is explicitly the "you manage your own system dependencies" path.

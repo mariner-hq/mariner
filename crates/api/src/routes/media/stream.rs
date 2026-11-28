@@ -1453,12 +1453,12 @@ mod tests {
             .expect("create session");
         let app = crate::create_router(state, Vec::new());
 
-        // Profile wants webm+vp9+opus — incompatible with mkv+h264+aac source.
+        // Profile wants webm+av1+opus — incompatible with mkv+h264+aac source.
         let response = app
             .oneshot(
                 Request::builder()
                     .uri(format!(
-                        "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
+                        "/api/v1/items/{}/stream?container=webm&video_codec=av1&audio_codec=opus",
                         item.id
                     ))
                     .header("cookie", format!("mariner_session={token}"))
@@ -1545,7 +1545,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!(
-                        "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
+                        "/api/v1/items/{}/stream?container=webm&video_codec=av1&audio_codec=opus",
                         item.id
                     ))
                     .header("cookie", format!("mariner_session={token}"))
@@ -1630,7 +1630,7 @@ mod tests {
                 Request::builder()
                     .method("HEAD")
                     .uri(format!(
-                        "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
+                        "/api/v1/items/{}/stream?container=webm&video_codec=av1&audio_codec=opus",
                         item.id
                     ))
                     .header("cookie", format!("mariner_session={token}"))
