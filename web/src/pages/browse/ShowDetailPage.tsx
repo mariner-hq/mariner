@@ -15,7 +15,6 @@ import { TrailersSection } from "./components/TrailersSection";
 import { capitalizeName } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
-import { usePersonaCapabilities } from "@/features/personas/hooks/use-persona";
 import type { components } from "@/types/api";
 
 type SeasonResponse = components["schemas"]["SeasonResponse"];
@@ -26,7 +25,6 @@ export function ShowDetailPage() {
   const { data, isLoading } = useShow(id);
   const { related } = useRelatedShows(data?.show.library_id ?? "", data?.show.id ?? "");
   const pinPoster = usePosterPin();
-  const { canSeeRatingText } = usePersonaCapabilities();
 
   useEffect(() => {
     pinPoster(data?.show.poster_url ?? null);
@@ -56,7 +54,7 @@ export function ShowDetailPage() {
         }
         meta={[
           show.year,
-          canSeeRatingText ? show.content_rating : null,
+          show.content_rating,
           strings.show.seasonsCount(seasons.length),
         ]
           .filter(Boolean)

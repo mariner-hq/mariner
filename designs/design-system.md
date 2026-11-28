@@ -386,30 +386,28 @@ shrink) · mobile < 768 (bottom nav, stacked cards, sheet menus).
 
 ---
 
-## 12. Persona-aware rendering
+## 12. Theming and personas
 
-Same language, different rooms. Personas are **declarative shell variants**
-(`web/src/features/personas/lib/shells.ts`), never forked components: a variant
-picks the navigation chrome (`rail` | `tiles`), a nav set, and a
-`PersonaCapabilities` record (`canSeeRatingText`, `navDensity`,
-`forcedReadingMode`, `largeTargets`). Components read the capability flags via
-`usePersonaCapabilities()` instead of branching on the persona id, so a new
-persona (or a community theme) is a config entry, not a fork.
+Appearance is a **declarative theme package** (ADR-089): one manifest declares
+tokens (colour, type, density, radius, motion) and layout roles (navigation
+placement, content width, hero/card shape, focus treatment). Personas are
+built-in packages, not a second rendering system; a new theme or persona is
+data, not a fork. The engine is tracked by MAR-149; the previous persona-only
+shell registry (ADR-078) is superseded and its code is removed.
 
 - **Admin:** everything — users, shares, webhooks, settings, health.
 - **Standard user:** the full rail, browse/search/play/collections; no admin
   surfaces exist in the rail, not even greyed out.
-- **Kid:** tile nav (Home / Libraries / Favorites), `canSeeRatingText: false`
-  (rating text is omitted from item and show metadata), large targets; the
-  server-side PIN gate lifts the content ceiling for one session.
+- **Kid:** tile nav (Home / Libraries / Favorites), rating text omitted, large
+  targets; the server-side PIN gate lifts the content ceiling for one session.
 - **Guest:** no rail, no profile, no search — the token's scope and nothing
   else; distinct expired/revoked states.
-- **Grandparent:** tile nav with large targets and **forced Easy Reading**
-  (18px root + higher contrast via `html[data-persona="grandparent"]`),
-  independent of the standard shell's Easy Reading toggle.
+- **Grandparent:** tile nav with large targets and a forced readable type
+  scale + higher contrast, independent of the standard Easy Reading toggle.
 
-The active persona is exposed as `data-persona` on `<html>` (set by
-`AppShell`) so token/scale overrides are pure CSS and stay out of components.
+The active package is exposed as `data-theme` plus layout attributes on
+`<html>`; token/scale overrides are pure CSS and stay out of components.
+
 
 ---
 

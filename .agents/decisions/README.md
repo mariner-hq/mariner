@@ -85,7 +85,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-075](075-code-organisation-boundaries-decomposition-grouping.md) | Code organisation — boundaries, decomposition, grouping | process | accepted | `adr-075.sh` |
 | [ADR-076](076-onboarding-state-is-account-scoped.md) | Onboarding state is account-scoped and the tour is self-contained | frontend | accepted | `preferences.rs` |
 | [ADR-077](077-client-devices-are-browser-installations.md) | Client devices are browser installations, not physical machines | backend | amended | `tests.rs` |
-| [ADR-078](078-personas-are-declarative-shell-variants.md) | Personas are declarative shell variants, not forked components | frontend | accepted | `persona.test.ts` |
+| [ADR-078](078-personas-are-declarative-shell-variants.md) | Personas are declarative shell variants, not forked components | frontend | superseded | `adr-089.sh` |
 | [ADR-079](079-one-generic-background-job-scheduler.md) | One generic background-job scheduler | backend | amended | `tests.rs` |
 | [ADR-080](080-cross-provider-score-normalization-mariner-score.md) | Cross-provider score normalization and the Mariner score | backend | accepted | `tests.rs` |
 | [ADR-081](081-local-fulltext-search-fts5-fuzzy-fallback.md) | Local full-text search — SQLite FTS5 with a fuzzy fallback | backend | accepted | `search.rs` |
@@ -95,4 +95,4 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-085](085-guest-share-scopes-and-token-bound-hls.md) | Guest share scopes and token-bound HLS sessions | backend | accepted | `share.rs` |
 | [ADR-086](086-share-invite-qr-uses-a-client-side-encoder.md) | The share invite QR uses a client-side encoder | frontend | accepted | `ShareQr.test.tsx` |
 | [ADR-088](088-on-demand-jobs-are-a-persisted-queue.md) | On-demand work is a persisted queue; scheduled tasks are recurrence only | backend | accepted | `tests.rs` |
-| [ADR-089](089-themes-are-declarative-packages.md) | Themes are declarative token-and-layout packages | frontend | policy | policy (not machine-enforced) |
+| [ADR-089](089-themes-are-declarative-packages.md) | Themes are declarative token-and-layout packages | frontend | accepted | `adr-089.sh` |

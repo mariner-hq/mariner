@@ -3,9 +3,9 @@ id: 078
 title: "Personas are declarative shell variants, not forked components"
 area: frontend
 date: 2026-10-04
-status: accepted
+status: superseded
 enforced_by:
-  - web/src/features/personas/__tests__/persona.test.ts
+  - scripts/adr/guards/adr-089.sh
 ---
 
 # ADR-078: Personas are declarative shell variants, not forked components
@@ -47,4 +47,10 @@ then had to be reverted — it was unmaintainable. This ADR fixes the approach.
 
 ## Enforcement
 
-- `web/src/features/personas/__tests__/persona.test.ts` — the tests that prove this decision.
+- Superseded by ADR-089. The current gate is
+  `scripts/adr/guards/adr-089.sh`.
+
+## Amendments
+
+- 2026-11-28 — superseded by ADR-089. The persona-only registry is
+  generalized to all theme packages; the per-persona shell code is deleted.

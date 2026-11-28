@@ -15,7 +15,7 @@
 - MAR-068 — Bulk metadata edit
 - MAR-079 — "Request something" inbox for non-admin users
 - MAR-059 — Pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
-- MAR-089 — Grandparent mode (MAR-155 only declares the profile `kind`; accessible shell/rendering deferred here)
+- MAR-089 — Grandparent mode — the ADR-078 shell was removed (ADR-089); re-ships as a built-in theme pack under MAR-149 (large type, contrast, calm tiles).
 - MAR-099 — Custom home screen row builder
 - MAR-098 — Roadmap/changelog screen (UI shape + async states done; real release/changelog source still mock-backed, blocked on v0.1.0 content)
 - MAR-141 — Configurable continue-watching ignore floor (lower from 5%)
@@ -29,7 +29,7 @@
 
 ## Lane 3 — Together
 - MAR-058 — Household activity presence
-- MAR-081 — Kid-safe simplified home screen (shell + tile nav + rating-text hiding ship; a dedicated simplified home layout and the over-limit PIN gate remain — the PIN override endpoint already exists, security-sensitive; overlaps MAR-109)
+- MAR-081 — Kid-safe simplified home screen — the ADR-078 shell was removed (ADR-089); the kid pack + rating-text hiding re-ship under MAR-149. Remaining: a dedicated simplified home layout and the over-limit PIN gate (the PIN override endpoint exists, security-sensitive; overlaps MAR-109).
 - MAR-066 — Parental screen-time limits (separate from content rating; overlaps MAR-109)
 - MAR-052 — QR-code device pairing
 - MAR-057 — Send-to-TV handoff

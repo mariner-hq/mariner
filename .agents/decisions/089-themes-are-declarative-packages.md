@@ -1,10 +1,11 @@
 ---
 id: 089
 title: "Themes are declarative token-and-layout packages"
-status: policy
+status: accepted
 area: frontend
 date: 2026-11-28
-enforced_by: []
+enforced_by:
+  - scripts/adr/guards/adr-089.sh
 ---
 
 # ADR-089: Themes are declarative token-and-layout packages
@@ -44,8 +45,8 @@ enforced_by: []
 - `web/src/features/theming/__tests__/theme-package.test.ts` — schema
   round-trip and the built-in parity fixture (added with the loader).
 
-Until those gates land, this ADR is `policy`: binding, reviewed, not
-machine-enforced. It is promoted to `accepted` with the Phase 0 guard.
+The token/geometry gate lands with Phase 0; the loader test lands with
+Phase 1 and extends `enforced_by` then.
 
 ## Consequences
 

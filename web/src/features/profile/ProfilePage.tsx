@@ -13,7 +13,7 @@ import {
   useSetPreference,
 } from "@/features/profile/hooks/use-preferences";
 import { useEasyReading } from "@/features/profile/hooks/use-easy-reading";
-import { asPersonaKind } from "@/features/personas/lib/persona";
+import { profileKindLabel } from "@/features/profile/lib/kind-label";
 import {
   sectionLabel,
   type Preference,
@@ -133,7 +133,7 @@ export function ProfilePage() {
           <div>
             <dt className="text-xs text-on-surface-variant">{strings.profile.managed.kind}</dt>
             <dd className="text-on-surface">
-              {strings.profile.kinds[asPersonaKind(profile.kind)]} ·{" "}
+              {profileKindLabel(profile.kind)} ·{" "}
               <span className="text-xs">{strings.profile.managed.kindNote}</span>
             </dd>
           </div>

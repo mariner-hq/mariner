@@ -22,16 +22,16 @@ JOIN it already needed.
 ## Personas (`kind`)
 
 `kind` is **admin-set** and recorded on the profile: `standard | kid |
-grandparent`. It drives a **declarative shell variant** (ADR-078): the shell
-picks a rail or tile navigation and a set of capability flags
-(`canSeeRatingText`, `forcedReadingMode`, `largeTargets`), and the grandparent
-persona forces the readable type scale. Components read the capability flags,
-never the persona id. The kid's over-limit PIN gate is the server-side session
-override (ADR-061).
+grandparent`. It names the persona preset; rendering comes from the theme
+engine (ADR-089), where each persona is a built-in theme package (tokens +
+layout roles), not a bespoke shell. The old persona-only shell registry
+(ADR-078) is superseded and its code is removed; MAR-149 builds the packs.
 
-It is **never an authorization input** — access is the library grants plus
-the content ceiling, exactly as before. Over-limit items stay hidden by the
-existing parental pushdown; the PIN gate for lifting a limit is separate.
+Kid/grandparent presentation flags (rating text, large targets, readable type
+scale) are part of the package's capability/policy layer, not an
+authorization input. Access is still the library grants plus the content
+ceiling. Over-limit items stay hidden by the existing parental pushdown; the
+PIN gate for lifting a limit is separate.
 
 ## Avatars
 
