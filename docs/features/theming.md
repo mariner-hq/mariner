@@ -30,6 +30,7 @@ The catalog is `GET /api/v1/themes`; the render-blocking boot payload is
   },
   "layout": {
     "nav": "tiles",
+    "navSet": "simple",
     "density": "spacious",
     "content": "boxed",
     "hero": "simple",
@@ -60,6 +61,7 @@ repaints the UI without touching a component.
 | Role | Values | Effect |
 |---|---|---|
 | `nav` | `rail`, `top`, `tiles`, `bottom` | navigation chrome + content offsets |
+| `navSet` | `full`, `simple`, `kid` | destinations in the navigation |
 | `density` | `compact`, `comfortable`, `spacious` | Tailwind `--spacing` |
 | `content` | `wide`, `boxed` | page max width |
 | `hero` | `cinema`, `simple`, `none` | home hero variant |

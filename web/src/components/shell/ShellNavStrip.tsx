@@ -1,7 +1,8 @@
 import { memo } from "react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Shield } from "lucide-react";
-import { isActive, PRIMARY_NAV } from "@/components/shell/ShellNav";
+import { isActive, navFor } from "@/components/shell/ShellNav";
+import { useTheme } from "@/features/theming/hooks/use-theme";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -16,6 +17,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
   isAdmin: boolean;
 }) {
   const { pathname } = useLocation();
+  const items = navFor(useTheme()?.layout.navSet);
   const adminActive = isActive(pathname, "/admin");
   const tiles = variant === "tiles";
 
@@ -33,7 +35,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
           tiles ? "gap-3 px-6 py-4" : "gap-1 px-6 py-2",
         )}
       >
-        {PRIMARY_NAV.map(({ to, label, icon: Icon }) => {
+        {items.map(({ to, label, icon: Icon }) => {
           const active = isActive(pathname, to);
           return (
             <li key={to} className={tiles ? "min-w-0 flex-1" : "shrink-0"}>

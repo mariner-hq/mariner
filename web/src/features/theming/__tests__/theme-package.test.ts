@@ -65,6 +65,7 @@ describe("mariner-dark theme package", () => {
     expect(resolved.id).toBe("mariner-dark");
     expect(resolved.layout).toEqual({
       nav: "rail",
+      navSet: "full",
       density: "comfortable",
       content: "wide",
       hero: "cinema",
@@ -85,6 +86,7 @@ describe("mariner-dark theme package", () => {
 
     expect(root.dataset.theme).toBe("mariner-dark");
     expect(root.dataset.nav).toBe("rail");
+    expect(root.dataset.navSet).toBe("full");
     expect(root.dataset.density).toBe("comfortable");
     expect(root.dataset.typeScale).toBe("standard");
     expect(root.style.getPropertyValue("--theme-surface-container-high")).toBe("#2a2a2b");

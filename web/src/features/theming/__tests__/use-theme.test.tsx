@@ -56,6 +56,7 @@ afterEach(() => {
   for (const attribute of [
     "data-theme",
     "data-nav",
+    "data-nav-set",
     "data-density",
     "data-content",
     "data-hero",

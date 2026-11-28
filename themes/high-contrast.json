@@ -19,6 +19,7 @@
   },
   "layout": {
     "nav": "rail",
+    "navSet": "full",
     "density": "comfortable",
     "content": "wide",
     "hero": "cinema",

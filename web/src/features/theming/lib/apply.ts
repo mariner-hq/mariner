@@ -16,6 +16,7 @@ export function applyTheme(
 ): void {
   root.dataset.theme = theme.id;
   root.dataset.nav = theme.layout.nav;
+  root.dataset.navSet = theme.layout.navSet;
   root.dataset.density = theme.layout.density;
   root.dataset.content = theme.layout.content;
   root.dataset.hero = theme.layout.hero;

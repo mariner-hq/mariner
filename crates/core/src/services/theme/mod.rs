@@ -88,6 +88,8 @@ pub struct ThemeManifest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThemeLayout {
     pub nav: String,
+    #[serde(default = "default_nav_set")]
+    pub nav_set: String,
     pub density: String,
     pub content: String,
     pub hero: String,
@@ -98,10 +100,15 @@ pub struct ThemeLayout {
     pub type_scale: String,
 }
 
+fn default_nav_set() -> String {
+    "full".to_owned()
+}
+
 impl Default for ThemeLayout {
     fn default() -> Self {
         Self {
             nav: "rail".to_owned(),
+            nav_set: default_nav_set(),
             density: "comfortable".to_owned(),
             content: "wide".to_owned(),
             hero: "cinema".to_owned(),
@@ -623,8 +630,9 @@ fn is_safe_token_value(value: &str) -> bool {
 }
 
 fn validate_layout(layout: &ThemeLayout) -> Result<(), ThemeError> {
-    let checks: [(&str, &str, &[&str]); 9] = [
+    let checks: [(&str, &str, &[&str]); 10] = [
         ("nav", &layout.nav, &["rail", "top", "tiles", "bottom"]),
+        ("navSet", &layout.nav_set, &["full", "simple", "kid"]),
         (
             "density",
             &layout.density,

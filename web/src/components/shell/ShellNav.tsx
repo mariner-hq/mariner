@@ -26,6 +26,24 @@ export const BOTTOM_NAV = PRIMARY_NAV.filter(
 /** A navigation destination (a `PRIMARY_NAV` entry). */
 export type NavItem = (typeof PRIMARY_NAV)[number];
 
+/** Theme `navSet` filters. The theme's layout role picks one; components
+ *  never branch on a persona or theme id. */
+export const SIMPLE_NAV: readonly NavItem[] = PRIMARY_NAV.filter((item) =>
+  ["/", "/library", "/favorites", "/downloads"].includes(item.to),
+);
+
+export const KID_NAV: readonly NavItem[] = PRIMARY_NAV.filter((item) =>
+  ["/", "/library", "/favorites"].includes(item.to),
+);
+
+export function navFor(
+  navSet: "full" | "simple" | "kid" | null | undefined,
+): readonly NavItem[] {
+  if (navSet === "kid") return KID_NAV;
+  if (navSet === "simple") return SIMPLE_NAV;
+  return PRIMARY_NAV;
+}
+
 /** True when `to` matches the current route (`/` matches exactly, others by prefix). */
 export function isActive(pathname: string, to: string): boolean {
   return to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`);

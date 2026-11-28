@@ -79,7 +79,8 @@ async fn theme_boot_script(
     // `typeScale` dataset key maps to `data-type-scale`.
     let script = format!(
         "(function(){{var t={payload};var r=document.documentElement;\
-         r.dataset.theme=t.id;r.dataset.nav=t.layout.nav;r.dataset.density=t.layout.density;\
+         r.dataset.theme=t.id;r.dataset.nav=t.layout.nav;r.dataset.navSet=t.layout.navSet;\
+         r.dataset.density=t.layout.density;\
          r.dataset.content=t.layout.content;r.dataset.hero=t.layout.hero;\
          r.dataset.cards=t.layout.cards;r.dataset.motion=t.layout.motion;\
          r.dataset.chrome=t.layout.chrome;r.dataset.focus=t.layout.focus;\
@@ -294,6 +295,7 @@ mod tests {
         assert!(script.contains("window.__MARINER_THEME__=t"));
         assert!(script.contains("\"id\":\"mariner-dark\""));
         assert!(script.contains("\"nav\":\"rail\""));
+        assert!(script.contains("\"navSet\":\"full\""));
         assert!(script.contains("\"density\":\"comfortable\""));
         assert!(script.contains("--theme-"));
         // Geometry is owned by the layout roles, never the token map.
@@ -341,6 +343,7 @@ mod tests {
         let script = String::from_utf8(bytes.to_vec()).unwrap();
         assert!(script.contains("\"id\":\"kid\""));
         assert!(script.contains("\"nav\":\"tiles\""));
+        assert!(script.contains("\"navSet\":\"kid\""));
         assert!(script.contains("\"showRatingText\":false"));
     }
 

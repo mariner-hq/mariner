@@ -19,6 +19,7 @@
   },
   "layout": {
     "nav": "tiles",
+    "navSet": "kid",
     "density": "comfortable",
     "content": "wide",
     "hero": "cinema",

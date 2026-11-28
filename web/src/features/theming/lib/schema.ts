@@ -8,6 +8,7 @@
 export const THEME_SCHEMA_VERSION = 1;
 
 export const NAV_ROLES = ["rail", "top", "tiles", "bottom"] as const;
+export const NAV_SET_ROLES = ["full", "simple", "kid"] as const;
 export const DENSITY_ROLES = ["compact", "comfortable", "spacious"] as const;
 export const CONTENT_ROLES = ["wide", "boxed"] as const;
 export const HERO_ROLES = ["cinema", "simple", "none"] as const;
@@ -18,6 +19,7 @@ export const FOCUS_ROLES = ["subtle", "bold"] as const;
 export const TYPE_SCALE_ROLES = ["standard", "large"] as const;
 
 export type NavRole = (typeof NAV_ROLES)[number];
+export type NavSetRole = (typeof NAV_SET_ROLES)[number];
 export type DensityRole = (typeof DENSITY_ROLES)[number];
 export type ContentRole = (typeof CONTENT_ROLES)[number];
 export type HeroRole = (typeof HERO_ROLES)[number];
@@ -29,6 +31,7 @@ export type TypeScaleRole = (typeof TYPE_SCALE_ROLES)[number];
 
 export interface ThemeLayout {
   nav: NavRole;
+  navSet: NavSetRole;
   density: DensityRole;
   content: ContentRole;
   hero: HeroRole;
@@ -68,6 +71,7 @@ export interface ResolvedTheme {
 
 export const DEFAULT_LAYOUT: ThemeLayout = {
   nav: "rail",
+  navSet: "full",
   density: "comfortable",
   content: "wide",
   hero: "cinema",
@@ -224,6 +228,12 @@ export function validateThemePackage(raw: unknown): ThemePackage {
         validateEnum(raw.layout.nav, NAV_ROLES, "layout.nav", issues);
         if (typeof raw.layout.nav === "string") layout.nav = raw.layout.nav as NavRole;
       }
+      if ("navSet" in raw.layout) {
+        validateEnum(raw.layout.navSet, NAV_SET_ROLES, "layout.navSet", issues);
+        if (typeof raw.layout.navSet === "string") {
+          layout.navSet = raw.layout.navSet as NavSetRole;
+        }
+      }
       if ("density" in raw.layout) {
         validateEnum(raw.layout.density, DENSITY_ROLES, "layout.density", issues);
         if (typeof raw.layout.density === "string") {
@@ -322,6 +332,7 @@ export function isResolvedTheme(value: unknown): value is ResolvedTheme {
   if (typeof value.capabilities.showRatingText !== "boolean") return false;
   return (
     (NAV_ROLES as readonly unknown[]).includes(value.layout.nav) &&
+    (NAV_SET_ROLES as readonly unknown[]).includes(value.layout.navSet) &&
     (DENSITY_ROLES as readonly unknown[]).includes(value.layout.density) &&
     (CONTENT_ROLES as readonly unknown[]).includes(value.layout.content) &&
     (HERO_ROLES as readonly unknown[]).includes(value.layout.hero) &&

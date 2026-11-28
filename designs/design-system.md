@@ -390,7 +390,7 @@ shrink) · mobile < 768 (bottom nav, stacked cards, sheet menus).
 
 Appearance is a **declarative theme package** (ADR-089): one manifest declares
 tokens (colour, type, density, radius, motion) and layout roles (navigation
-placement, content width, hero/card shape, focus treatment). Personas are
+placement and destination set, content width, hero/card shape, focus treatment). Personas are
 built-in packages, not a second rendering system; a new theme or persona is
 data, not a fork. Built-ins live in `themes/` (`mariner-dark`, `kid`,
 `grandparent`, `high-contrast`, `turtle`); the boot payload resolves
