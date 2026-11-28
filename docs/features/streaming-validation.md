@@ -116,3 +116,8 @@ The `mariner-ffmpeg` artifact was rebuilt and re-published as `:9.0.1`
   new artifact (libass + DejaVu), so the download burn-in path is live. The
   app image must ship `libass9`, `libaom3`, `fontconfig`, and
   `fonts-dejavu-core` (it does).
+
+- **QSV is installed-but-unverified.** The artifact ships
+  `h264_qsv`/`hevc_qsv` and the image installs the iHD + oneVPL runtime
+  (`intel-media-va-driver`, `libmfx-gen1.2`, `libvpl2`), but the QSV branch was
+  **not runtime-verified** on the reference deployment (no Intel GPU).
