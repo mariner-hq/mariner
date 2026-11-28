@@ -1,4 +1,4 @@
-//! Theme catalog responses (ADR-089).
+//! Theme catalog responses.
 
 use mariner_core::services::ThemeSummary;
 use serde::Serialize;

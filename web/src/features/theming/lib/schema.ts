@@ -1,4 +1,4 @@
-/** Theme package schema (ADR-089).
+/** Theme package schema.
  *
  * A package is data: CSS token values plus a closed layout vocabulary. The
  * server owns the source of truth (`themes/*.json`); this module validates the

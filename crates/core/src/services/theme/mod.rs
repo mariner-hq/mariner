@@ -1,4 +1,4 @@
-//! Theme packages (ADR-089).
+//! Theme packages: declarative token and layout manifests.
 //!
 //! A theme is one declarative manifest: CSS token values plus a closed set of
 //! layout roles. Built-ins are embedded from `themes/*.json`, so the binary
@@ -77,7 +77,7 @@ impl Default for ThemeLayout {
 }
 
 /// Presentation policy that travels with a persona package. Access control
-/// never depends on this (ADR-072 §4).
+/// never depends on this (it is appearance, not authorization).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThemeCapabilities {

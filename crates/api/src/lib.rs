@@ -632,7 +632,7 @@ pub struct AppState {
     pub config_store: std::sync::Arc<ConfigStore>,
     /// Runtime settings management (read/apply/reset).
     pub settings_service: SettingsService,
-    /// Appearance theme packages (ADR-089): built-in catalog + boot payload.
+    /// Appearance theme packages: built-in catalog + boot payload.
     pub theme_registry: Arc<ThemeRegistry>,
     /// Database backups (snapshot/list/delete/restore).
     pub backup_service: BackupService,

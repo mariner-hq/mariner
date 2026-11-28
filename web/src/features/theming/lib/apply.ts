@@ -1,8 +1,9 @@
 /** Apply a resolved theme to the document root.
  *
- * Only CSS custom properties are written (the sanctioned ADR-050 carve-out),
- * never inline layout properties. Components read the tokens through the
- * existing Tailwind utilities; the layout roles are `data-*` attributes.
+ * Only CSS custom properties are written (the sanctioned design-system
+ * carve-out), never inline layout properties. Components read the tokens
+ * through the existing Tailwind utilities; the layout roles are `data-*`
+ * attributes.
  */
 
 import type { ResolvedTheme } from "@/features/theming/lib/schema";

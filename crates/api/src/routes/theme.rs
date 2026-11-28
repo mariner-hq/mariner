@@ -1,4 +1,4 @@
-//! Appearance themes (ADR-089) — the read-only catalog and the render-blocking
+//! Appearance themes — the read-only catalog and the render-blocking
 //! boot payload the SPA loads before its module script.
 //!
 //! Both routes are public: the login page needs the theme too, and the
