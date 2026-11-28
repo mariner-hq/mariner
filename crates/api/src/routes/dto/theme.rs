@@ -42,9 +42,3 @@ impl ThemeSummaryResponse {
         }
     }
 }
-
-impl From<ThemeSummary> for ThemeSummaryResponse {
-    fn from(summary: ThemeSummary) -> Self {
-        Self::from_summary(summary)
-    }
-}
