@@ -16,7 +16,7 @@ lit="$(printf '%s\n' "$theme_block" | awk '
     line = $0
     value = $0
     sub(/^[[:space:]]*--[^:]+:[[:space:]]*/, "", value)
-    if (value !~ /^var\(/) print line
+    if (value !~ /^(var|calc)\(/) print line
   }')"
 [ -z "$lit" ] || fail \
   "theme tokens must reference var(--theme-*), not literals (ADR-089):"$'\n'"$lit"

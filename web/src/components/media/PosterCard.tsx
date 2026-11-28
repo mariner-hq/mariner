@@ -109,7 +109,7 @@ export function PosterCard({
     >
       <div
         className={cn(
-          "relative mb-2 overflow-hidden rounded-lg border border-outline-variant/20 bg-surface-container shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5",
+          "poster-card-art relative mb-2 overflow-hidden rounded-lg border border-outline-variant/20 bg-surface-container shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5",
           posterAspect,
         )}
       >

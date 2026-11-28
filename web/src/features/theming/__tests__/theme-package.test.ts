@@ -14,6 +14,15 @@ const REPO_ROOT = path.resolve(process.cwd(), "..");
 const THEME_FILE = path.join(REPO_ROOT, "themes", "mariner-dark.json");
 const CSS_FILE = path.join(process.cwd(), "src", "index.css");
 
+/** Geometry owned by a layout role, not a theme token. */
+const LAYOUT_OWNED_TOKENS = new Set([
+  "spacing",
+  "content-max",
+  "focus-width",
+  "focus-offset",
+  "type-scale-factor",
+]);
+
 function readBuiltin(): ThemePackage {
   return parseThemePackage(readFileSync(THEME_FILE, "utf8"));
 }
@@ -40,8 +49,15 @@ describe("mariner-dark theme package", () => {
   it("is a complete mirror of the CSS token layer", () => {
     const theme = readBuiltin();
     const css = normalize(cssRootTokens());
-    expect(theme.tokens).toEqual(css);
+    const tokenCss = Object.fromEntries(
+      Object.entries(css).filter(
+        ([key]) => !LAYOUT_OWNED_TOKENS.has(key) && !key.startsWith("shell-"),
+      ),
+    );
+    expect(theme.tokens).toEqual(tokenCss);
     expect(Object.keys(theme.tokens).length).toBeGreaterThan(100);
+    for (const key of LAYOUT_OWNED_TOKENS) expect(theme.tokens[key]).toBeUndefined();
+    expect(Object.keys(theme.tokens).some((key) => key.startsWith("shell-"))).toBe(false);
   });
 
   it("resolves to the expected default layout", () => {
@@ -69,9 +85,10 @@ describe("mariner-dark theme package", () => {
 
     expect(root.dataset.theme).toBe("mariner-dark");
     expect(root.dataset.nav).toBe("rail");
+    expect(root.dataset.density).toBe("comfortable");
     expect(root.dataset.typeScale).toBe("standard");
     expect(root.style.getPropertyValue("--theme-surface-container-high")).toBe("#2a2a2b");
-    expect(root.style.getPropertyValue("--theme-spacing")).toBe("0.25rem");
+    expect(root.style.getPropertyValue("--theme-spacing")).toBe("");
   });
 
   it("clears stale tokens when switching to a leaner package", () => {
@@ -141,6 +158,15 @@ describe("theme package validation", () => {
 
   it("rejects a package that extends itself", () => {
     expect(() => validateThemePackage({ ...minimal, extends: "test" })).toThrow(/cannot extend/);
+  });
+
+  it("rejects layout-owned values in the token map", () => {
+    expect(() =>
+      validateThemePackage({ ...minimal, tokens: { spacing: "0.3rem" } }),
+    ).toThrow(/layout-owned/);
+    expect(() =>
+      validateThemePackage({ ...minimal, tokens: { "shell-nav-expanded": "20rem" } }),
+    ).toThrow(/layout-owned/);
   });
 });
 

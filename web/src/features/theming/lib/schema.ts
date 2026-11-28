@@ -107,6 +107,14 @@ const LAYOUT_KEYS = new Set(Object.keys(DEFAULT_LAYOUT));
 const CAPABILITY_KEYS = new Set(Object.keys(DEFAULT_CAPABILITIES));
 const TOKEN_KEY_PATTERN = /^[a-z][a-z0-9-]*$/;
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+/** Geometry values owned by a layout role, never by a theme token. */
+const LAYOUT_OWNED_TOKENS = new Set([
+  "spacing",
+  "content-max",
+  "focus-width",
+  "focus-offset",
+  "type-scale-factor",
+]);
 // Safe CSS token surface: colours, lengths, font stacks, calc()/max()/var().
 // Deliberately excludes `:`, `;`, `{`, `}`, `@`, `\`, `<`, `>` and `&`.
 const TOKEN_VALUE_PATTERN = /^[A-Za-z0-9#%.,()*+\s/'"-]+$/;
@@ -192,6 +200,10 @@ export function validateThemePackage(raw: unknown): ThemePackage {
       for (const [key, value] of Object.entries(raw.tokens)) {
         if (!TOKEN_KEY_PATTERN.test(key)) {
           issues.push(`invalid token name: ${key}`);
+          continue;
+        }
+        if (LAYOUT_OWNED_TOKENS.has(key) || key.startsWith("shell-")) {
+          issues.push(`token ${key} is layout-owned; use the layout role`);
           continue;
         }
         validateTokenValue(key, value, issues);

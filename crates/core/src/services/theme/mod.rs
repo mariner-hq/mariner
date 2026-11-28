@@ -16,6 +16,15 @@ pub const THEME_SCHEMA_VERSION: u32 = 1;
 /// The appearance used when no profile/theme has been selected.
 pub const DEFAULT_THEME_ID: &str = "mariner-dark";
 
+/// Geometry values owned by a layout role, never by a theme token.
+const LAYOUT_OWNED_TOKENS: [&str; 5] = [
+    "spacing",
+    "content-max",
+    "focus-width",
+    "focus-offset",
+    "type-scale-factor",
+];
+
 /// The checked-in default theme. `include_str!` keeps `themes/` the single
 /// source while still producing a self-contained binary.
 const MARINER_DARK: &str = include_str!(concat!(
@@ -267,6 +276,13 @@ fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
     if manifest.extends.as_deref() == Some(manifest.id.as_str()) {
         return Err(ThemeError::Cycle(manifest.id));
     }
+    for key in manifest.tokens.keys() {
+        if LAYOUT_OWNED_TOKENS.contains(&key.as_str()) || key.starts_with("shell-") {
+            return Err(ThemeError::Invalid(format!(
+                "token `{key}` is layout-owned; use the layout role"
+            )));
+        }
+    }
     Ok(manifest)
 }
 
@@ -374,5 +390,14 @@ mod tests {
         let summaries = registry.summaries();
         assert_eq!(summaries.len(), 1);
         assert_eq!(summaries[0].id, DEFAULT_THEME_ID);
+    }
+
+    #[test]
+    fn rejects_layout_owned_tokens() {
+        let raw = r#"{"schema":1,"id":"x","name":"X","tokens":{"spacing":"0.3rem"}}"#;
+        assert!(matches!(parse_manifest(raw), Err(ThemeError::Invalid(_))));
+
+        let raw = r#"{"schema":1,"id":"x","name":"X","tokens":{"shell-main-top":"9rem"}}"#;
+        assert!(matches!(parse_manifest(raw), Err(ThemeError::Invalid(_))));
     }
 }

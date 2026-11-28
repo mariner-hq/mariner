@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import { Suspense } from "react";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { ShellBottomNav } from "@/components/shell/ShellBottomNav";
+import { ShellNavStrip } from "@/components/shell/ShellNavStrip";
 import { ShellRail } from "@/components/shell/ShellRail";
 import { ShellTopBar } from "@/components/shell/ShellTopBar";
 import { RouteFallback } from "@/components/ui/RouteFallback";
@@ -14,6 +15,7 @@ import { useCurrentProfile } from "@/features/profile/hooks/use-profile";
 import { useResetPreference } from "@/features/profile/hooks/use-preferences";
 import { useEasyReading, EasyReadingProvider } from "@/features/profile/hooks/use-easy-reading";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
+import { useTheme } from "@/features/theming/hooks/use-theme";
 import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { strings } from "@/lib/strings";
 
@@ -62,6 +64,10 @@ function AppShellChrome() {
     profile?.display_name ?? user?.display_name ?? user?.username ?? strings.shell.fallbackName;
   const avatarSrc = avatarUrl(profile?.avatar_key ?? null);
   const isAdmin = user?.is_admin ?? false;
+  // The boot payload has already applied the theme; the provider exposes the
+  // same manifest. Fall back to the rail when it has not run (tests).
+  const theme = useTheme();
+  const nav = theme?.layout.nav ?? "rail";
 
   // The boot payload owns `data-nav` (the active theme's layout role); the
   // shell only owns the user's collapse preference. Fall back to the rail when
@@ -134,10 +140,15 @@ function AppShellChrome() {
           easyReading={easyReading.enabled}
           onToggleEasyReading={onToggleEasyReading}
           isAdmin={isAdmin}
+          hasRail={nav === "rail"}
           railCollapsed={railCollapsed}
           onToggleRail={toggleRail}
         />
-        <ShellRail isAdmin={isAdmin} collapsed={railCollapsed} />
+        {nav === "rail" ? (
+          <ShellRail isAdmin={isAdmin} collapsed={railCollapsed} />
+        ) : nav === "top" || nav === "tiles" ? (
+          <ShellNavStrip variant={nav} isAdmin={isAdmin} />
+        ) : null}
         <main
           id="main-content"
           className="shell-main transition-padding duration-300 ease-out"
@@ -153,7 +164,7 @@ function AppShellChrome() {
             </Suspense>
           </div>
         </main>
-        <ShellBottomNav isAdmin={isAdmin} />
+        <ShellBottomNav isAdmin={isAdmin} primary={nav === "bottom"} />
       </div>
     </PosterHoverProvider>
   );

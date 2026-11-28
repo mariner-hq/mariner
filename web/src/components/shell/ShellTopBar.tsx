@@ -41,6 +41,8 @@ export interface ShellTopBarProps {
   easyReading: boolean;
   onToggleEasyReading: () => void;
   isAdmin: boolean;
+  /** True when the active theme's layout uses the rail (shows the dock toggle). */
+  hasRail: boolean;
   /** Desktop rail dock expanded — drives the header offset and the toggle icon. */
   railCollapsed: boolean;
   /** Collapse/expand the desktop rail (the shell owns the shared state). */
@@ -94,6 +96,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   easyReading,
   onToggleEasyReading,
   isAdmin,
+  hasRail,
   railCollapsed,
   onToggleRail,
 }: ShellTopBarProps) {
@@ -117,22 +120,23 @@ export const ShellTopBar = memo(function ShellTopBar({
         </span>
       </Link>
 
-      {/* Rail dock toggle — desktop only (the mobile bottom nav has no rail
-          to collapse). */}
-      <button
-        type="button"
-        onClick={onToggleRail}
-        aria-label={railCollapsed ? strings.shell.expandSidebar : strings.shell.collapseSidebar}
-        aria-expanded={!railCollapsed}
-        aria-controls="shell-rail"
-        className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors hover:border-white/10 hover:bg-white/10 hover:text-on-surface lg:flex"
-      >
-        {railCollapsed ? (
-          <PanelLeftOpen className="h-5 w-5" aria-hidden="true" />
-        ) : (
-          <PanelLeftClose className="h-5 w-5" aria-hidden="true" />
-        )}
-      </button>
+      {/* Rail dock toggle — only when the theme's layout uses the rail. */}
+      {hasRail && (
+        <button
+          type="button"
+          onClick={onToggleRail}
+          aria-label={railCollapsed ? strings.shell.expandSidebar : strings.shell.collapseSidebar}
+          aria-expanded={!railCollapsed}
+          aria-controls="shell-rail"
+          className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors hover:border-white/10 hover:bg-white/10 hover:text-on-surface lg:flex"
+        >
+          {railCollapsed ? (
+            <PanelLeftOpen className="h-5 w-5" aria-hidden="true" />
+          ) : (
+            <PanelLeftClose className="h-5 w-5" aria-hidden="true" />
+          )}
+        </button>
+      )}
 
       {/* Center stage — the search grows to fill the space between the left
           chrome and the account cluster, staying centered in that space at

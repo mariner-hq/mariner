@@ -91,28 +91,28 @@
   --font-label-md: var(--theme-font-label-md);
   --font-numeral-data: var(--theme-font-numeral-data);
 
-  --text-display-hero: var(--theme-type-display-hero-size);
-  --text-display-hero--line-height: var(--theme-type-display-hero-leading);
+  --text-display-hero: calc(var(--theme-type-display-hero-size) * var(--theme-type-scale-factor));
+  --text-display-hero--line-height: calc(var(--theme-type-display-hero-leading) * var(--theme-type-scale-factor));
   --text-display-hero--font-weight: var(--theme-type-display-hero-weight);
   --text-display-hero--letter-spacing: var(--theme-type-display-hero-tracking);
-  --text-headline-lg: var(--theme-type-headline-lg-size);
-  --text-headline-lg--line-height: var(--theme-type-headline-lg-leading);
+  --text-headline-lg: calc(var(--theme-type-headline-lg-size) * var(--theme-type-scale-factor));
+  --text-headline-lg--line-height: calc(var(--theme-type-headline-lg-leading) * var(--theme-type-scale-factor));
   --text-headline-lg--font-weight: var(--theme-type-headline-lg-weight);
-  --text-headline-md: var(--theme-type-headline-md-size);
-  --text-headline-md--line-height: var(--theme-type-headline-md-leading);
+  --text-headline-md: calc(var(--theme-type-headline-md-size) * var(--theme-type-scale-factor));
+  --text-headline-md--line-height: calc(var(--theme-type-headline-md-leading) * var(--theme-type-scale-factor));
   --text-headline-md--font-weight: var(--theme-type-headline-md-weight);
-  --text-body-lg: var(--theme-type-body-lg-size);
-  --text-body-lg--line-height: var(--theme-type-body-lg-leading);
+  --text-body-lg: calc(var(--theme-type-body-lg-size) * var(--theme-type-scale-factor));
+  --text-body-lg--line-height: calc(var(--theme-type-body-lg-leading) * var(--theme-type-scale-factor));
   --text-body-lg--font-weight: var(--theme-type-body-lg-weight);
-  --text-body-md: var(--theme-type-body-md-size);
-  --text-body-md--line-height: var(--theme-type-body-md-leading);
+  --text-body-md: calc(var(--theme-type-body-md-size) * var(--theme-type-scale-factor));
+  --text-body-md--line-height: calc(var(--theme-type-body-md-leading) * var(--theme-type-scale-factor));
   --text-body-md--font-weight: var(--theme-type-body-md-weight);
-  --text-label-md: var(--theme-type-label-md-size);
-  --text-label-md--line-height: var(--theme-type-label-md-leading);
+  --text-label-md: calc(var(--theme-type-label-md-size) * var(--theme-type-scale-factor));
+  --text-label-md--line-height: calc(var(--theme-type-label-md-leading) * var(--theme-type-scale-factor));
   --text-label-md--font-weight: var(--theme-type-label-md-weight);
   --text-label-md--letter-spacing: var(--theme-type-label-md-tracking);
-  --text-numeral-data: var(--theme-type-numeral-data-size);
-  --text-numeral-data--line-height: var(--theme-type-numeral-data-leading);
+  --text-numeral-data: calc(var(--theme-type-numeral-data-size) * var(--theme-type-scale-factor));
+  --text-numeral-data--line-height: calc(var(--theme-type-numeral-data-leading) * var(--theme-type-scale-factor));
   --text-numeral-data--font-weight: var(--theme-type-numeral-data-weight);
 }
 
@@ -435,6 +435,10 @@
   --theme-type-numeral-data-leading: 20px;
   --theme-type-numeral-data-weight: 400;
 
+  /* Layout role: the type-scale factor is owned by `data-type-scale`, not a
+     theme token. */
+  --theme-type-scale-factor: 1;
+
   /* Easy Reading (profile accessibility toggle). */
   --theme-reading-scale: 18px;
   --theme-muted-foreground-reading: #d8dee9;
@@ -449,6 +453,8 @@
   --theme-focus-offset: 2px;
   --theme-shell-topbar-height: calc(var(--theme-spacing) * 16);
   --theme-shell-main-top: calc(var(--theme-spacing) * 24);
+  --theme-shell-main-top-top: calc(var(--theme-spacing) * 36);
+  --theme-shell-main-top-tiles: calc(var(--theme-spacing) * 44);
   --theme-shell-nav-expanded: calc(var(--theme-spacing) * 64);
   --theme-shell-nav-collapsed: calc(var(--theme-spacing) * 20);
   --theme-shell-content-gap: calc(var(--theme-spacing) * 8);
@@ -457,6 +463,65 @@
   /* Layout role: the rail is the only placement in v1. The width is one
      source of truth for the rail, the top bar, and the content column. */
   --shell-nav-width: var(--theme-shell-nav-expanded);
+}
+
+/* ── Layout roles (data-* on <html>) ─────────────────────────────────────
+   Tokens are paint/type; these roles own geometry, density, motion, and
+   chrome. The boot payload stamps the attributes before first paint. */
+html[data-density="compact"] {
+  --theme-spacing: 0.2rem;
+}
+html[data-density="comfortable"] {
+  --theme-spacing: 0.25rem;
+}
+html[data-density="spacious"] {
+  --theme-spacing: 0.3rem;
+}
+
+html[data-content="wide"] {
+  --theme-content-max: max(1440px, 75%);
+}
+html[data-content="boxed"] {
+  --theme-content-max: 1200px;
+}
+
+html[data-focus="subtle"] {
+  --theme-focus-width: 2px;
+  --theme-focus-offset: 2px;
+}
+html[data-focus="bold"] {
+  --theme-focus-width: 3px;
+  --theme-focus-offset: 3px;
+}
+
+/* Card role: a landscape theme forces a 16:9 card; the default keeps each
+   media kind's poster aspect. */
+html[data-cards="landscape"] .poster-card-art {
+  aspect-ratio: 16 / 9;
+}
+
+html[data-type-scale="standard"] {
+  --theme-type-scale-factor: 1;
+}
+html[data-type-scale="large"] {
+  --theme-type-scale-factor: 1.15;
+  font-size: 18px;
+}
+
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+html[data-chrome="flat"] .shell-topbar,
+html[data-chrome="flat"] .shell-rail,
+html[data-chrome="flat"] .shell-nav-strip {
+  background-color: var(--theme-surface-container);
+  backdrop-filter: none;
 }
 
 @layer base {
@@ -538,6 +603,12 @@ html[data-nav="rail"][data-nav-collapsed="true"] {
   }
   html[data-nav="rail"] .shell-main {
     padding-inline-start: calc(var(--shell-nav-width) + var(--theme-shell-content-gap));
+  }
+  html[data-nav="top"] .shell-main {
+    padding-top: var(--theme-shell-main-top-top);
+  }
+  html[data-nav="tiles"] .shell-main {
+    padding-top: var(--theme-shell-main-top-tiles);
   }
 }
 

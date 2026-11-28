@@ -160,6 +160,12 @@ mod tests {
         assert!(script.contains("window.__MARINER_THEME__=t"));
         assert!(script.contains("\"id\":\"mariner-dark\""));
         assert!(script.contains("\"nav\":\"rail\""));
+        assert!(script.contains("\"density\":\"comfortable\""));
         assert!(script.contains("--theme-"));
+        // Geometry is owned by the layout roles, never the token map.
+        assert!(!script.contains("\"spacing\""));
+        assert!(!script.contains("\"shell-"));
+        assert!(!script.contains("\"content-max\""));
+        assert!(!script.contains("\"focus-width\""));
     }
 }
