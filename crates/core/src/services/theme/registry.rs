@@ -164,7 +164,7 @@ impl ThemeRegistry {
             )));
         }
 
-        let (mut tokens, mut layout, mut capabilities, parent_description, parent_css) =
+        let (mut tokens, mut layout, mut capabilities, parent_description) =
             match theme.extends.as_deref() {
                 Some(parent_id) => {
                     let parent = self
@@ -179,14 +179,12 @@ impl ThemeRegistry {
                         resolved.layout,
                         resolved.capabilities,
                         resolved.description,
-                        resolved.css,
                     )
                 }
                 None => (
                     BTreeMap::new(),
                     ThemeLayout::default(),
                     ThemeCapabilities::default(),
-                    None,
                     None,
                 ),
             };
@@ -216,7 +214,7 @@ impl ThemeRegistry {
             tokens,
             layout,
             capabilities,
-            css: theme.css.clone().or(parent_css),
+            css: theme.css.clone(),
         })
     }
 }

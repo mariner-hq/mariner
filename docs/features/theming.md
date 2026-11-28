@@ -194,9 +194,10 @@ package cannot be deleted.
   and markup, allows only paint/type properties (plus `--theme-*` custom
   properties), and prefixes every selector with
   `html[data-theme="<id>"]`. The sanitized CSS ships in the boot payload and
-  is injected through a single `<style id="theme-power-css">` element. Client
-  previews deliberately omit raw CSS; only the server's sanitized copy is
-  applied.
+  is injected through a single `<style id="theme-power-css">` element. CSS is
+  package-local (not inherited through `extends`) because it is pre-scoped to
+  the package id. Client previews deliberately omit raw CSS; only the
+  server's sanitized copy is applied.
 
 ## Visual fixtures
 
