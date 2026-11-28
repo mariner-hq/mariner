@@ -6,6 +6,8 @@
 
 ## Active (in flight)
 
+- MAR-149 — Theming and layouts (ADR-089): one declarative theme package for tokens + layout roles; personas become built-in packs. Working plan: `docs/plans/mar-149-theming-engine.md`.
+
 ## Lane 1 — Table Stakes
 - MAR-053 — Profile defaults subtitle/audio track rules subtitle & language memory — DESCoped 2026-10-05: the subtitle global prefs shipped in MAR-155; the audio half is blocked on serving, not preferences — session playback maps only the primary audio stream (`-map 0:a:0` in `crates/media/src/hls.rs`, `0:a:0?` in `crates/media/src/remux.rs`), so selectable audio tracks need an audio-index serving design first. Per-show/per-item track memory follows that design.
 - MAR-088 — Multi-language UI + auto locale detection
@@ -44,7 +46,6 @@
 - Suggested: start as an opt-in experimental track in parallel with Lane 1, not gated behind it
 
 ## Lane 5 — Platform Maturity
-- MAR-149 — Theming and layouts
 - MAR-150 — Turtle mode
 - MAR-108 — HDR tone mapping (zscale/tonemap chain)
 - MAR-130 — Plugin SDK / developer tooling
