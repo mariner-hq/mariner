@@ -181,6 +181,7 @@ describe("AdminAppearancePage", () => {
     const toggle = await screen.findByRole("switch", {
       name: strings.admin.appearance.engineTitle,
     });
+    await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).toBeChecked();
     fireEvent.click(toggle);
 
