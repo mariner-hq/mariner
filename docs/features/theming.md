@@ -114,12 +114,12 @@ until re-enabled — no redeploy needed.
 
 ## Shared contract
 
-`web/src/features/theming/lib/theme-contract.json` is the single source for the
-schema version, default id, limits (manifest/id/token-key/token-value sizes,
-token count, extends depth, import body), layout roles, layout-owned tokens,
-forbidden token fragments, and the closed enum values. Rust embeds the same file
-(`mariner-types::theme_contract`) and TypeScript imports it; there is no second
-list to drift.
+`themes/contract.json` is the single source for the schema version, default id,
+limits (manifest/id/token-key/token-value sizes, token count, extends depth,
+import body), layout roles, layout-owned tokens, forbidden token fragments, and
+the closed enum values. Rust embeds the same file
+(`mariner-types::theme_contract`) and TypeScript imports it through
+`features/theming/lib/theme-contract.ts`; no surface owns a private copy.
 
 ## Contrast
 

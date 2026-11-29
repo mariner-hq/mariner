@@ -81,7 +81,7 @@ URL/expression/escape/markup constructs, allows only paint/type properties and
   `navSet`/`targets` joined the layout vocabulary; the power-CSS layer remains
   deferred.
 - 2026-11-29 — the schema/limits/vocabulary live in one shared
-  `theme-contract.json` embedded by Rust and imported by TypeScript. The
+  `themes/contract.json` embedded by Rust and imported by TypeScript. The
   catalog requires a session; boot resolution has a 1.5 s fallback to the
   embedded default; admins can disable the engine at
   `/api/v1/admin/themes/engine`, pinning everyone to that default.

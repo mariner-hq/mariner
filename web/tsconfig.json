@@ -22,7 +22,8 @@
 
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@theme-contract": ["../themes/contract.json"]
     }
   },
   "include": ["src", "vite.config.ts"]

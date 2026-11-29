@@ -25,7 +25,7 @@ import {
 import { isApiError } from "@/lib/api";
 import { reloadDocument } from "@/lib/navigation";
 import { strings } from "@/lib/strings";
-import contract from "@/features/theming/lib/theme-contract.json";
+import contract from "@/features/theming/lib/theme-contract";
 import type { components } from "@/types/api";
 
 type ThemeSummary = components["schemas"]["ThemeSummaryResponse"];

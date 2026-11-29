@@ -5,7 +5,7 @@
  * boot payload and any future uploaded package before it reaches the DOM.
  */
 
-import contract from "@/features/theming/lib/theme-contract.json";
+import contract from "@/features/theming/lib/theme-contract";
 
 export const THEME_SCHEMA_VERSION = contract.schema;
 

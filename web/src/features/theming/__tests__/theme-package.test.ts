@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyTheme } from "@/features/theming/lib/apply";
 import { resolveTheme } from "@/features/theming/lib/resolve";
-import contract from "@/features/theming/lib/theme-contract.json";
+import contract from "@/features/theming/lib/theme-contract";
 import {
   CARD_ROLES,
   CHROME_ROLES,

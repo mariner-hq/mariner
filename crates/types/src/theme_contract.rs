@@ -23,7 +23,7 @@ pub struct ThemeLimits {
     pub css_bytes: usize,
 }
 
-/// The checked-in theme contract (see `web/src/features/theming/lib/theme-contract.json`).
+/// The checked-in theme contract (see `themes/contract.json`).
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeContract {
@@ -38,7 +38,7 @@ pub struct ThemeContract {
 
 const CONTRACT_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../web/src/features/theming/lib/theme-contract.json"
+    "/../../themes/contract.json"
 ));
 
 /// The parsed contract. Checked-in data, parsed once at first use.
