@@ -880,16 +880,21 @@ impl MarkerAnalysisService {
         let items = media_item::find_by_season_id(&self.pool, season_id.clone())
             .await
             .ok()?;
-        let mut count = 0i64;
-        for item in &items {
-            if let Ok(Some(info)) =
-                technical_info::find_optional_by_media_item_id(&self.pool, item.id.clone()).await
-            {
-                if info.duration_seconds.is_some() {
-                    count += 1;
-                }
-            }
-        }
+        let item_ids: Vec<ItemId> = items.iter().map(|item| item.id.clone()).collect();
+        // A failed batch read degrades to an empty map — the same tolerant
+        // behavior as the per-item read this replaces, which skipped
+        // unreadable items.
+        let infos = technical_info::find_for_items_batch(&self.pool, &item_ids)
+            .await
+            .unwrap_or_default();
+        let count = items
+            .iter()
+            .filter(|item| {
+                infos
+                    .get(&item.id)
+                    .is_some_and(|info| info.duration_seconds.is_some())
+            })
+            .count() as i64;
         Some((season.show_id, count))
     }
 
@@ -909,16 +914,17 @@ impl MarkerAnalysisService {
         season_id: &SeasonId,
     ) -> Result<String, MarkerServiceError> {
         let items = media_item::find_by_season_id(&self.pool, season_id.clone()).await?;
+        let item_ids: Vec<ItemId> = items.iter().map(|item| item.id.clone()).collect();
+        let infos = technical_info::find_for_items_batch(&self.pool, &item_ids).await?;
         let mut entries = Vec::new();
         for item in &items {
-            let info =
-                technical_info::find_optional_by_media_item_id(&self.pool, item.id.clone()).await?;
+            let duration = infos
+                .get(&item.id)
+                .and_then(|info| info.duration_seconds)
+                .unwrap_or(0.0);
             entries.push(format!(
                 "{}:{}:{}:{}",
-                item.id,
-                item.mtime,
-                item.size,
-                info.and_then(|i| i.duration_seconds).unwrap_or(0.0)
+                item.id, item.mtime, item.size, duration
             ));
         }
         entries.sort();
@@ -932,12 +938,12 @@ impl MarkerAnalysisService {
     pub async fn analyze_season(&self, season_id: &SeasonId) -> Result<(), MarkerServiceError> {
         let items = media_item::find_by_season_id(&self.pool, season_id.clone()).await?;
         let season = tv_season::find_by_id(&self.pool, season_id.clone()).await?;
+        let item_ids: Vec<ItemId> = items.iter().map(|item| item.id.clone()).collect();
+        let infos = technical_info::find_for_items_batch(&self.pool, &item_ids).await?;
 
         let mut signals: Vec<EpisodeSignals> = Vec::new();
         for item in &items {
-            let Some(info) =
-                technical_info::find_optional_by_media_item_id(&self.pool, item.id.clone()).await?
-            else {
+            let Some(info) = infos.get(&item.id) else {
                 continue;
             };
             let Some(duration) = info.duration_seconds else {
@@ -1026,7 +1032,7 @@ impl MarkerAnalysisService {
         // and structural evidence are fused per episode below. Never gated by
         // the consensus floor (D-12).
         let structural = if self.structural.auto_detect {
-            self.structural_credits_pass(&items).await
+            self.structural_credits_pass(&items, &infos).await
         } else {
             Vec::new()
         };
@@ -1105,12 +1111,11 @@ impl MarkerAnalysisService {
     async fn structural_credits_pass(
         &self,
         items: &[mariner_db::models::media_item::MediaItem],
+        infos: &HashMap<ItemId, technical_info::MediaTechnicalInfo>,
     ) -> Vec<(ItemId, Interval, f64)> {
         let mut found = Vec::new();
         for item in items {
-            let Ok(Some(info)) =
-                technical_info::find_optional_by_media_item_id(&self.pool, item.id.clone()).await
-            else {
+            let Some(info) = infos.get(&item.id) else {
                 continue;
             };
             let Some(duration) = info.duration_seconds else {
@@ -2185,6 +2190,85 @@ mod tests {
                 Some(DetectionMethod::Structural)
             );
         }
+    }
+
+    #[tokio::test]
+    async fn analyze_season_batches_technical_info_and_skips_unprobed_episode() {
+        // The season paths used to read technical info one query per episode;
+        // they now go through technical_info::find_for_items_batch. An episode
+        // with no probe row is absent from that batch and must simply not
+        // vote (absence still means "no probe"), never fail the season.
+        use crate::test_support::now_secs;
+        use mariner_db::models::media_item::{self, NewMediaItem};
+
+        let db = crate::test_support::test_db().await;
+        let (_show, season, ids) = seed_show_season_episodes(&db, 2).await;
+
+        // Same season, never probed: no media_technical_info row.
+        let probed = media_item::find_by_id(&db.pool, ids[0].clone())
+            .await
+            .expect("find probed item");
+        let t = now_secs();
+        let unprobed = media_item::insert(
+            &db.handle,
+            &NewMediaItem::builder()
+                .library_id(probed.library_id.clone())
+                .path("/tv/s3-unprobed.mkv".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(Some(season.clone()))
+                .episode_number(Some(3))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("insert unprobed episode")
+        .id;
+
+        let runner = FakeRunner::default();
+        for path in ["/tv/s1.mkv", "/tv/s2.mkv"] {
+            runner.black.lock().unwrap().insert(
+                path.into(),
+                Some(BlackRun {
+                    start_seconds: 240.0,
+                    end_seconds: 280.0,
+                }),
+            );
+        }
+        let svc = structural_svc(&db, runner, None, StructuralConfig::default());
+
+        // The fingerprint covers every episode; the unprobed one contributes
+        // duration 0.0 and the hash is stable across repeated reads.
+        let fingerprint = svc
+            .episode_set_fingerprint(&season)
+            .await
+            .expect("fingerprint");
+        assert_eq!(
+            fingerprint,
+            svc.episode_set_fingerprint(&season)
+                .await
+                .expect("fingerprint")
+        );
+
+        svc.analyze_season(&season)
+            .await
+            .expect("analyze with an unprobed episode");
+
+        for id in &ids {
+            assert_eq!(
+                credits_of(&db, id).await.len(),
+                1,
+                "probed episodes still vote"
+            );
+        }
+        assert!(
+            credits_of(&db, &unprobed).await.is_empty(),
+            "an unprobed episode is skipped, not an error"
+        );
     }
 
     #[tokio::test]
