@@ -49,11 +49,14 @@ layer).
   season's episodes, or the window emits nothing — recurring ≠ intro (the
   Al Haqaeb theme-musical sting covers 6/30 = 20% and is dropped; real
   intros cover 100%).
-  Runs in a bounded worker pool
-  (`markers.max_concurrent`), keyed per season, gated by a freshness
-  fingerprint (episode id/mtime/size/duration) with a hard retry ceiling and
-  backoff. Pool status via `GET /api/v1/libraries/{id}/markers-status`
-  (admin — pool counters + failed rows); manual sweep via
+  Each season is one `marker_analysis` job on the shared on-demand queue
+  (ADR-088): `subject` = season id, dedupe key `marker_analysis:<season>`,
+  per-kind concurrency from `markers.max_concurrent`, and a 12 h wall-clock
+  cap. The freshness fingerprint (episode id/mtime/size/duration) with a hard
+  retry ceiling and backoff lives in the `marker_analysis` row, so the queue
+  spends no automatic attempt budget; boot recovery requeues an interrupted
+  run. Status via `GET /api/v1/libraries/{id}/markers-status` (admin —
+  counters + failed rows); manual sweep via
   `POST /api/v1/admin/markers/analyze`.
 - **Feed model — exactly trickplay (2026-08-31):** analysis is fed
   **on-demand** — the first `GET /items/{id}/markers` enqueues the item's
@@ -61,8 +64,9 @@ layer).
   `analysis_status` (`absent`/`pending` → the player polls 5 s × 12, like
   trickplay's 404 self-heal; `completed`/`failed` → terminal) — plus the
   **manual admin pass**. Scans never feed it. Politeness is item-aware: the
-  season containing the item being watched analyzes during playback;
-  everything else parks until playback ends.
+  season containing the item being watched is enqueued at
+  `WATCHED_PRIORITY` and analyzes during playback; everything else parks
+  until playback ends.
 - **Structural credits (D-11..D-17, amended)**: a per-episode scan of the
   credits window for a sustained near-black run (ffmpeg `blackdetect`,
   `-skip_frame nokey` + `fps=1` for a bounded decode), gated by run length

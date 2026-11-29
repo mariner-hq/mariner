@@ -44,11 +44,11 @@ use mariner_core::services::{
     DeviceService, DownloadService, DuplicateService, EnrichmentService, ExecutorRegistry,
     FavoriteService, GenreService, HlsService, HomeService, ImageService, ItemService,
     LibraryService, MarkerService, MusicService, OidcService, OverrideService, PartyRegistry,
-    PartyService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool, ProfileService,
-    QueueService, RemuxService, ScheduleService, SchedulerService, SearchService, SettingsService,
-    ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService,
-    SystemService, TechnicalInfoService, ThemeRegistry, ThemeService, TranscodeService,
-    TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
+    PartyService, PersonService, PlaybackService, ProbeService, ProfileService, QueueService,
+    RemuxService, ScheduleService, SchedulerService, SearchService, SettingsService, ShareService,
+    ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
+    TechnicalInfoService, ThemeRegistry, ThemeService, TranscodeService, TrickplayService,
+    UserService, WebhookService,
 };
 use mariner_core::Mechanism;
 use sqlx::SqlitePool;
@@ -632,16 +632,9 @@ pub struct AppState {
     /// [`AppState::with_trickplay`]. When set, enrichment also generates
     /// trickplay sprite sheets.
     pub trickplay_service: Option<TrickplayService>,
-    /// Trickplay background worker pool. Optional — set via
-    /// [`AppState::with_trickplay_pool`]. Workers process enqueued tasks
-    /// (on-demand + the admin manual pass) without blocking request handling.
-    pub trickplay_pool: Option<TrickplayWorkerPool>,
     /// Skip intro/credits markers. Optional — set via [`AppState::with_markers`]
     /// from config in the binary; routes 503 until then.
     pub markers_service: Option<MarkerService>,
-    /// Marker analysis worker pool. Optional — set via [`AppState::with_markers_pool`]
-    /// so the status endpoint can report it.
-    pub markers_pool: Option<mariner_core::services::MarkerWorkerPool>,
     /// Marker analysis service. Optional — set via [`AppState::with_marker_analysis`]
     /// so the admin analyze endpoint can enqueue sweeps.
     pub marker_analysis: Option<mariner_core::services::MarkerAnalysisService>,
@@ -649,10 +642,6 @@ pub struct AppState {
     /// from config in the binary; routes 503 until then (test AppStates that
     /// don't exercise images are unaffected).
     pub image_service: Option<ImageService>,
-    /// Probe background worker pool. Optional — set via [`AppState::with_probe_pool`].
-    /// On-demand probes and scan-enqueued probes route through this pool for
-    /// consistent concurrency control and SSE progress events.
-    pub probe_pool: Option<ProbeWorkerPool>,
     /// In-process domain-event bus. Subscribers are registered in
     /// [`AppState::new`] — today that is the logging subscriber; future
     /// subscribers (search index, websockets, …) register here too.
@@ -816,7 +805,6 @@ impl AppState {
             )),
             enrichment_service: None,
             probe_service: None,
-            probe_pool: None,
             scan_orchestrator: ScanOrchestratorService::new(
                 pool.clone(),
                 mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), events.clone()),
@@ -824,9 +812,7 @@ impl AppState {
                 None,
             ),
             trickplay_service: None,
-            trickplay_pool: None,
             markers_service: None,
-            markers_pool: None,
             marker_analysis: None,
             image_service: None,
             oidc_service: None,
@@ -1037,12 +1023,6 @@ impl AppState {
         self
     }
 
-    /// Attach a probe worker pool.
-    pub fn with_probe_pool(mut self, pool: ProbeWorkerPool) -> Self {
-        self.probe_pool = Some(pool);
-        self
-    }
-
     /// Attach a trickplay service — called from `main.rs` after
     /// the runner is constructed from config.
     pub fn with_trickplay(mut self, service: TrickplayService) -> Self {
@@ -1050,24 +1030,10 @@ impl AppState {
         self
     }
 
-    /// Attach a trickplay worker pool — called from `main.rs` so the status
-    /// endpoint can report it.
-    pub fn with_trickplay_pool(mut self, pool: TrickplayWorkerPool) -> Self {
-        self.trickplay_pool = Some(pool);
-        self
-    }
-
     /// Attach a marker service — called from `main.rs` after the service is
     /// constructed from config.
     pub fn with_markers(mut self, service: MarkerService) -> Self {
         self.markers_service = Some(service);
-        self
-    }
-
-    /// Attach the marker analysis worker pool — called from `main.rs` so the
-    /// status endpoint can report it.
-    pub fn with_markers_pool(mut self, pool: mariner_core::services::MarkerWorkerPool) -> Self {
-        self.markers_pool = Some(pool);
         self
     }
 
@@ -1301,12 +1267,6 @@ impl axum::extract::FromRef<AppState> for Option<ProbeService> {
     }
 }
 
-impl axum::extract::FromRef<AppState> for Option<ProbeWorkerPool> {
-    fn from_ref(state: &AppState) -> Self {
-        state.probe_pool.clone()
-    }
-}
-
 impl axum::extract::FromRef<AppState> for ScanOrchestratorService {
     fn from_ref(state: &AppState) -> Self {
         state.scan_orchestrator.clone()
@@ -1331,12 +1291,6 @@ impl axum::extract::FromRef<AppState> for Option<MarkerService> {
     }
 }
 
-impl axum::extract::FromRef<AppState> for Option<mariner_core::services::MarkerWorkerPool> {
-    fn from_ref(state: &AppState) -> Self {
-        state.markers_pool.clone()
-    }
-}
-
 impl axum::extract::FromRef<AppState> for Option<mariner_core::services::MarkerAnalysisService> {
     fn from_ref(state: &AppState) -> Self {
         state.marker_analysis.clone()
@@ -1346,12 +1300,6 @@ impl axum::extract::FromRef<AppState> for Option<mariner_core::services::MarkerA
 impl axum::extract::FromRef<AppState> for Option<ImageService> {
     fn from_ref(state: &AppState) -> Self {
         state.image_service.clone()
-    }
-}
-
-impl axum::extract::FromRef<AppState> for Option<TrickplayWorkerPool> {
-    fn from_ref(state: &AppState) -> Self {
-        state.trickplay_pool.clone()
     }
 }
 

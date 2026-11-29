@@ -9,7 +9,8 @@ use crate::scanner::{ScanOrchestratorError, ScanOrchestratorService};
 use crate::services::ops::jobs::{Job, JobContext, JobError, JobExecutor, JobOutcome, QueuePolicy};
 use crate::services::{
     ActivityFeedService, AuthService, DbMaintenance, DownloadService, HlsService, ImageMaintenance,
-    MaintenanceTask, RemuxService, SubtitleService,
+    MaintenanceTask, MarkerAnalysisService, ProbeService, RemuxService, SubtitleService,
+    TrickplayService,
 };
 use crate::LibraryId;
 use std::sync::Arc;
@@ -28,6 +29,13 @@ pub struct JobDeps {
     /// `None` when `[subtitles] pre_extract` is off — the warm job is then not
     /// registered and any existing task is parked by the engine.
     pub subtitles: Option<SubtitleService>,
+    /// `None` when `[trickplay] enabled` is off — the kind is then not
+    /// registered and any queued job fails as an unknown kind.
+    pub trickplay: Option<TrickplayService>,
+    /// `None` when `[markers] enabled` / auto-detection is off.
+    pub markers: Option<MarkerAnalysisService>,
+    /// `None` when `[enrichment] probe_enabled` is off.
+    pub probe: Option<ProbeService>,
 }
 
 /// Assemble every built-in job. The one place a new job is registered.
@@ -45,6 +53,15 @@ pub fn builtin_jobs(deps: JobDeps) -> Vec<Arc<dyn JobExecutor>> {
     ];
     if let Some(subtitles) = deps.subtitles {
         jobs.push(warm_subtitles_job(subtitles));
+    }
+    if let Some(trickplay) = deps.trickplay {
+        jobs.push(trickplay_job(trickplay));
+    }
+    if let Some(markers) = deps.markers {
+        jobs.push(marker_analysis_job(markers));
+    }
+    if let Some(probe) = deps.probe {
+        jobs.push(probe_job(probe));
     }
     jobs
 }
@@ -254,6 +271,95 @@ pub(super) fn remux_cleanup_job(remux: RemuxService) -> Arc<dyn JobExecutor> {
         .executor()
 }
 
+/// Probe jobs are latency-critical: enrichment and the item-detail read path
+/// wait on them, so they outrank background maintenance and sprite work.
+const PROBE_PRIORITY: i64 = 100;
+
+/// Whole-file background media work can be long; the cap only exists so a
+/// wedged process can never hold a permit forever.
+const BACKGROUND_MEDIA_TIMEOUT_SECONDS: u64 = 12 * 60 * 60;
+
+/// One ffprobe is bounded internally by `[enrichment] probe_timeout_seconds`;
+/// the job cap is the outer safety net.
+const PROBE_JOB_TIMEOUT_SECONDS: u64 = 10 * 60;
+
+/// `kind = "trickplay"`: generate one item's sprite sheet.
+///
+/// Concurrency is the configured worker width. The kind is polite with no
+/// grace: generation is background work and parks indefinitely while playback
+/// is live — except for the item being watched, which is enqueued at
+/// [`crate::services::WATCHED_PRIORITY`] and exempted by the queue's gate.
+/// Failures are recorded in `job_runs`; the next sweep/on-demand request retries
+/// the item, so no automatic attempt budget is spent on corrupt files.
+pub fn trickplay_job(trickplay: TrickplayService) -> Arc<dyn JobExecutor> {
+    let concurrency = trickplay.max_concurrent();
+    Job::new(
+        crate::services::TRICKPLAY_JOB_KIND,
+        "Trickplay sprite generation",
+    )
+    .subject()
+    .queue(
+        QueuePolicy::new()
+            .with_concurrency(concurrency)
+            .with_timeout_seconds(BACKGROUND_MEDIA_TIMEOUT_SECONDS)
+            .with_politeness(0),
+    )
+    .on(move |ctx| {
+        let trickplay = trickplay.clone();
+        async move { trickplay.run_job(ctx).await }
+    })
+    .executor()
+}
+
+/// `kind = "marker_analysis"`: analyze one season's intro/credits markers.
+///
+/// The DB row (`marker_analysis`) is the retry gate: failures record a
+/// backoff/ceiling and the freshness predicate decides when a season may be
+/// enqueued again, so the queue spends no automatic attempt budget here.
+/// Polite like trickplay, with the watched season exempted at enqueue time.
+pub fn marker_analysis_job(markers: MarkerAnalysisService) -> Arc<dyn JobExecutor> {
+    let concurrency = markers.max_concurrent();
+    Job::new(
+        crate::services::MARKER_ANALYSIS_JOB_KIND,
+        "Intro/credits analysis",
+    )
+    .subject()
+    .queue(
+        QueuePolicy::new()
+            .with_concurrency(concurrency)
+            .with_timeout_seconds(BACKGROUND_MEDIA_TIMEOUT_SECONDS)
+            .with_politeness(0),
+    )
+    .on(move |ctx| {
+        let markers = markers.clone();
+        async move { markers.run_job(ctx).await }
+    })
+    .executor()
+}
+
+/// `kind = "probe"`: ffprobe one item's technical data.
+///
+/// Highest priority of the background kinds (the scan pipeline's metadata work
+/// depends on it) and never polite — a probe is a short bounded read, not a
+/// GPU job. A failed probe records the verdict; the next scan or item-detail
+/// request re-enqueues the item.
+pub fn probe_job(probe: ProbeService) -> Arc<dyn JobExecutor> {
+    let concurrency = probe.max_concurrent();
+    Job::new(crate::services::PROBE_JOB_KIND, "Technical probe")
+        .subject()
+        .queue(
+            QueuePolicy::new()
+                .with_concurrency(concurrency)
+                .with_priority(PROBE_PRIORITY)
+                .with_timeout_seconds(PROBE_JOB_TIMEOUT_SECONDS),
+        )
+        .on(move |ctx| {
+            let probe = probe.clone();
+            async move { probe.run_job(ctx).await }
+        })
+        .executor()
+}
+
 /// `kind = "warm_subtitles"`: pre-extract embedded text subtitle tracks.
 pub(super) fn warm_subtitles_job(subtitles: SubtitleService) -> Arc<dyn JobExecutor> {
     Job::new("warm_subtitles", "Subtitle pre-extraction")
@@ -271,4 +377,99 @@ pub(super) fn warm_subtitles_job(subtitles: SubtitleService) -> Arc<dyn JobExecu
             }
         })
         .executor()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::{AnalysisSettings, RecoverPolicy, StructuralConfig};
+    use crate::test_support::test_db;
+    use std::path::Path;
+
+    struct StubRunner;
+
+    #[async_trait::async_trait]
+    impl mariner_media::trickplay::TrickplayRunner for StubRunner {
+        async fn generate_sprite(
+            &self,
+            _input: &Path,
+            _output: &Path,
+            _tile_rows: u32,
+        ) -> Result<bool, mariner_media::trickplay::TrickplayError> {
+            Ok(false)
+        }
+
+        fn uses_hwaccel(&self) -> bool {
+            false
+        }
+    }
+
+    fn analysis_settings() -> AnalysisSettings {
+        AnalysisSettings {
+            intro_window_seconds: 300,
+            credits_window_seconds: 300,
+            intro_window_fraction: 0.5,
+            credits_window_fraction: 0.5,
+            min_episodes_for_detection: 3,
+            consensus_ratio: 0.5,
+            fingerprint_tolerance: 8,
+            min_season_coverage: 0.5,
+            max_analysis_attempts: 3,
+            analysis_backoff_base_seconds: 3600,
+        }
+    }
+
+    /// The three migrated pools are queueable kinds with the policies the
+    /// catalog declares: probe outranks media work, both background kinds are
+    /// polite, and every kind recovers by requeueing after an interruption.
+    #[tokio::test]
+    async fn migrated_kinds_are_registered_with_their_policies() {
+        let db = test_db().await;
+        let cache = tempfile::TempDir::new().expect("tempdir");
+        let trickplay = TrickplayService::new(
+            db.pool.clone(),
+            Arc::new(StubRunner),
+            cache.path().to_path_buf(),
+            10,
+            320,
+            180,
+            10,
+            3,
+            crate::events::EventBus::new(),
+        );
+        let markers = MarkerAnalysisService::new(
+            db.pool.clone(),
+            db.handle.clone(),
+            1,
+            analysis_settings(),
+            StructuralConfig::default(),
+        )
+        .with_max_concurrent(2);
+        let probe = ProbeService::new_for_test(db.pool.clone(), 8, db.handle.clone()).await;
+
+        let trickplay = trickplay_job(trickplay);
+        let markers = marker_analysis_job(markers);
+        let probe = probe_job(probe);
+
+        assert_eq!(trickplay.kind(), crate::services::TRICKPLAY_JOB_KIND);
+        assert_eq!(markers.kind(), crate::services::MARKER_ANALYSIS_JOB_KIND);
+        assert_eq!(probe.kind(), crate::services::PROBE_JOB_KIND);
+
+        let trickplay_policy = trickplay.queue_policy().expect("queueable");
+        assert_eq!(trickplay_policy.concurrency, 3);
+        assert!(trickplay_policy.politeness);
+        assert_eq!(trickplay_policy.politeness_grace_seconds, 0);
+        assert_eq!(trickplay_policy.recover, RecoverPolicy::Requeue);
+        assert_eq!(trickplay_policy.timeout_seconds, Some(12 * 60 * 60));
+
+        let marker_policy = markers.queue_policy().expect("queueable");
+        assert_eq!(marker_policy.concurrency, 2);
+        assert!(marker_policy.politeness);
+
+        let probe_policy = probe.queue_policy().expect("queueable");
+        assert_eq!(probe_policy.concurrency, 8);
+        assert_eq!(probe_policy.priority, PROBE_PRIORITY);
+        assert!(!probe_policy.politeness);
+        assert!(probe_policy.priority > trickplay_policy.priority);
+    }
 }

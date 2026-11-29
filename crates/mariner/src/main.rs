@@ -14,7 +14,7 @@ use mariner_core::event_subscribers::{
 use mariner_core::events::EventBus;
 use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, RemuxService,
-    ServiceError, TrickplayService, TrickplayWorkerPool, WebhookService,
+    ServiceError, TrickplayService, WebhookService,
 };
 use mariner_core::WriteActorHandle;
 use mariner_core::{LadderEncoder, Mechanism};
@@ -22,6 +22,26 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+
+/// Whether a queued job's opaque config snapshots any item that is being
+/// watched right now (marker analysis carries its season's episode ids).
+fn job_config_mentions_active_item(
+    config: &str,
+    is_active: impl Fn(&mariner_core::ItemId) -> bool,
+) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(config) else {
+        return false;
+    };
+    value
+        .get("item_ids")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|ids| {
+            ids.iter()
+                .filter_map(serde_json::Value::as_str)
+                .filter_map(|value| mariner_core::ItemId::parse_str(value).ok())
+                .any(|item_id| is_active(&item_id))
+        })
+}
 
 // ── Main ────────────────────────────────────────────────────────────────────
 
@@ -568,10 +588,9 @@ async fn run() {
     };
     tracing::info!(av1_hw_decode, "HLS AV1 hardware decode");
 
-    // Build trickplay service and background worker pool. The pool lives for
-    // the lifetime of the server — workers pull from a bounded channel and
-    // exit when the pool is dropped.
-    let (trickplay_svc, trickplay_pool) = match build_trickplay_service(
+    // Build the trickplay service. Generation runs as `trickplay` jobs on the
+    // shared on-demand queue (registered below with the rest of the catalog).
+    let trickplay_svc = build_trickplay_service(
         pool.clone(),
         &config,
         &events,
@@ -580,11 +599,7 @@ async fn run() {
         decode_hwaccel,
         decode_device,
     )
-    .await
-    {
-        Some((svc, pool)) => (Some(svc), Some(pool)),
-        None => (None, None),
-    };
+    .await;
 
     let mut state = AppState::new(
         pool.clone(),
@@ -612,19 +627,12 @@ async fn run() {
         tracing::info!("markers disabled by config");
     }
 
-    // Phase 2B: per-season analysis service + worker pool. Built
-    // only when markers are enabled — the pool lives for the server's
-    // lifetime (workers exit when it drops). Fed exactly like trickplay:
-    // on-demand (the GET-markers read-side self-heal) + the manual admin
-    // sweep — never by scans.
-    let (marker_analysis_svc, marker_pool) =
-        match build_marker_analysis_service(pool.clone(), &config, write_actor_handle.clone()) {
-            Some((svc, pool)) => (Some(svc), Some(pool)),
-            None => (None, None),
-        };
-    if let Some(ref pool) = marker_pool {
-        state = state.with_markers_pool(pool.clone());
-    }
+    // Phase 2B: per-season analysis service. Built only when markers are
+    // enabled; fed like trickplay — on-demand (the GET-markers read-side
+    // self-heal) + the manual admin sweep — never by scans. Work runs as
+    // `marker_analysis` jobs on the shared queue.
+    let marker_analysis_svc =
+        build_marker_analysis_service(pool.clone(), &config, write_actor_handle.clone());
     if let Some(svc) = marker_analysis_svc.clone() {
         state = state.with_marker_analysis(svc);
     }
@@ -750,8 +758,8 @@ async fn run() {
             );
             subtitle_service = subtitle_service.with_gateway(gateway);
         }
-        if let Some(probe_pool) = state.probe_pool.clone() {
-            subtitle_service = subtitle_service.with_probe_pool(probe_pool);
+        if let Some(probe) = state.probe_service.clone() {
+            subtitle_service = subtitle_service.with_probe_service(probe);
         }
         // Subtitle pre-extraction is a scheduled task (`warm_subtitles`),
         // registered below when `[subtitles] pre_extract` is on.
@@ -840,34 +848,6 @@ async fn run() {
         }
     }
 
-    // Polite, item-aware: background trickplay generation yields while a
-    // transcode session is live — EXCEPT for the item being watched, whose
-    // preview is wanted right now (one bounded decode alongside the encode is
-    // fine — on-demand generation provably runs during playback without
-    // stalling segments). Anything else parks until playback ends; generation
-    // is fed by on-demand (serve-404) and the manual admin pass, never by
-    // scans, so this never delays scan or probe work.
-    if let Some(ref tp) = trickplay_pool {
-        let hls = state.hls_service.clone();
-        tp.set_politeness(Arc::new(move |item_id| {
-            hls.active_sessions() > 0 && !hls.is_item_active(&item_id)
-        }));
-    }
-
-    // Marker analysis politeness — item-aware like trickplay: park while any
-    // transcode session is live, EXCEPT for the season containing the item
-    // being watched, whose analysis is wanted right now (the on-demand
-    // self-heal: first play triggers analysis and the pill appears during
-    // that watch). Everything else parks until playback ends. Analysis is
-    // fed by on-demand (GET-markers self-heal) and the manual admin pass,
-    // never by scans, so this never delays scan or probe work.
-    if let Some(ref mp) = marker_pool {
-        let hls = state.hls_service.clone();
-        mp.set_politeness(Arc::new(move |item_ids: &[mariner_core::ItemId]| {
-            hls.active_sessions() > 0 && !item_ids.iter().any(|id| hls.is_item_active(id))
-        }));
-    }
-
     // Wire the shared webhook + activity-feed services into app state so the
     // route handlers and the subscribers operate on the same instances.
     state.webhook_service = webhook_service;
@@ -890,13 +870,6 @@ async fn run() {
             .events
             .publish(&mariner_core::events::BackupRestored { backup_id })
             .await;
-    }
-
-    // Wire the trickplay worker pool into the API state so the status
-    // endpoint can report it.
-    let trickplay_pool_for_state = trickplay_pool.clone();
-    if let Some(pool) = trickplay_pool_for_state {
-        state = state.with_trickplay_pool(pool);
     }
 
     // Build the scan orchestrator on the fully-populated bus (all subscribers
@@ -926,20 +899,18 @@ async fn run() {
         orch = orch.with_enrichment_pool(pool);
     }
 
-    // Probe pool: ffprobe technical info. Gated by probe_enabled config.
-    // The pool is shared between the scan orchestrator (batch enqueue)
-    // and AppState (on-demand probe from the API). Probing never feeds
-    // trickplay — sprite generation is on-demand / manual only, so scans
-    // stay independent of trickplay's speed.
+    // Probe: ffprobe technical info. Gated by probe_enabled config. The same
+    // service is shared between the scan orchestrator (batch enqueue) and
+    // AppState (on-demand probe from the API); work runs as `probe` jobs on
+    // the shared queue. Probing never feeds trickplay — sprite generation is
+    // on-demand / manual only, so scans stay independent of trickplay's speed.
     if config.enrichment.probe_enabled {
         if let Some(ref svc) = state.probe_service {
-            let pool = svc.clone().spawn_pool();
-            tracing::info!("probe worker pool spawned");
-            state = state.with_probe_pool(pool.clone());
-            orch = orch.with_probe_pool(pool);
+            tracing::info!("probe jobs registered on the shared queue");
+            orch = orch.with_probe(svc.clone());
         }
     } else {
-        tracing::info!("probe disabled by config — pool not spawned");
+        tracing::info!("probe disabled by config — kind not registered");
     }
 
     state.scan_orchestrator = orch.clone();
@@ -996,23 +967,53 @@ async fn run() {
                 .subtitles
                 .pre_extract
                 .then(|| state.subtitle_service.clone()),
+            trickplay: state.trickplay_service.clone(),
+            markers: state.marker_analysis.clone(),
+            probe: config
+                .enrichment
+                .probe_enabled
+                .then(|| state.probe_service.clone())
+                .flatten(),
         }));
 
         // The on-demand queue resolves the same catalog through the same
         // registry: a job is defined once and can be scheduled, queued, or
-        // both. Nothing is queueable yet; `start()` only recovers stale rows
-        // and prepares the dispatcher until a feature enqueues work.
+        // both. Every background pool (trickplay, marker analysis, probe,
+        // download) is now admitted here.
         let queue = QueueService::new(pool.clone(), registry.clone())
             .with_write_actor(write_actor_handle.clone())
             .with_config(QueueConfig {
-                max_concurrent: config.jobs.max_concurrent.clamp(1, 8),
+                max_concurrent: config.jobs.max_concurrent.clamp(1, 16),
                 retry_base_seconds: 30,
             });
         {
             // Only kinds whose policy opts into politeness consult this gate;
-            // it counts live HLS transcode sessions, not direct play.
+            // it counts live HLS transcode sessions, not direct play. The
+            // gate receives the candidate row so the watched item's own
+            // generation/analysis runs during playback.
             let hls = state.hls_service.clone();
-            queue.set_politeness(std::sync::Arc::new(move || hls.active_sessions() > 0));
+            queue.set_politeness(std::sync::Arc::new(move |job| {
+                if hls.active_sessions() == 0 {
+                    return false;
+                }
+                match job.kind.as_str() {
+                    mariner_core::services::TRICKPLAY_JOB_KIND => {
+                        let watched = job
+                            .subject
+                            .as_deref()
+                            .and_then(|value| mariner_core::ItemId::parse_str(value).ok())
+                            .is_some_and(|item_id| hls.is_item_active(&item_id));
+                        !watched
+                    }
+                    mariner_core::services::MARKER_ANALYSIS_JOB_KIND => {
+                        !job_config_mentions_active_item(&job.config, |item_id| {
+                            hls.is_item_active(item_id)
+                        })
+                    }
+                    // Every other polite kind defers wholesale.
+                    _ => true,
+                }
+            }));
         }
         if let Err(e) = queue.start().await {
             // A queue that cannot recover is not a degraded mode: every queued
@@ -1025,6 +1026,37 @@ async fn run() {
         // The API-facing service enqueues; the handler copy captured by the
         // registry does not need the queue (it only runs the transcode).
         state.download_service = state.download_service.clone().with_queue(queue.clone());
+        // Trickplay, marker analysis and probe share the same pattern: the
+        // service captured by the registry gets the queue through a shared
+        // `OnceLock`, so producers and handlers observe one admission point.
+        if let Some(service) = state.trickplay_service.clone() {
+            state.trickplay_service = Some(service.with_queue(queue.clone()));
+        }
+        if let Some(service) = state.marker_analysis.clone() {
+            state.marker_analysis = Some(service.with_queue(queue.clone()));
+        }
+        if let Some(service) = state.probe_service.clone() {
+            state.probe_service = Some(service.with_queue(queue.clone()));
+        }
+        {
+            // Item-aware politeness: the watched item's own sprite/analysis is
+            // enqueued at `WATCHED_PRIORITY`, so the queue gate can run it while
+            // playback is live and defer everything else.
+            let hls = state.hls_service.clone();
+            if let Some(service) = state.trickplay_service.clone() {
+                let hls = hls.clone();
+                state.trickplay_service =
+                    Some(service.with_watch_gate(std::sync::Arc::new(move |item_id| {
+                        hls.is_item_active(item_id)
+                    })));
+            }
+            if let Some(service) = state.marker_analysis.clone() {
+                state.marker_analysis =
+                    Some(service.with_watch_gate(std::sync::Arc::new(move |item_id| {
+                        hls.is_item_active(item_id)
+                    })));
+            }
+        }
         state = state.with_queue_service(queue);
 
         let scheduler = SchedulerService::new(pool.clone(), registry)
@@ -1515,7 +1547,7 @@ async fn build_trickplay_service(
     config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
     hwaccel: mariner_core::HwAccel,
     hwaccel_device: u32,
-) -> Option<(TrickplayService, TrickplayWorkerPool)> {
+) -> Option<TrickplayService> {
     use mariner_core::FfmpegTrickplayRunner;
 
     if !config.trickplay.enabled {
@@ -1620,13 +1652,9 @@ async fn build_trickplay_service(
     )
     .with_write_actor(write_actor.clone())
     .with_config_store(config_store);
-    // TrickplayService is designed for cheap cloning: all heavy state (pool,
-    // runner, semaphore, events) lives behind Arc. `spawn_pool` consumes one
-    // clone; `with_pool` attaches the pool to the clone we keep for API handlers
-    // so `generate_on_demand` routes through the shared worker pool.
-    let worker_pool = service.clone().spawn_pool();
-    let service = service.with_pool(worker_pool.clone());
-    Some((service, worker_pool))
+    // The queue is attached after it exists (boot order); the service shares
+    // its `OnceLock` with the executor captured by the registry.
+    Some(service)
 }
 
 // ── Marker analysis service builder ────────────────────
@@ -1639,10 +1667,7 @@ fn build_marker_analysis_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     write_actor: WriteActorHandle,
-) -> Option<(
-    mariner_core::services::MarkerAnalysisService,
-    mariner_core::services::MarkerWorkerPool,
-)> {
+) -> Option<mariner_core::services::MarkerAnalysisService> {
     use mariner_core::services::MarkerAnalysisService;
 
     if !config.markers.enabled || !config.markers.auto_detect {
@@ -1683,7 +1708,8 @@ fn build_marker_analysis_service(
             blackdetect_refine_pic_th: config.markers.blackdetect_refine_pic_th,
             blackdetect_pix_th: config.markers.blackdetect_pix_th,
         },
-    );
+    )
+    .with_max_concurrent(config.markers.max_concurrent);
 
     tracing::info!(
         "marker analysis configured: intro_window={}s, credits_window={}s, min_episodes={}, consensus_ratio={}, min_season_coverage={}, max_concurrent={}, max_attempts={}, backoff_base={}s",
@@ -1697,15 +1723,9 @@ fn build_marker_analysis_service(
         config.markers.analysis_backoff_base_seconds,
     );
 
-    // Workers pull from the bounded channel; `with_worker_pool` attaches the
-    // pool to the clone kept for the orchestrator so scan-completion enqueue
-    // routes through the same pool (trickplay pattern).
-    let worker_pool = mariner_core::services::MarkerWorkerPool::spawn(
-        config.markers.max_concurrent,
-        service.clone(),
-    );
-    let service = service.with_worker_pool(worker_pool.clone());
-    Some((service, worker_pool))
+    // The queue is attached after it exists (boot order); the service shares
+    // its `OnceLock` with the executor captured by the registry.
+    Some(service)
 }
 
 // ── Download service builder ────────────────────────────────────────────────

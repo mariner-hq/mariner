@@ -5,9 +5,11 @@
 //! admin overrides. The automatic detection pipeline (phase 2A/2B of the
 //! plan) lives in the same module: the stable `IntroCreditsDetector` contract
 //! (D-9), the prototype `SimilarityDetector`, the `MarkerAnalysisRunner` that
-//! decodes audio windows, and the `MarkerWorkerPool` + freshness-gated
-//! `MarkerAnalysisService` that produce `detection` markers per season.
+//! decodes audio windows, and the freshness-gated `MarkerAnalysisService` that
+//! produces `detection` markers per season through the shared job queue.
 
+use crate::services::ops::jobs::WATCHED_PRIORITY;
+use crate::services::{EnqueueRequest, JobContext, JobError, JobOutcome, QueueError, QueueService};
 use crate::{ItemId, LibraryId, SeasonId};
 use async_trait::async_trait;
 use mariner_db::models::{
@@ -25,12 +27,18 @@ use mariner_markers::{
     SimilarityDetector,
 };
 use sqlx::SqlitePool;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use thiserror::Error;
-use tokio::sync::{mpsc, oneshot, Semaphore};
+use tokio::sync::oneshot;
+
+/// "Is this item being watched right now?" — wired to the HLS sessions.
+type WatchGate = Arc<dyn Fn(&ItemId) -> bool + Send + Sync>;
+
+/// Queue kind token for one season-analysis job.
+pub const JOB_KIND: &str = "marker_analysis";
 
 /// Errors from the marker service.
 #[derive(Error, Debug)]
@@ -379,17 +387,10 @@ fn map_extract_error(e: mariner_media::markers::MarkerExtractError) -> MarkerSer
 }
 
 // ---------------------------------------------------------------------------
-// Phase 2B — per-season analysis service + worker pool
+// Phase 2B — per-season analysis service + on-demand queue
 // ---------------------------------------------------------------------------
 
-/// A show/season pair queued for analysis.
-#[derive(Debug, Clone)]
-pub struct MarkerTask {
-    pub show_id: crate::ShowId,
-    pub season_id: SeasonId,
-}
-
-/// Snapshot of the marker worker pool — mirrors `TrickplayPoolStatus`.
+/// Snapshot of the analysis pipeline — mirrors `TrickplayPoolStatus`.
 #[derive(Debug, Clone, Default)]
 pub struct MarkerPoolStatus {
     pub queue_depth: u64,
@@ -398,189 +399,25 @@ pub struct MarkerPoolStatus {
     pub failed: u64,
 }
 
-/// The politeness gate: park analysis while the predicate holds for the
-/// season's episodes (D-8). Item-aware like trickplay: the gate receives the
-/// season's item ids, so the season containing the item being watched
-/// analyzes during playback (the on-demand self-heal needs its own pill)
-/// while everything else parks.
-type PolitenessGate = Arc<dyn Fn(&[ItemId]) -> bool + Send + Sync>;
-
-/// Why a single task was (not) accepted by the pool — the sweep needs to
-/// distinguish "channel full" (stop the pass: further candidates would only
-/// burn DB reads before being dropped) from "already handled" (continue).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EnqueueResult {
-    /// This call put the task in the bounded channel.
-    Accepted,
-    /// The same (show, season) is already queued or in flight.
-    AlreadyQueued,
-    /// The bounded channel is full — the task was dropped (D-8: never blocks
-    /// a request path).
-    Saturated,
-}
-
 /// The outcome of routing one season through the D-10 enqueue predicate —
-/// the sweep needs to stop (not churn) when the pool is saturated.
+/// the sweep needs to stop (not churn) when the queue is full.
 enum SeasonEnqueue {
     /// A task is queued (accepted by this call, or already in flight).
     Queued,
-    /// Not enqueued: fresh, unshaped, no pool, or nothing to do.
+    /// Not enqueued: fresh, unshaped, no queue, or nothing to do.
     NotNeeded,
-    /// The bounded channel is full — the pass should stop.
+    /// The shared queue is full — the pass should stop.
     PoolFull,
 }
 
-/// Background worker pool for season analysis — the trickplay pattern
-/// (bounded channel, dedup by `(show_id, season_id)`, politeness gate).
-#[derive(Clone)]
-pub struct MarkerWorkerPool {
-    tx: mpsc::Sender<MarkerTask>,
-    dedup: Arc<Mutex<HashSet<String>>>,
-    pending: Arc<AtomicU64>,
-    processed: Arc<AtomicU64>,
-    completed: Arc<AtomicU64>,
-    failed: Arc<AtomicU64>,
-    /// Optional gate: when `Some`, a worker parks (polling every 250 ms)
-    /// while the predicate returns `true` for the task's season — wired to
-    /// "any HLS session live, except the watched item's season" at startup so
-    /// on-demand analysis runs during the very playback that triggered it
-    /// (trickplay parity, D-8).
-    politeness: Arc<Mutex<Option<PolitenessGate>>>,
-}
-
-impl MarkerWorkerPool {
-    /// Spawn `workers` tasks pulling from a bounded channel.
-    pub fn spawn(workers: usize, service: MarkerAnalysisService) -> Self {
-        let (tx, rx) = mpsc::channel::<MarkerTask>((4 * workers.max(1)).max(1));
-        let rx = Arc::new(tokio::sync::Mutex::new(rx));
-        let dedup = Arc::new(Mutex::new(HashSet::new()));
-        let pending = Arc::new(AtomicU64::new(0));
-        let processed = Arc::new(AtomicU64::new(0));
-        let completed = Arc::new(AtomicU64::new(0));
-        let failed = Arc::new(AtomicU64::new(0));
-        let politeness: Arc<Mutex<Option<PolitenessGate>>> = Arc::new(Mutex::new(None));
-        let sem = Arc::new(Semaphore::new(workers.max(1)));
-
-        for _ in 0..workers.max(1) {
-            let rx = Arc::clone(&rx);
-            let sem = Arc::clone(&sem);
-            let service = service.clone();
-            let dedup = Arc::clone(&dedup);
-            let pending = Arc::clone(&pending);
-            let processed = Arc::clone(&processed);
-            let completed = Arc::clone(&completed);
-            let failed = Arc::clone(&failed);
-            let politeness = Arc::clone(&politeness);
-            tokio::spawn(async move {
-                loop {
-                    let task = {
-                        let mut rx = rx.lock().await;
-                        rx.recv().await
-                    };
-                    let Some(task) = task else {
-                        break;
-                    };
-                    let _permit = match sem.acquire().await {
-                        Ok(p) => p,
-                        Err(_) => break,
-                    };
-                    pending.fetch_sub(1, Ordering::Relaxed);
-                    let key = format!("{}:{}", task.show_id, task.season_id);
-
-                    let item_ids = service.season_item_ids(&task.season_id).await;
-
-                    // Politeness: park while a playback session is live —
-                    // EXCEPT for the season containing the item being
-                    // watched, whose analysis is wanted right now (the
-                    // on-demand self-heal: first play triggers analysis and
-                    // the pill appears during that watch). Tasks are never
-                    // lost — they resume when playback ends.
-                    loop {
-                        let yield_now = politeness
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .as_ref()
-                            .map(|gate| gate(&item_ids))
-                            .unwrap_or(false);
-                        if !yield_now {
-                            break;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                    }
-
-                    let result = service.analyze_season(&task.season_id).await;
-                    processed.fetch_add(1, Ordering::Relaxed);
-                    match result {
-                        Ok(_) => {
-                            completed.fetch_add(1, Ordering::Relaxed);
-                        }
-                        Err(e) => {
-                            failed.fetch_add(1, Ordering::Relaxed);
-                            tracing::warn!(
-                                %task.season_id,
-                                error = %e,
-                                "marker analysis failed"
-                            );
-                        }
-                    }
-                    // Dedup is "queued or in flight" — release the key now so
-                    // a later fingerprint change can re-enqueue the season.
-                    dedup.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-                }
-            });
-        }
-
-        MarkerWorkerPool {
-            tx,
-            dedup,
-            pending,
-            processed,
-            completed,
-            failed,
-            politeness,
-        }
-    }
-
-    /// Attach the politeness gate (wired to `HlsService` at startup, like
-    /// trickplay). The gate receives the season's item ids — return `true`
-    /// to park the task.
-    pub fn set_politeness(&self, gate: PolitenessGate) {
-        *self.politeness.lock().unwrap_or_else(|e| e.into_inner()) = Some(gate);
-    }
-
-    /// Enqueue ONE task, deduplicated by `(show_id, season_id)`; never
-    /// blocks a request path (D-8). On a full channel the dedup reservation
-    /// is undone before returning [`EnqueueResult::Saturated`] — a dropped
-    /// task must not leave the season stuck "queued" for every later trigger
-    /// (trickplay mirror).
-    pub fn try_enqueue_one(&self, task: MarkerTask) -> EnqueueResult {
-        let key = format!("{}:{}", task.show_id, task.season_id);
-        {
-            let mut dedup = self.dedup.lock().unwrap_or_else(|e| e.into_inner());
-            if !dedup.insert(key.clone()) {
-                return EnqueueResult::AlreadyQueued;
-            }
-        }
-        if self.tx.try_send(task).is_err() {
-            // Undo the reservation: the task was not accepted.
-            self.dedup
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&key);
-            return EnqueueResult::Saturated;
-        }
-        self.pending.fetch_add(1, Ordering::Relaxed);
-        EnqueueResult::Accepted
-    }
-
-    pub fn status(&self) -> MarkerPoolStatus {
-        MarkerPoolStatus {
-            queue_depth: self.pending.load(Ordering::Relaxed),
-            total_processed: self.processed.load(Ordering::Relaxed),
-            completed: self.completed.load(Ordering::Relaxed),
-            failed: self.failed.load(Ordering::Relaxed),
-        }
-    }
+/// In-memory status counters for the admin status endpoint. The `jobs` table
+/// is the authoritative queue; these only drive the panel's aggregate view.
+#[derive(Default)]
+struct MarkerCounters {
+    enqueued: AtomicU64,
+    processed: AtomicU64,
+    completed: AtomicU64,
+    failed: AtomicU64,
 }
 
 /// Structural credits detection tuning (addendum D-11..D-17): a
@@ -669,15 +506,22 @@ pub struct MarkerAnalysisService {
     write_actor: WriteActorHandle,
     runner: Arc<dyn MarkerAnalysisRunner>,
     detector: Arc<dyn IntroCreditsDetector>,
-    /// `None` when the worker pool is not attached — `maybe_enqueue_*` then
-    /// no-ops (the admin sweep and on-demand self-heal rely on the pool).
-    worker_pool: Option<MarkerWorkerPool>,
+    /// Shared, so a clone captured by the job registry sees the queue attached
+    /// later in boot (the queue needs the registry to exist first).
+    queue: Arc<std::sync::OnceLock<QueueService>>,
+    /// Per-kind queue concurrency (`[markers] max_concurrent`).
+    max_concurrent: usize,
+    counters: Arc<MarkerCounters>,
     /// Algorithm version — bump to force a library-wide re-analysis.
     algorithm_version: i64,
     settings: AnalysisSettings,
     /// Structural credits settings (addendum D-11..D-17) — fused with the
     /// audio verdict per episode (D-11 amendment), not a fallback.
     structural: StructuralConfig,
+    /// Optional "item is being watched now" signal — the season containing the
+    /// watched item is enqueued at [`WATCHED_PRIORITY`] so the queue's
+    /// politeness gate runs it during playback while deferring other seasons.
+    watch_gate: Arc<std::sync::OnceLock<WatchGate>>,
 }
 
 impl MarkerAnalysisService {
@@ -698,10 +542,13 @@ impl MarkerAnalysisService {
                 settings.fingerprint_tolerance,
                 settings.min_season_coverage,
             )),
-            worker_pool: None,
+            queue: Arc::new(std::sync::OnceLock::new()),
+            max_concurrent: 1,
+            counters: Arc::new(MarkerCounters::default()),
             algorithm_version,
             settings,
             structural,
+            watch_gate: Arc::new(std::sync::OnceLock::new()),
         }
     }
 
@@ -736,10 +583,78 @@ impl MarkerAnalysisService {
         )
     }
 
-    /// Attach the worker pool so `maybe_enqueue_season` can enqueue.
-    pub fn with_worker_pool(mut self, pool: MarkerWorkerPool) -> Self {
-        self.worker_pool = Some(pool);
+    /// Attach the on-demand queue. Shared by every clone, so the executor
+    /// captured by the job registry becomes queue-aware once boot attaches it.
+    pub fn with_queue(self, queue: QueueService) -> Self {
+        let _ = self.queue.set(queue);
         self
+    }
+
+    /// Set the per-kind queue concurrency (`[markers] max_concurrent`).
+    pub fn with_max_concurrent(mut self, max_concurrent: usize) -> Self {
+        self.max_concurrent = max_concurrent.max(1);
+        self
+    }
+
+    /// Per-kind queue concurrency.
+    pub fn max_concurrent(&self) -> usize {
+        self.max_concurrent
+    }
+
+    /// Attach the "item is being watched now" signal (wired to `HlsService`).
+    pub fn with_watch_gate(self, gate: WatchGate) -> Self {
+        let _ = self.watch_gate.set(gate);
+        self
+    }
+
+    fn queue(&self) -> Option<&QueueService> {
+        self.queue.get()
+    }
+
+    fn is_watched(&self, item_id: &ItemId) -> bool {
+        self.watch_gate.get().is_some_and(|gate| gate(item_id))
+    }
+
+    /// Snapshot of the analysis pipeline for the admin status endpoint.
+    pub fn status(&self) -> MarkerPoolStatus {
+        let processed = self.counters.processed.load(Ordering::Relaxed);
+        MarkerPoolStatus {
+            queue_depth: self
+                .counters
+                .enqueued
+                .load(Ordering::Relaxed)
+                .saturating_sub(processed),
+            total_processed: processed,
+            completed: self.counters.completed.load(Ordering::Relaxed),
+            failed: self.counters.failed.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Execute one queued `marker_analysis` job for a season.
+    pub async fn run_job(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
+        if ctx.is_cancelled() {
+            return Ok(JobOutcome::default());
+        }
+        let subject = ctx
+            .subject
+            .as_deref()
+            .ok_or_else(|| JobError::new("marker analysis job requires a season subject"))?;
+        let season_id = SeasonId::parse_str(subject).map_err(|e| JobError::new(e.to_string()))?;
+        let outcome = self.analyze_season(&season_id).await;
+        self.counters.processed.fetch_add(1, Ordering::Relaxed);
+        match outcome {
+            Ok(()) => {
+                self.counters.completed.fetch_add(1, Ordering::Relaxed);
+                Ok(JobOutcome {
+                    summary: Some(format!("season {season_id} analyzed")),
+                })
+            }
+            Err(error) => {
+                self.counters.failed.fetch_add(1, Ordering::Relaxed);
+                tracing::warn!(%season_id, error = %error, "marker analysis job failed");
+                Err(JobError::new(error.to_string()))
+            }
+        }
     }
 
     /// The canonical entry point (D-10): resolve the item's season and funnel
@@ -758,7 +673,7 @@ impl MarkerAnalysisService {
     /// self-heal and the admin sweep — funnels through here. No episode-count
     /// floor: analysis below `min_episodes_for_detection` is still meaningful
     /// (structural credits, D-12). Returns whether a task was accepted by the
-    /// worker pool (skipped/dropped/unconfigured → false).
+    /// queue (skipped/dropped/unconfigured → false).
     pub async fn maybe_enqueue_season(&self, season_id: SeasonId) -> bool {
         matches!(
             self.maybe_enqueue_inner(&season_id).await,
@@ -766,15 +681,44 @@ impl MarkerAnalysisService {
         )
     }
 
-    /// The auto-trigger path of D-10: freshness predicate → pool accept →
-    /// durable `pending` row (in that order — a saturated pool must never
-    /// leave a phantom `pending` row that would re-churn the season on every
-    /// trigger, and a crash between accept and the row write recovers like
-    /// any other lost task: the next trigger sees no row and re-enqueues).
-    async fn maybe_enqueue_inner(&self, season_id: &SeasonId) -> SeasonEnqueue {
-        let Some(worker_pool) = self.worker_pool.clone() else {
-            return SeasonEnqueue::NotNeeded;
+    /// Enqueue one season through the shared queue. Returns whether a fresh job
+    /// was created (an active duplicate coalesces and reports `false`).
+    /// `QueueError::Full` propagates so the sweep can stop.
+    async fn submit_season(
+        &self,
+        show_id: &crate::ShowId,
+        season_id: &SeasonId,
+    ) -> Result<bool, QueueError> {
+        let Some(queue) = self.queue() else {
+            return Ok(false);
         };
+        let item_ids = self.season_item_ids(season_id).await;
+        let mut request = EnqueueRequest::new(JOB_KIND)
+            .subject(Some(season_id.to_string()))
+            .config(serde_json::json!({
+                "show_id": show_id.to_string(),
+                "item_ids": item_ids.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            }))
+            .dedupe_key(Some(format!("{JOB_KIND}:{season_id}")));
+        if item_ids.iter().any(|id| self.is_watched(id)) {
+            request.priority_override = Some(WATCHED_PRIORITY);
+        }
+        let outcome = queue.enqueue(request).await?;
+        if outcome.is_created() {
+            self.counters.enqueued.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(outcome.is_created())
+    }
+
+    /// The auto-trigger path of D-10: freshness predicate → queue accept →
+    /// durable `pending` row (in that order — a full queue must never leave a
+    /// phantom `pending` row that would re-churn the season on every trigger,
+    /// and a crash between accept and the row write recovers like any other
+    /// lost task: the next trigger sees no row and re-enqueues).
+    async fn maybe_enqueue_inner(&self, season_id: &SeasonId) -> SeasonEnqueue {
+        if self.queue().is_none() {
+            return SeasonEnqueue::NotNeeded;
+        }
         let Some((show_id, count)) = self.season_shape(season_id).await else {
             return SeasonEnqueue::NotNeeded;
         };
@@ -805,43 +749,42 @@ impl MarkerAnalysisService {
             }
             _ => AttemptCountOp::Reset,
         };
-        let task = MarkerTask {
-            show_id: show_id.clone(),
-            season_id: season_id.clone(),
-        };
-        match worker_pool.try_enqueue_one(task) {
-            EnqueueResult::Accepted => {
-                // Durable `pending` row (D-7 DB-as-queue): a crash during
-                // analysis leaves it pending and the next trigger re-enqueues.
-                let _ = mark_pending(
-                    &self.write_actor,
-                    &show_id,
-                    season_id.clone(),
-                    count,
-                    fingerprint,
-                    self.algorithm_version,
-                    attempts,
-                )
-                .await;
+        match self.submit_season(&show_id, season_id).await {
+            Ok(created) => {
+                if created {
+                    // Durable `pending` row (D-7 DB-as-queue): a crash during
+                    // analysis leaves it pending and the next trigger
+                    // re-enqueues.
+                    let _ = mark_pending(
+                        &self.write_actor,
+                        &show_id,
+                        season_id.clone(),
+                        count,
+                        fingerprint,
+                        self.algorithm_version,
+                        attempts,
+                    )
+                    .await;
+                }
                 SeasonEnqueue::Queued
             }
-            EnqueueResult::AlreadyQueued => SeasonEnqueue::Queued,
-            EnqueueResult::Saturated => SeasonEnqueue::PoolFull,
+            Err(QueueError::Full) => SeasonEnqueue::PoolFull,
+            Err(_) => SeasonEnqueue::NotNeeded,
         }
     }
 
     /// Admin force re-analysis (plan B.3.3 `force_failed`): reset the retry
     /// gate FIRST (`mark_pending` zeroes `attempt_count` and sets `pending`,
-    /// D-7 ceiling bypass) — even when the pool is saturated, the pending row
+    /// D-7 ceiling bypass) — even when the queue is full, the pending row
     /// guarantees the next trigger enqueues the season past its old ceiling.
     pub async fn force_analyze_season(&self, season_id: SeasonId) -> bool {
         matches!(self.force_enqueue(&season_id).await, SeasonEnqueue::Queued)
     }
 
     async fn force_enqueue(&self, season_id: &SeasonId) -> SeasonEnqueue {
-        let Some(worker_pool) = self.worker_pool.clone() else {
+        if self.queue().is_none() {
             return SeasonEnqueue::NotNeeded;
-        };
+        }
         let Some((show_id, count)) = self.season_shape(season_id).await else {
             return SeasonEnqueue::NotNeeded;
         };
@@ -858,14 +801,10 @@ impl MarkerAnalysisService {
             AttemptCountOp::Reset,
         )
         .await;
-        let task = MarkerTask {
-            show_id,
-            season_id: season_id.clone(),
-        };
-        match worker_pool.try_enqueue_one(task) {
-            EnqueueResult::Accepted => SeasonEnqueue::Queued,
-            EnqueueResult::AlreadyQueued => SeasonEnqueue::Queued,
-            EnqueueResult::Saturated => SeasonEnqueue::PoolFull,
+        match self.submit_season(&show_id, season_id).await {
+            Ok(_) => SeasonEnqueue::Queued,
+            Err(QueueError::Full) => SeasonEnqueue::PoolFull,
+            Err(_) => SeasonEnqueue::NotNeeded,
         }
     }
 
@@ -1585,6 +1524,41 @@ fn fused_marker(interval: Interval, confidence: f64) -> NewMarker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+
+    /// Wire the real `marker_analysis` descriptor into a started queue; every
+    /// service clone shares the queue slot.
+    async fn with_queue(
+        db: &crate::test_support::TestDb,
+        svc: MarkerAnalysisService,
+    ) -> (MarkerAnalysisService, QueueService) {
+        let queue = crate::services::ops::jobs::start_test_queue(
+            vec![crate::services::ops::jobs::scheduler::marker_analysis_job(
+                svc.clone(),
+            )],
+            db,
+        )
+        .await;
+        (svc.with_queue(queue.clone()), queue)
+    }
+
+    async fn wait_completed(
+        db: &crate::test_support::TestDb,
+        season: &SeasonId,
+    ) -> Option<mariner_db::models::marker_analysis::MarkerAnalysis> {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Ok(Some(row)) = find_by_season(&db.pool, season.clone()).await {
+                if row.status == AnalysisStatus::Completed {
+                    return Some(row);
+                }
+            }
+            if tokio::time::Instant::now() > deadline {
+                return None;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
 
     #[test]
     fn fuse_credits_rule() {
@@ -1763,51 +1737,37 @@ mod tests {
         let db = crate::test_support::test_db().await;
         let (_show, season, _ids) = seed_show_season_episodes(&db, 2).await;
         let runner = FakeRunner::default();
-        let mut svc = structural_svc(
+        let svc = structural_svc(
             &db,
             runner,
             None,
             // Audio consensus is skipped below the floor anyway; structural
-            // is off here so the worker just records a completed (empty) row.
+            // is off here so the job just records a completed (empty) row.
             StructuralConfig {
                 auto_detect: false,
                 ..StructuralConfig::default()
             },
         );
-        let pool = MarkerWorkerPool::spawn(1, svc.clone());
-        svc = svc.with_worker_pool(pool);
+        let (svc, _queue) = with_queue(&db, svc).await;
 
         assert!(
             svc.maybe_enqueue_season(season.clone()).await,
             "below-floor season must be accepted (D-12)"
         );
 
-        // The worker resolves it to `completed` (nothing found — fake paths).
-        let mut done = false;
-        for _ in 0..50 {
-            if let Ok(Some(row)) =
-                mariner_db::models::marker_analysis::find_by_season(&db.pool, season.clone()).await
-            {
-                if row.status == AnalysisStatus::Completed {
-                    done = true;
-                    break;
-                }
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
         assert!(
-            done,
+            wait_completed(&db, &season).await.is_some(),
             "below-floor analysis should complete in the background"
         );
     }
 
+    /// The queue's active-scoped dedupe key is the single-flight gate: a
+    /// second trigger for a season already queued coalesces instead of
+    /// piling up duplicate decodes, and the key frees on completion.
     #[tokio::test]
-    async fn saturated_pool_drops_task_but_releases_its_dedup_key() {
-        // H2 regression: a task dropped because the bounded channel is full
-        // must NOT stay "queued" in the dedup set — otherwise every later
-        // trigger sees AlreadyQueued and the season is stranded forever (the
-        // trickplay mirror undoes the reservation before `break`).
+    async fn enqueue_dedups_an_active_season() {
         let db = crate::test_support::test_db().await;
+        let (show_id, season, _ids) = seed_show_season_episodes(&db, 2).await;
         let svc = structural_svc(
             &db,
             FakeRunner::default(),
@@ -1817,57 +1777,34 @@ mod tests {
                 ..StructuralConfig::default()
             },
         );
-        let pool = MarkerWorkerPool::spawn(1, svc);
-        // Park the single worker so the bounded channel (capacity 4) fills.
-        let park = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let gate_park = Arc::clone(&park);
-        pool.set_politeness(Arc::new(move |_item_ids: &[ItemId]| {
-            gate_park.load(std::sync::atomic::Ordering::Relaxed)
-        }));
+        let (svc, queue) = with_queue(&db, svc).await;
+        // Park the kind so the first job stays queued and provably active.
+        queue.set_politeness(Arc::new(|_job| true));
 
-        let fresh_task = || MarkerTask {
-            show_id: crate::ShowId::new(),
-            season_id: SeasonId::new(),
-        };
-        // The worker parks on the first task; 3 more fill the channel.
-        for _ in 0..4 {
-            assert_eq!(pool.try_enqueue_one(fresh_task()), EnqueueResult::Accepted);
-        }
-        // The 5th is dropped — and its key released, so a retry while the
-        // channel is still full reports Saturated (not AlreadyQueued).
-        let overflow = fresh_task();
-        assert_eq!(
-            pool.try_enqueue_one(overflow.clone()),
-            EnqueueResult::Saturated
+        assert!(svc.submit_season(&show_id, &season).await.expect("enqueue"));
+        assert!(
+            !svc.submit_season(&show_id, &season).await.expect("dedupe"),
+            "an active season must coalesce, not enqueue twice"
         );
-        assert_eq!(
-            pool.try_enqueue_one(overflow.clone()),
-            EnqueueResult::Saturated,
-            "dropped task must not be stuck in the dedup set (H2)"
-        );
+        let (rows, total) = queue
+            .list(mariner_db::models::job::JobFilter {
+                kind: Some(JOB_KIND.to_owned()),
+                ..mariner_db::models::job::JobFilter::default()
+            })
+            .await
+            .expect("list");
+        assert_eq!(total, 1, "exactly one active job for the season");
+        assert_eq!(rows.len(), 1);
 
-        // Release the gate: workers drain the queued tasks…
-        park.store(false, std::sync::atomic::Ordering::Relaxed);
-        let mut drained = false;
-        for _ in 0..100 {
-            if pool.status().queue_depth == 0 {
-                drained = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        assert!(drained, "parked tasks should drain once the gate lifts");
-
-        // …and the previously dropped task can now be enqueued for real.
-        assert_eq!(
-            pool.try_enqueue_one(overflow),
-            EnqueueResult::Accepted,
-            "overflow task must be enqueueable after the channel drains (H2)"
+        queue.set_politeness(Arc::new(|_job| false));
+        assert!(
+            wait_completed(&db, &season).await.is_some(),
+            "analysis should complete once the gate lifts"
         );
     }
 
     #[tokio::test]
-    async fn retry_enqueue_through_the_pool_preserves_attempt_count() {
+    async fn retry_enqueue_through_the_queue_preserves_attempt_count() {
         // H1 through the D-10 path: a due retry of a `failed` row (or crash
         // recovery of a `pending` one) with UNCHANGED evidence must preserve
         // the stored attempt_count. The old code wrote 0 on every enqueue, so
@@ -1889,8 +1826,7 @@ mod tests {
             .episode_set_fingerprint(&season)
             .await
             .expect("fingerprint");
-        let pool = MarkerWorkerPool::spawn(1, svc.clone());
-        let svc = svc.with_worker_pool(pool.clone());
+        let (svc, queue) = with_queue(&db, svc).await;
 
         // Drive the row to `failed` with attempt_count 2 via the repo API:
         // fresh run → fail (1) → retry → fail (2).
@@ -1940,15 +1876,10 @@ mod tests {
         assert_eq!(row.status, AnalysisStatus::Failed);
         assert_eq!(row.attempt_count, 2);
 
-        // Re-enqueue with the worker parked (the task is accepted but never
-        // runs) — the attempt count must survive the enqueue, and the row
-        // must be left `pending`, not reset.
-        let park = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let gate_park = Arc::clone(&park);
-        pool.set_politeness(Arc::new(move |_item_ids: &[ItemId]| {
-            gate_park.load(std::sync::atomic::Ordering::Relaxed)
-        }));
-
+        // Re-enqueue with the kind parked (accepted but never runs) — the
+        // attempt count must survive the enqueue and the row must be left
+        // `pending`, not reset.
+        queue.set_politeness(Arc::new(|_job| true));
         assert!(
             svc.maybe_enqueue_season(season.clone()).await,
             "failed row with due retry must be re-enqueued (D-7)"
@@ -1963,20 +1894,13 @@ mod tests {
             "unchanged-evidence re-enqueue must preserve the ceiling (H1)"
         );
 
-        // Let the parked task run: the fake extraction degrades per-episode
-        // and the season completes.
-        park.store(false, std::sync::atomic::Ordering::Relaxed);
-        let mut done = false;
-        for _ in 0..50 {
-            if let Ok(Some(row)) = find_by_season(&db.pool, season.clone()).await {
-                if row.status == AnalysisStatus::Completed {
-                    done = true;
-                    break;
-                }
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        assert!(done, "analysis should complete in the background");
+        // Let the parked job run: the fake extraction degrades per-episode and
+        // the season completes.
+        queue.set_politeness(Arc::new(|_job| false));
+        assert!(
+            wait_completed(&db, &season).await.is_some(),
+            "analysis should complete in the background"
+        );
     }
 
     #[test]

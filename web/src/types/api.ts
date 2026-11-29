@@ -2097,7 +2097,7 @@ export interface paths {
         };
         /**
          * `GET /api/v1/libraries/{id}/trickplay-status`
-         * @description Returns the current state of the trickplay background worker pool:
+         * @description Returns the current state of the trickplay generation pipeline:
          *     queue depth, total processed, generated, already-fresh, and failed counts
          *     (the recent-failure ring carries per-item paths + errors). Admin-only —
          *     the failure detail is diagnostic for the admin investigating it (H4,

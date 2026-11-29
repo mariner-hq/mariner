@@ -8,7 +8,7 @@
 
 use super::super::{
     CancelToken, ExecutorRegistry, JobContext, JobError, JobKindInfo, JobOrigin, ProgressReporter,
-    RecoverPolicy,
+    QueuePolicy, RecoverPolicy,
 };
 use crate::{JobId, JobStatus, UserId, WaitingReason};
 use mariner_db::models::error::ModelError;
@@ -188,8 +188,13 @@ pub(super) struct RunningEntry {
     pub(super) cancel: CancelToken,
 }
 
-/// The politeness predicate: `true` means "defer queue work right now".
-type PolitenessGate = Arc<dyn Fn() -> bool + Send + Sync>;
+/// The politeness predicate: `true` means "defer this job right now".
+///
+/// The gate receives the candidate row so item-aware kinds (trickplay, marker
+/// analysis) can keep generating for the item being watched while deferring
+/// everything else. It is evaluated against the next claimable row of each
+/// polite kind, so it never holds a worker slot and never scans the queue.
+type PolitenessGate = Arc<dyn Fn(&JobRow) -> bool + Send + Sync>;
 
 /// On-demand job engine. Cheap to clone (all state is shared).
 #[derive(Clone)]
@@ -238,12 +243,16 @@ impl QueueService {
     }
 
     /// Attach the "defer while playback is live" predicate. Only consulted by
-    /// kinds whose policy opts into politeness.
+    /// kinds whose policy opts into politeness; it receives the next claimable
+    /// row so a kind can exempt specific subjects (the item being watched).
     pub fn set_politeness(&self, gate: PolitenessGate) {
         *self
             .politeness
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(gate);
+        // A gate change is an admission signal: re-evaluate now instead of
+        // waiting for the parked kind's recheck interval.
+        self.notify.notify_one();
     }
 
     pub(super) fn wa(&self) -> Result<&WriteActorHandle, QueueError> {
@@ -439,9 +448,40 @@ impl QueueService {
             }
             let now = Self::now();
             let counts = self.running_by_kind();
-            // Probe the gate lazily: most kinds never opt into politeness.
-            let mut gate_blocks: Option<bool> = None;
+            // Phase 1: decide eligibility per kind. Only polite kinds consult
+            // the gate, and only against their next claimable row — so the
+            // check never scans the table and never holds a worker slot.
             let mut eligible: Vec<&'static str> = Vec::new();
+            let mut deferred: Vec<(&'static str, QueuePolicy)> = Vec::new();
+            for executor in self.registry.iter() {
+                let Some(policy) = executor.queue_policy() else {
+                    continue;
+                };
+                let kind = executor.kind();
+                if counts.get(kind).copied().unwrap_or(0) >= policy.concurrency {
+                    continue;
+                }
+                if policy.politeness {
+                    let candidate = match job::next_candidate(&self.pool, &[kind], now).await {
+                        Ok(candidate) => candidate,
+                        Err(error) => {
+                            tracing::warn!(error = %error, kind, "queue: politeness probe failed");
+                            None
+                        }
+                    };
+                    let Some(row) = candidate else {
+                        continue;
+                    };
+                    if self.gate_defers(&row) {
+                        deferred.push((kind, policy));
+                        continue;
+                    }
+                }
+                eligible.push(kind);
+            }
+
+            // Phase 2: reconcile the parked map (grace expiry can release a
+            // deferred kind even while the gate still reports "defer").
             let mut newly_parked: Vec<&'static str> = Vec::new();
             let mut unparked: Vec<String> = Vec::new();
             let mut recheck = 0_u64;
@@ -450,43 +490,35 @@ impl QueueService {
                     .parked
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                for executor in self.registry.iter() {
-                    let Some(policy) = executor.queue_policy() else {
-                        continue;
+                for (kind, policy) in deferred {
+                    let grace = Duration::from_secs(policy.politeness_grace_seconds);
+                    let started = match parked_kinds.get(kind) {
+                        Some(started) => *started,
+                        None => {
+                            let started = Instant::now();
+                            parked_kinds.insert(kind.to_owned(), started);
+                            newly_parked.push(kind);
+                            started
+                        }
                     };
-                    let kind = executor.kind();
-                    if counts.get(kind).copied().unwrap_or(0) >= policy.concurrency {
-                        continue;
+                    let grace_expired = !grace.is_zero() && started.elapsed() >= grace;
+                    if grace_expired {
+                        parked_kinds.remove(kind);
+                        unparked.push(kind.to_owned());
+                        eligible.push(kind);
+                    } else {
+                        let interval = policy.politeness_recheck_seconds();
+                        recheck = if recheck == 0 {
+                            interval
+                        } else {
+                            recheck.min(interval)
+                        };
                     }
-                    if policy.politeness {
-                        let blocks = *gate_blocks.get_or_insert_with(|| self.gate_blocks());
-                        if blocks {
-                            let grace = Duration::from_secs(policy.politeness_grace_seconds);
-                            let started = match parked_kinds.get(kind) {
-                                Some(started) => *started,
-                                None => {
-                                    let started = Instant::now();
-                                    parked_kinds.insert(kind.to_owned(), started);
-                                    newly_parked.push(kind);
-                                    started
-                                }
-                            };
-                            let grace_expired = !grace.is_zero() && started.elapsed() >= grace;
-                            if !grace_expired {
-                                let interval = policy.politeness_recheck_seconds();
-                                recheck = if recheck == 0 {
-                                    interval
-                                } else {
-                                    recheck.min(interval)
-                                };
-                                continue;
-                            }
-                        }
-                        if parked_kinds.remove(kind).is_some() {
-                            unparked.push(kind.to_owned());
-                        }
+                }
+                for kind in &eligible {
+                    if parked_kinds.remove(*kind).is_some() {
+                        unparked.push((*kind).to_owned());
                     }
-                    eligible.push(kind);
                 }
             }
 
@@ -756,12 +788,13 @@ impl QueueService {
         counts
     }
 
-    fn gate_blocks(&self) -> bool {
+    /// Whether the gate defers `row`. No gate configured = never defer.
+    fn gate_defers(&self, row: &JobRow) -> bool {
         self.politeness
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
-            .is_some_and(|gate| gate())
+            .is_some_and(|gate| gate(row))
     }
 
     pub(super) async fn refresh_signal(&self) {

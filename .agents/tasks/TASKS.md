@@ -20,7 +20,6 @@ N/A
 - MAR-141 — Configurable continue-watching ignore floor (currently hardcoded at 5%).
 - MAR-142 — Remux webm output target for AV1/VP9.
 - MAR-144 — HLS seek can lose audio until pause/resume (client-side repro + fix).
-- MAR-160 — Finish the job-queue migration: move the Trickplay/Marker/Probe pools onto the shared catalog and delete the bespoke pools.
 
 ## Lane 2 — Trust & Transparency
 

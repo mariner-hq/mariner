@@ -75,15 +75,23 @@ pub enum ServiceError {
     #[error("item service is not configured")]
     ItemServiceNotConfigured,
 
-    /// The trickplay worker pool was not attached before a background
-    /// generation pass was requested. Indicates a wiring gap — the binary
-    /// attaches the pool via `TrickplayService::with_pool`.
-    #[error("trickplay worker pool is not configured")]
+    /// The on-demand queue was not attached before a background generation
+    /// pass was requested. Indicates a wiring gap — the binary attaches it via
+    /// `TrickplayService::with_queue`.
+    #[error("trickplay job queue is not configured")]
     TrickplayPoolNotConfigured,
 
     /// A caller-supplied value failed a service-level validation. Maps to 422.
     #[error("{0}")]
     InvalidInput(String),
+}
+
+impl From<crate::services::ops::jobs::QueueError> for ServiceError {
+    /// Queue admission failures are transient server-side conditions: a full
+    /// queue is 503, never a malformed request.
+    fn from(error: crate::services::ops::jobs::QueueError) -> Self {
+        ServiceError::Unavailable(error.to_string())
+    }
 }
 
 impl From<crate::services::mount_health::MountError> for ServiceError {

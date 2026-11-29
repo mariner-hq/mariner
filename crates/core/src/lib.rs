@@ -143,14 +143,13 @@ pub use services::{
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
     GenreService, GenreWithCount, HlsService, HlsServiceError, HlsSessionInfo, LibraryItem,
     LibraryService, LibraryWithCount, MarkerAnalysisService, MarkerPoolStatus, MarkerService,
-    MarkerServiceError, MarkerTask, MarkerTimes, MarkerWorkerPool, PaginatedItemsResult,
-    PaginatedLibraryResult, ParseRangeResult, PartyActor, PartyControl, PartyError, PartyRegistry,
-    PartyService, PartyState, PartySummary, PartyTransportView, PartyView, PersonService,
-    PersonWithCount, PlaybackService, PositionUpdate, ScanSchedule, SearchService, ServiceError,
-    StreamError, StreamMetadata, StreamService, SubtitleService, SubtitleServiceError,
-    TranscodeProfile, TranscodeService, TrickplayPoolStatus, TrickplayService,
-    TrickplayServiceError, TrickplayTask, TrickplayWorkerPool, TvSeasonEntry, TvShowEntry, Viewer,
-    WebhookError, WebhookService,
+    MarkerServiceError, MarkerTimes, PaginatedItemsResult, PaginatedLibraryResult,
+    ParseRangeResult, PartyActor, PartyControl, PartyError, PartyRegistry, PartyService,
+    PartyState, PartySummary, PartyTransportView, PartyView, PersonService, PersonWithCount,
+    PlaybackService, PositionUpdate, ScanSchedule, SearchService, ServiceError, StreamError,
+    StreamMetadata, StreamService, SubtitleService, SubtitleServiceError, TranscodeProfile,
+    TranscodeService, TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TvSeasonEntry,
+    TvShowEntry, Viewer, WebhookError, WebhookService,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs`, etc.

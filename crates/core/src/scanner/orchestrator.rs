@@ -19,7 +19,7 @@ use mariner_db::models::{LibraryType, NewLibrary};
 // Re-imported for tests below.
 use crate::scanner::{ScanError, ScannerService};
 use crate::services::{EnrichmentTask, EnrichmentWorkerPool};
-use crate::services::{ProbeTask, ProbeWorkerPool};
+use crate::services::{ProbeInput, ProbeService};
 use futures_util::FutureExt;
 #[allow(unused_imports)]
 use mariner_db::models::{PipelineStatus, ScanStatus};
@@ -125,7 +125,7 @@ pub struct ScanOrchestratorService {
     pool: SqlitePool,
     scanner: ScannerService,
     enrichment_pool: Option<EnrichmentWorkerPool>,
-    probe_pool: Option<ProbeWorkerPool>,
+    probe: Option<ProbeService>,
     events: EventBus,
     registry: ScanRegistry,
     write_actor: Option<WriteActorHandle>,
@@ -143,7 +143,7 @@ impl ScanOrchestratorService {
             pool,
             scanner,
             enrichment_pool: None,
-            probe_pool: None,
+            probe: None,
             events,
             registry: ScanRegistry::default(),
             write_actor,
@@ -165,9 +165,9 @@ impl ScanOrchestratorService {
         self
     }
 
-    /// Attach a probe worker pool (ffprobe).
-    pub fn with_probe_pool(mut self, pool: ProbeWorkerPool) -> Self {
-        self.probe_pool = Some(pool);
+    /// Attach the probe service (ffprobe jobs go through the shared queue).
+    pub fn with_probe(mut self, probe: ProbeService) -> Self {
+        self.probe = Some(probe);
         self
     }
 
@@ -204,10 +204,7 @@ impl ScanOrchestratorService {
             .enrichment_pool
             .as_ref()
             .is_some_and(|p| p.active(&library_id))
-            || self
-                .probe_pool
-                .as_ref()
-                .is_some_and(|p| p.active(&library_id))
+            || self.probe.as_ref().is_some_and(|p| p.active(&library_id))
         {
             return Err(ScanOrchestratorError::Busy);
         }
@@ -603,26 +600,25 @@ impl ScanOrchestratorService {
             // Probe pool: only items that need probing (no technical_info row,
             // or their mtime changed since the last probe) — already
             // freshness-aware, so an unchanged re-scan naturally enqueues 0.
-            if let Some(ref pool) = self.probe_pool {
+            if let Some(ref probe) = self.probe {
                 let items_to_probe =
                     media_item::find_probe_needing_by_library_id(&self.pool, library_id.clone())
                         .await?;
                 let count = items_to_probe.len();
-                if count > 0 && pool.has_workers() {
-                    pool.note_run_started(&library_id);
+                if count > 0 && probe.has_workers() {
+                    probe.note_run_started(&library_id);
                     self.write_pipeline_status(&library_id, "probe", "running", 0, count as i64, 0)
                         .await;
-                    let tasks: Vec<ProbeTask> = items_to_probe
+                    let tasks: Vec<ProbeInput> = items_to_probe
                         .iter()
-                        .map(|item| ProbeTask {
+                        .map(|item| ProbeInput {
                             library_id: library_id.clone(),
                             item_id: item.id.clone(),
                             path: item.path.clone(),
                             mtime: item.mtime,
-                            generation: 0,
                         })
                         .collect();
-                    pool.enqueue(tasks).await;
+                    probe.enqueue_probes(tasks).await;
 
                     tracing::info!(
                         %library_id,
@@ -1308,13 +1304,22 @@ mod tests {
             "expected Busy for active enrichment, got {err:?}"
         );
 
-        // --- probe pool active ---
+        // --- probe run active ---
         let probe_svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone()).await;
-        let probe_pool = probe_svc.spawn_pool();
-        probe_pool.note_run_started(&lib.id);
+        // A started queue makes `has_workers` true; the run is marked active
+        // directly, mirroring the orchestrator's sequence.
+        let queue = crate::services::ops::jobs::start_test_queue(
+            vec![crate::services::ops::jobs::scheduler::probe_job(
+                probe_svc.clone(),
+            )],
+            &db,
+        )
+        .await;
+        let probe_svc = probe_svc.with_queue(queue);
+        probe_svc.note_run_started(&lib.id);
         let orch = orchestrator(&pool, handle.clone(), EventBus::new())
             .await
-            .with_probe_pool(probe_pool);
+            .with_probe(probe_svc);
         let err = orch
             .start(lib.id.clone())
             .await

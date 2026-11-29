@@ -18,7 +18,7 @@ Generation feeds (never scan-driven):
   On-demand: client scrubs an item with no sprite → 404 → generate_on_demand
   Manual:    admin "Generate thumbnails now" (POST /admin/trickplay/generate)
                   ↓
-           TrickplayWorkerPool (background, bounded channel)
+           trickplay jobs on the shared QueueService (ADR-088)
 ```
 
 Scans never enqueue trickplay tasks — probe/enrich stay fast and a first run
@@ -28,38 +28,39 @@ behavior). Generation is fed by **on-demand** (first scrub of an item
 **manual admin pass**. The DB is the durable queue: `trickplay_data` + probe
 freshness reconstruct the pending set at any time.
 
-### TrickplayWorkerPool
+### Queue-backed generation
 
-- Spawns N persistent tokio tasks (one per concurrency slot, configured via
-  `trickplay.max_concurrent`), each pulling from a shared `mpsc` channel.
-- Acquires a semaphore permit before launching ffmpeg (bounded by
-  `max_concurrent`).
-- Publishes domain events per item: `TrickplayGenerated`, `TrickplayFailed`,
-  and `TrickplayBatchProgress` (every 10 items).
+- Each sprite is one `trickplay` job on the shared on-demand queue (ADR-088):
+  `subject` = the media item id, dedupe key `trickplay:<item>` (active-scoped),
+  and the job row carries the verdict, attempt history and cancellation.
+- Policy: per-kind concurrency from `trickplay.max_concurrent`, a 12 h
+  wall-clock cap so a wedged decoder cannot hold a permit forever, and boot
+  recovery requeues an interrupted run. There is no automatic attempt budget:
+  a permanently failing item is re-attempted by the next sweep or on-demand
+  request instead of burning retries on a corrupt file.
+- The handler publishes `TrickplayGenerated`, `TrickplayFailed` and
+  `TrickplayBatchProgress` (every 10 items) on the in-process `EventBus`.
 - Status snapshot available at `GET /api/v1/libraries/{id}/trickplay-status`
   (queue depth, total processed, generated, already-fresh, failed counts, and
   the most recent per-item failures — which items keep failing and why). The
-  failure ring is bounded (50) and in-memory: it resets on restart, the DB
-  stays the queue.
+  handler updates the counters; the failure ring is bounded (50) and
+  in-memory — it resets on restart, the `jobs` table stays authoritative.
 
-**Never blocks its producers.** On-demand and the admin sweep enqueue via
-`try_enqueue`, which sends with `try_send` and stops at the first full
-channel — dropped tasks are covered by on-demand generation (serve-404) or a
-later manual pass. No request or scan path ever waits on the trickplay
-channel.
+**Never blocks its producers.** On-demand and the admin sweep submit durable
+queue rows and stop when the queue is full — dropped tasks are covered by
+on-demand generation (serve-404) or a later manual pass. No request or scan
+path ever waits on trickplay work.
 
-**Polite and item-aware (2026-08-27).** Workers consult an optional
-politeness predicate before starting a job: while it returns `true` for a
-task's item, the worker parks and polls every 250 ms instead of launching
-another ffmpeg job. The binary wires it to `HlsService::active_sessions()`
-plus `is_item_active()`: background generation yields while a transcode
-session is live (HLS encode + VAAPI decode on the same GPU) — EXCEPT for the
-item being watched, whose preview is wanted right now, so the player's 5-second
-manifest poll (12 attempts) finds it during the first watch. Held tasks are never
-lost — they resume when the other playback ends. Tasks are also deduplicated
-per item: an item already queued or in flight is never enqueued again, so
-repeated on-demand 404s (and the retry polls) never pile up duplicate
-full-file decodes.
+**Polite and item-aware (2026-08-27, rebuilt on the queue 2026-11-29).** The
+kind opts into the queue's politeness gate, which is evaluated against the
+next claimable row: while a transcode session is live, background sprites are
+parked without holding a worker slot — EXCEPT for the item being watched,
+which is enqueued at `WATCHED_PRIORITY` and exempted, so the player's
+5-second manifest poll (12 attempts) finds the preview during the first
+watch. Parked work is never lost — it runs when playback ends (the queue
+rechecks every 15 s). An item with an active job is never enqueued twice
+(active-scoped dedupe key), so repeated on-demand 404s never pile up
+duplicate full-file decodes.
 
 ### Manual generation pass (admin "generate thumbnails now")
 
@@ -71,8 +72,8 @@ can never generate a sprite, so they are excluded) that are present on disk
 in a trickplay-enabled library with no `trickplay_data` row for the current
 file mtime, so repeated passes are
 idempotent (freshness-guarded) and survive restarts. The enqueue is a bounded
-batch (500) through the shared pool's `try_enqueue`: a saturated pool drops
-the overflow rather than stalling the request, and the response reports the
+batch (500) through the shared queue: a full queue drops the overflow
+rather than stalling the request, and the response reports the
 truth (`total_pending` / `enqueued` / `dropped`). Permanently-failing items
 (corrupt files, unsupported codecs) stay pending and are re-attempted each
 pass — attribute them via the status endpoint's `recent_failures`. 503 when
@@ -145,7 +146,7 @@ Practical guidance:
   pool degrades gracefully, but each job still has to decode a whole file.
 - **A sprite appears only when a job finishes its full pass** — the `tile`
   filter writes the JPEG at end-of-file. A zero-sprite status after a few
-  minutes is normal for long movies; watch the worker pool counters
+  minutes is normal for long movies; watch the generation counters
   (`total_processed`/`generated`) via `GET /api/v1/libraries/{id}/trickplay-status`
   instead of the sprite cache.
 - Long films benefit from a larger `interval_seconds` (fewer frames, smaller
@@ -188,13 +189,13 @@ setup as hardware transcoding — see `docs/deployment.md`.
 
 ## Domain events
 
-The worker pool publishes three event types over the in-process `EventBus`:
+The job handler publishes three event types over the in-process `EventBus`:
 
 | Event | Payload | When |
 |-------|---------|------|
 | `TrickplayGenerated` | `item_id`, `library_id`, `frame_count`, `elapsed_ms`, `hwaccel_used` | Per item after successful generation |
 | `TrickplayFailed` | `item_id`, `library_id`, `reason` | Per item when ffmpeg fails |
-| `TrickplayBatchProgress` | `library_id`, `done`, `total`, `generated`, `already_fresh`, `failed` | Every 10 processed items |
+| `TrickplayBatchProgress` | `library_id`, `done`, `total`, `generated`, `already_fresh`, `failed` | Every 10 processed jobs |
 
 Events are broadcast to SSE subscribers (`GET /api/v1/events`), persisted to
 the activity feed, and forwarded to configured webhooks.
@@ -205,7 +206,7 @@ the activity feed, and forwarded to configured webhooks.
 |----------|--------|-------------|
 | `/api/v1/items/{id}/trickplay` | GET | Manifest JSON: sprite URL, grid dimensions, per-frame timestamp→position map. 404 if not generated; self-healing kicks off background generation. |
 | `/api/v1/items/{id}/trickplay/sprite.jpg` | GET | Sprite sheet JPEG with `Cache-Control: public, max-age=86400`. |
-| `/api/v1/libraries/{id}/trickplay-status` | GET | Worker pool status snapshot: queue depth, total processed, generated, already-fresh, failed. |
+| `/api/v1/libraries/{id}/trickplay-status` | GET | Generation status snapshot: queue depth, total processed, generated, already-fresh, failed. |
 | `/api/v1/admin/trickplay/generate` | POST | Manual "generate now" pass — enqueue every probed item missing a fresh sprite (optional `library_id` scope). Admin only. Returns `total_pending` / `enqueued` / `dropped`. |
 
 All trickplay endpoints return 503 when trickplay is not configured
@@ -217,7 +218,7 @@ All trickplay endpoints return 503 when trickplay is not configured
   the scan pipeline. After upgrading, existing trickplay data continues to work
   — no migration needed. The first scan after upgrade will complete faster
   because it no longer waits for trickplay generation; sprites populate
-  asynchronously via the background worker pool.
+  asynchronously via the shared job queue.
 - The `[trickplay]` section gained new fields: `jpeg_quality`, `max_concurrent`,
   `ffmpeg_threads`, `filter_threads`, `enabled`. All have reasonable defaults —
   no config changes required for existing deployments.

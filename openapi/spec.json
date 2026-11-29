@@ -6868,7 +6868,7 @@
           "libraries"
         ],
         "summary": "`GET /api/v1/libraries/{id}/trickplay-status`",
-        "description": "Returns the current state of the trickplay background worker pool:\nqueue depth, total processed, generated, already-fresh, and failed counts\n(the recent-failure ring carries per-item paths + errors). Admin-only —\nthe failure detail is diagnostic for the admin investigating it (H4,\nmirror of the markers-status gate). The library id is resolved so an\nunknown library is a 404.",
+        "description": "Returns the current state of the trickplay generation pipeline:\nqueue depth, total processed, generated, already-fresh, and failed counts\n(the recent-failure ring carries per-item paths + errors). Admin-only —\nthe failure detail is diagnostic for the admin investigating it (H4,\nmirror of the markers-status gate). The library id is resolved so an\nunknown library is a 404.",
         "operationId": "get_trickplay_status",
         "parameters": [
           {

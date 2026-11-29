@@ -18,7 +18,6 @@ use axum::{Json, Router};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
     ManualUpdate, MarkerAnalysisService, MarkerService, MarkerServiceError, MarkerTimes,
-    MarkerWorkerPool,
 };
 use mariner_core::LibraryType;
 use mariner_core::{ItemId, LibraryId};
@@ -218,7 +217,6 @@ async fn update_markers(
 )]
 async fn get_markers_status(
     State(state): State<crate::AppState>,
-    State(pool): State<Option<MarkerWorkerPool>>,
     State(analysis): State<Option<MarkerAnalysisService>>,
     auth: AuthUser,
     Path(id): Path<String>,
@@ -227,20 +225,17 @@ async fn get_markers_status(
     require_admin(&auth)?;
     let library_id = LibraryId::parse_str(&id)?;
     state.library_service.find_by_id(library_id.clone()).await?;
-    let pool = pool.ok_or_else(|| {
+    let analysis = analysis.ok_or_else(|| {
         ApiError::ServiceUnavailable("marker analysis is not configured on this server".into())
     })?;
-    let failed_seasons = match &analysis {
-        Some(svc) => svc
-            .failed_by_library(library_id)
-            .await?
-            .iter()
-            .map(FailedMarkerAnalysisDto::from_row)
-            .collect(),
-        None => Vec::new(),
-    };
+    let failed_seasons = analysis
+        .failed_by_library(library_id)
+        .await?
+        .iter()
+        .map(FailedMarkerAnalysisDto::from_row)
+        .collect();
     Ok(Json(MarkerStatusResponse::from_parts(
-        &pool.status(),
+        &analysis.status(),
         failed_seasons,
     )))
 }
@@ -806,7 +801,7 @@ mod tests {
 
     #[tokio::test]
     async fn analyze_markers_sweeps_eligible_seasons() {
-        use mariner_core::services::{MarkerAnalysisService, MarkerWorkerPool};
+        use mariner_core::services::MarkerAnalysisService;
         use mariner_core::ProbedTechnicalInfo;
         use mariner_core::{tv_season, tv_show};
 
@@ -881,9 +876,13 @@ mod tests {
             },
             mariner_core::services::StructuralConfig::default(),
         );
-        let pool = MarkerWorkerPool::spawn(1, svc.clone());
-        let svc = svc.with_worker_pool(pool.clone());
-        state = state.with_marker_analysis(svc).with_markers_pool(pool);
+        let queue = mariner_core::test_support::start_test_queue_with_kinds(
+            &db,
+            &[mariner_core::services::MARKER_ANALYSIS_JOB_KIND],
+        )
+        .await;
+        let svc = svc.with_queue(queue).with_max_concurrent(1);
+        state = state.with_marker_analysis(svc);
 
         let app = router().with_state(state);
         let res = app
@@ -914,7 +913,7 @@ mod tests {
         // unanalyzed season enqueues analysis through the single predicate
         // (D-10) and reports a polling state so the player refetches; once
         // the season resolves, subsequent reads are terminal.
-        use mariner_core::services::{MarkerAnalysisService, MarkerWorkerPool};
+        use mariner_core::services::MarkerAnalysisService;
         use mariner_core::ProbedTechnicalInfo;
         use mariner_core::{tv_season, tv_show};
 
@@ -995,9 +994,15 @@ mod tests {
             },
             mariner_core::services::StructuralConfig::default(),
         );
-        let pool = MarkerWorkerPool::spawn(1, svc.clone());
-        let svc = svc.with_worker_pool(pool.clone());
-        state = state.with_marker_analysis(svc).with_markers_pool(pool);
+        // The real descriptor, so the background job actually analyzes the
+        // season and resolves the row to a terminal state.
+        let queue = mariner_core::test_support::start_test_queue(
+            &db,
+            vec![mariner_core::services::marker_analysis_job(svc.clone())],
+        )
+        .await;
+        let svc = svc.with_queue(queue).with_max_concurrent(1);
+        state = state.with_marker_analysis(svc);
 
         let app = router().with_state(state);
         let item_id = episode_ids[0].clone();

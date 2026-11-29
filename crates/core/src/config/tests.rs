@@ -2105,10 +2105,10 @@ fn scheduler_defaults_to_two() {
 }
 
 #[test]
-fn jobs_config_defaults_to_four() {
+fn jobs_config_defaults_to_eight() {
     with_clean_env(|| {
         let config = Config::default();
-        assert_eq!(config.jobs.max_concurrent, 4);
+        assert_eq!(config.jobs.max_concurrent, 8);
     });
 }
 
