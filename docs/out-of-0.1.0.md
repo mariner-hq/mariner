@@ -18,6 +18,15 @@ Every other Lane 1–5 task in `.agents/tasks/TASKS.md` is **0.2.0 by default** 
 production-excellence plan explicitly claims it (§13.1 of the plan). This file records only the
 conscious decisions above; it is not a re-listing of the backlog.
 
+## Parked decisions (revisit)
+
+These are design decisions we consciously deferred, not product features. Revisit before the
+0.1.0 API freeze if the answer changes the public surface.
+
+| Decision | Current state | Options to evaluate | Owner | Parked |
+|---|---|---|---|---|
+| **Event transport: SSE vs WebSocket / tRPC / JSON-RPC** | S5 admin-gates the global SSE stream for 0.1.0; non-admin party presence and live scan updates are lost. | per-user filtered SSE; WebSocket; tRPC subscriptions; JSON-RPC over WebSocket | TBD | 2026-11-29 |
+
 ## Drop list
 
 If the 0.1.0 date slips, the production-excellence plan's §17.6 defines the cut order. Each cut is
