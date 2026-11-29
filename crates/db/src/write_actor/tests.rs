@@ -533,14 +533,17 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
         let (high_tx, high_rx) = mpsc::channel(super::HIGH_PRIORITY_CAPACITY);
         let (low_tx, low_rx) = mpsc::channel(super::LOW_PRIORITY_CAPACITY);
 
+        let shutdown = tokio_util::sync::CancellationToken::new();
         let h = WriteActorHandle {
             high_prio: high_tx,
             low_prio: low_tx,
+            shutdown: shutdown.clone(),
         };
 
         let a = WriteActor {
             high_prio: high_rx,
             low_prio: low_rx,
+            shutdown,
             conn,
         };
 
@@ -665,6 +668,26 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
     .expect("create people_images table");
 
     (actor, handle)
+}
+
+#[tokio::test]
+async fn shutdown_stops_the_actor_and_rejects_new_sends() {
+    let (actor, handle) = new_test_actor().await;
+    let task = actor.spawn();
+    handle.shutdown();
+    tokio::time::timeout(std::time::Duration::from_secs(2), task)
+        .await
+        .expect("actor exits after shutdown")
+        .expect("actor task joins");
+
+    let (tx, _rx) = oneshot::channel();
+    let result = handle
+        .send_high(WriteCommand::TestPanic { reply: tx })
+        .await;
+    assert!(
+        matches!(result, Err(WriteError::NotRunning)),
+        "a stopped actor must reject new writes: {result:?}"
+    );
 }
 
 #[tokio::test]

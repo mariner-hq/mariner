@@ -37,6 +37,7 @@ use sqlx::ConnectOptions;
 use sqlx::SqliteConnection;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
 
 /// A person descriptor distilled for id-reconciliation in the write path:
 /// `(name, provider_id, image_url, remote_ids)`.
@@ -123,6 +124,7 @@ pub enum WritePriority {
 pub struct WriteActorHandle {
     high_prio: mpsc::Sender<WriteCommand>,
     low_prio: mpsc::Sender<WriteCommand>,
+    shutdown: CancellationToken,
 }
 
 /// High-priority (interactive) lane capacity.
@@ -133,18 +135,26 @@ const LOW_PRIORITY_CAPACITY: usize = 8_192;
 impl WriteActorHandle {
     /// Send a command through the high-priority channel (user actions).
     pub async fn send_high(&self, cmd: WriteCommand) -> Result<(), WriteError> {
-        self.high_prio
-            .send(cmd)
-            .await
-            .map_err(|_| WriteError::NotRunning)
+        tokio::select! {
+            biased;
+            _ = self.shutdown.cancelled() => Err(WriteError::NotRunning),
+            result = self.high_prio.send(cmd) => result.map_err(|_| WriteError::NotRunning),
+        }
     }
 
     /// Send a command through the low-priority channel (background work).
     pub async fn send_low(&self, cmd: WriteCommand) -> Result<(), WriteError> {
-        self.low_prio
-            .send(cmd)
-            .await
-            .map_err(|_| WriteError::NotRunning)
+        tokio::select! {
+            biased;
+            _ = self.shutdown.cancelled() => Err(WriteError::NotRunning),
+            result = self.low_prio.send(cmd) => result.map_err(|_| WriteError::NotRunning),
+        }
+    }
+
+    /// Stop accepting new writes. The actor drains the already-queued batch and
+    /// exits; callers awaiting a send see [`WriteError::NotRunning`].
+    pub fn shutdown(&self) {
+        self.shutdown.cancel();
     }
 
     // ── Convenience async senders (for service methods) ────────────────────
@@ -838,6 +848,7 @@ fn cmp_optional_f64(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
 pub struct WriteActor {
     high_prio: mpsc::Receiver<WriteCommand>,
     low_prio: mpsc::Receiver<WriteCommand>,
+    shutdown: CancellationToken,
     conn: SqliteConnection,
 }
 
@@ -862,15 +873,18 @@ impl WriteActor {
 
         let (high_tx, high_rx) = mpsc::channel(HIGH_PRIORITY_CAPACITY);
         let (low_tx, low_rx) = mpsc::channel(LOW_PRIORITY_CAPACITY);
+        let shutdown = CancellationToken::new();
 
         let handle = WriteActorHandle {
             high_prio: high_tx,
             low_prio: low_tx,
+            shutdown: shutdown.clone(),
         };
 
         let actor = Self {
             high_prio: high_rx,
             low_prio: low_rx,
+            shutdown,
             conn,
         };
 
@@ -894,6 +908,7 @@ impl WriteActor {
 
             if batch.is_empty() {
                 match tokio::select! {
+                    _ = self.shutdown.cancelled() => break,
                     cmd = self.high_prio.recv() => cmd,
                     cmd = self.low_prio.recv() => cmd,
                 } {

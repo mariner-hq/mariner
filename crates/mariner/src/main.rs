@@ -203,7 +203,7 @@ async fn run() {
             tracing::error!("write actor creation failed: {e}");
             std::process::exit(1);
         });
-    write_actor.spawn();
+    let write_actor_task = write_actor.spawn();
     tracing::info!("write actor started");
 
     // Runtime config management: load the DB overrides and build the store.
@@ -1150,6 +1150,15 @@ async fn run() {
         shutdown_signal().await;
         tracing::info!("shutdown signal received — draining the job queue");
         queue_for_shutdown.shutdown().await;
+        // Stop accepting writes, let the actor drain its queued batch, then
+        // checkpoint. A hung write must not block shutdown forever.
+        write_actor_handle.shutdown();
+        if tokio::time::timeout(std::time::Duration::from_secs(10), write_actor_task)
+            .await
+            .is_err()
+        {
+            tracing::warn!("write actor did not drain within 10s; proceeding");
+        }
         if let Err(e) = mariner_core::boot::checkpoint_wal(&pool_for_shutdown).await {
             tracing::warn!(error = %e, "shutdown WAL checkpoint failed");
         }
