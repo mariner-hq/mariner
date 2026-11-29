@@ -1,0 +1,6 @@
+# Every Rust build compiles the `sqlx::query!` / `query_as!` macros against the
+# checked-in `.sqlx` metadata (ADR-003), never a live database. `cargo sqlx
+# prepare` sets SQLX_OFFLINE=false on its own child build while regenerating
+# the cache, so this does not interfere with regeneration.
+[env]
+SQLX_OFFLINE = "true"

@@ -84,15 +84,32 @@ pub async fn insert(
 }
 
 /// Find a library by its id.
+///
+/// Compile-time checked against the checked-in `.sqlx` offline metadata.
 pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, ModelError> {
-    sqlx::query_as::<_, Library>(
-        "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, \
-                enrichment_status, enrichment_done, enrichment_total, enrichment_failed, enrichment_episodes_written, \
-                probe_status, probe_done, probe_total, probe_failed, \
-                created_at, updated_at \
+    sqlx::query_as!(
+        Library,
+        "SELECT id AS \"id!: LibraryId\", \
+                name AS \"name!: String\", \
+                type AS \"type!: LibraryType\", \
+                path AS \"path!: String\", \
+                trickplay_enabled AS \"trickplay_enabled!: bool\", \
+                last_scan_at AS \"last_scan_at?: i64\", \
+                scan_status AS \"scan_status!: ScanStatus\", \
+                enrichment_status AS \"enrichment_status!: PipelineStatus\", \
+                enrichment_done AS \"enrichment_done!: i64\", \
+                enrichment_total AS \"enrichment_total!: i64\", \
+                enrichment_failed AS \"enrichment_failed!: i64\", \
+                enrichment_episodes_written AS \"enrichment_episodes_written!: i64\", \
+                probe_status AS \"probe_status!: PipelineStatus\", \
+                probe_done AS \"probe_done!: i64\", \
+                probe_total AS \"probe_total!: i64\", \
+                probe_failed AS \"probe_failed!: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM libraries WHERE id = ?1",
+        id
     )
-    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -141,13 +158,30 @@ pub async fn find_by_path(pool: &SqlitePool, path: &str) -> Result<Option<Librar
 }
 
 /// Return all libraries ordered by name.
+///
+/// Compile-time checked against the checked-in `.sqlx` offline metadata.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Library>, ModelError> {
-    sqlx::query_as::<_, Library>(
-        "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, \
-                enrichment_status, enrichment_done, enrichment_total, enrichment_failed, enrichment_episodes_written, \
-                probe_status, probe_done, probe_total, probe_failed, \
-                created_at, updated_at \
-         FROM libraries ORDER BY name",
+    sqlx::query_as!(
+        Library,
+        "SELECT id AS \"id!: LibraryId\", \
+                name AS \"name!: String\", \
+                type AS \"type!: LibraryType\", \
+                path AS \"path!: String\", \
+                trickplay_enabled AS \"trickplay_enabled!: bool\", \
+                last_scan_at AS \"last_scan_at?: i64\", \
+                scan_status AS \"scan_status!: ScanStatus\", \
+                enrichment_status AS \"enrichment_status!: PipelineStatus\", \
+                enrichment_done AS \"enrichment_done!: i64\", \
+                enrichment_total AS \"enrichment_total!: i64\", \
+                enrichment_failed AS \"enrichment_failed!: i64\", \
+                enrichment_episodes_written AS \"enrichment_episodes_written!: i64\", \
+                probe_status AS \"probe_status!: PipelineStatus\", \
+                probe_done AS \"probe_done!: i64\", \
+                probe_total AS \"probe_total!: i64\", \
+                probe_failed AS \"probe_failed!: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM libraries ORDER BY name"
     )
     .fetch_all(pool)
     .await
@@ -343,10 +377,13 @@ pub async fn delete_cascade(
 }
 
 /// Count all libraries (used by migration tests).
+///
+/// Compile-time checked against the `.sqlx` offline metadata — a `query!`
+/// (scalar) example alongside the `query_as!` struct mappings.
 pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM libraries")
+    let row = sqlx::query!("SELECT COUNT(*) AS \"count!: i64\" FROM libraries")
         .fetch_one(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(row.0)
+    Ok(row.count)
 }

@@ -62,13 +62,28 @@ pub async fn insert(
 }
 
 /// Find a media item by its id.
+///
+/// Compile-time checked against the checked-in `.sqlx` offline metadata: the
+/// static column list and its types are validated at `cargo check` time, so a
+/// schema rename cannot silently reach runtime.
 pub async fn find_by_id(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                    episode_number, album_id, track_number, created_at, updated_at \
-             FROM media_items WHERE id = ?1",
+    sqlx::query_as!(
+        MediaItem,
+        "SELECT id AS \"id!: ItemId\", \
+                library_id AS \"library_id!: LibraryId\", \
+                path AS \"path!: String\", \
+                size AS \"size!: i64\", \
+                mtime AS \"mtime!: i64\", \
+                missing_since AS \"missing_since?: i64\", \
+                season_id AS \"season_id?: SeasonId\", \
+                episode_number AS \"episode_number?: i64\", \
+                album_id AS \"album_id?: AlbumId\", \
+                track_number AS \"track_number?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM media_items WHERE id = ?1",
+        id
     )
-    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?

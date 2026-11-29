@@ -10,7 +10,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-000](000-toolchain-convention.md) | Toolchain convention | process | accepted | `adr-000.sh` |
 | [ADR-001](001-workspace-structure.md) | Workspace structure | backend | amended | `adr-001.sh` |
 | [ADR-002](002-web-framework-axum.md) | Web framework -- Axum | backend | accepted | `adr-002.sh` |
-| [ADR-003](003-database-sqlite-via-sqlx.md) | Database -- SQLite via sqlx | backend | accepted | `adr-003.sh` |
+| [ADR-003](003-database-sqlite-via-sqlx.md) | Database -- SQLite via sqlx | backend | amended | `adr-003.sh`, `sqlx-offline.sh` |
 | [ADR-004](004-direct-play-first-scope.md) | Direct-play-first scope | backend | policy | policy (not machine-enforced) |
 | [ADR-005](005-metadata-providers-as-a-pluggable-interface.md) | Metadata providers as a pluggable interface | backend | amended | `adr-005.sh` |
 | [ADR-006](006-error-handling.md) | Error handling | backend | amended | `adr-006.sh` |

@@ -108,14 +108,24 @@ pub async fn find_by_username(pool: &SqlitePool, username: &str) -> Result<User,
 }
 
 /// Find a user by their id.
+///
+/// Compile-time checked against the checked-in `.sqlx` offline metadata.
 pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelError> {
-    sqlx::query_as::<_, User>(
-        "SELECT id, username, password_hash, display_name, is_admin, \
-                    pin_hash, pin_failed_attempts, pin_locked_until, \
-                    created_at, updated_at \
-             FROM users WHERE id = ?1",
+    sqlx::query_as!(
+        User,
+        "SELECT id AS \"id!: UserId\", \
+                username AS \"username!: String\", \
+                password_hash AS \"password_hash!: String\", \
+                display_name AS \"display_name?: String\", \
+                is_admin AS \"is_admin!: bool\", \
+                pin_hash AS \"pin_hash?: String\", \
+                pin_failed_attempts AS \"pin_failed_attempts!: i64\", \
+                pin_locked_until AS \"pin_locked_until?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM users WHERE id = ?1",
+        id
     )
-    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?

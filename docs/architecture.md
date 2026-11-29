@@ -1805,6 +1805,30 @@ submodule tree; plus the
 `activity_feed` append-only table). Callers never write SQL themselves and
 never reach into another table's module.
 
+**Compile-time checked SQL (ADR-003):** static repository SQL is macro-checked
+with `sqlx::query!` / `query_as!` / `query_scalar!`; the macros compile against
+the checked-in `.sqlx/` offline metadata (`SQLX_OFFLINE=true` is the default via
+`.cargo/config.toml`, so no live database is needed to build, lint or test).
+`migrations/` is the reference schema: the cache is generated from a database
+built only from it, and the `sqlx-offline` gate
+(`scripts/verify/sqlx-offline.sh`) fails when the cache is stale. Regenerate
+after changing a macro's SQL text or a migration:
+
+```sh
+cargo sqlx database setup --database-url sqlite:///tmp/mariner-sqlx-prepare.db
+cargo sqlx prepare --workspace --database-url sqlite:///tmp/mariner-sqlx-prepare.db \
+  -- --all-targets
+```
+
+The conversion is incremental: the first slice covers the library
+`find_by_id`/`find_all`/`count` queries plus `media_item::find_by_id` and
+`user::find_by_id`; other static queries keep running as raw `query*` calls and
+move over as they are touched. **Dynamic SQL stays raw and audited permanently**
+— the browse compiler (`browse_query/`), filter/sort builders, `IN (...)`
+expansion, and the write-actor templates compose SQL at runtime, which macros
+cannot express. Those are the only sanctioned runtime-SQL sites; do not add new
+ones for queries whose shape is known at compile time.
+
 **MAR-024 additions:** New repository functions for the enrichment pipeline:
 - `tv_show::find_by_title_and_library(pool, title, library_id)` -- upsert-or-insert pattern
 - `tv_season::find_by_show_id_and_season_number(pool, show_id, season_number)` -- dedup check
