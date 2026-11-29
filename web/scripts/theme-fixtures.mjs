@@ -23,7 +23,9 @@ const chrome = process.env.CHROME_BIN ?? "google-chrome";
 
 function loadThemes() {
   const packages = {};
-  for (const file of readdirSync(themesDir).filter((name) => name.endsWith(".json"))) {
+  for (const file of readdirSync(themesDir).filter(
+    (name) => name.endsWith(".json") && name !== "contract.json",
+  )) {
     const pkg = JSON.parse(readFileSync(path.join(themesDir, file), "utf8"));
     packages[pkg.id] = pkg;
   }
