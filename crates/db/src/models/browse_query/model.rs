@@ -621,4 +621,184 @@ mod tests {
         let parsed: FilterNode = serde_json::from_value(json).expect("deserialize");
         assert_eq!(parsed, node);
     }
+
+    // ---- Property tests: untrusted filter trees ----
+
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+
+    /// Run one property with a fixed seed and a CI-sized case count.
+    fn assert_property<S: Strategy>(
+        strategy: S,
+        check: impl Fn(S::Value) -> Result<(), TestCaseError>,
+    ) {
+        let config = Config {
+            cases: 128,
+            ..Config::default()
+        };
+        let rng = TestRng::deterministic_rng(RngAlgorithm::ChaCha);
+        let mut runner = TestRunner::new_with_rng(config, rng);
+        runner
+            .run(&strategy, check)
+            .expect("property must hold for every generated filter tree");
+    }
+
+    fn arb_filter_field() -> impl Strategy<Value = FilterField> {
+        prop::sample::select(vec![
+            FilterField::Title,
+            FilterField::Kind,
+            FilterField::Genre,
+            FilterField::Year,
+            FilterField::Rating,
+            FilterField::Runtime,
+            FilterField::Added,
+            FilterField::AddedWithinDays,
+            FilterField::ReleaseDate,
+            FilterField::ContentRating,
+            FilterField::Library,
+            FilterField::Person,
+            FilterField::Watched,
+            FilterField::Company,
+            FilterField::Network,
+            FilterField::OriginalLanguage,
+            FilterField::Country,
+            FilterField::MarinerScore,
+            FilterField::ProviderScore,
+        ])
+    }
+
+    fn arb_filter_operator() -> impl Strategy<Value = FilterOperator> {
+        prop::sample::select(vec![
+            FilterOperator::Eq,
+            FilterOperator::NotEq,
+            FilterOperator::Gt,
+            FilterOperator::Gte,
+            FilterOperator::Lt,
+            FilterOperator::Lte,
+            FilterOperator::In,
+            FilterOperator::NotIn,
+            FilterOperator::Contains,
+        ])
+    }
+
+    fn arb_score_metric() -> impl Strategy<Value = ScoreMetric> {
+        prop::sample::select(vec![
+            ScoreMetric::UserRating,
+            ScoreMetric::CriticRating,
+            ScoreMetric::Popularity,
+        ])
+    }
+
+    fn arb_filter_value() -> impl Strategy<Value = FilterValue> {
+        prop_oneof![
+            any::<String>().prop_map(FilterValue::Text),
+            any::<i64>().prop_map(FilterValue::Number),
+            // Finite only: JSON has no NaN/Infinity representation.
+            (-1.0e9f64..1.0e9).prop_map(FilterValue::Float),
+            any::<bool>().prop_map(FilterValue::Bool),
+            proptest::collection::vec(any::<String>(), 0..4).prop_map(FilterValue::TextList),
+            (any::<String>(), arb_score_metric(), -1.0e9f64..1.0e9).prop_map(
+                |(provider, metric, threshold)| FilterValue::ProviderScore {
+                    provider,
+                    metric,
+                    threshold,
+                }
+            ),
+        ]
+    }
+
+    fn arb_filter_node() -> impl Strategy<Value = FilterNode> {
+        let leaf = (
+            arb_filter_field(),
+            arb_filter_operator(),
+            arb_filter_value(),
+        )
+            .prop_map(|(field, operator, value)| FilterNode::clause(field, operator, value));
+        leaf.prop_recursive(4, 32, 4, |inner| {
+            (
+                prop::sample::select(vec![Conjunction::And, Conjunction::Or]),
+                proptest::collection::vec(inner, 0..5),
+            )
+                .prop_map(|(conjunction, children)| FilterNode::Group {
+                    conjunction,
+                    children,
+                })
+        })
+    }
+
+    /// Any tree that serialized must deserialize back to the identical value —
+    /// saved smart playlists are stored and reloaded as JSON.
+    #[test]
+    fn arbitrary_filter_nodes_round_trip_through_json() {
+        assert_property(arb_filter_node(), |node| {
+            let json = serde_json::to_value(&node).expect("serialize");
+            let parsed: FilterNode = serde_json::from_value(json).expect("deserialize");
+            prop_assert_eq!(parsed, node);
+            Ok(())
+        });
+    }
+
+    /// Validation is a total function over arbitrary client-supplied trees: it
+    /// may reject, never panic. Validation is monotonic — a validated tree's
+    /// children (and their children) must validate too, so a caller can never
+    /// accept a parent while one subtree is invalid.
+    #[test]
+    fn validation_never_panics_and_is_monotonic() {
+        assert_property(arb_filter_node(), |node| {
+            if validate_filter_node(&node).is_ok() {
+                if let FilterNode::Group { children, .. } = &node {
+                    for child in children {
+                        prop_assert!(
+                            validate_filter_node(child).is_ok(),
+                            "a validated group's child must validate: {child:?}"
+                        );
+                    }
+                }
+            }
+            Ok(())
+        });
+    }
+
+    /// Depth and width limits reject at the exact boundary instead of
+    /// recursing unboundedly or panicking.
+    #[test]
+    fn depth_and_width_limits_reject_at_the_boundary() {
+        fn wrap(depth: usize) -> FilterNode {
+            let mut node = FilterNode::clause(
+                FilterField::Year,
+                FilterOperator::Gte,
+                FilterValue::Number(1990),
+            );
+            for _ in 0..depth {
+                node = FilterNode::Group {
+                    conjunction: Conjunction::And,
+                    children: vec![node],
+                };
+            }
+            node
+        }
+
+        // A chain of N groups puts the clause at depth N; MAX is the deepest
+        // accepted depth, one more is rejected.
+        assert!(validate_filter_node(&wrap(MAX_FILTER_DEPTH)).is_ok());
+        assert!(validate_filter_node(&wrap(MAX_FILTER_DEPTH + 1)).is_err());
+
+        let wide = FilterNode::Group {
+            conjunction: Conjunction::And,
+            children: vec![wrap(0); MAX_FILTER_CHILDREN],
+        };
+        assert!(validate_filter_node(&wide).is_ok());
+
+        let too_wide = FilterNode::Group {
+            conjunction: Conjunction::And,
+            children: vec![wrap(0); MAX_FILTER_CHILDREN + 1],
+        };
+        assert!(validate_filter_node(&too_wide).is_err());
+
+        let empty = FilterNode::Group {
+            conjunction: Conjunction::Or,
+            children: Vec::new(),
+        };
+        assert!(validate_filter_node(&empty).is_err());
+    }
 }

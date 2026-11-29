@@ -886,6 +886,35 @@ pub fn is_valid_session_id(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok()
 }
 
+/// Lexically resolve an HLS file path inside a session directory.
+///
+/// `file_path` is the wildcard tail of `GET /api/v1/hls/:session_id/*path`,
+/// so it arrives with a leading `/`; one leading slash is stripped. The path
+/// is accepted only when:
+///
+/// - it contains no `..` (parent-dir) component,
+/// - it contains no NUL byte (never a valid filesystem path), and
+/// - after joining, the result still starts with `session_dir` (this rejects
+///   absolute paths that would replace the base via [`Path::join`]).
+///
+/// `None` means the path is hostile and must be rejected. A caller must still
+/// canonicalize before opening to catch symlink escapes; this function is the
+/// lexical guard that runs first.
+pub fn resolve_session_file_path(session_dir: &Path, file_path: &str) -> Option<PathBuf> {
+    if file_path.contains('\0') {
+        return None;
+    }
+    let relative = file_path.strip_prefix('/').unwrap_or(file_path);
+    if Path::new(relative)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    let resolved = session_dir.join(relative);
+    resolved.starts_with(session_dir).then_some(resolved)
+}
+
 /// Clean up session directories whose last access time is older than `ttl`.
 ///
 /// Returns the number of directories removed.
@@ -1127,6 +1156,114 @@ mod tests {
     #[test]
     fn rendition_ladder_has_three_tiers() {
         assert_eq!(RENDITION_LADDER.len(), 3);
+    }
+
+    // ---- Property tests: untrusted HLS paths and session ids ----
+
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+
+    /// Run one property with a fixed seed and a CI-sized case count.
+    fn assert_property<S: Strategy>(
+        strategy: S,
+        check: impl Fn(S::Value) -> Result<(), TestCaseError>,
+    ) {
+        let config = Config {
+            cases: 128,
+            ..Config::default()
+        };
+        let rng = TestRng::deterministic_rng(RngAlgorithm::ChaCha);
+        let mut runner = TestRunner::new_with_rng(config, rng);
+        runner
+            .run(&strategy, check)
+            .expect("property must hold for every generated HLS path");
+    }
+
+    fn arbitrary_file_path() -> impl Strategy<Value = String> {
+        prop_oneof![
+            4 => proptest::collection::vec(any::<char>(), 0..80).prop_map(String::from_iter),
+            1 => proptest::sample::select(vec![
+                String::new(),
+                "master.m3u8".to_owned(),
+                "1080p/segment_000.ts".to_owned(),
+                "..".to_owned(),
+                "../other/file.m3u8".to_owned(),
+                "a/../../b.ts".to_owned(),
+                "/etc/passwd".to_owned(),
+                "//etc/passwd".to_owned(),
+                "/../outside.ts".to_owned(),
+                "./..".to_owned(),
+                "..\\windows\\system32".to_owned(),
+                "foo..bar.ts".to_owned(),
+                "a\u{0}b.ts".to_owned(),
+                "\u{0}".to_owned(),
+            ]),
+        ]
+    }
+
+    /// The lexical guard never panics and can never return a path outside the
+    /// session dir. A NUL-containing path is rejected outright; any `..`
+    /// component is rejected; an absolute tail (`//etc/passwd`) that would
+    /// replace the base via `Path::join` is rejected.
+    #[test]
+    fn session_file_paths_can_never_escape_the_session_dir() {
+        let session_dir = Path::new("/cache/hls/6f1c9a3e-0000-4000-8000-000000000000");
+        assert_property(arbitrary_file_path(), |file_path| {
+            let resolved = resolve_session_file_path(session_dir, &file_path);
+            if file_path.contains('\0') {
+                prop_assert_eq!(resolved, None);
+                return Ok(());
+            }
+            if let Some(resolved) = resolved {
+                prop_assert!(
+                    resolved.starts_with(session_dir),
+                    "resolved path escaped the session dir: {file_path:?} -> {resolved:?}"
+                );
+                let relative = file_path.strip_prefix('/').unwrap_or(&file_path);
+                prop_assert!(
+                    !Path::new(relative)
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir)),
+                    "a `..` component must be rejected: {file_path:?}"
+                );
+            }
+            Ok(())
+        });
+    }
+
+    fn arbitrary_session_id() -> impl Strategy<Value = String> {
+        prop_oneof![
+            4 => proptest::collection::vec(any::<char>(), 0..64).prop_map(String::from_iter),
+            1 => proptest::sample::select(vec![
+                String::new(),
+                "..".to_owned(),
+                "../6f1c9a3e-0000-4000-8000-000000000000".to_owned(),
+                "/etc/passwd".to_owned(),
+                "6f1c9a3e-0000-4000-8000-000000000000".to_owned(),
+                "6f1c9a3e000040008000000000000000".to_owned(),
+                "{6f1c9a3e-0000-4000-8000-000000000000}".to_owned(),
+                "a\u{0}b".to_owned(),
+            ]),
+        ]
+    }
+
+    /// An accepted session id is always a single normal path component, so
+    /// joining it under the cache dir stays there — no `..`, separator or NUL
+    /// can ever be a valid id.
+    #[test]
+    fn accepted_session_ids_are_a_single_safe_component() {
+        let cache_dir = Path::new("/cache/hls");
+        assert_property(arbitrary_session_id(), |session_id| {
+            if is_valid_session_id(&session_id) {
+                let components: Vec<_> = Path::new(&session_id).components().collect();
+                prop_assert_eq!(components.len(), 1, "session id {:?}", session_id);
+                prop_assert!(matches!(components[0], std::path::Component::Normal(_)));
+                prop_assert!(!session_id.contains('\0'));
+                let joined = cache_dir.join(&session_id);
+                prop_assert!(joined.starts_with(cache_dir));
+            }
+            Ok(())
+        });
     }
 
     #[test]

@@ -492,6 +492,104 @@ mod tests {
         assert_eq!(edit_distance("av", "avatar"), 4);
     }
 
+    // ---- Property tests: untrusted search text ----
+
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+
+    /// Run one property with a fixed seed and a CI-sized case count.
+    fn assert_property<S: Strategy>(
+        strategy: S,
+        check: impl Fn(S::Value) -> Result<(), TestCaseError>,
+    ) {
+        let config = Config {
+            cases: 128,
+            ..Config::default()
+        };
+        let rng = TestRng::deterministic_rng(RngAlgorithm::ChaCha);
+        let mut runner = TestRunner::new_with_rng(config, rng);
+        runner
+            .run(&strategy, check)
+            .expect("property must hold for every generated search query");
+    }
+
+    /// A `MATCH` string is canonical when it is nothing but space-separated
+    /// double-quoted tokens, with at most the final token carrying the prefix
+    /// `*`. No unquoted FTS operator or stray quote can survive that form, so
+    /// the generated query can never reach the FTS5 parser as syntax.
+    fn assert_canonical_match(query: &str) {
+        let parts: Vec<&str> = query.split(' ').collect();
+        assert!(!parts.is_empty(), "a match string is never empty");
+        assert!(parts.len() <= super::MAX_FTS_TOKENS);
+        for (index, part) in parts.iter().enumerate() {
+            let (token, prefixed) = match part.strip_suffix('*') {
+                Some(token) => (token, true),
+                None => (*part, false),
+            };
+            assert!(
+                prefixed == (index + 1 == parts.len()),
+                "only the final token may be prefix-matched: {query:?}"
+            );
+            assert!(
+                token.len() >= 2 && token.starts_with('"') && token.ends_with('"'),
+                "every token is fully quoted: {query:?}"
+            );
+            let inner = &token[1..token.len() - 1];
+            assert!(
+                !inner.contains('"') && !inner.contains(char::is_whitespace),
+                "a quoted token never contains a quote or whitespace: {query:?}"
+            );
+        }
+    }
+
+    fn arbitrary_search_text() -> impl Strategy<Value = String> {
+        prop_oneof![
+            4 => proptest::collection::vec(any::<char>(), 0..80).prop_map(String::from_iter),
+            1 => proptest::sample::select(vec![
+                String::new(),
+                "   ".to_owned(),
+                "\"".to_owned(),
+                "***".to_owned(),
+                "-".to_owned(),
+                "NEAR(a b)".to_owned(),
+                "a\"b AND c".to_owned(),
+                "foo* -bar +baz ^qux".to_owned(),
+                "col:value NEAR/3 (x OR y)".to_owned(),
+                "\u{0}\u{1}\u{301}".to_owned(),
+                "😀 \"quoted\"".to_owned(),
+            ]),
+        ]
+    }
+
+    /// Arbitrary user text never panics and either yields a canonical, fully
+    /// quoted `MATCH` string or a clean `None` rejection.
+    #[test]
+    fn arbitrary_search_text_yields_a_canonical_match_or_none() {
+        assert_property(arbitrary_search_text(), |input| {
+            if let Some(query) = fts_query(&input) {
+                assert_canonical_match(&query);
+            }
+            Ok(())
+        });
+    }
+
+    /// The builder's output is its own canonical form: feeding it back through
+    /// the builder returns the identical string. Restricted to ASCII because
+    /// lowercasing some Unicode code points (e.g. `İ` → `i̇`) introduces a
+    /// combining mark that the tokenizer would split on a second pass — the
+    /// safety property above still covers those inputs.
+    #[test]
+    fn ascii_match_strings_are_idempotent() {
+        let ascii = proptest::collection::vec(0u8..128, 0..80)
+            .prop_map(|bytes| bytes.into_iter().map(char::from).collect::<String>());
+        assert_property(ascii, |input| {
+            if let Some(query) = fts_query(&input) {
+                prop_assert_eq!(fts_query(&query), Some(query));
+            }
+            Ok(())
+        });
+    }
+
     #[tokio::test]
     async fn fuzzy_suggest_corrects_a_typo_in_the_vocabulary() {
         use crate::models::library::LibraryType;
